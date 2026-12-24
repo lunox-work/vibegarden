@@ -1,6 +1,8 @@
 # Five from the past, then only what is made from here
 
 Status: built 24 December 2026, unreleased. Measured in [the run note](../runs/2026-12-24-fixed-five.md): all five ready about half as late again on a first run, one run each on a busy machine.
+Since then (24 December 2026): a page that couldn't be compared isn't shown on the change's card, and nothing is said of it, where it was named with why; an open page's list has only the changes with something to show on that page, and has the change that removed a page, which the page's own history doesn't.
+Since then (24 December 2026): the line under the tree has every change listed, those made since the five too, since a click on a change no longer puts the tree at it and only a date does.
 
 Changes part of [five stops](2026-12-23-five-stops-design.md): the five are picked once and stay, a new change is added and none leaves, every page of a listed change is compared ahead, and an open page's list is no longer its whole history.
 

@@ -41,7 +41,9 @@ const urlOf = (path) => base + (path === "/" && base && !graph?.base ? "" : unde
 function showAddress(path) {
   const url = $("url");
   url.textContent = path;
-  url.title = urlOf(path) || path;
+  url.title = path && (urlOf(path) || path);
+  // A change's pages together have no one address
+  app.toggleAttribute("data-no-address", !path);
 }
 function buildReplay(id, removed = null) {
   const page = removed ?? pageOfNode(model.byId.get(id));
@@ -187,7 +189,7 @@ const pageAsk = $("pageAsk");
 // With a change shown before and after, the way back to the page as it is
 function markAsk(s) {
   pageAsk.hidden = !LIVE?.agents || !!replay.change || s.node.type !== "page";
-  $("backLive").hidden = !replay.change || !LIVE?.visual || narrow();
+  $("backLive").hidden = !replay.change || !!replay.change.whole || !LIVE?.visual || narrow();
 }
 $("backLive").onclick = () => pickChange(null);
 pageAsk.onclick = () => openAgent(replay.steps[replay.i].node, pageAsk);
@@ -196,6 +198,6 @@ function markReplayStep() {
   markSizes(s);
   markPoint(s);
   markAsk(s);
-  showAddress(replay.change?.path ?? s.page.path);
+  showAddress(replay.change?.path ?? s.page.path ?? "");
   markLive();
 }

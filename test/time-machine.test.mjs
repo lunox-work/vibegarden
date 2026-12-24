@@ -218,21 +218,24 @@ test("a change whose version can't be built says why on its card, and the tree s
   assert.deepEqual(plain.errors, []);
 });
 
-test("changes made since the five have no place on the reel: it keeps the five and Live, and the node stands between the last of the five and Live for one picked from its row", async (t) => {
-  // Newest first: Live and two more made since, then the five
-  const list = [0, 1, 2, 3, 4, 5, 6, 7].map(commit), stops = list.map((c, i) => ({ id: c.id, commit: c.id.slice(7), state: "ready", ...(i < 3 ? { since: true } : {}) }));
-  const { p, errors, row } = await viewer(t, { timeUrl: TIME }, pictured, { list, stops });
-  const shown = () => p.locator("#timeDays .time-day").evaluateAll((all) => all.filter((d) => getComputedStyle(d).display !== "none").map((d) => d.lastChild.textContent));
-  assert.equal((await shown()).length, 6, "the five and Live");
-  assert.equal((await shown()).at(-1), "Live");
-  const node = () => p.locator(".time-node").evaluate((n) => { const r = n.getBoundingClientRect(); return r.left + r.width / 2; });
-  const middle = (i) => p.locator("#timeDays .time-day:not(.between)").nth(i).evaluate((d) => { const r = d.getBoundingClientRect(); return r.left + r.width / 2; });
-  assert.ok(Math.abs(await node() - await middle(5)) < 2, "at Live");
-  await row(1).locator(".change-head").click();
-  await p.waitForFunction(() => document.querySelectorAll("#timeDays .time-day.between.on").length === 1);
-  assert.equal((await shown()).length, 7, "its own day, while it is the one picked");
-  const [x, five, live] = [await node(), await middle(4), await middle(5)];
-  assert.ok(x > five + 10 && x < live - 10, `between the last of the five and Live: ${[five, x, live]}`);
+test("a change made since the five has its date on the reel, and a click there puts the tree at it; two on one day are told apart by the time", async (t) => {
+  // Newest first: Live and three more made since, two of them on one day, then the five
+  const noon = new Date(Date.now() - 20 * DAY).setHours(12, 0, 0, 0), at = (c, ms) => ({ ...c, at: new Date(ms).toISOString() });
+  const list = [commit(0), at(commit(1), noon + 36e5), at(commit(2), noon), ...[3, 4, 5, 6, 7, 8].map(commit)];
+  const { p, errors, row, at: stands } = await viewer(t, { timeUrl: TIME }, pictured, { list });
+  const days = p.locator("#timeDays .time-day"), middle = (l) => l.evaluate((n) => { const r = n.getBoundingClientRect(); return r.left + r.width / 2; });
+  assert.equal(await days.count(), 9, "every change listed");
+  const said = await days.locator(".time-date").allInnerTexts();
+  assert.equal(said.at(-1), "Live");
+  assert.match(said[7], /^\d+:\d+/, "the second of a day: its time");
+  assert.doesNotMatch(said[6], /:/, "the first of it: the day");
+  for (const i of [7, 6]) {
+    await days.nth(i).locator(".time-tick").click();
+    assert.ok(await until(async () => await stands() === i, 2000));
+    await inPast(p);
+    assert.ok(await until(async () => Math.abs(await middle(p.locator(".time-node")) - await middle(days.nth(i))) < 2, 2000), "the node is on it");
+    assert.equal(await row(8 - i).evaluate((li) => li.classList.contains("at-time")), true, "and its row says the same");
+  }
   assert.deepEqual(errors, []);
 });
 
@@ -277,19 +280,27 @@ test("the reel stands still with every date in view, and a date clicked puts the
   assert.deepEqual(errors, []);
 });
 
-test("no two dates on the reel lie over each other: every one where there is room, else the one shown, or the one under the pointer", async (t) => {
+test("no two dates on the reel lie over each other: every one where there is room, else those that fit, with the one shown and the one under the pointer among them", async (t) => {
   // Each more than a year back but the newest, so its date has its year
   const { p } = await viewer(t, { timeUrl: TIME }, pictured, { list: [0, 12, 24, 36, 48].map(commit) });
-  const read = () => p.evaluate(() => [...document.querySelectorAll(".time-date")].filter((d) => getComputedStyle(d).opacity !== "0").map((d) => { const range = document.createRange(); range.selectNodeContents(d); const { left, right } = range.getBoundingClientRect(); return { left, right }; }));
-  for (const [width, dates] of [[1440, 5], [1000, 5], [700, 1]]) {
+  const read = () => p.evaluate(() => [...document.querySelectorAll(".time-date")].filter((d) => getComputedStyle(d).opacity !== "0").map((d) => { const range = document.createRange(); range.selectNodeContents(d); const { left, right } = range.getBoundingClientRect(); return { left, right, text: d.textContent }; }));
+  for (const [width, all] of [[1440, true], [1000, true], [700, false]]) {
     await p.setViewportSize({ width, height: 900 });
-    assert.ok(await until(async () => (await read()).length === dates), `${width}: ${dates} dates`);
+    assert.ok(await until(async () => ((await read()).length === 5) === all), `${width}: ${all ? "every date" : "some left out"}`);
+    assert.equal((await read()).at(-1).text, "Live", "the one shown");
     assert.ok((await read()).every((d, i, all) => !i || d.left > all[i - 1].right), `${width}: apart`);
     if (process.env.SHOTS) await p.screenshot({ path: `${process.env.SHOTS}/reel-${width}.png` });
   }
-  await p.locator(".time-day").nth(1).hover();
-  assert.ok(await until(async () => (await read()).length === 1));
-  assert.equal(await p.evaluate(() => getComputedStyle(document.querySelectorAll(".time-date")[1]).opacity), "1", "the one pointed at");
+  const out = p.locator(".time-day.unsaid").first(), text = await out.locator(".time-date").textContent();
+  await out.locator(".time-tick").hover();
+  assert.ok(await until(async () => (await read()).some((d) => d.text === text)), "the one pointed at");
+  assert.ok(await until(async () => (await read()).every((d, i, all) => !i || d.left > all[i - 1].right)), "with those in its way gone");
+  // Many changes: a dot for each, all inside the reel
+  const many = await viewer(t, { timeUrl: TIME }, pictured, { list: Array.from({ length: 40 }, (_, i) => commit(i)) });
+  const dots = await many.p.locator(".time-tick").evaluateAll((all) => all.map((d) => d.getBoundingClientRect().left)), reel = await many.p.locator("#timeRange").boundingBox();
+  assert.ok(dots.length === 40 && dots.every((x, i) => !i || x > dots[i - 1]) && dots[0] >= reel.x && dots.at(-1) <= reel.x + reel.width);
+  await many.p.locator(".time-day").nth(17).locator(".time-tick").click();
+  assert.ok(await until(async () => await many.at() === 17, 2000));
 });
 
 test("one stop is no reel", async (t) => {
@@ -340,6 +351,33 @@ test("the picture of a page the newest change removed comes once the version bef
   stored = true;
   assert.ok(await until(async () => { await p.clock.fastForward(2000); return await p.locator(".change-picture").count() === 1; }));
   assert.equal(asks, 2);
+  assert.deepEqual(errors, []);
+});
+
+test("a card opens its pages before and after and leaves the tree where it is, green mark and all; a date moves the tree", async (t) => {
+  const list = [0, 1, 2, 3].map(commit), everyone = { member: { "/": "ready" }, guest: { "/": "ready" } };
+  const comparisons = { going: false, why: {}, words: {}, rules: {}, planned: [], pages: Object.fromEntries(list.map((c) => [c.id, everyone])) };
+  const { p, errors, row } = await viewer(t, { timeUrl: TIME, visual: { url: "http://garden.test/vibegarden/visual", token: "t", comparisons } }, pictured, { list });
+  const green = () => p.locator("#changesList .at-time").getAttribute("data-id"), filled = () => p.locator("#changesList .change.on").getAttribute("data-id");
+  const says = (i) => row(i).locator(".stop-say").textContent(), mode = (is) => p.waitForFunction((m) => document.querySelector(".app").dataset.mode === m, is);
+  assert.equal(await green(), commit(0).id);
+  const day = await says(2);
+  await row(2).locator(".change-head").click();
+  await mode("replay");
+  await p.locator(".changed-page").waitFor();
+  assert.deepEqual([await filled(), await green(), await says(2)], [commit(2).id, commit(0).id, day]);
+  assert.match(await says(0), /^Live/);
+  await p.locator("#back").click();
+  await mode("tree");
+  assert.equal(await p.evaluate(() => document.querySelector(".app").hasAttribute("data-past")), false, "the tree is as it was left");
+  // A date moves it, and a card clicked then leaves it there
+  await p.locator("#timeDays .time-day").nth(1).click();
+  await inPast(p);
+  assert.equal(await green(), commit(2).id);
+  await row(1).locator(".change-head").click();
+  await mode("replay");
+  assert.deepEqual([await filled(), await green()], [commit(1).id, commit(2).id]);
+  assert.match(await says(2), /^Viewing /);
   assert.deepEqual(errors, []);
 });
 

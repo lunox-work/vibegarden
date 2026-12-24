@@ -9,8 +9,8 @@
 //   #open=/pricing       that page, by its address, in the open journey
 //   #change=<8 characters>   a change, by the start of its prompt's id or its
 //                        commit's, as the line at the end of a Claude Code
-//                        turn names it (src/turn-end.mjs): its first page,
-//                        before and after, else its card in Changes
+//                        turn names it (src/turn-end.mjs): its pages, before
+//                        and after (whole-change.js), else its card in Changes
 // A move the person makes (a page opened, back to the tree,
 // another journey) pushes a step onto the browser's history; one
 // the viewer makes by itself (a live snapshot took the open page away)
@@ -31,8 +31,9 @@ let addressQueued = false, addressPush = false;
 let followingAddress = false;
 
 function addressOf() {
-  // A page in no tree has an address to go Back from. It opens from Changes
-  // alone, so a copy of it leads to the tree
+  const whole = wholeShown();
+  if (whole) return `#change=${encodeURIComponent(whole.id.slice(whole.id.indexOf(":") + 1).slice(0, 8))}`;
+  // A page in no tree has an address too, with the change it is open on
   const open = mode === "replay" && (selected ?? (replay?.target.removed ? replay.target.id : null));
   // With the change it is open on, before and after, where a host makes
   // those: a reload comes back to the comparison
@@ -105,7 +106,12 @@ function retryHashOpen() {
   if (want.kind === "open") {
     const byPath = want.value.startsWith("/") ? pageIn(graph, role, want.value) ?? pageForChange(want.value) : null;
     const found = byPath ? { page: byPath, role: byPath.role ?? null } : pageById(graph, want.value);
-    if (!found) return;
+    if (!found) {
+      // One in no tree today: known by the change it is open on
+      const [, , gone] = /^removed:([^:]*):(.*)$/.exec(want.value) ?? [], c = want.change && changeById(want.change), n = gone && c ? removedPage(c, gone) : null;
+      if (n) { hashTarget = null; openChangedPage(n, c); }
+      return;
+    }
     // A page the tree has held back is let on, so that it can be opened
     if (heldPaths()?.has(found.page.path)) { askedPath = found.page.path; applyGraph(graph); return; }
     hashTarget = null;
@@ -122,7 +128,7 @@ function retryHashOpen() {
 }
 // The change an address names. Looked for again as changes come in and as
 // their pages are compared (renderChanges, changes.js): the garden may not
-// have read the turn yet. Its card is shown at once, and its first page as
+// have read the turn yet. Its card is shown at once, and its pages as
 // soon as there is something to open, unless the person has moved on. One
 // that isn't among the changes shown leaves the tree as it is
 const CHANGE_COMES_MS = 8000, CHANGE_WAIT_MS = 120000;
@@ -133,7 +139,11 @@ function openNamedChange(want) {
   want.timers ??= [CHANGE_COMES_MS, CHANGE_WAIT_MS].map((ms) => setTimeout(() => { if (hashTarget === want) retryHashOpen(); }, ms + 50));
   if (!c) { if (waited > CHANGE_WAIT_MS) hashTarget = null; return; }
   const path = openPages(c)[0], n = path ? changedNode(c, path) ?? removedPage(c, path) : null;
-  if (n) { hashTarget = null; openChangedPage(n, c); return; }
+  if (n) {
+    hashTarget = null;
+    if (LIVE?.visual) { openChange(c.id); openWhole(c); } else openChangedPage(n, c);
+    return;
+  }
   if (!want.shown) {
     want.shown = true;
     if (mode === "replay") setMode("tree");

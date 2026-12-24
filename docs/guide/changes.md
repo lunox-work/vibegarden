@@ -18,8 +18,9 @@ It starts with five changes from your app's history, the first at the top and th
 
 Each is a prompt you typed to Claude Code, or a commit no prompt made (one built in Lovable, a hand edit) by its subject, under whoever made it, with a button for every page that looks different after it. Halfway is counted in changes, not in days. An app with fewer than five changes has fewer rows.
 
-- **Click a change** and the tree becomes the app as that change left it ([below](#the-app-at-a-change)). Its card opens too: its commit, its files and the code behind that changed.
-- **Click a page** to see it before and after, with what changed outlined. A page that looks the same is left off the card, and one whose versions can’t be opened here is named without a button, with the reason in the open card.
+- **Click a change** to see every page it changed before and after, one under another, in the tree's place. The card is filled while they are shown. The arrow over the list goes back to the tree, which stays at the version it was at.
+- **Click a page** on it to see that page alone before and after, with what changed outlined, and again for all of them. A page that looks the same is left off the card, and so is one whose versions can’t be opened here.
+- **Point at a change's time** for its **Logic changes**: the card turns over to the rules, migrations and backend code it changed, each line opening on its code. The icon beside it opens the commit, where the repository is on GitHub, GitLab or Bitbucket.
 - **One still on its way says Building.** Click it and it goes next.
 - **The five hold still, and what you make next is added.** Once all five are ready they are never picked again. Every prompt or commit made after that which touches a page is added at the foot as the new **Live**, and none leaves. One of those that looks the same before and after is left out; your own prompts stay. Changes to tests, docs or tooling alone are never listed. Until the five are ready, one that turns out to look the same gives its place to a change close by, the one whose code changed most of what a page shows.
 
@@ -29,7 +30,7 @@ A box at the foot takes your next prompt; sending it from the garden is coming s
 
 ## What changed, in lines
 
-Over the two pages the garden says what changed, in lines: “Button “Later” added”, “Title larger, 18 → 24 px”, “Start” → “Try it free”, each under the part of the page it is in. Click a line to go to it. In Changes a header that changed on twelve pages is one line. The lines come from comparing the two pages, part by part; no model writes them.
+Over the two pages the garden says what changed, in lines: “Button “Later” added”, “Title larger, 18 → 24 px”, “Start” → “Try it free”, each under the part of the page it is in. Click a line to go to it. In Changes the pages that only changed as several others did are behind one button. The lines come from comparing the two pages, part by part; no model writes them.
 
 Some changes show on no page: an upload limit, a field that is now required, where a link leads. The garden reads those from the code of both revisions and says them as “From the code: Max upload size: 10 MB → 100 MB”, on the pages that use that code. It reads JavaScript and TypeScript, and leaves out what it can’t tell for sure.
 
@@ -43,7 +44,7 @@ Open a page and the list is those of the changes shown that touched it, the newe
 
 ## The app at a change
 
-Click a change in **Changes**, or its date on the line under the tree, and the garden shows the app as that change left it: the pages it had then, with their pictures. **Live** goes back. A scroll never changes the tree: over it, it zooms. It only looks: your app and its files stay as they are. The line has the five from the past and **Live**; a change made since is clicked in the list.
+Click a change's date on the line under the tree, and the garden shows the app as that change left it: the pages it had then, with their pictures. **Live** goes back. A scroll never changes the tree: over it, it zooms. It only looks: your app and its files stay as they are. Every change listed is on the line, the five from the past and those made since, with **Live** last. The second change of a day shows its time, and where there are too many to write every date, point at a dot to see its own.
 
 - What you were looking at stays until the change you clicked is ready. One that can't be built says why.
 - A prompt's work is shown as of the commit it landed in.

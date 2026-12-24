@@ -76,7 +76,7 @@ const anyToSend = () => !!typedWords() || editsReady().length > 0;
 // agent that isn't told by the host
 const wordsToSend = () => [typedWords(), ...editsReady().map(editLine)].filter(Boolean).join("\n");
 function promptToSend() {
-  const open = mode === "replay" ? replay?.target : null;
+  const open = mode === "replay" && !wholeShown() ? replay?.target : null;
   return [typedWords(), editsReady().length ? notesRequest() : open && typedWords() ? `The page: ${open.label} (${open.path})` : ""].filter(Boolean).join("\n\n");
 }
 
@@ -186,7 +186,7 @@ function fitBox() {
 }
 async function sendNow() {
   if (sendBusy || !anyToSend()) return;
-  const at = sendTarget(), page = mode === "replay" ? replay?.target : null;
+  const at = sendTarget(), page = mode === "replay" && !wholeShown() ? replay?.target : null;
   saySend(null);
   if (at.way === "session") {
     sendBusy = true;

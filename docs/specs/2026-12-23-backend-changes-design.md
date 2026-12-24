@@ -2,6 +2,7 @@
 
 Status: built 23 December 2026. Checked on four apps and in the viewer at 1440, 1000 and 390 px ([run](../runs/2026-12-23-claude-code-backend-changes.md)).
 Since then (24 December 2026): **Behind this page** is **Backend**, and "from the code" is "behind the scenes" (in the card, **Backend, behind the scenes**).
+Since then (24 December 2026): in the card these lines are its **Logic changes**, a list the card turns over to from its time, a line each opening on its code; a change on no page has that list at once.
 
 [Rules](2026-12-17-logic-before-after-design.md) and [migrations](2026-12-18-sql-changes-design.md) say some changes to the code behind an app. The rest said nothing: a commit to an API route, a check before pages open, an edge function or a scheduled job had no line, no page looked different, and Changes left it out. On three real apps built with Claude Code and one made for the purpose, 38 of 187 commits touched the backend and said nothing, and every SQLite migration read "Statement not read" ([run](../runs/2026-12-23-claude-code-backend-changes.md)).
 

@@ -391,12 +391,23 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
    beside it on a 1440 px one is still over 1024: the app's own desktop */
 .panel.left{left:16px;top:64px;width:var(--list);height:calc(100% - var(--footer-h) - 80px);max-height:none;transform:translateX(-14px) scale(.985);transform-origin:left center}
 .app[data-mode=replay] #changesPanel,.app:not([data-mode=replay]) #historyPanel{visibility:hidden;opacity:0}
+/* A change's pages together are of no one page: the app's own list opens over them */
+.app[data-mode=replay][data-no-address] #changesPanel.open{visibility:visible;opacity:1}
 .app[data-list-stays] .panel.left{transition:none}
 .panel.left .panel-head{align-items:center;padding:10px 8px 9px 16px}
 .panel.left .panel-head > div{min-width:0}
 .panel.left .close{display:block;margin:0}
 .changes-title{margin:0;font-size:15px;font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .changes-hint{margin:1px 0 0;font-size:12px;color:var(--muted)}
+/* Over the list beside an open page: the page it is filtered to (changes.js),
+   after the way back and the tree, which stand on it ("The shell") */
+.page-here{flex:none;display:flex;align-items:center;gap:7px;min-width:0;margin:4px 16px 8px 12px;padding:9px 12px 9px 78px;border:1px solid var(--line);border-radius:var(--r-card);font-size:13px;line-height:20px;color:var(--muted)}
+.page-here[hidden]{display:none}
+.app[data-no-address] .chrome .url{visibility:hidden}
+@media(max-width:680px){.app[data-no-address] .chrome{display:none}}
+.page-here span{flex:none}
+.page-here.of-change code{padding:0;background:none;font:inherit}
+.page-here code{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 5px;border-radius:5px;background:var(--s-sunken);color:var(--ink);font:12px/20px ui-monospace,SFMono-Regular,Menlo,monospace}
 /* Over the first row, while the rest of the history is being read */
 .changes-reading{display:flex;align-items:center;justify-content:center;gap:8px;margin:0;padding:8px 0 10px;color:var(--muted);font-size:12px}
 .changes-reading[hidden]{display:none}
@@ -409,17 +420,7 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 /* Where it stopped, with a button to ask again: no turning mark */
 .changes-reading.asks{flex-wrap:wrap;text-align:center}
 .changes-reading.asks::before{content:none}
-.change-said{margin:0 0 8px;font-size:12.5px;line-height:1.45;color:var(--ink-2);overflow-wrap:anywhere}
-.change-card > .change-said{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
-.change-said.rule-line{font-size:12.5px;line-height:1.45}
-/* A line from the code or the migrations is the change itself: three lines, and off the buttons under it */
-.change-card > .change-said.rule-line{margin:0 0 8px;-webkit-line-clamp:3}
-.rule-from{color:var(--muted)}
-.change-said b{font-weight:600;color:var(--ink)}
-.change-said-all .change-said{margin:0 0 4px}
-.change-said-all .changed-more{font-size:12.5px}
 .change-alike{margin:10px 0 0;font-size:12px;line-height:1.45;color:var(--muted)}
-.change-card > .change-no-both{margin:0 0 8px;overflow-wrap:anywhere}
 /* What is on its way (ready.js): its shape in grey, with no words */
 .coming{display:block;border-radius:6px;background:var(--chip) linear-gradient(100deg,transparent 30%,color-mix(in srgb,var(--panel) 65%,transparent) 50%,transparent 70%) 0 0/300% 100%;animation:coming-sheen 1.8s ease-in-out infinite}
 @keyframes coming-sheen{from{background-position:120% 0}to{background-position:-20% 0}}
@@ -454,11 +455,27 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 .change-from{display:flex;align-items:center;gap:8px;margin:0 0 5px;font-size:12px;color:var(--ink-2)}
 .change-from b{font-weight:600}
 .change.prompt .change-from{margin-top:10px}
-.change.follows .change-from{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.change.follows:not(:has(.page-on)) .change-from{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .change-card{margin-left:var(--in);padding:10px 12px;border:1px solid var(--line-2);border-radius:5px 15px 15px 15px;background:var(--field)}
 .change.follows .change-card{border-radius:15px}
 .change-card > .change-head{margin-bottom:8px}
 .change-foot{display:flex;align-items:flex-end;justify-content:space-between;gap:10px}
+/* When, and in the same place while it is pointed at (or always, where nothing can point): the card's other list, its commit */
+.change-when{display:grid;flex:none;justify-items:end;align-items:center}
+.change-when > *{grid-area:1/1}
+/* Over the time: faded out, it would still take the click */
+.change-acts{position:relative;z-index:1;display:flex;gap:2px;margin-right:-6px}
+.change-act{display:grid;place-items:center;width:28px;height:26px;padding:0;border:0;border-radius:var(--r-chip);background:transparent;color:var(--s-muted);cursor:pointer}
+.change-act svg{width:17px;height:12px;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}
+.change-act.change-turn svg{width:19px;height:13px}
+.change-act svg .full,.change-act svg rect + path{fill:currentColor;stroke:none}
+@media(hover:hover){
+  .change-when:has(.change-acts):not(:hover,:has(:focus-visible)) .change-acts{opacity:0}
+  .change-when:has(.change-acts):is(:hover,:has(:focus-visible)) .change-time{opacity:0}
+  .change-when > *{transition:opacity .14s ease}
+  .change-act:hover{background:var(--s-hover);color:var(--s-ink)}
+}
+@media(hover:none){.change-when:has(.change-acts){display:flex;gap:8px}}
 .change-time{flex:none;font-size:11px;line-height:26px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
 /* The pages it changed: what there is to click */
 .change-chips{display:flex;flex-wrap:wrap;gap:5px;min-width:0}
@@ -486,16 +503,10 @@ button.change-chip:active{transform:scale(.97)}
 .change-see-both{position:absolute;left:8px;bottom:8px;padding:6px 12px;border-radius:999px;background:var(--accent);color:var(--on-ink);font-size:12.5px;font-weight:600;box-shadow:0 6px 16px -8px var(--shade)}
 @media(hover:hover){.change-picture:hover img{scale:1.03}}
 /* The rest of a change, once opened */
-.change-body{margin-top:10px;padding-top:9px;border-top:1px solid var(--line-2)}
 .change-who{margin:0;font-size:11.5px;color:var(--muted)}
-.change-who .mid{margin:0 .55em 0 .3em}
-.change-see{color:var(--accent);text-underline-offset:2px}
+.story-more .change-see{color:var(--accent);text-underline-offset:2px}
 .change-eyebrow{margin:9px 0 4px;font-size:11.5px;text-transform:none}
-.change-files{list-style:none;margin:0;padding:0;display:grid;gap:3px;font-size:11.5px}
-.change-files li{display:flex;justify-content:space-between;gap:8px}
-.change-files code{min-width:0;overflow-wrap:anywhere}
 .change-lines{flex:none;font-variant-numeric:tabular-nums;color:var(--muted)}
-.change-body .behind-uses{margin:0 0 3px}
 /* How many are new, on the Changes button */
 .changes-new{display:inline-grid;place-items:center;min-width:17px;height:17px;margin:-2px -5px -2px 7px;padding:0 5px;border-radius:999px;background:var(--accent);color:var(--on-ink);font-size:10.5px;font-weight:650;font-variant-numeric:tabular-nums}
 .changes-new[hidden]{display:none}
@@ -1402,6 +1413,13 @@ button.dev-user-head{cursor:pointer}
 .changed-side figcaption{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin:0 0 8px;font-weight:650}
 .changed-side figcaption code{color:var(--muted);font-size:11px;font-weight:400}
 .changed-page > .changed-message{min-height:1lh}
+/* Every page of a change, one under another (whole-change.js) */
+.changed-note:empty,.changed-part > .changed-message:empty{display:none}
+.changed-part + .changed-part{margin-top:28px;padding-top:24px;border-top:1px solid var(--line)}
+.changed-name{display:flex;align-items:baseline;gap:8px;margin:0 0 8px;font-size:15px;line-height:1.4}
+.changed-name button{padding:0;border:0;background:transparent;color:var(--ink);font:inherit;font-weight:650;text-align:left;cursor:pointer}
+.changed-name code{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-size:12px;font-weight:400}
+@media(hover:hover){.changed-name button:hover{text-decoration:underline;text-decoration-color:var(--tick);text-underline-offset:3px}}
 .changed-window{position:relative;width:100%;overflow:hidden;aspect-ratio:1280/800;background:white;border-radius:5px}
 .changed-side.waiting .changed-window{background:var(--chip);animation:changed-wait 1.8s ease-in-out infinite alternate}
 @keyframes changed-wait{to{opacity:.45}}
@@ -1484,8 +1502,19 @@ button.dev-user-head{cursor:pointer}
 .changed-rules .rule-code-side:only-child{max-width:640px}
 .changed-rules .rule-item:has(> .rule-code[open]) .rule-cards{max-width:420px}
 .rule-code-none{margin:3px 0 0;color:var(--muted);font-size:11.5px}
-.change-said-all .rule-cards,.change-said-all .rule-code{margin-bottom:6px}
-.change-said-all .rule-value{font-size:14px}
+/* The card's list of logic changes: a line each, the ones with code opening on it */
+.change-logic{margin:0 0 8px}
+.change-logic .change-eyebrow:first-child{margin-top:0}
+.change-logic > div + div{margin-top:10px}
+.change-logic .rule-line{font-size:12.5px;line-height:1.45;color:var(--ink-2)}
+.change-logic .rule-item{padding:3px 0}
+.logic-row > summary{display:flex;align-items:baseline;gap:8px;list-style:none;cursor:pointer}
+.logic-row > summary::-webkit-details-marker{display:none}
+.logic-row > summary .rule-line{flex:1;min-width:0}
+.logic-row > summary::after{content:"";flex:none;width:5px;height:5px;margin-right:2px;border:solid var(--muted);border-width:0 1.4px 1.4px 0;transform:translateY(-2px) rotate(45deg);transition:transform .15s ease}
+.logic-row[open] > summary::after{transform:translateY(1px) rotate(225deg)}
+@media(hover:hover){.logic-row > summary:hover .rule-line{color:var(--ink)}}
+@media(prefers-reduced-motion:reduce){.logic-row > summary::after{transition:none}}
 /* Its tags on the two pages: four corners that aim at the part, never an
    outline, and a line of a terminal saying the value and where it comes from.
    One palette by day and night: what is under it is the app's page */
@@ -1642,7 +1671,7 @@ body{background:var(--s-bg)}
 .change-chip[aria-current] svg{color:inherit}
 .change-picture{border-radius:var(--r-ctl)}
 .change-see-both{border-radius:var(--r-chip);background:var(--s-ink);color:var(--s-bg)}
-.change-see{color:inherit}
+.story-more .change-see{color:inherit}
 .logic-filter{border-radius:var(--r-chip)}
 @media(hover:hover){
   .change .prompt-words:hover{background:var(--s-hover)}
@@ -1761,9 +1790,9 @@ body{background:var(--s-bg)}
      page all sit in the bar, and the page fills the pane under it. The
      window's own box goes, so its parts take their places in the bar's row */
   .replay{bottom:var(--gut);grid-template-columns:auto minmax(0,1fr) minmax(220px,460px) minmax(230px,1fr);grid-template-rows:auto auto minmax(0,1fr);gap:0 10px}
-  /* The way back sits at the bar's far left, before the app's name: the arrow, then on an open page
-     the tree in its button. The bar leaves room for them and lets a click through where it has
-     nothing of its own. The names of an open group and an open page start at the same place */
+  /* With the column folded away, or over an open group, the way back sits at the bar's far left,
+     before the app's name: the arrow, then on an open page the tree in its button. The bar leaves room for them and lets a click through where it has
+     nothing of its own */
   .replay{grid-template-columns:34px minmax(0,1fr) minmax(220px,460px) minmax(230px,1fr)}
   .replay > .timeline{position:absolute;top:0;left:calc(var(--gut) + 32px - var(--col));gap:0}
   .back-arrow{left:var(--gut);width:32px;height:34px;color:var(--s-ink-2)}
@@ -1772,6 +1801,21 @@ body{background:var(--s-bg)}
   .app[data-way-back] .topbar{padding-left:calc(var(--gut) + 32px)}
   .app[data-mode=replay] .topbar{pointer-events:none;padding-left:calc(var(--gut) + 32px + 34px - 4px)}
   .app[data-way-back]:not([data-column-closed]) .topbar{width:calc(var(--list) + 38px)}
+  /* With the column beside an open page, the way back stands on the line that
+     names the page, over the list (.page-here): the arrow, the tree, then its
+     words. The bar keeps the app's name alone. The tree is drawn under the
+     column (the stage), which has no ground of its own then and lets a click
+     through to the tree's button. The place doesn't wait for the page to be
+     open: the tree's flight is measured before (placeTreeDock) */
+  .app:not([data-column-closed]) .replay > .timeline{top:calc(var(--bar) + 7px - var(--top-gap));left:calc(48px - var(--col))}
+  .app[data-mode=replay]:not([data-column-closed]) .back-arrow{left:16px;top:calc(var(--bar) + 7px)}
+  .app[data-mode=replay]:not([data-column-closed]) .topbar{width:var(--list);padding-left:8px}
+  .app:not([data-column-closed]) .replay{grid-template-columns:0 minmax(0,1fr) minmax(220px,460px) minmax(230px,1fr)}
+  .app[data-mode=replay] #changesPanel{background:transparent;pointer-events:none}
+  .app[data-mode=replay] #changesPanel > :not(.page-here){pointer-events:auto}
+  .app[data-mode=replay] .page-here code{pointer-events:auto}
+  /* The timeline opens under that line, not over the way back */
+  .app[data-mode=replay]:not([data-column-closed]) .layover{top:calc(var(--bar) + 50px)}
   .app[data-mode=replay] .topbar > *{pointer-events:auto}
   .replay-head{grid-area:1/2;min-height:34px;margin:0 0 var(--top-gap)!important;padding-right:0}
   .screen{display:contents}
@@ -1851,15 +1895,16 @@ body{background:var(--s-bg)}
 @media(max-width:680px){.layover,.app-menu{display:none!important}}
 /* The day, at the right of the maker's name on its first change */
 .change-on{margin-left:auto;font-size:11.5px;color:var(--muted);white-space:nowrap}
+.change-on[hidden]{display:none}
 /* A stop's: its number from the latest, which it is and its day, and where it stands. Where you are in
    time looks the same wherever it is said: here, on the reel's node and in the bar over a page. One
    green, one ringed dot */
-.stop-on{display:inline-flex;flex:none;align-items:center;gap:7px}
+:is(.stop-on,.page-on){display:inline-flex;flex:none;align-items:center;gap:7px}
 /* A long maker's name gives way to the row's state and day */
-.change-from:has(.stop-on) b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.change-from:has(.stop-on,.page-on) b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .stop-say{display:inline-flex;align-items:center;gap:7px}
-.stop-on.is-on .stop-say{padding:3px 10px;border-radius:999px;background:color-mix(in srgb,var(--green) 16%,transparent);color:var(--green-ink);font-weight:700}
-.stop-on.is-on .stop-say::before,.tree-url .live-mark.past::before,.chrome .live-mark.past::before{content:"";flex:none;width:8px;height:8px;box-sizing:border-box;border:1.5px solid var(--frame);border-radius:50%;background:var(--green);box-shadow:0 0 0 1px var(--green),0 0 0 4px color-mix(in srgb,var(--green) 18%,transparent)}
+:is(.stop-on,.page-on).is-on .stop-say{padding:3px 10px;border-radius:999px;background:color-mix(in srgb,var(--green) 16%,transparent);color:var(--green-ink);font-weight:700}
+:is(.stop-on,.page-on).is-on .stop-say::before,.tree-url .live-mark.past::before,.chrome .live-mark.past::before{content:"";flex:none;width:8px;height:8px;box-sizing:border-box;border:1.5px solid var(--frame);border-radius:50%;background:var(--green);box-shadow:0 0 0 1px var(--green),0 0 0 4px color-mix(in srgb,var(--green) 18%,transparent)}
 .stop-on.is-building .stop-say::before{content:"";flex:none;width:9px;height:9px;box-sizing:border-box;border:1.5px solid var(--green);border-top-color:transparent;border-radius:50%;background:none;box-shadow:none;animation:buildspin .8s linear infinite}
 @keyframes buildspin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.stop-on.is-building .stop-say::before{animation:none}}
@@ -1877,7 +1922,11 @@ body{background:var(--s-bg)}
 .tree-back[hidden]{display:none}
 .changes > .change:first-child{margin-top:8px}
 /* The change shown before and after, in the column */
-.changes > .change.on .change-card{border-color:var(--s-tick)}
+.changes > .change .change-card{transition:background-color .15s ease,border-color .15s ease}
+.changes > .change.on .change-card{border-color:var(--s-tick);background:var(--s-hover)}
+/* On its fill the buttons are the lighter ones */
+.changes > .change.on .change-chip:not([aria-current],.change-more){background:var(--s-raised)}
+@media(hover:hover){.changes > .change.on button.change-chip:not([aria-current],.change-more):hover{background:var(--s-sunken)}.changes > .change.on .change-act:hover{background:var(--s-raised)}}
 @media(hover:hover) and (width > 680px){.sizes button:hover{background:var(--s-hover)}}
 /* The dev panel's states, filled, in DevTools' colours */
 .dev-state{flex:none;fill:currentColor}
@@ -1917,25 +1966,25 @@ body{background:var(--s-bg)}
 @media(prefers-reduced-motion:reduce){.replay.arrive{animation:none}}
 @media(prefers-reduced-motion:reduce){.topbar,.app .back-arrow{transition:none}}
 /* The time machine's reel, under the tree: every stop in a place of its own, a node on the one shown */
-.time-slider{position:absolute;z-index:6;left:var(--free-x,50%);bottom:calc(var(--gut,16px) + 8px);translate:-50% 0;width:min(520px,calc(var(--free-w,100%) - 160px));animation:time-in .45s var(--sheet) backwards}
+.time-slider{position:absolute;z-index:6;left:var(--free-x,50%);bottom:calc(var(--gut,16px) + 8px);translate:-50% 0;--stops:1;width:min(max(520px,64px * var(--stops)),calc(var(--free-w,100%) - 160px));animation:time-in .45s var(--sheet) backwards}
 @keyframes time-in{from{opacity:0;transform:translateY(12px)}}
 .time-slider[hidden],.app[data-mode=replay] .time-slider{display:none}
-.time-reel{--stops:1;--at:0;position:relative;width:100%;height:60px;user-select:none;-webkit-user-select:none;outline:none}
+.time-reel{--at:0;position:relative;width:100%;height:60px;user-select:none;-webkit-user-select:none;outline:none}
 /* No ring round the reel: from the keyboard, the node’s halo says the focus is here, a wider one */
 .time-reel:focus-visible{outline:none}
 .time-reel:focus-visible .time-node{box-shadow:0 0 0 1.5px var(--green),0 0 0 7px color-mix(in srgb,var(--green) 32%,transparent)}
 .time-days{position:absolute;inset:0}
 .time-day{position:absolute;left:calc(100% * var(--i) / var(--stops));top:0;width:calc(100% / var(--stops));height:100%;cursor:pointer}
 .time-day:not(.newest)::after{content:"";position:absolute;left:calc(50% + 4px);width:calc(100% - 8px);top:20px;height:2px;background:var(--line);pointer-events:none}
-.time-tick{position:absolute;left:50%;top:17px;width:8px;height:8px;translate:-50% 0;border-radius:50%;background:var(--tick);transition:scale .35s ease}
+/* Smaller where many stand close, so there is line between them */
+.time-tick{--size:clamp(2px,100cqw / var(--stops) - 6px,8px);position:absolute;left:50%;top:calc(21px - var(--size) / 2);width:var(--size);height:var(--size);translate:-50% 0;border-radius:50%;background:var(--tick);transition:scale .35s ease}
 .time-day.on .time-tick{scale:0}
-.time-day.between{display:none;pointer-events:none}.time-day.between.on{display:block}.time-day.between::after{display:none}
-.time-date{position:absolute;left:0;right:0;top:34px;text-align:center;font:500 11.5px/16px var(--sans);color:var(--muted);white-space:nowrap;word-spacing:.12em;transition:scale .26s var(--ease-out),color .2s ease}
+.time-date{position:absolute;left:50%;top:34px;translate:-50% 0;font:500 11.5px/16px var(--sans);color:var(--muted);white-space:nowrap;word-spacing:.12em;transition:scale .26s var(--ease-out),color .2s ease,opacity .14s ease}
 .time-day:hover .time-date{color:var(--ink)}
 .time-day.on .time-date{color:var(--green-ink);font-weight:700;scale:1.14}
-/* Too narrow for a date at every stop: the one shown alone, or the one under the pointer */
+/* No room for its date (timeDates, time.js): it is written while the pointer is on its dot */
+.time-day.unsaid .time-date{opacity:0;pointer-events:none}
 .time-reel{container-type:inline-size}
-@container (width < 400px){.time-date{opacity:0}.time-day:is(.on,:hover) .time-date{opacity:1}.time-days:has(.time-day:hover) .time-day.on:not(:hover) .time-date{opacity:0}}
 
 .time-node{position:absolute;left:calc(100% * (var(--at) + .5) / var(--stops));top:12px;width:18px;height:18px;box-sizing:border-box;translate:-50% 0;border:4px solid var(--frame);border-radius:50%;background:var(--green);box-shadow:0 0 0 1.5px var(--green),0 0 0 6px color-mix(in srgb,var(--green) 16%,transparent);pointer-events:none;transition:background-color .25s ease,box-shadow .35s ease}
 .time-reel.is-live .time-node::before{content:"";position:absolute;inset:-7px;border-radius:50%;border:1.5px solid var(--green);opacity:0;animation:time-pulse 2.4s ease-out infinite}

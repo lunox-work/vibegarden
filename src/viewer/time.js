@@ -1,6 +1,6 @@
 // ---------- Time machine: the app as a change left it --------------------------------------------
-// The changes listed are stops (ready.js): the first, the latest, and three
-// between. One picked, in Changes or on the reel under the tree, puts the
+// The changes listed are stops (ready.js): the first, the latest, three
+// between, and those made since. One picked, in Changes or on the reel under the tree, puts the
 // garden at it, the app as that change left it: the tree is that commit's
 // routes (the host's /time), its pages bare until a picture of that version is
 // taken, and the bar says its day in place of Live. The latest is Live.
@@ -103,7 +103,7 @@ async function timeTo({ id, commit, when }) {
   if (timeWant !== id || (building && mode !== "tree")) { if (building) timeReady.add(id); markTime(); return; }
   timeReady.delete(id);
   if (!timeView) heldGraph = graph;
-  timeView = { id, commit, when, label: timeDayText(when), ago: timeAgo(when) };
+  timeView = { id, commit, when, label: dayText(when), ago: timeAgo(when) };
   app.setAttribute("data-past", "");
   if (mode === "replay") { replay = null; setMode("tree"); }
   applyGraph(past);
@@ -164,15 +164,19 @@ function drawTimeSlider() {
     if (mode === "tree" && !userMovedCamera) flyTo(treeView);
   }
   const i = timeStopAt(), stop = timeStops[i], id = stop?.id, live = i === timeStops.length - 1;
-  const building = !live && timeBuilding.has(id), missed = timeNote && timeStops.find((one) => one.id === timeNote.id), broken = missed && `${timeDayText(missed.when)}: ${timeNote.why}`;
+  const building = !live && timeBuilding.has(id), missed = timeNote && timeStops.find((one) => one.id === timeNote.id), broken = missed && `${dayText(missed.when)}: ${timeNote.why}`;
   const ready = !live && timeReady.has(id) && !building && !timeAsking;
   // Loading: from the pick until the tree has finished moving into that version, said the same by
   // the node, its row in Changes and the line beside its card
   const busy = !!id && !broken && !ready && (building || timeAsking || timeSettling);
   markStops(busy ? id : null);
-  for (const li of $("changesList").children) li.classList.toggle("at-time", on && li.dataset.id === id && mode === "tree");
-  timeRail.classList.toggle("is-loading", busy);
-  placeTimeRail();
+  // Beside an open page the list says which version of the page is shown (changes.js)
+  if (mode === "replay" && !wholeShown()) markPageVersion();
+  else {
+    for (const li of $("changesList").children) li.classList.toggle("at-time", on && li.dataset.id === id);
+    timeRail.classList.toggle("is-loading", busy);
+    placeTimeRail();
+  }
   if (!on) return;
   drawTimeReel(i);
   timeFetchNear();
@@ -187,9 +191,9 @@ function drawTimeSlider() {
   said.disabled = !ready;
   range.setAttribute("aria-valuemax", String(timeStops.length - 1));
   range.setAttribute("aria-valuenow", String(i));
-  range.setAttribute("aria-valuetext", [live ? STOP_WORDS.live : building ? `${STOP_WORDS.building}…` : said.textContent || (timeView?.id === id ? STOP_WORDS.viewing : ""), live ? "" : timeDayText(stop.when)].filter(Boolean).join(" "));
+  range.setAttribute("aria-valuetext", [live ? STOP_WORDS.live : building ? `${STOP_WORDS.building}…` : said.textContent || (timeView?.id === id ? STOP_WORDS.viewing : ""), live ? "" : [dayText(stop.when), timeHour(i)].filter(Boolean).join(", ")].filter(Boolean).join(" "));
 }
-// The stop picked, as one straight line down from its farmer beside its card
+// The stop picked, or an open page's version, as one straight line down from its farmer beside its card
 const timeRail = el("span", "time-rail");
 timeRail.setAttribute("aria-hidden", "true");
 timeRail.hidden = true;
@@ -218,33 +222,17 @@ function timeAgo(when, now = new Date()) {
   if (months >= 12) return `${Math.floor(months / 12)}y`;
   return months ? `${months}m` : `${Math.round((new Date(now.toDateString()) - new Date(d.toDateString())) / DAY)}d`;
 }
-// A reel runs across years: a day not this year says which
-function timeDayText(when) {
-  const year = new Date(when).getFullYear();
-  return year === new Date().getFullYear() ? dayText(when) : `${dayText(when)} ${year}`;
-}
-// The five from the past and Live, each in a place of its own, all of them in view: only the node
-// moves, to the one picked. A change made since the five (since) has no place: reached from its row
-// in Changes, the node stands for it between the last of the five and Live, with its day
-// (docs/specs/2026-12-24-fixed-five-design.md)
+// Every change listed, the five and those made since, each in a place of its own, all of them in
+// view: only the node moves, to the one picked. The line widens as changes are added, as far as
+// there is room (viewer.css); past that they stand closer, and a date with no room is left out
 const timeItems = new Map();
-function timePlaces() {
-  const n = timeStops.length, own = (stop, i) => !stop.since || i === n - 1, places = [];
-  let mains = 0;
-  for (let i = 0; i < n; i++) {
-    if (own(timeStops[i], i)) { places.push(mains++); continue; }
-    // Between the place before and the next, by how many stand there
-    let first = i, last = i;
-    while (first > 0 && !own(timeStops[first - 1], first - 1)) first--;
-    while (last < n - 1 && !own(timeStops[last + 1], last + 1)) last++;
-    places.push(mains - 1 + (i - first + 1) / (last - first + 2));
-  }
-  return { places, mains };
-}
+let timePointed = null;
+// On a day it shares with the change before it, a change is told apart by its time
+const timeHour = (i) => (i > 0 && dayOf(timeStops[i].when) === dayOf(timeStops[i - 1].when) ? new Date(timeStops[i].when).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : null);
 function drawTimeReel(at) {
-  const reel = $("timeDays"), kept = new Set(), n = timeStops.length, { places, mains } = timePlaces();
-  $("timeRange").style.setProperty("--stops", mains);
-  $("timeRange").style.setProperty("--at", places[at] ?? 0);
+  const reel = $("timeDays"), kept = new Set(), n = timeStops.length;
+  $("timeSlider").style.setProperty("--stops", n);
+  $("timeRange").style.setProperty("--at", at);
   timeStops.forEach(({ id, when }, i) => {
     let item = timeItems.get(id);
     if (!item) {
@@ -256,14 +244,38 @@ function drawTimeReel(at) {
     }
     kept.add(id);
     item.dataset.id = id;
-    const newest = i === n - 1;
-    item.lastChild.textContent = newest ? STOP_WORDS.live : timeDayText(when);
+    const newest = i === n - 1, hour = timeHour(i);
+    item.lastChild.textContent = newest ? STOP_WORDS.live : hour ?? dayText(when);
+    item.title = newest ? "" : [dayText(when), hour].filter(Boolean).join(", ");
     item.classList.toggle("newest", newest);
-    item.style.setProperty("--i", places[i]);
-    item.classList.toggle("between", !Number.isInteger(places[i]));
+    item.style.setProperty("--i", i);
     item.classList.toggle("on", i === at);
   });
   for (const [id, item] of timeItems) if (!kept.has(id)) { item.remove(); timeItems.delete(id); }
+  timeDates();
+}
+// Which dates are written: none over another. The one pointed at has its room first, then the one
+// shown, Live, the first, the days from the newest back, and the times
+const DATE_GAP = 8;
+function timeDates() {
+  const n = timeStops.length, wide = $("timeRange").clientWidth;
+  if (!wide || n < 2) return;
+  const at = timeStopAt(), rank = (i) => (timeStops[i].id === timePointed ? 0 : i === at ? 1 : i === n - 1 ? 2 : i === 0 ? 3 : timeHour(i) ? 5 : 4);
+  const items = timeStops.map((stop) => timeItems.get(stop.id)), widths = items.map((item) => item.lastChild.offsetWidth), taken = [];
+  for (const i of items.map((_, i) => i).sort((a, b) => rank(a) - rank(b) || b - a)) {
+    // The one shown is written larger (viewer.css)
+    const half = (widths[i] * (i === at ? 1.14 : 1) + DATE_GAP) / 2, mid = ((i + .5) * wide) / n;
+    const room = taken.every(([from, to]) => mid + half <= from || mid - half >= to);
+    if (room) taken.push([mid - half, mid + half]);
+    items[i].classList.toggle("unsaid", !room);
+  }
+}
+{
+  new ResizeObserver(timeDates).observe($("timeRange"));
+  document.fonts?.ready.then(timeDates);
+  const point = (id) => { if (id !== timePointed) { timePointed = id; timeDates(); } };
+  $("timeDays").addEventListener("pointerover", (e) => point(e.target.closest(".time-day")?.dataset.id ?? null));
+  $("timeDays").addEventListener("pointerleave", () => point(null));
 }
 // A stop picked is said at once (the reel snaps to it, the rail in Changes) and the tree goes to it
 // a moment after, so those passed with the arrow keys aren't each drawn
@@ -369,7 +381,7 @@ $("timeSaid").addEventListener("click", () => { const stop = timeStops[timeStopA
 addEventListener("resize", () => drawTimeSlider());
 // The stops as the list has them, the one picked lit, and what came after it set back
 function markTime() {
-  timeStops = LIVE?.timeUrl ? [...(changesHeld.stops ?? [])].reverse().map(({ id, commit, since }) => ({ id, commit, since: !!since, when: allChanges().find((c) => c.id === id).at })) : [];
+  timeStops = LIVE?.timeUrl ? [...(changesHeld.stops ?? [])].reverse().map(({ id, commit }) => ({ id, commit, when: allChanges().find((c) => c.id === id).at })) : [];
   // A stop picked that is one no more: where the tree stands says
   if (timeWant && !timeStop(timeWant)) timeWant = null;
   drawTimeSlider();

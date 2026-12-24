@@ -48,34 +48,33 @@ test("a change's migrations are said from the migrations, in its card and over t
   const page = await viewer(t, () => ({ viewport: { width: 1280, height: 800 }, before: side, after: side, boxes: [], alike: "same", kind: "rule", rules: [POLICY] }), comparisons, [bare(a, "one"), bare(b, "two"), bare(c, "three")]);
   const card = (id) => page.locator(`#changesList .change[data-id="${id}"]`);
 
-  // At rest, the first line, where it comes from and how many more
-  assert.equal(await card("one").locator(".rule-line").innerText(), "Projects: who can read: signed-in people: their own → signed-in people: their own and admins, from the migrations and 7 more");
+  // On no page: its list of logic changes is the card's
   assert.equal(await card("two").locator(".rule-line").innerText(), "The database setup changed. It couldn’t be read here.");
-  assert.equal(await card("three").locator(".rule-line").innerText(), "2 statements not read, from the migrations");
+  assert.equal(await card("three").locator(".change-logic summary").first().innerText(), "2 statements not read");
 
-  // Opened: each line with the cards it has, the SQL folded, those not read in one fold
-  await card("one").locator(".change-head").click();
-  const box = card("one").locator(".change-said-all").filter({ hasText: "Database, from the migrations" });
+  // Turned over: a line each, opening on its SQL, those not read in one fold
+  await card("one").locator(".change-when").hover();
+  await card("one").locator(".change-turn").click();
+  const box = card("one").locator(".change-logic");
+  await box.waitFor();
   assert.equal(await box.locator(".eyebrow").last().textContent(), "Database, from the migrations");
   const items = box.locator(".rule-item");
   assert.equal(await items.count(), 5, "a few of a long list");
   await box.getByRole("button", { name: "2 more" }).click();
   assert.equal(await items.count(), 7, "and the rest when asked for");
-  assert.deepEqual(await items.nth(1).locator(".rule-switch").evaluateAll((s) => s.map((x) => x.dataset.on)), ["false", "true"], "optional → required as a switch");
-  assert.deepEqual(await items.nth(2).locator(".rule-card figcaption").allInnerTexts(), ["Now"]);
   assert.equal(await items.nth(2).locator(".rule-line").innerText(), "Tags: who can read: everyone: all of them");
-  assert.deepEqual(await items.nth(3).locator(".rule-card figcaption").allInnerTexts(), ["Before"]);
   assert.equal(await items.nth(3).locator(".rule-line").innerText(), "Notes: who can delete: removed");
-  assert.equal(await items.nth(4).locator(".rule-card").count(), 0, "a new table is its name alone");
+  assert.equal(await box.locator(".rule-card").count(), 0, "no cards: each line says it");
   assert.equal(await items.nth(4).locator(".rule-code-side").count(), 1, "no Before for a new thing");
-  assert.equal(await items.nth(5).locator(".rule-code").evaluate((d) => d.open), true, "a function opens on its SQL");
-  assert.equal(await items.nth(5).locator(".rule-code summary").innerText(), "The SQL");
+  assert.equal(await items.nth(5).evaluate((d) => d.open), false);
   const unread = items.nth(6);
   assert.equal(await unread.locator("summary").innerText(), "2 statements not read");
   await unread.locator("summary").click();
   assert.deepEqual(await unread.locator(".rule-code-at").allInnerTexts(), [`${FILE}, line 10`, `${FILE}, line 11`]);
 
   // Over the page: its own group, nothing outlined, no tags
+  await card("one").locator(".change-when").hover();
+  await card("one").locator(".change-turn").click();
   await card("one").locator("button.change-chip").click();
   const frame = page.locator(".changed-page");
   await frame.getByText("This page looks the same. The change is in a rule it follows.").waitFor();

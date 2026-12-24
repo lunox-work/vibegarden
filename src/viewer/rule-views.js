@@ -141,12 +141,10 @@ function sqlCards(rule) {
   box.append(card);
   return box;
 }
-// pages: the label of the pages it is on, in the card
 // open: whether its code is open where the line alone doesn't say what changed
-function sqlItem(rule, pages = "", open = true) {
-  const item = el("div", "rule-item"), line = sqlLineOf(rule);
-  if (pages) line.append(pages);
-  item.append(line);
+function sqlItem(rule, open = true) {
+  const item = el("div", "rule-item");
+  item.append(sqlLineOf(rule));
   const cards = sqlCards(rule);
   if (cards) item.append(cards);
   if (rule.code) item.append(ruleCode(rule, open && rule.plain === false));
@@ -164,10 +162,11 @@ function sqlUnreadItem(list) {
 }
 // Every item of a change's migrations: its lines, then one for those not
 // read, then the sentence for a reader that isn't there
-function sqlItems(lines, pagesOf = () => "") {
+// itemOf: how one that was read is drawn
+function sqlItems(lines, itemOf = (rule) => sqlItem(rule)) {
   const said = lines.filter((r) => r.kind === "sql"), unread = lines.filter((r) => r.kind === "sql-unread"), missing = lines.find((r) => r.kind === "sql-missing");
   return [
-    ...said.map((rule) => sqlItem(rule, pagesOf(rule))),
+    ...said.map(itemOf),
     ...(unread.length ? [sqlUnreadItem(unread)] : []),
     ...(missing ? [el("p", "rule-line", missing.name)] : []),
   ];
@@ -227,7 +226,7 @@ function rulesPanel(all, frame) {
   if (behind.length) {
     const box = el("section", "changed-group changed-rules");
     box.append(el("h3", null, BEHIND_FROM));
-    out.append(withMore(box, behind.map((rule) => sqlItem(rule, "", behind.length <= BEHIND_OPEN)), "more"));
+    out.append(withMore(box, behind.map((rule) => sqlItem(rule, behind.length <= BEHIND_OPEN)), "more"));
   }
   return out;
 }
@@ -270,41 +269,33 @@ function codeRulesPanel(rules, frame) {
 }
 
 // ---- In the card ----
-// The first at rest, all of them opened, with their pages, their cards and
-// their code: the card has no pages to pin them on
-function rulesInCard(c, open) {
-  const all = changedRules(c), { rules, lines, behind } = ruleKinds(all);
-  if (!all.length) return null;
-  // ", on Upload", ", on 12 pages", where the change is on more than one
+// Its list of logic changes (changes.js): a line each, with the pages it is on
+// where the change is on several, under where they were read. A line with code
+// opens on it. null: none
+function logicList(c) {
+  const { rules, lines, behind } = ruleKinds(changedRules(c)), several = touchedPages(c).length > 1;
+  if (!rules.length && !lines.length && !behind.length) return null;
+  // ", on Upload", ", on 12 pages"
   const onPages = (rule) => {
-    const on = (rule.pages ?? []).filter((path) => shownPages(c).includes(path));
-    return on.length && shownPages(c).length > 1 ? `, on ${on.length > 2 ? `${on.length} pages` : on.map((path) => pageForChange(path)?.label ?? path).join(" and ")}` : "";
+    const on = several ? (rule.pages ?? []).filter((path) => touchedPages(c).includes(path)) : [];
+    return on.length ? `, on ${on.length > 2 ? `${on.length} pages` : on.map((path) => pageForChange(path)?.label ?? path).join(" and ")}` : "";
   };
-  if (!open) {
-    // The first rule from the code, else the first line from the migrations,
-    // else of the code behind the pages; and how many more of any
-    const said = lines.find((r) => r.kind === "sql"), unread = lines.filter((r) => r.kind === "sql-unread").length, count = all.length;
-    const [first, from] = rules.length ? [ruleLine(rules[0]), RULES_FROM] : said ? [sqlLineOf(said), SQL_FROM] : behind.length && !lines.length ? [sqlLineOf(behind[0]), RULES_FROM]
-      : [el("p", "rule-line", unread ? `${unread} ${unread === 1 ? "statement" : "statements"} not read, ${SQL_FROM.toLowerCase()}` : lines[0].name), null];
-    first.classList.add("change-said");
-    if (!from) { if (behind.length) first.append(` and ${behind.length} more`); return first; }
-    first.append(el("span", "rule-from", `, ${from.toLowerCase()}`), ...(count > 1 ? [` and ${count - 1} more`] : []));
-    return first;
-  }
-  const box = el("div", "change-said-all");
+  const row = (line, rule) => {
+    const item = el(rule.code ? "details" : "div", "rule-item logic-row");
+    line.append(onPages(rule));
+    if (!rule.code) { item.append(line); return item; }
+    const head = el("summary");
+    head.append(line);
+    // The code itself, without the fold it has over the pages
+    item.append(head, ...[...ruleCode(rule, true).children].slice(1));
+    return item;
+  };
+  const box = el("div", "change-logic");
   // A few of each, and the rest when asked for: a first commit has dozens
   const group = (words, items) => { const part = el("div"); part.append(el("p", "eyebrow change-eyebrow", words)); box.append(withMore(part, items, "more")); };
-  const asSaid = (items) => { for (const item of items) item.querySelector?.(".rule-line")?.classList.add("change-said"); return items; };
-  if (rules.length) group(`Rules, ${RULES_FROM.toLowerCase()}`, rules.map((rule) => {
-    const item = el("div", "rule-item"), line = ruleLine(rule);
-    line.classList.add("change-said");
-    line.append(onPages(rule));
-    item.append(line);
-    if (rule.plain !== false) item.append(ruleCards(rule));
-    if (rule.code) item.append(ruleCode(rule, rule.plain === false));
-    return item;
-  }));
-  if (lines.length) group(`Database, ${SQL_FROM.toLowerCase()}`, asSaid(sqlItems(lines, onPages)));
-  if (behind.length) group(`${BEHIND_FROM}, ${RULES_FROM.toLowerCase()}`, asSaid(behind.map((rule) => sqlItem(rule, onPages(rule), behind.length <= BEHIND_OPEN))));
+  const sqlRow = (rule) => row(sqlLineOf(rule), rule);
+  if (rules.length) group(`Rules, ${RULES_FROM.toLowerCase()}`, rules.map((rule) => row(ruleLine(rule), rule)));
+  if (lines.length) group(`Database, ${SQL_FROM.toLowerCase()}`, sqlItems(lines, sqlRow));
+  if (behind.length) group(`${BEHIND_FROM}, ${RULES_FROM.toLowerCase()}`, behind.map(sqlRow));
   return box;
 }

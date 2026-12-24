@@ -1318,7 +1318,10 @@ test("saplings stand on a paved bed round the trunk, a stone for each kind; a cl
   const inGroup = await spot();
   await page.locator('.pt[aria-label^="Privacy,"]').dispatchEvent("click");
   await modeIs(page, "replay");
-  assert.deepEqual(await spot(), inGroup, "in the same place over a page and in a group of pages");
+  // Over a group of pages it is in the bar; over a page, on the line under it that names the page
+  assert.equal(inGroup[1], 10);
+  const line = await page.locator("#pageHere").evaluate((p) => { const r = p.getBoundingClientRect(); return [r.top, r.bottom]; }), [, top] = await spot();
+  assert.ok(top >= line[0] && top < line[1], `on the page's line (${top} in ${line})`);
   await toSitemap(page);
   await modeIs(page, "tree");
   assert.equal(await page.evaluate(() => vibegardenTest.bedOpen?.key), "kind:Legal");
@@ -2210,6 +2213,7 @@ test("a journey shown with a demo login still leads to a real sign-in: the count
   await sheet.locator(".close").click();
 
   // A second account: this browser's own by name first, on the bar over its tree
+  checkMs = 0;
   await page.goto("http://garden.test/vibegarden/");
   await grown(page);
   await pickJourney(page, "admin");

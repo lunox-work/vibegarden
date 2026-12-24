@@ -95,6 +95,7 @@ function appReceive(snapshot) {
   else liveFrame.at = 0;
   if (replay && mode === "replay") {
     renderSnapshot();
+    markPageVersion();
     // Its row at the foot of the page's changes says which it is, too
     if ($("historyLive").firstElementChild) { $("historyLive").replaceChildren(liveRow()); markHistory(); }
   }

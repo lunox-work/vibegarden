@@ -2,14 +2,14 @@
 // The host says what differs between the two pages of a change, part by part
 // (src/change-match.mjs): each container with its lines, each line with its
 // places on both. Over the pages a line lights its own places and a click
-// brings them into view; in the card of the change (changes.js) a container
-// that changed the same on several pages is one line
+// brings them into view; the card of the change (changes.js) says none of it,
+// and folds the pages that only changed as several others did
 // (docs/specs/2026-12-16-named-changes-design.md). The rules a change made
 // another stand beside them, read from the code (rule-views.js)
-const SAID_FIRST = 5, SAID_WIDE = 3, SAID_MANY = 12, SAID_IN_CARD = 8;
+const SAID_FIRST = 5, SAID_WIDE = 3, SAID_MANY = 12;
 const calm = () => matchMedia("(prefers-reduced-motion:reduce)").matches;
 // A pane scrolled so that a part of it is in view, a quarter down
-const bringIntoView = (pane, part) => pane.scrollTo({ top: pane.scrollTop + part.getBoundingClientRect().top - pane.getBoundingClientRect().top - pane.clientHeight / 4, behavior: calm() ? "auto" : "smooth" });
+const bringIntoView = (frame, part) => { const pane = frame.closest(".changed-page") ?? frame; pane.scrollTo({ top: pane.scrollTop + part.getBoundingClientRect().top - pane.getBoundingClientRect().top - pane.clientHeight / 4, behavior: calm() ? "auto" : "smooth" }); };
 
 // ---- Over the two pages ----
 // windows: { before, after }, each the window a side's page is in, or null.
@@ -116,7 +116,7 @@ function saidPanel(groups, frame) {
   return panel;
 }
 
-// ---- In the card of the change ----
+// ---- Which pages the card of the change names first ----
 // What its pages say, each thing once with the pages that say it, what most
 // of them say first
 function changeSaid(c) {
@@ -134,29 +134,4 @@ function changeSaid(c) {
 function ownPages(c) {
   const said = changeSaid(c), wide = new Set(said.filter((x) => x.paths.length >= SAID_WIDE).flatMap((x) => x.paths)), own = new Set(said.filter((x) => x.paths.length < SAID_WIDE).flatMap((x) => x.paths));
   return shownPages(c).filter((path) => own.has(path) || !wide.has(path));
-}
-function saidLine(c, { name, text, paths }, alone) {
-  const line = el("p", "change-said"), label = pageForChange(paths[0])?.label ?? paths[0], many = `${paths.length} pages`;
-  const where = name === PAGE_NAME ? (paths.length > 1 ? many : label) : paths.length > 1 ? `${name}, on ${many}` : alone ? name : `${name}, on ${label}`;
-  line.append(el("b", null, where), `: ${text}`);
-  return line;
-}
-// At rest the first of them
-function saidAtRest(c) {
-  const [first] = changeSaid(c);
-  return first ? saidLine(c, first, openPages(c).length < 2) : null;
-}
-// Opened, all of them
-function saidInFull(c) {
-  const lines = changeSaid(c).map((x) => saidLine(c, x, openPages(c).length < 2));
-  if (!lines.length) return null;
-  const box = el("div", "change-said-all"), most = lines.length > SAID_IN_CARD + 1 ? SAID_IN_CARD : lines.length;
-  box.append(el("p", "eyebrow change-eyebrow", "What changed"), ...lines.slice(0, most));
-  if (most < lines.length) {
-    const more = el("button", "changed-more", `${lines.length - most} more`);
-    more.type = "button";
-    more.onclick = () => more.replaceWith(...lines.slice(most));
-    box.append(more);
-  }
-  return box;
 }
