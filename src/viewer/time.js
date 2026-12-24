@@ -223,12 +223,28 @@ function timeDayText(when) {
   const year = new Date(when).getFullYear();
   return year === new Date().getFullYear() ? dayText(when) : `${dayText(when)} ${year}`;
 }
-// Every stop in a place of its own, all of them in view: only the node moves, to the one picked
+// The five from the past and Live, each in a place of its own, all of them in view: only the node
+// moves, to the one picked. A change made since the five (since) has no place: reached from its row
+// in Changes, the node stands for it between the last of the five and Live, with its day
+// (docs/specs/2026-12-24-fixed-five-design.md)
 const timeItems = new Map();
+function timePlaces() {
+  const n = timeStops.length, own = (stop, i) => !stop.since || i === n - 1, places = [];
+  let mains = 0;
+  for (let i = 0; i < n; i++) {
+    if (own(timeStops[i], i)) { places.push(mains++); continue; }
+    // Between the place before and the next, by how many stand there
+    let first = i, last = i;
+    while (first > 0 && !own(timeStops[first - 1], first - 1)) first--;
+    while (last < n - 1 && !own(timeStops[last + 1], last + 1)) last++;
+    places.push(mains - 1 + (i - first + 1) / (last - first + 2));
+  }
+  return { places, mains };
+}
 function drawTimeReel(at) {
-  const reel = $("timeDays"), kept = new Set(), n = timeStops.length;
-  $("timeRange").style.setProperty("--stops", n);
-  $("timeRange").style.setProperty("--at", at);
+  const reel = $("timeDays"), kept = new Set(), n = timeStops.length, { places, mains } = timePlaces();
+  $("timeRange").style.setProperty("--stops", mains);
+  $("timeRange").style.setProperty("--at", places[at] ?? 0);
   timeStops.forEach(({ id, when }, i) => {
     let item = timeItems.get(id);
     if (!item) {
@@ -243,7 +259,8 @@ function drawTimeReel(at) {
     const newest = i === n - 1;
     item.lastChild.textContent = newest ? STOP_WORDS.live : timeDayText(when);
     item.classList.toggle("newest", newest);
-    item.style.setProperty("--i", i);
+    item.style.setProperty("--i", places[i]);
+    item.classList.toggle("between", !Number.isInteger(places[i]));
     item.classList.toggle("on", i === at);
   });
   for (const [id, item] of timeItems) if (!kept.has(id)) { item.remove(); timeItems.delete(id); }
@@ -352,7 +369,7 @@ $("timeSaid").addEventListener("click", () => { const stop = timeStops[timeStopA
 addEventListener("resize", () => drawTimeSlider());
 // The stops as the list has them, the one picked lit, and what came after it set back
 function markTime() {
-  timeStops = LIVE?.timeUrl ? [...(changesHeld.stops ?? [])].reverse().map(({ id, commit }) => ({ id, commit, when: allChanges().find((c) => c.id === id).at })) : [];
+  timeStops = LIVE?.timeUrl ? [...(changesHeld.stops ?? [])].reverse().map(({ id, commit, since }) => ({ id, commit, since: !!since, when: allChanges().find((c) => c.id === id).at })) : [];
   // A stop picked that is one no more: where the tree stands says
   if (timeWant && !timeStop(timeWant)) timeWant = null;
   drawTimeSlider();

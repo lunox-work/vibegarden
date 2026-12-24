@@ -218,6 +218,24 @@ test("a change whose version can't be built says why on its card, and the tree s
   assert.deepEqual(plain.errors, []);
 });
 
+test("changes made since the five have no place on the reel: it keeps the five and Live, and the node stands between the last of the five and Live for one picked from its row", async (t) => {
+  // Newest first: Live and two more made since, then the five
+  const list = [0, 1, 2, 3, 4, 5, 6, 7].map(commit), stops = list.map((c, i) => ({ id: c.id, commit: c.id.slice(7), state: "ready", ...(i < 3 ? { since: true } : {}) }));
+  const { p, errors, row } = await viewer(t, { timeUrl: TIME }, pictured, { list, stops });
+  const shown = () => p.locator("#timeDays .time-day").evaluateAll((all) => all.filter((d) => getComputedStyle(d).display !== "none").map((d) => d.lastChild.textContent));
+  assert.equal((await shown()).length, 6, "the five and Live");
+  assert.equal((await shown()).at(-1), "Live");
+  const node = () => p.locator(".time-node").evaluate((n) => { const r = n.getBoundingClientRect(); return r.left + r.width / 2; });
+  const middle = (i) => p.locator("#timeDays .time-day:not(.between)").nth(i).evaluate((d) => { const r = d.getBoundingClientRect(); return r.left + r.width / 2; });
+  assert.ok(Math.abs(await node() - await middle(5)) < 2, "at Live");
+  await row(1).locator(".change-head").click();
+  await p.waitForFunction(() => document.querySelectorAll("#timeDays .time-day.between.on").length === 1);
+  assert.equal((await shown()).length, 7, "its own day, while it is the one picked");
+  const [x, five, live] = [await node(), await middle(4), await middle(5)];
+  assert.ok(x > five + 10 && x < live - 10, `between the last of the five and Live: ${[five, x, live]}`);
+  assert.deepEqual(errors, []);
+});
+
 test("the reel stands still with every date in view, and a date clicked puts the tree at it; a scroll never does: over the tree and the reel it zooms, over the list it scrolls", async (t) => {
   const { p, errors, at, row } = await viewer(t, { timeUrl: TIME }, pictured, { list: [0, 1, 2, 3, 4].map(commit) });
   const dates = p.locator("#timeDays .time-date"), places = () => dates.evaluateAll((all) => all.map((d) => Math.round(d.parentElement.getBoundingClientRect().left)));

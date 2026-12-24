@@ -1,7 +1,7 @@
 // The five changes a garden shows and builds (src/change-stops.mjs)
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { counts, pickStops, placesOf, stopCommit } from "../src/change-stops.mjs";
+import { counts, fixedStops, pickStops, placesOf, stopCommit } from "../src/change-stops.mjs";
 
 // n changes, newest first: #n is the newest and #1 the first
 const change = (i, more = {}) => ({ id: `#${i}`, kind: "commit", pages: ["/"], files: [{ path: "src/App.tsx" }], ...more });
@@ -95,4 +95,13 @@ test("the commit a stop shows: its own, the last a prompt landed in, else the ne
   assert.equal(stopCommit({ landed: ["a", "b"], recipe: { base: "a" } }, commits), "b");
   assert.equal(stopCommit({ landed: [], at: new Date(250).toISOString() }, commits), "b");
   assert.equal(stopCommit({ at: new Date(50).toISOString() }, commits), null);
+});
+
+test("once fixed the five stay and every counted change made since is listed before them; one that looks the same is left out but for a prompt; none left, they are picked afresh", () => {
+  const dated = (c) => ({ ...c, at: new Date(Date.UTC(2026, 0, Number(c.id.slice(1)))).toISOString() });
+  const five = ["#9", "#7", "#5", "#3", "#1"], list = [change(12, { kind: "prompt" }), change(11), change(10, { pages: [] }), ...history(9)].map(dated);
+  assert.deepEqual(fixedStops(list, five), ["#12", "#11", ...five]);
+  assert.deepEqual(fixedStops(list, five, new Set(["#12", "#11", "#5"])), ["#12", ...five]);
+  assert.deepEqual(fixedStops(list.filter((c) => c.id !== "#9"), five, new Set(), dated(change(9)).at), ["#12", "#11", "#7", "#5", "#3", "#1"], "the newest of the five gone: #8, older than it was, isn't taken for made since");
+  assert.equal(fixedStops(history(3), ["#x"]), null);
 });

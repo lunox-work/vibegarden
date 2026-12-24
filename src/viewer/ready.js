@@ -88,11 +88,14 @@ function changedPageState(c, path) {
 }
 // Where the host has one journey's page of a change: what it found. One it
 // hasn't settled is on its way while the host still means to look at the
-// change, or makes a stop of it ready. Else it is a button, compared as it is
-// opened: the host compares nothing beforehand (asOpened), left the page for
-// later once another of the change showed something (later), or compares the
-// stops alone, and this is another change or a stop whose comparison came late
-// or failed. In a list with no stops the host has looked and left the page out
+// change, or makes a stop of it ready, which it goes on doing while one that
+// came late or failed is tried again. A stop it gave up on has no button:
+// nothing is kept to open, and why is said (noneWhy). Else it is a button,
+// compared as it is opened: the host compares nothing beforehand (asOpened),
+// left the page where its version opened none of the first few (later), or
+// compared the stop in other journeys than this one. In a list with no stops
+// the host has looked and left the page out
+// (docs/specs/2026-12-24-fixed-five-design.md)
 function comparedState(c, who, path) {
   if (wholeWhy(c)) return "none";
   const at = compared.pages[c.id]?.[who]?.[path];
@@ -103,7 +106,8 @@ function comparedState(c, who, path) {
   if (stop?.why) return "none";
   if (compared.planned?.includes(c.id)) return "coming";
   if (compared.asOpened) return "open";
-  if (stop?.state === "building" && !["late", "failed"].includes(compared.prefetch?.[c.id]?.state)) return "coming";
+  if (stop?.state === "building") return "coming";
+  if (stop && ["late", "failed"].includes(compared.prefetch?.[c.id]?.state)) return "none";
   return changesHeld.stops ? "open" : "unseen";
 }
 // Why a change has no before and after for anyone: its version of the app
@@ -125,7 +129,8 @@ function noneWhy(c, path) {
   const whole = wholeWhy(c);
   if (whole) return whole;
   const why = compared?.why?.[c.id] ?? {};
-  return [role, ...Object.keys(why)].map((name) => why[name]?.[path]).find(Boolean) ?? null;
+  // Else why the whole of it wasn't compared ahead: it came late, or failed
+  return [role, ...Object.keys(why)].map((name) => why[name]?.[path]).find(Boolean) ?? compared?.prefetch?.[c.id]?.why ?? null;
 }
 // A change on the open page's History: "open", "coming", or null, nothing to
 // open (no visible change, or a version that can't be opened)

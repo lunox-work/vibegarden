@@ -268,7 +268,7 @@ test("a change picked on it shows the page before and after, with its commit; Li
 
 test("a page opened from Changes opens on that change, in view on its history; another page has its own", async (t) => {
   const graph = withChanges(sampleGraph()), yearly = graph.changes[0];
-  const answer = (path) => (path === "/pricing" ? { file: FILE, created: false, changes: [...CHANGES, yearly, change(5, "2026-12-16T10:00:00Z", "Last")] } : { created: false, changes: [] });
+  const answer = (path) => (path === "/pricing" ? { file: FILE, created: false, changes: [...CHANGES, yearly, change(5, "2026-12-16T10:00:00Z", "Last")] } : path === "/docs" ? { file: "src/pages/Docs.tsx", created: false, changes: [] } : { created: false, changes: [] });
   // On a phone: Changes in its sheet, then the page's own
   const { page, errors, asked, open, sheet, picked } = await garden(t, { graph, answer });
   await page.locator("#changesToggle").click();
@@ -286,9 +286,13 @@ test("a page opened from Changes opens on that change, in view on its history; a
   await page.locator(".story-say").waitFor();
   assert.match(await page.locator("#historyList").innerText(), /it has no changes of its own/);
   assert.equal(await page.locator("#historySince").isVisible(), false);
+  // A page with a file that none of the changes listed touched
+  await open("/docs");
+  await page.locator(".story-say", { hasText: "among the ones shown" }).waitFor();
+  assert.match(await page.locator("#historyList").innerText(), /^\s*No changes to this page among the ones shown\.\s*$/);
   await open("/pricing");
   await page.locator("#historyList .story-item").first().waitFor();
-  assert.deepEqual(asked.history, ["/pricing", "/changelog"], "kept while the app's history is the same");
+  assert.deepEqual(asked.history, ["/pricing", "/changelog", "/docs"], "kept while the app's history is the same");
   assert.deepEqual(errors, []);
 
   // Past a phone the column, filtered to the page, lights the change shown and its page's button

@@ -10,16 +10,20 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { pickStops, stopCommit } from "../change-stops.mjs";
+import { fixedStops, pickStops, stopCommit } from "../change-stops.mjs";
 import { writeWhole } from "../util.mjs";
 import { addressesIn, journeysAhead, journeysIn } from "../visual-history.mjs";
 
-// What was picked, in the output folder: { version, of, base, alike, weights }
+// What was picked, in the output folder: { version, of, base, fixed, since, alike, weights }.
+// fixed: the five, once every one of them was made ready, never picked again.
+// since: when the newest of them was made
 export const STOPS_FILE = "stops.json";
 // How long the second waits for the tree's pictures before going on, and how
 // often it looks (a pass that ends says so by itself, one put off may not)
 const REST_MS = 10 * 60_000, LOOK_MS = 1000;
 const NOT_BUILT = "This version couldn’t be built.";
+// How often a stop whose comparison came late or failed is compared again
+const TRIES_AGAIN = 2;
 
 // behaves(row): whether a change's behaviour examples may still come out
 // otherwise. push(): the list says something else now
@@ -37,7 +41,7 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
   const push = () => { const { key } = list(); if (key !== said) { said = key; say(); } };
   const loaded = readFile(file, "utf8").then(JSON.parse).then((kept) => {
     if (kept?.version !== 1 || !Array.isArray(kept.base)) return;
-    held = { of: Number(kept.of) || 0, base: kept.base };
+    held = { of: Number(kept.of) || 0, base: kept.base, ...(Array.isArray(kept.fixed) && kept.fixed.length ? { fixed: kept.fixed, since: kept.since ?? null } : {}) };
     alike = new Set(kept.alike ?? []);
     weights = new Map(Object.entries(kept.weights ?? {}));
   }).catch(() => {}).then(() => { known = true; if (closed || !garden.graph) return; due(); said = null; push(); });
@@ -57,10 +61,16 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
     entries = [...(h?.fresh ?? []).filter((c) => c.kind === "commit" && !listed.has(c.id)), ...(h?.changes ?? [])]
       .map((c) => (views.get(c.id)?.logic?.length ? { ...c, logic: views.get(c.id).logic } : c));
     full = !!h?.full;
-    let { ids, near: _, slight, ...now } = pickStops(entries, { held: full ? held : null, alike, weight: (id) => weights.get(id) });
-    if (!full) ids = ids.slice(0, 1);
-    else if (slight.some((id) => !weights.has(id))) weigh(slight);
-    else if (JSON.stringify(now) !== JSON.stringify(held)) { held = now; save(); }
+    // The five stay once they are fixed, and every change made since is listed
+    // with them. None of them left in the history: picked afresh
+    let ids = full && held?.fixed ? fixedStops(entries, held.fixed, alike, held.since) : null;
+    if (full && held?.fixed && !ids) { held = null; save(); }
+    if (!ids) {
+      let { ids: picks, near: _, slight, ...now } = pickStops(entries, { held: full ? held : null, alike, weight: (id) => weights.get(id) });
+      ids = full ? picks : picks.slice(0, 1);
+      if (full && slight.some((id) => !weights.has(id))) weigh(slight);
+      else if (full && JSON.stringify(now) !== JSON.stringify(held)) { held = now; save(); }
+    }
     const had = new Map(stops.map((stop) => [stop.id, stop])), commits = garden.changes?.commits ?? [];
     stops = ids.map((id) => {
       const entry = entries.find((c) => c.id === id), stop = had.get(id) ?? { id, look: true, tree: false, busy: false, ready: false, why: null };
@@ -107,7 +117,8 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
       pick();
       for (const stop of stops) {
         const print = JSON.stringify([who, stop.entry.recipe, stop.entry.pages, found.filter((path) => stop.entry.pages?.includes(path))]);
-        if (!stop.ready || print !== stop.print) stop.look = true;
+        // One that was the newest and now waits for its tree alone was compared: not again
+        if ((!stop.ready && !stop.compared) || print !== stop.print) stop.look = true;
         stop.print = print;
       }
       if (garden.picturesOff && stops.length) visual.warmUp?.(stops.map((stop) => stop.id));
@@ -135,15 +146,19 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
     const { pages = {}, rules = {} } = visual.comparisons ?? {};
     return !rules[stop.id]?.length && !Object.values(pages[stop.id] ?? {}).some((at) => Object.values(at).some((state) => SHOWS.includes(state)));
   }
+  // Whether what was compared of it ahead came late or failed
+  const missed = (stop) => ["late", "failed"].includes(visual.comparisons?.prefetch?.[stop.id]?.state);
+  // Not one that is going round again
+  const first = (stop) => open(stop) && !stop.tries;
   function next() {
     const asked = stops.find((stop) => stop.id === wanted && open(stop));
     if (asked) return asked;
     const [newest, ...others] = stops;
     if (newest?.busy) return null;
-    if (newest && open(newest)) return newest;
+    if (newest && open(newest) && (first(newest) || !others.some(first))) return newest;
     if (!others.some(open)) return null;
     if (weighing) return null;
-    if (rested()) return others.find(open);
+    if (rested()) return others.find(first) ?? others.find(open);
     clearTimeout(timer);
     timer = setTimeout(work, lookMs);
     timer.unref?.();
@@ -169,6 +184,14 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
       if (await passes(stop, () => visual.still?.(stop.entry))) return;
       const looked = await look(stop, turn, over);
       if (closed || looked === "overtaken") return;
+      if (looked) stop.compared = true;
+      // Its comparison came late or failed: it goes round again, after those
+      // not tried yet, twice at most. Until then it is still being built
+      if (looked && missed(stop) && (stop.tries ?? 0) < TRIES_AGAIN) {
+        stop.tries = (stop.tries ?? 0) + 1;
+        Object.assign(stop, { look: true, ready: false });
+        return;
+      }
       if (looked && await passes(stop, () => visual.alike?.(stop.entry))) return;
       // Its tree beside the comparison of the next, and no further ahead than
       // that: one tree at a time
@@ -190,10 +213,20 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
         // The newest is said to be ready only now, where it shows nothing (waits)
         push();
         if (stops.some(open)) Promise.resolve(working).then(work);
-        else if (!garden.picturesOff && stops.length && stops.every((one) => one.ready && !one.busy)) visual.tidy?.();
+        else if (stops.length && stops.every((one) => one.ready && !one.busy)) {
+          fix();
+          if (!garden.picturesOff) visual.tidy?.();
+        }
       };
       if (drawn) drawn.then(end, end); else end();
     }
+  }
+  // Every stop is made ready, of a history read whole: these are the five
+  // from the past, for good. What is made after them is added, and none leaves
+  function fix() {
+    if (!full || !held || held.fixed || closed) return;
+    held = { ...held, fixed: stops.map((stop) => stop.id), since: stops[0]?.entry?.at ?? null };
+    save();
   }
   async function tree(stop) {
     if (closed || !stops.includes(stop) || !treeWanted(stop)) return;
@@ -203,10 +236,15 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
   // One that comes to nothing a person sees gives its place to a neighbour not
   // tried yet: whether it did. A prompt keeps its place, as the person's own words
   async function passes(stop, nothing) {
+    // One of the five, once fixed, keeps its place whatever it shows
+    if (held?.fixed?.includes(stop.id)) return false;
     if (stop.entry.kind === "prompt" || alike.has(stop.id) || !stops.includes(stop) || behaves(rows.find((c) => c.id === stop.id)) || !await nothing() || closed) return false;
-    // Which neighbour is likeliest to show something, read from their code
-    const { near } = pickStops(entries, { held: full ? held : null, alike: new Set([...alike, stop.id]) });
-    await read(near);
+    // Which neighbour is likeliest to show something, read from their code.
+    // One made since the five has none: it is left out
+    if (!held?.fixed) {
+      const { near } = pickStops(entries, { held: full ? held : null, alike: new Set([...alike, stop.id]) });
+      await read(near);
+    }
     if (closed || !stops.includes(stop)) return false;
     alike.add(stop.id);
     save();
@@ -243,6 +281,7 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
     work();
   }
   // What the viewer lists: the garden's own channel, cut to the stops.
+  // since: made after the five were fixed, which the line under the tree leaves out
   // state: "building" until its tree and its before and after are made. why:
   // its version couldn't be built
   function list() {
@@ -250,7 +289,7 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
     if ((garden.changes?.key ?? null) !== picked) due();
     const { key = null, reading = false, more = false, failed = null } = garden.changes ?? {};
     const said = {
-      list: rows, stops: stops.map((stop) => ({ id: stop.id, commit: stop.commit, state: stop.ready && !waits(stop) ? "ready" : "building", ...(stop.why ? { why: stop.why } : {}) })),
+      list: rows, stops: stops.map((stop) => ({ id: stop.id, commit: stop.commit, state: stop.ready && !waits(stop) ? "ready" : "building", ...(stop.why ? { why: stop.why } : {}), ...(held?.fixed && !held.fixed.includes(stop.id) ? { since: true } : {}) })),
       // Nothing is said of the changes before what was picked last is read
       reading: !!reading || (!failed && !!garden.changes && (!known || (!full && !!more))), failed,
     };

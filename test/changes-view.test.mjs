@@ -492,7 +492,7 @@ test("the five are the list: a new change takes the last place and moves nothing
   assert.deepEqual(errors, []);
 });
 
-test("one of the five whose comparison came late, failed or was never reached never says it looks the same: its pages are buttons, and grey while it is still being made ready", async (t) => {
+test("one of the five whose comparison came late or failed never says it looks the same, and is no button: its page is named, with nothing kept to open; one never reached is a button, and grey while it is still being made ready", async (t) => {
   const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
   const list = commits(5).map((c, i) => ({ ...c, pages: i === 4 ? ["/pricing", "/blog"] : ["/pricing"] })), at = (state) => Object.fromEntries(sampleGraph().roles.map((r) => [r.name, { "/pricing": state }]));
   const comparisons = { going: false, why: {}, words: {}, rules: {}, pages: { [list[0].id]: at("ready"), [list[4].id]: at("ready") }, prefetch: { [list[1].id]: { state: "late", why: "It took too long to compare." }, [list[2].id]: { state: "failed", why: "x" } }, later: { [list[4].id]: Object.fromEntries(sampleGraph().roles.map((r) => [r.name, ["/blog"]])) } };
@@ -502,10 +502,11 @@ test("one of the five whose comparison came late, failed or was never reached ne
   await grown(page);
   await opened(page);
   const row = (i) => page.locator(`#changesList .change[data-id="${list[i].id}"]`), chips = async () => Promise.all([4, 3, 2, 1, 0].map((i) => row(i).locator("button.change-chip").count()));
-  assert.deepEqual(await chips(), [2, 0, 1, 1, 1]);
+  assert.deepEqual(await chips(), [2, 0, 0, 0, 1]);
   assert.equal(await row(3).locator(".coming-chip").count(), 1);
   await feed(page, said("k1", list, { stops: stops() }));
-  assert.deepEqual(await chips(), [2, 1, 1, 1, 1]);
+  assert.deepEqual(await chips(), [2, 1, 0, 0, 1]);
+  for (const i of [1, 2]) assert.match(await row(i).innerText(), /Pricing/, "named all the same");
   assert.equal(await page.locator("#changesList .change-none").count(), 0);
   assert.deepEqual(errors, []);
 });
