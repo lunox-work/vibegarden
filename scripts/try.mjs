@@ -28,7 +28,7 @@ import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { freePort } from "../src/util.mjs";
+import { alive, freePort } from "../src/util.mjs";
 import { options } from "./args.mjs";
 
 const VERDACCIO = "verdaccio@6.11.4"; // 7.x needs Node 24
@@ -44,11 +44,26 @@ if (flag("--help") || flag("-h") || unknown.length) {
 }
 const published = flag("--published");
 const LAB = join(root, "lab");
-// A fixed name, so its output folder (~/.vibegarden/lovable-try) is one known
-// place, apart from the lab's own
+// A copy named for this process, and so its output folder too
+// (~/.vibegarden/lovable-try-<pid>, apart from the lab's own): two tries at
+// once, from sessions working side by side, each have their own and neither
+// removes the other's. npm run fresh finds its try's by the same name
 const tryRoot = join(tmpdir(), "vibegarden-try-app");
-const app = join(tryRoot, "lovable-try");
-const output = join(homedir(), ".vibegarden", basename(app));
+const NAME = /^lovable-try-(\d+)$/;
+const app = join(tryRoot, `lovable-try-${process.pid}`);
+// What a garden keeps for an app of that name: its output, and its sign-ins
+const keptFor = (name) => [join(homedir(), ".vibegarden", name), join(homedir(), ".vibegarden", ".sessions", name), join(homedir(), ".vibegarden", ".sessions", ".chrome", name)];
+const output = keptFor(basename(app))[0];
+const removeTry = (name) => { for (const dir of [join(tryRoot, name), ...keptFor(name)]) rmSync(dir, { recursive: true, force: true }); };
+// The copies of tries that ended without tidying (gigabytes of packages
+// each): those named for a process that is no longer running
+function sweepTries() {
+  const names = (dir) => { try { return readdirSync(dir); } catch { return []; } };
+  for (const name of new Set([...names(tryRoot), ...names(join(homedir(), ".vibegarden"))])) {
+    const pid = Number(NAME.exec(name)?.[1]);
+    if (pid && pid !== process.pid && !alive(pid)) removeTry(name);
+  }
+}
 
 // npm run sets npm_* variables (the project folder among them) that would
 // make npm in the app act on this repository: run without them
@@ -63,7 +78,7 @@ function cleanup() {
   for (const child of children) { try { process.kill(-child.pid, "SIGTERM"); } catch {} }
   children.clear();
   if (work) rmSync(work, { recursive: true, force: true });
-  if (!keepApp) for (const dir of [tryRoot, output]) rmSync(dir, { recursive: true, force: true });
+  if (!keepApp) removeTry(basename(app));
 }
 // Ctrl-C, or a kill: the registry, the stand-in and the app's dev server
 // are each in a process group of their own, and outlive this one unless
@@ -168,7 +183,9 @@ if (published) {
 }
 
 step(`A fresh copy of the lab's app at ${labConfig.pin.slice(0, 7)}`);
-for (const dir of [tryRoot, output, join(homedir(), ".vibegarden", ".sessions", basename(app))]) rmSync(dir, { recursive: true, force: true });
+sweepTries();
+removeTry(basename(app));
+await mkdir(tryRoot, { recursive: true });
 run("git", ["clone", "--quiet", "--no-checkout", join(LAB, "upstream.git"), app], { cwd: root, quiet: true });
 run("git", ["checkout", "--quiet", "--detach", labConfig.pin], { quiet: true });
 // Builders install with bun, which doesn't hold to peer ranges; the binaries
