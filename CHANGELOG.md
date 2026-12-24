@@ -4,6 +4,9 @@ What changed in each release of the [`vibegarden`](https://www.npmjs.com/package
 
 ## Unreleased
 
+- The first changes show sooner on a busy computer. Which pages each change added or removed is read straight from git, with no copy of the app's files made for it, and the newest changes are picked together. Before, this step could hold everything up for two minutes when the computer was busy.
+- Changes no longer comes up empty in an app where a page imports a stylesheet with a line starting `var(`, or holds a statement that is still being typed.
+- A garden that was stopped without tidying no longer keeps the next one from comparing the newest changes ahead of time. Before, this happened when the computer gave the stopped garden's process number to another program.
 - In Claude Code, a turn that changed a page, or something behind one, ends with a line that says so and links to it on the tree. `vibegarden init` adds the hook for it to `.claude/settings.json` (run it again in an app already set up), and `--no-hook` takes it out. It asks no model, says nothing to the agent and never stops an edit or a turn.
 - A prompt sent while the garden is open is compared once its edits are in. Before, most were left at "No visible changes".
 - Changes names the pages of an app in a folder of its repository, and puts a layout, a header round the router and the global styles on the pages they are on.

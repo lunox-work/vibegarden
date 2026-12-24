@@ -63,7 +63,8 @@ export function unitsIn(source) {
     units.push(unit);
     if (ts.isVariableStatement(stmt)) {
       for (const d of stmt.declarationList.declarations) bound(d.name, unit.names);
-      const [only, more] = stmt.declarationList.declarations, members = !more && ts.isIdentifier(only.name) ? membersOf(only.initializer) : null;
+      // A statement cut short as it is typed (`const`) declares nothing
+      const [only, more] = stmt.declarationList.declarations, members = only && !more && ts.isIdentifier(only.name) ? membersOf(only.initializer) : null;
       if (members) for (const [name, node] of members) { unit.skip.add(node); units.push({ names: [`${only.name.text}.${name}`], node, skip: new Set(), side: false, member: true }); }
     } else if ((ts.isFunctionDeclaration(stmt) || ts.isClassDeclaration(stmt)) || ts.isEnumDeclaration(stmt)) unit.names.push(stmt.name?.text ?? "default");
     else if (ts.isExportAssignment(stmt)) unit.names.push("default");
@@ -178,6 +179,8 @@ export function prismaModels(text) {
 }
 
 // ---- Followed through the app ----
+// What a file imports that holds no code: a stylesheet, a picture, a font, data
+const NO_CODE = /\.(?:css|scss|sass|less|styl(?:us)?|pcss|postcss|svg|png|jpe?g|gif|webp|avif|ico|bmp|json|txt|csv|woff2?|ttf|otf|eot|mp[34]|webm|ogg|wav|pdf|wasm)$/i;
 const readers = new WeakMap();
 // names: false where the tables' names aren't asked for, which every file is read for
 export function codeReach(ctx, { names = true } = {}) {
@@ -190,10 +193,12 @@ function makeReach(ctx, names) {
   async function readFile(file) {
     const text = await Promise.resolve(ctx.read(file)).catch(() => null);
     if (text === null || text === undefined) return null;
-    const plain = SOURCE.test(file), source = (plain ? await ctx.parse?.(file) : null) ?? ts.createSourceFile(plain ? file : `${file}.tsx`, plain ? text : scriptOf(file, text) ?? "", ts.ScriptTarget.Latest, true);
+    // A stylesheet a file imports is never read as code: `var(--ink)` at the
+    // start of a line would be a statement of it
+    const plain = SOURCE.test(file), source = (plain ? await ctx.parse?.(file) : null) ?? ts.createSourceFile(plain ? file : `${file}.tsx`, plain ? text : (NO_CODE.test(file) ? null : scriptOf(file, text)) ?? "", ts.ScriptTarget.Latest, true);
     const imports = new Map(), shown = new Map(), passed = [], sides = [], local = new Map(), lost = [], outside = new Set();
     // An import of the app's own that isn't there, and the names a package gives
-    const own = (asked) => /^\.|^[@~]\/|^\$lib\b/.test(asked) && !/\.(?:css|scss|json|svg|png|jpe?g|wasm)$/.test(asked);
+    const own = (asked) => /^\.|^[@~]\/|^\$lib\b/.test(asked) && !NO_CODE.test(asked);
     for (const one of source.statements) {
       const asked = (ts.isImportDeclaration(one) || ts.isExportDeclaration(one)) && one.moduleSpecifier && stringIn(one.moduleSpecifier), from = asked ? resolve(file, asked) : null;
       if (ts.isImportDeclaration(one)) {

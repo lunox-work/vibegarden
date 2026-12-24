@@ -167,6 +167,21 @@ test("a commit's label: its subject, else what it changed; a long prompt cut on 
   assert.equal(labelOf({ subject: "Add pricing" }), "Add pricing");
 });
 
+test("a stylesheet a page imports is never read as code, and a statement cut short as it is typed stops nothing", async (t) => {
+  const { app, dir, write, commit } = await setup(t);
+  await write("package.json", JSON.stringify({ dependencies: { "react-router-dom": "6", "@supabase/supabase-js": "2" } }));
+  await write("src/App.tsx", APP);
+  await write("src/styles/theme.css", ".note { font-family:\nvar(--font-body); }\n");
+  await write("src/pages/Home.tsx", 'import "../styles/theme.css";\nimport "./typing";\nimport { supabase } from "../client";\nexport default function Home() { supabase.functions.invoke("hello"); return null; }\n');
+  await write("src/pages/typing.ts", "export const done = 1;\nconst\n");
+  await write("src/pages/About.tsx", "export default function About() { return null; }\n");
+  await write("src/client.ts", 'import { createClient } from "@supabase/supabase-js";\nexport const supabase = createClient("", "");\n');
+  await write("supabase/functions/hello/index.ts", "Deno.serve(() => new Response('hi'));\n");
+  await commit("Start");
+  const { changes } = await buildChanges({ app, scan: await scanRepository(app), dir });
+  assert.deepEqual(changes.map((c) => c.subject ?? c.label), ["Start"]);
+});
+
 test("outside git: no changes, never an error", async (t) => {
   const base = await mkdtemp(join(tmpdir(), "vibegarden-changes-nogit-"));
   t.after(() => rm(base, { recursive: true, force: true }));

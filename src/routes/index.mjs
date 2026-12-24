@@ -30,13 +30,16 @@ const ADAPTERS = [next, reactRouterFramework, tanstack, sveltekit, nuxt, astro, 
 
 // fileLimit: how many files were read when the app has more, else null.
 // laid: files as they were in another version, laid over those on disk: path
-// in the app → its text, or null where it wasn't there
-export async function readRoutes(repo, { app = null, readdir, limit = 20000, laid = null } = {}) {
-  const found = await findApp(repo, app);
+// in the app → its text, or null where it wasn't there.
+// fs: a version's files where they aren't on disk (readFile, readdir and stat
+// as node:fs/promises has them, src/change-tree.mjs): every file in it is the
+// version's own, so git is asked for none it ignores
+export async function readRoutes(repo, { app = null, readdir, limit = 20000, laid = null, fs = null } = {}) {
+  const found = await findApp(repo, app, fs ?? undefined);
   let fileLimit = null;
-  let files = await walk(found.dir, { readdir, limit, skip: await ignoredIn(found.dir), onLimit: () => { fileLimit = limit; } });
+  let files = await walk(found.dir, { readdir: fs?.readdir ?? readdir, limit, skip: fs ? new Set() : await ignoredIn(found.dir), onLimit: () => { fileLimit = limit; } });
   if (laid) files = [...new Set([...files.filter((f) => laid.get(f) !== null), ...[...laid].filter(([, text]) => text !== null).map(([f]) => f)])].sort(byCodeUnit);
-  const ctx = appContext(found.dir, files, laid ?? undefined);
+  const ctx = appContext(found.dir, files, laid ?? undefined, fs?.readFile);
   ctx.aliases = await tsconfigAliases(ctx.read);
   // The aliases a framework sets in a config it generates, which the app's
   // own tsconfig only extends: SvelteKit's $lib, Nuxt's ~ and @ (its source

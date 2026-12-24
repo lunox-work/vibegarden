@@ -18,6 +18,7 @@ import { factsIn } from "./change-facts.mjs";
 import { constantsChanged, rulesReader } from "./change-rules.mjs";
 import { hidden, hiddenCode } from "./change-secrets.mjs";
 import { isMigration, sqlLines } from "./change-sql.mjs";
+import { blobsOf, isKept } from "./change-tree.mjs";
 import { codeReach } from "./code-reach.mjs";
 import { importsReader, pageFiles, sharedFiles } from "./last-change.mjs";
 import { resolveImport } from "./routes/imports.mjs";
@@ -45,6 +46,18 @@ export async function textsAt(repo, rev, paths) {
 async function catFile(repo, paths) {
   const texts = new Map(paths.map((path) => [path, null]));
   if (!paths.length) return texts;
+  // What never changes under its name is asked of the one git process kept
+  // for the repository (src/change-tree.mjs); the rest, and all of them where
+  // that one doesn't answer, of a process of their own
+  const kept = paths.filter(isKept), blobs = blobsOf(repo);
+  const answered = await Promise.all(kept.map((path) => blobs.text(path))).catch(() => null);
+  if (answered) kept.forEach((path, i) => texts.set(path, answered[i]));
+  const rest = answered ? paths.filter((path) => !isKept(path)) : paths;
+  if (rest.length) for (const [path, text] of await ownCatFile(repo, rest)) texts.set(path, text);
+  return texts;
+}
+async function ownCatFile(repo, paths) {
+  const texts = new Map(paths.map((path) => [path, null]));
   const bytes = await new Promise((done, fail) => {
     const git = spawn("git", ["-C", repo, "cat-file", "--batch"], { stdio: ["pipe", "pipe", "ignore"] }), chunks = [];
     git.stdout.on("data", (chunk) => chunks.push(chunk));
