@@ -562,7 +562,7 @@ test("what changed stands in lines over the two pages, and a line lights its own
   const side = { as: "demo", html: "<p>Page", height: 3000 };
   const { page } = await viewer(t, () => ({ viewport: { width: 1280, height: 800 }, before: side, after: side, boxes: [{ x: 120, y: 120, w: 200, h: 30 }], groups: GROUPS, kind: "changed" }));
   const frame = await openFirst(page, "guest"), said = frame.locator(".changed-said");
-  await frame.getByText("Click a change to go to it.").waitFor();
+  await frame.getByText("Hover over a change to see it on the page.").waitFor();
   assert.deepEqual((await said.locator("h3").allTextContents()).slice(0, 3), ["Page", "Plans", "Card 0"]);
   // Five lines over the two pages, in the order given: the places after them wait
   const places = () => said.locator("section:not([hidden])").count();
@@ -604,7 +604,7 @@ test("a change's card says what changed, once for the pages that say the same, w
   assert.equal(await card.locator("button.change-chip").count(), 5);
 });
 
-test("a rule that changed is said as from the code, over both pages with nothing outlined, and one no page reaches is listed alone", async (t) => {
+test("a rule that changed is said as behind the scenes, over both pages with nothing outlined, and one no page reaches is listed alone", async (t) => {
   const { changes, roles } = withChanges(sampleGraph()), [a, b] = changes.filter((c) => c.pages?.length);
   const bare = (c, id) => ({ ...c, id, kind: "commit", label: `Change ${id}`, by: "Sam", pages: [], pagesBehind: [], logic: undefined, byPage: {} }), list = [bare(a, "one"), bare(b, "two")];
   const at = (text, value, line = 3) => ({ file: "src/limits.ts", line, text, mark: [text.indexOf(value), text.indexOf(value) + value.length] });
@@ -619,8 +619,8 @@ test("a rule that changed is said as from the code, over both pages with nothing
   await page.evaluate(() => vibegardenTest.setRole("guest"));
   if (!(await page.locator("#changesPanel").evaluate((p) => p.classList.contains("open")))) await page.locator("#changesToggle").click();
   const card = (id) => page.locator(`#changesList .change[data-id="${id}"]`);
-  assert.equal(await card("one").locator(".rule-line").innerText(), "Max upload size: 10 MB → 100 MB, from the code");
-  assert.equal(await card("two").locator(".rule-line").innerText(), "Daily emails limit: 20 → 50, from the code");
+  assert.equal(await card("one").locator(".rule-line").innerText(), "Max upload size: 10 MB → 100 MB, behind the scenes");
+  assert.equal(await card("two").locator(".rule-line").innerText(), "Daily emails limit: 20 → 50, behind the scenes");
   assert.equal(await card("two").locator(".change-chip").count(), 0);
   // Opened, a card has its two values, and no page to pin them on
   await card("two").locator(".change-head").click();
@@ -646,9 +646,10 @@ test("a rule that changed is said as from the code, over both pages with nothing
   assert.equal(await pinned.locator(".rule-card").count(), 0);
   assert.deepEqual(await frame.locator(".rule-pin b").allInnerTexts(), ["40", "60"]);
   assert.equal(await frame.locator(".rule-pins.few").count(), 2, "few enough to show at rest");
-  assert.equal(await pinned.locator("button").getAttribute("aria-label"), "Full name max length: 40 → 60, from the code: show it on the pages");
+  assert.equal(await pinned.locator("button").getAttribute("aria-label"), "Full name max length: 40 → 60, behind the scenes: show it on the pages");
   await pinned.locator("button").hover();
   assert.equal(await frame.locator(".rule-pin.lit").count(), 2);
+  assert.match(await pinned.locator("button").getAttribute("class"), /\bplaced lit\b/, "its line is lit with them");
   assert.equal(await frame.evaluate((f) => f.classList.contains("pinning")), true);
   // A pattern: its code open, the side not read saying so
   const code = rules.locator(".rule-item").nth(2);

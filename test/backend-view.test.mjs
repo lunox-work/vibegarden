@@ -32,15 +32,15 @@ test("a change behind the pages is listed, says which part, and shows its code o
   const card = (id) => page.locator(`#changesList .change[data-id="${id}"]`);
 
   // Both are listed, the one on no page too
-  assert.equal(await card("one").locator(".rule-line").innerText(), `${ROUTE.name}, from the code and 2 more`);
-  assert.equal(await card("two").locator(".rule-line").innerText(), "New setting STRIPE_KEY, from the code");
+  assert.equal(await card("one").locator(".rule-line").innerText(), `${ROUTE.name}, behind the scenes and 2 more`);
+  assert.equal(await card("two").locator(".rule-line").innerText(), "New setting STRIPE_KEY, behind the scenes");
   assert.equal(await card("two").locator(".change-none").innerText(), "No pages changed");
   // One whose page isn't compared yet doesn't say that no page changed
   assert.equal(await card("three").locator(".rule-line").count(), 1);
   assert.equal(await card("three").getByText("No pages changed").count(), 0);
 
   await card("one").locator(".change-head").click();
-  const box = card("one").locator(".change-said-all").filter({ hasText: "Behind the pages, from the code" }), items = box.locator(".rule-item");
+  const box = card("one").locator(".change-said-all").filter({ hasText: "Backend, behind the scenes" }), items = box.locator(".rule-item");
   assert.equal(await items.count(), 3);
   assert.equal(await items.nth(0).locator(".rule-card").count(), 0, "no value cards for a line with none");
   assert.equal(await items.nth(0).locator(".rule-code").evaluate((d) => d.open), true, "opens on its code");
@@ -53,6 +53,6 @@ test("a change behind the pages is listed, says which part, and shows its code o
   await card("one").locator("button.change-chip").click();
   const frame = page.locator(".changed-page");
   await frame.getByText("This page looks the same. The change is in the code behind it.").waitFor();
-  assert.deepEqual(await frame.locator(".changed-rules h3").allInnerTexts(), ["Behind this page"]);
+  assert.deepEqual(await frame.locator(".changed-rules h3").allInnerTexts(), ["Backend"]);
   assert.equal(await frame.locator(".rule-pin, .changed-mark, .changed-around").count(), 0, "nothing drawn on the page as seen");
 });

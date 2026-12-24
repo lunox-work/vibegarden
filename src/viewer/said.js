@@ -59,15 +59,18 @@ function saidPanel(groups, frame) {
   const placesOf = (key) => frame.querySelectorAll(`.changed-marks [data-said="${key}"]`);
   // held: the one clicked or in focus, lit while the pointer is elsewhere
   let lit = null, held = null;
+  const buttons = new Map();
   const light = (key) => {
-    if (lit) for (const mark of placesOf(lit)) mark.classList.remove("lit");
+    if (lit) for (const part of [buttons.get(lit), ...placesOf(lit)]) part.classList.remove("lit");
     lit = key;
-    if (key) for (const mark of placesOf(key)) mark.classList.add("lit");
+    if (key) for (const part of [buttons.get(key), ...placesOf(key)]) part.classList.add("lit");
     frame.classList.toggle("pointing", !!key && marksOf(key).length > 0);
   };
   function lineButton({ text }, key) {
-    const item = el("li"), button = el("button", "changed-line", text);
+    // Its outline, small, stands before a line that has one on the pages
+    const item = el("li"), button = el("button", `changed-line${marksOf(key).length ? " placed" : ""}`, text);
     button.type = "button";
+    buttons.set(key, button);
     button.onpointerenter = () => light(key);
     button.onpointerleave = () => light(held);
     button.onfocus = () => light(held = key);

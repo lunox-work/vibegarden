@@ -341,7 +341,7 @@ test("a page from Changes in a live garden: before and after, under the change t
   // One on both sides, one on its own side, each cut out of the veil over the rest
   assert.deepEqual(await page.locator(".changed-side").evaluateAll((all) => all.map((s) => s.querySelectorAll(".changed-mark").length)), [1, 2]);
   assert.deepEqual(await page.locator(".changed-side").evaluateAll((all) => all.map((s) => s.querySelectorAll(".changed-veil .changed-hole").length)), [1, 2]);
-  assert.equal(await page.locator(".changed-page > .changed-message").innerText(), "Click a change to go to it.");
+  assert.equal(await page.locator(".changed-page > .changed-message").innerText(), "Hover over a change to see it on the page.");
   const shown = () => page.locator(".changed-mark, .changed-hole").evaluateAll((all) => all.filter((m) => getComputedStyle(m).opacity === "1").map((m) => m.dataset.said));
   // With lines to point at, nothing is outlined at rest: the pages stand clear
   assert.equal((await shown()).length, 0);
@@ -352,6 +352,8 @@ test("a page from Changes in a live garden: before and after, under the change t
   // A line pointed at shows its own place alone, and the rest goes under the veil
   await page.locator(".changed-line", { hasText: "Button added" }).hover();
   assert.deepEqual(await shown(), ["0.1", "0.1"]);
+  // Each has its outline small before it, and the one pointed at wears its colour
+  assert.deepEqual(await page.locator(".changed-line").evaluateAll((all) => all.map((b) => [b.classList.contains("placed"), b.classList.contains("lit")])), [[true, false], [true, true]]);
   await page.mouse.move(0, 0);
   await page.keyboard.press("Escape");
   await modeIs(page, "tree");
