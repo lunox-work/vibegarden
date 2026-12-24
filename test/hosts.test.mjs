@@ -1129,7 +1129,8 @@ test("Vite: the dev server serves /vibegarden and its stream, a route edit bring
   assert.equal(live.mend.header, "x-vibegarden-mend");
   assert.equal(live.take.url, "/vibegarden/signin/");
   assert.equal(live.take.header, "x-vibegarden-take");
-  for (const { token } of [live.mend, live.take]) assert.match(token, /^[0-9a-f]{32}$/);
+  assert.deepEqual([live.send.url, live.send.header], ["/vibegarden/send", "x-vibegarden-send"]);
+  for (const { token } of [live.mend, live.take, live.send]) assert.match(token, /^[0-9a-f]{32}$/);
   if (live.take.appPort !== null) assert.match(live.take.appPort, /^\d+$/);
   assert.equal((await get(`${base}/vibegarden/`, { host: "evil.example" })).status, 403);
 
