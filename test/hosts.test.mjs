@@ -1647,7 +1647,7 @@ test("init takes out the note and hooks 0.5.0 wrote for before and after, and no
   await init([], { cwd: root, say: (l) => said.push(l) });
   assert.equal(await readFile(join(root, "AGENTS.md"), "utf8"), "# My rules\n\nKeep it small.\n");
   assert.equal(await readFile(join(root, "CLAUDE.md"), "utf8"), "@AGENTS.md\n", "an import of AGENTS.md is left as it is");
-  assert.deepEqual(JSON.parse(await readFile(join(root, ".claude/settings.json"), "utf8")), { permissions: { allow: ["Bash(ls)"] }, hooks: { PreToolUse: [mine], UserPromptSubmit: [{ hooks: [HOOKS.UserPromptSubmit] }], Stop: [{ hooks: [HOOKS.Stop] }] } });
+  assert.deepEqual(JSON.parse(await readFile(join(root, ".claude/settings.json"), "utf8")), { permissions: { allow: ["Bash(ls)"] }, hooks: { PreToolUse: [mine], UserPromptSubmit: [{ hooks: HOOKS.UserPromptSubmit }], Stop: [{ hooks: HOOKS.Stop }], SessionStart: [{ hooks: HOOKS.SessionStart }] } });
   assert.ok(said.includes("Took the old Vibegarden note out of AGENTS.md: recording every change before and after is set aside for now"));
   assert.ok(said.some((l) => l.startsWith(`Added a Claude Code hook to ${join(".claude", "settings.json")}, in place of the old Vibegarden hooks:`)), said.join("\n"));
   said.length = 0;
@@ -1667,16 +1667,16 @@ test("init writes the Claude Code hook beside the person's own, updates it in pl
   const path = join(root, ".claude/settings.json"), shown = join(".claude", "settings.json"), settings = async () => JSON.parse(await readFile(path, "utf8"));
   const run = async (...args) => { const said = []; const { changed } = await init(args, { cwd: root, say: (l) => said.push(l) }); return { said, wrote: changed.includes(path) }; };
   const first = await run();
-  const full = { model: "opus", hooks: { Stop: [mine, { hooks: [HOOKS.Stop] }], UserPromptSubmit: [{ hooks: [HOOKS.UserPromptSubmit] }] } };
+  const full = { model: "opus", hooks: { Stop: [mine, { hooks: HOOKS.Stop }], SessionStart: [{ hooks: HOOKS.SessionStart }], UserPromptSubmit: [{ hooks: HOOKS.UserPromptSubmit }] } };
   assert.deepEqual(await settings(), full);
   assert.ok(first.said.some((l) => l.startsWith(`Added a Claude Code hook to ${shown}:`) && l.endsWith("vibegarden init --no-hook")), first.said.join("\n"));
   assert.equal((await run()).wrote, false, "a second run changes nothing");
-  // An earlier version's own, put in a group by the person: updated where it stands
+  // An earlier version's own, before there was one that waits, put in a group by the person: updated where it stands
   const moved = structuredClone(full);
-  moved.hooks.Stop = [{ hooks: [{ ...HOOKS.Stop, command: 'node "$CLAUDE_PROJECT_DIR/node_modules/vibegarden/bin/hook.mjs" turn-end', timeout: 3 }, mine.hooks[0]] }];
+  moved.hooks.Stop = [{ hooks: [{ ...HOOKS.Stop[0], command: 'node "$CLAUDE_PROJECT_DIR/node_modules/vibegarden/bin/hook.mjs" turn-end', timeout: 3 }, mine.hooks[0]] }];
   await writeFile(path, JSON.stringify(moved));
   assert.ok((await run()).said.includes(`Updated the Vibegarden hook in ${shown}`));
-  assert.deepEqual((await settings()).hooks.Stop, [{ hooks: [HOOKS.Stop, mine.hooks[0]] }]);
+  assert.deepEqual((await settings()).hooks.Stop, [{ hooks: [HOOKS.Stop[0], mine.hooks[0]] }, { hooks: [HOOKS.Stop[1]] }]);
   // A builder's preview leaves today's as it is, and never adds one
   assert.equal((await run("--preview")).wrote, false);
   const out = await run("--no-hook");
@@ -1691,14 +1691,14 @@ test("init in an app of a monorepo writes the hook to the repository's settings,
     ...Object.fromEntries(["web", "admin"].flatMap((name) => [[`apps/${name}/package.json`, { name, devDependencies: { vite: "6" } }], [`apps/${name}/index.html`, ""], [`apps/${name}/vite.config.ts`, "export default { plugins: [] };\n"]])) });
   for (const name of ["web", "admin", "web"]) await init([], { cwd: join(root, "apps", name), say: () => {} });
   const { hooks } = JSON.parse(await readFile(join(root, ".claude/settings.json"), "utf8")), of = (name) => claudeHooks("node_modules/vibegarden/bin/hook.mjs", `apps/${name}`);
-  assert.deepEqual(hooks.Stop.map((g) => g.hooks[0]), [of("web").Stop, of("admin").Stop]);
+  assert.deepEqual(hooks.Stop.map((g) => g.hooks), [of("web").Stop, of("admin").Stop]);
   await init(["--no-hook"], { cwd: join(root, "apps/web"), say: () => {} });
-  assert.deepEqual(JSON.parse(await readFile(join(root, ".claude/settings.json"), "utf8")).hooks.Stop.map((g) => g.hooks[0]), [of("admin").Stop]);
+  assert.deepEqual(JSON.parse(await readFile(join(root, ".claude/settings.json"), "utf8")).hooks.Stop.map((g) => g.hooks), [of("admin").Stop]);
 });
 
 test("the hook's command is silent and exits 0 where vibegarden isn't installed", async (t) => {
   const root = await folder(t, { "package.json": {} });
-  for (const { command } of Object.values(claudeHooks("node_modules/vibegarden/bin/hook.mjs", "apps/my web"))) {
+  for (const { command } of Object.values(claudeHooks("node_modules/vibegarden/bin/hook.mjs", "apps/my web")).flat()) {
     const { stdout, stderr } = await promisify((await import("node:child_process")).execFile)("sh", ["-c", command], { env: { ...process.env, CLAUDE_PROJECT_DIR: root } });
     assert.deepEqual([stdout, stderr], ["", ""]);
   }

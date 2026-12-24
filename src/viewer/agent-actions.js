@@ -45,7 +45,7 @@ function agentLink(label) {
   return link;
 }
 
-// `node` is a page, or { notes, label, path } from the notes strip
+// `node` is a page, or { notes, label, path } from the box under Changes
 function openAgent(node, from, request) {
   const forNotes = Array.isArray(node.notes), jobKey = forNotes ? "notes" : node.id;
   const dialog = el("dialog", "agent-dialog");

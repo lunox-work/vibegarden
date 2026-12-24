@@ -2,6 +2,8 @@
 
 Status: built 10 December 2026, released in 0.5.0. Verified in a real browser on a throwaway Vite + React 19 app (every part tied to its file and line, at three sizes, through a full `vibegarden test` run), on fixture pages for tagger attributes, lovable-tagger's record and React 18's source, and on the sample preview at 1440, 1000 and 390 px, day and night. Not yet tried on a real Lovable project's synced checkout, or inside Lovable's preview. Fixed 10 December 2026, after a run on a Lovable-built React 18 app with shadcn's `Button`: a part that is a whole component (a shared Button's `<button>`) is named by the component that uses it ("Navbar · Button “Dashboard”", no longer "Button · Button “Dashboard”") and placed where it is used first, then where it's made; checked on fixture fibers for React 18 and 19 and on the sample preview at 1440, 1000 and 390 px, not yet rerun on that app.
 
+Since then (24 December 2026): the notes strip, **Copy request** and **Clear notes** are gone. Edits go in the box under Changes, with one Send ([send to your agent](2026-12-24-send-to-agent-design.md)).
+
 Since then: the button this record calls **Point and ask** reads **Edit page**. `vibegarden pages` is gone: every `vibegarden test` writes the pages file. The live garden's own pictures record parts too (`src/pictures.mjs`). On 12 December the pages file was removed with **Open a change**, so parts reach the garden only from the run's own pictures, never from a builder's preview.
 
 Since then (12 December 2026): the test run was set aside ([the stash](../../stash/README.md)), so parts come from the live garden's own pictures alone (`src/pictures.mjs`), and a picture without parts says "No parts were recorded for this picture."

@@ -5,8 +5,8 @@
 // carries every page's parts.
 // Pressing Point and ask makes the picture pickable: the smallest part under
 // the pointer is outlined and named, a click pins it with a numbered note,
-// and the notes strip turns every note into one request, copied or handed
-// to an agent. Notes are kept in this browser, with a copy of their part,
+// and the box under Changes holds them all to be sent (send.js). People see a
+// note as an edit. Notes are kept in this browser, with a copy of their part,
 // so a reload or a live snapshot keeps them as they were. Over a live page
 // the parts are read from the running app instead (frame.js), and a note
 // keeps the time it was picked in place of a picture.
@@ -30,6 +30,8 @@ function saveNotes() {
     if (notes.length) localStorage.setItem(NOTES_KEY, JSON.stringify(notes));
     else localStorage.removeItem(NOTES_KEY);
   } catch {}
+  sendSaid = null;
+  renderSend();
   renderNotesStrip();
 }
 const notePlace = (n) => notes.indexOf(n) + 1;
@@ -167,7 +169,7 @@ function drawParts(view) {
     placeBox(box, note.part.box, vp);
     const pin = el("button", "note-pin", String(notePlace(note)));
     pin.type = "button";
-    pin.setAttribute("aria-label", `Note ${notePlace(note)}: ${partLabel(note.part)}`);
+    pin.setAttribute("aria-label", `Edit ${notePlace(note)}: ${partLabel(note.part)}`);
     pin.style.left = pct(note.part.box[0], vp[0]);
     pin.style.top = pct(note.part.box[1], vp[1]);
     pin.onclick = (e) => { e.stopPropagation(); openNote(note.id); };
@@ -218,7 +220,7 @@ function addNote(view, index) {
   const part = view.map.items[index];
   const same = notesHere(view).find((n) => n.index === index);
   if (same) { openNote(same.id); return; }
-  if (notes.length >= NOTE_LIMIT) { flashStrip(`A request takes up to ${NOTE_LIMIT} notes.`); return; }
+  if (notes.length >= NOTE_LIMIT) { flashStrip(`One send takes up to ${NOTE_LIMIT} edits.`); return; }
   const id = Math.max(0, ...notes.map((n) => n.id)) + 1;
   notes.push({ id, node: view.node.id, ...(view.node.role ? { role: view.node.role } : {}), size: screenSize, part, index, text: "", shot: view.shot, ...(view.live ? { live: new Date().toISOString() } : {}), label: view.node.label, path: view.node.path });
   noteOpen = id;
@@ -250,7 +252,7 @@ function removeNote(id) {
 function noteCard(view, note) {
   const card = el("div", "note-card");
   card.setAttribute("role", "dialog");
-  const title = el("strong", null, `Note ${notePlace(note)}`);
+  const title = el("strong", null, `Edit ${notePlace(note)}`);
   title.id = `note-title-${note.id}`;
   card.setAttribute("aria-labelledby", title.id);
   card.append(title, el("p", "note-part", partLabel(note.part)), el("p", "note-code", codePlace(note.part)));
@@ -324,12 +326,8 @@ function markPoint(step) {
   pointButton.hidden = !show;
   pointButton.setAttribute("aria-pressed", String(pointing && show));
   app.classList.toggle("pointing", pointing && show);
-  // The strip comes with the mode, not with the first note, so the picture
-  // never moves under the pointer
-  const strip = notes.length > 0 || (pointing && show);
-  if (strip !== !notesStrip.hidden) renderNotesStrip();
+  renderNotesStrip();
 }
-const stripWanted = () => notes.length > 0 || (pointing && !pointButton.hidden && mode === "replay");
 function setPointing(on) {
   pointing = on;
   if (!on) { noteOpen = null; liveFrameRelease(); }
@@ -344,71 +342,41 @@ addEventListener("keydown", (e) => {
   pointButton.focus();
 });
 
-// The notes strip under the address bar: every note, and what to do with them
+// The pill at the foot of an open page: how to point, then how many edits
+// there are with Send (the box under Changes holds them, send.js), and once
+// they are sent how that stands. It floats, so the page never moves
 const notesStrip = $("notesStrip");
-let notesListOpen = false;
-function flashStrip(text) {
-  const note = notesStrip.querySelector(".notes-say");
-  if (note) note.textContent = text;
+let pillKey = null;
+function flashStrip(text) { saySend(text); }
+function clearNotes(ids = null) {
+  notes = ids ? notes.filter((n) => !ids.has(n.id)) : [];
+  if (!notes.some((n) => n.id === noteOpen)) noteOpen = null;
+  saveNotes();
+  if (partsView?.layer.isConnected) drawParts(partsView);
 }
 function renderNotesStrip() {
-  notesStrip.hidden = !stripWanted();
-  if (!notes.length) {
-    notesListOpen = false;
-    const head = el("div", "notes-head");
-    head.append(el("p", "notes-say", "Click a part of the page to add a note."));
-    notesStrip.replaceChildren(head);
-    return;
-  }
-  const pages = [...new Set(notes.map((n) => n.label))];
-  const head = el("div", "notes-head");
-  const toggle = el("button", "notes-toggle");
-  toggle.type = "button";
-  toggle.setAttribute("aria-expanded", String(notesListOpen));
-  toggle.append(el("strong", null, plural(notes.length, "note")), el("span", null, `· ${pages.join(", ")}`));
-  toggle.onclick = () => { notesListOpen = !notesListOpen; renderNotesStrip(); };
-  const actions = el("div", "notes-actions");
-  const ready = readyNotes().length > 0;
-  const copy = copyButton(() => notesRequest(), "history-button", "Copy request");
-  copy.disabled = !ready;
-  actions.append(copy);
-  if (LIVE?.agents) {
-    const ask = el("button", "history-button", "Ask an agent");
-    ask.type = "button";
-    ask.disabled = !ready;
-    ask.onclick = () => openAgent({ notes: readyNotes(), label: plural(notes.length, "note"), path: pages.join(", ") }, ask);
-    actions.append(ask);
-  }
-  const clear = el("button", "history-button", "Clear notes");
-  clear.type = "button";
-  clear.onclick = () => {
-    if (!confirm(`Clear ${plural(notes.length, "note")}?`)) return;
-    notes = []; noteOpen = null;
-    saveNotes();
-    if (partsView?.layer.isConnected) drawParts(partsView);
-  };
-  actions.append(clear);
-  head.append(toggle, actions);
-  const say = el("p", "notes-say");
-  say.setAttribute("role", "status");
-  notesStrip.replaceChildren(head, say);
-  if (!notesListOpen) return;
-  const list = el("ol", "notes-list");
-  for (const note of notes) {
-    const row = el("li");
-    const go = el("button", "notes-row");
-    go.type = "button";
-    go.append(el("b", null, String(notePlace(note))), el("span", null, `${note.label}, ${note.size} · ${partLabel(note.part)}`), el("small", null, note.text || "No words yet"));
-    go.onclick = () => openNoteFrom(note);
-    row.append(go);
-    list.append(row);
-  }
-  notesStrip.append(list);
+  const ready = editsReady().length, hint = pointing && !pointButton.hidden;
+  const sent = !ready && !pointing ? sendHeld.sent.at(-1) : null;
+  notesStrip.hidden = mode !== "replay" || !(ready || hint || sent);
+  if (notesStrip.hidden) { pillKey = null; return; }
+  const words = sendSaid?.words ?? (ready ? plural(ready, "edit") : hint ? "Click a part of the page to edit it" : `${sent.state === "lost" ? "" : "Claude Code · "}${SENT_WORDS[sent.state]}`);
+  const key = JSON.stringify([words, ready > 0, sent?.state, sendVerbWhole(sendTarget()), sendBusy]);
+  if (key === pillKey) return;
+  pillKey = key;
+  notesStrip.className = `notes-pill${ready ? " ready" : ""}${sent ? ` sent ${sent.state}` : ""}`;
+  const say = el("span", "notes-say", words);
+  notesStrip.replaceChildren(...(sent ? [el("i", "sent-dot")] : []), say);
+  if (!ready) return;
+  const go = el("button", "send-go", sendVerbWhole(sendTarget()));
+  go.type = "button";
+  go.disabled = sendBusy;
+  go.onclick = () => { if (noteOpen !== null) closeNote(false); sendNow(); };
+  notesStrip.append(go);
 }
 // A note on another page or size: open that page's picture, then the note
 function openNoteFrom(note) {
   const found = pageById(graph, note.node), page = found?.page;
-  if (!page) { flashStrip("That page isn't in this garden any more."); return; }
+  if (!page) { flashStrip("That page isn’t in this garden any more."); return; }
   screenSize = note.size;
   noteOpen = note.id;
   // A live note shows over the live page while Edit page is on
@@ -418,4 +386,3 @@ function openNoteFrom(note) {
   if (replay?.target.id === page.id && replay.steps[replay.i]?.node.id === page.id) renderSnapshot();
   else choose(page.id);
 }
-renderNotesStrip();

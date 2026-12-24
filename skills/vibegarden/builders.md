@@ -61,7 +61,7 @@ The tree of the app's pages, from its routes, and when each page's code last cha
 
 Pages behind a sign-in: a preview garden never signs in as anyone. On a Vite app whose pages are drawn in the browser (React Router, Lovable's older stack) and on TanStack Start (Lovable's newer one), it opens them with a demo login, a made-up account that exists only in the garden's own browser: no account is created, the app's server is told nothing of it, and none of the users' data is shown. On Next.js and any other app whose server decides who sees a page, and for a page a demo login can't open, they stay drawn as pending. To see those, the project has to run on a computer (for example through the builder's GitHub sync): `npm install`, start the dev server, then `npx vibegarden` in the app's folder. Never point anything at the published site or a production database.
 
-**Edit page** over a page's picture lets the user click parts and write what should change on each; **Copy request** gives one request to paste into the builder's chat. When such a request reaches you ("Each note points at one part of a page…"), check each named file and line before editing: the code may have moved since the picture was taken.
+**Edit page** over a page's picture lets the user click parts and write what should change on each; **Copy prompt** gives one request to paste into the builder's chat. When such a request reaches you ("Each note points at one part of a page…"), check each named file and line before editing: the code may have moved since the picture was taken.
 
 ## 4. Report
 
