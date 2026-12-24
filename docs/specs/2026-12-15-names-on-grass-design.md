@@ -2,7 +2,7 @@
 
 Status: built 15 December 2026, released in 0.6.0. It names what the [paved bed](2026-12-15-paved-nursery-design.md) holds, the pieces on the [ground](2026-12-12-ground-design.md) and the tree itself, and changes the words on their cards.
 
-Since then: a resting seedling takes no pointer of its own, so the name and card come from [its plot](2026-12-15-paved-nursery-design.md) alone. A helper page's own card shows on keyboard focus once its plot is open (2026-12-16).
+Since then: a resting seedling takes no pointer of its own, so the name and card come from [its plot](2026-12-15-paved-nursery-design.md) alone. A helper page's own card shows on keyboard focus once its plot is open (2026-12-16). On the first visit the whole app's card shows by itself, once ([welcome](2026-12-24-welcome-design.md)).
 
 ## Why
 

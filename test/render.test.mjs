@@ -1382,6 +1382,43 @@ test("things say what they are only while in hand: a plot names the helper pages
   }
 });
 
+test("the first visit says what the garden is, then shows where to find it again", async (t) => {
+  const { context, page, errors } = await newPage(t);
+  const dir = await mkdtemp(join(tmpdir(), "vibegarden-welcome-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const url = pathToFileURL(join(dir, "garden.html")).href;
+  await writeFile(join(dir, "garden.html"), renderHtml(sampleGraph({ roles: ["member"] }), { testHooks: true }));
+  const card = page.locator(".turf-note"), kept = () => page.evaluate(() => localStorage.getItem("vibegarden:sample-app:welcomed"));
+  // A browser driven by a program is told nothing
+  await page.goto(url);
+  await grown(page);
+  await page.waitForTimeout(1500);
+  assert.equal(await page.locator(".turf-note.on").count(), 0);
+  // A person's: the card opens to the middle of the view, larger than at rest
+  await context.addInitScript(() => Object.defineProperty(navigator, "webdriver", { get: () => false }));
+  await page.reload();
+  await page.waitForFunction(() => { const n = document.querySelector(".turf-note.on.welcome"); return n && n.getBoundingClientRect().width > n.offsetWidth * 1.5; }, null, { timeout: 8000 });
+  assert.equal(await card.textContent(), "Your whole appsample-appThis tree is your whole app, seen through the eyes of Member · Signed in. Every branch leads to pages they can visit.You’ll find this again on the trunk.");
+  assert.equal(await page.evaluate(() => vibegardenTest.sap.a), 1, "light climbs the tree with it");
+  assert.equal(await kept(), null);
+  // A key sends it home to the tag on the trunk, which glints
+  await page.keyboard.press("a");
+  await page.waitForSelector(".app-tag.found", { timeout: 3000 });
+  const [at, tag] = await page.evaluate(() => [".turf-note", ".app-tag"].map((s) => { const b = document.querySelector(s).getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; }));
+  assert.ok(Math.hypot(at.x - tag.x, at.y - tag.y) < 12, `home at the tag: ${JSON.stringify([at, tag])}`);
+  assert.equal(await kept(), "1");
+  await page.waitForFunction(() => !document.querySelector(".turf-note.on, .app-tag.found"), null, { timeout: 4000 });
+  // Pointing there has it again; the next visit doesn't say it by itself
+  await page.mouse.move(tag.x, tag.y);
+  assert.equal((await turfNote(page))[0], "Your whole app");
+  await page.mouse.move(6, 130);
+  await page.reload();
+  await grown(page);
+  await page.waitForTimeout(1500);
+  assert.equal(await page.locator(".turf-note.on").count(), 0);
+  assert.deepEqual(errors, []);
+});
+
 test("the camera and seedling move together on the way in and out", async (t) => {
   const { page, errors } = await newPage(t);
   await page.clock.install({ time: 0 });
