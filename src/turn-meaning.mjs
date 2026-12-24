@@ -123,18 +123,22 @@ function pagesSaid(paths, most = 2) {
 }
 const behindSaid = (pages) => (pages.length ? `, behind ${pagesSaid(pages)}` : "");
 const MOST = 3;
-export function wordsFor(m) {
-  const said = [];
+// A line on the code behind that says what the edit does, more than that it
+// is one: it takes the place of the part's or the file's own name
+const means = (r) => r.kind === "backend" && r.label !== "Server code" && (r.after !== null || !/: (?:changed|new|removed)$/.test(r.name));
+export function wordsFor({ behind, shared: sharing, ...m }) {
+  const said = [], meant = m.rules.filter((r) => means(r) && r.label);
+  m = { ...m, behind: behind.filter((p) => !meant.some((r) => [p.name, `Function ${p.name}`].includes(r.label))), shared: sharing.filter((s) => !(s.schema ? m.rules.some((r) => r.about === "schema" && means(r)) : meant.some((r) => r.file === s.file))) };
   if (m.added.length) said.push(`added ${pagesSaid(m.added)}`);
   if (m.removed.length) said.push(`removed ${pagesSaid(m.removed)}`);
   if (m.every) said.push(m.added.length ? "edited every other page" : "edited every page");
   else if (m.edited.length) said.push(`edited ${pagesSaid(m.edited)}`);
   // One for a part or a shared file told below by its name is left out
-  const toldBelow = (r) => r.kind === "backend" && ((m.edited.length > 0 && /^(?:Code|Server code)\b/.test(r.name)) || m.behind.some((p) => String(r.name).includes(p.name)) || (m.shared.length > 0 && /^(?:Code|Server code|Action|Table definitions)\b/.test(r.name)));
+  const toldBelow = (r) => r.kind === "backend" && !means(r) && ((m.edited.length > 0 && /^(?:Code|Shared code|Server code)\b/.test(r.name)) || m.behind.some((p) => String(r.name).includes(p.name)) || (m.shared.length > 0 && /^(?:Code|Shared code|Server code|Action|Table definitions)\b/.test(r.name)));
   const told = m.rules.filter((r) => r.kind === "sql"), code = m.rules.filter((r) => !String(r.kind).startsWith("sql") && !toldBelow(r));
   // What a rule or a migration does, in Changes' own words
   // Without a before or an after its name says it whole ("new column “notes”")
-  const lines = [...code, ...told].map((r) => (r.before && r.after ? `${plain(r.name)}: ${plain(r.before, 40)} → ${plain(r.after, 40)}` : r.after ? `${plain(r.name)}: ${plain(r.after)}` : r.before ? `${plain(r.name)}: ${plain(r.before, 40)}, taken out` : plain(r.name)));
+  const lines = [...code, ...told].map((r) => (r.kind === "backend" && r.label && means(r) ? `${plain(r.name, 100)}${r.after === null ? "" : `: ${plain(r.before, 40)} → ${plain(r.after, 40)}`}${behindSaid((r.pages ?? []).filter((path) => !m.edited.includes(path)))}` : r.before && r.after ? `${plain(r.name)}: ${plain(r.before, 40)} → ${plain(r.after, 40)}` : r.after ? `${plain(r.name)}: ${plain(r.after)}` : r.before ? `${plain(r.name)}: ${plain(r.before, 40)}, taken out` : plain(r.name)));
   said.push(...new Set(lines));
   // A migration that reads as nothing here, or can't be read
   const { files: sqlFiles, pages: sqlPages } = m.migrations;

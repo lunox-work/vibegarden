@@ -634,7 +634,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   }
   // What the viewer is given of a rule: what it says, where it is written,
   // and on a page, its pins (change-pins.mjs) where its part is certain
-  const saidRule = ({ kind, file, name, before, after, code, plain }) => ({ kind, file, name, before, after, ...(code ? { code } : {}), ...(plain === false ? { plain } : {}) });
+  const saidRule = ({ kind, file, name, before, after, code, plain, means, places }) => ({ kind, file, name, before, after, ...(code ? { code } : {}), ...(plain === false ? { plain } : {}), ...(means ? { means } : {}), ...(places ? { places } : {}) });
   async function pinnedRules(rules, sides) {
     const kept = sides.every((s) => s.html) && rules.some((rule) => rule.match) ? await Promise.all(sides.map((s) => store.parts(s.html))) : null;
     return rules.map((rule) => {

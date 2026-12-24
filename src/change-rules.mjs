@@ -215,6 +215,18 @@ function rulesIn(code, file) {
     return { name: name.replace(BYTES, ""), text: bytes ? inBytes(value) : number(value) };
   }
 
+  // notes: z.string(), with no limit of its own: "none", for the version that
+  // gives it one. The whole chain is written there, so none is certain
+  function unlimited(node) {
+    if (ts.isPropertyAccessExpression(node.parent) || !ts.isPropertyAssignment(node.parent)) return;
+    const calls = [];
+    let at = node;
+    while (ts.isCallExpression(at) && ts.isPropertyAccessExpression(at.expression)) { calls.push(at.expression.name.text); at = at.expression.expression; }
+    if (!ts.isIdentifier(at) || at.text !== "z" || !["string", "number"].includes(calls.at(-1)) || calls.some((name) => /^(?:max|lt|lte|length|pipe|transform|and|or)$/.test(name))) return;
+    const path = [], words = wordsOf(node.parent.name.getText(here.source).replace(/["']/g, ""));
+    for (let up = node.parent; up; up = up.parent) if (ts.isPropertyAssignment(up) || ts.isVariableDeclaration(up)) path.unshift(up.name.getText(here.source));
+    if (!UNMET.test(words)) add(node, `${path.join(".")} max`, `${words} max${calls.at(-1) === "string" ? " length" : ""}`, "none", "limit", { at: { here, node } });
+  }
   // z.string().max(10): the thing is the property it is given to
   function validator(node) {
     const { expression: call } = node;
@@ -324,7 +336,7 @@ function rulesIn(code, file) {
 
   (function walk(node) {
     if (ts.isBinaryExpression(node)) comparison(node);
-    else if (ts.isCallExpression(node)) { validator(node); registered(node); redirect(node); }
+    else if (ts.isCallExpression(node)) { validator(node); unlimited(node); registered(node); redirect(node); }
     else if (ts.isJsxSelfClosingElement(node)) { jsxField(node); link(node, null); }
     else if (ts.isJsxElement(node)) { jsxField(node.openingElement); link(node.openingElement, node); }
     ts.forEachChild(node, walk);
