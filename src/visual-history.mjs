@@ -56,7 +56,7 @@ import { createStore, digest } from "./change-store.mjs";
 import { areaOf, journeyOrder, roleUser } from "./journeys.mjs";
 import { everyView, pageIn, pageNodes } from "./pages.mjs";
 import { NO_LOG, changeName } from "./work-log.mjs";
-import { firstLine } from "./util.mjs";
+import { alive, firstLine, writtenByAnother } from "./util.mjs";
 
 // TABS: a bench may try more (VIBEGARDEN_BENCH_TABS), never set in the garden
 const TABS = Number(process.env.VIBEGARDEN_BENCH_TABS) || 4, MAX_ASKED = 40, FRONTS = 2;
@@ -740,7 +740,10 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   const unlock = async () => { if (holding) { holding = false; await rm(lock, { force: true }).catch(() => {}); } };
   async function locked() {
     const pid = Number(await readFile(lock, "utf8").catch(() => 0));
-    if (pid && pid !== process.pid) try { process.kill(pid, 0); return pid; } catch (error) { if (error.code === "EPERM") return pid; }
+    // Held by a process that is running, unless that process began after
+    // the lock was written: the garden that wrote it ended without giving it
+    // back, and its number went to another process
+    if (pid && pid !== process.pid && alive(pid) && !await writtenByAnother(lock, pid)) return pid;
     await mkdir(dir, { recursive: true, mode: 0o700 });
     await writeFile(lock, String(process.pid));
     holding = true;

@@ -603,3 +603,19 @@ test("a process that doesn't hold the app's lock compares nothing beforehand, an
   assert.equal(await readFile(join(out, "compare", "index.lock"), "utf8"), String(other.pid), "the other's lock stays");
   assert.match((await open("/", "guest")).after.html ?? "", /New/);
 });
+
+test("a lock left by a garden that ended, its process number since given to another process, is taken", { skip: process.platform === "win32" }, async (t) => {
+  const { entry, out, api } = await site(t, { "src/main.js": main("Old", false) }, { "src/main.js": main("New", false) });
+  const { mkdir, utimes } = await import("node:fs/promises");
+  const other = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+  t.after(() => other.kill());
+  await mkdir(join(out, "compare"), { recursive: true });
+  const lock = join(out, "compare", "index.lock"), then = new Date(Date.now() - 3600_000);
+  await writeFile(lock, String(other.pid));
+  // Written an hour before the process of that number began
+  await utimes(lock, then, then);
+  await api.prefetch({ graph: { roles: [{ name: "guest" }], nodes: pagesFor("guest", "/") }, changes: [entry], role: "guest", full: true });
+  assert.equal(api.comparisons.asOpened, undefined, "compared beforehand, here");
+  assert.deepEqual(Object.keys(api.comparisons.pages), [entry.id]);
+  assert.ok(!existsSync(lock), "and the lock is given back");
+});
