@@ -2126,6 +2126,7 @@ test("a journey shown with a demo login still leads to a real sign-in: the count
       if (reasons[n.path]) return { ...n, status: "blocked", reason: reasons[n.path], ...(n.path === "/dashboard/projects" ? { door: true } : {}) };
       return { ...n, status: "observed", reason: null };
     }) });
+  let checkMs = 0;
   const asked = [];
   await page.context().route("http://garden.test/**", async (route) => {
     const url = new URL(route.request().url());
@@ -2133,7 +2134,8 @@ test("a journey shown with a demo login still leads to a real sign-in: the count
     // Its old sign-in is still kept, so the host would show it live
     if (url.pathname === "/vibegarden/frame") return route.fulfill({ contentType: "application/json", body: JSON.stringify({ port: 9, journeys: [{ name: "member", usable: true }, { name: "guest", usable: true }] }) });
     if (url.pathname === "/vibegarden/signin/heard") return route.fulfill({ status: 204, body: "" });
-    if (url.pathname.startsWith("/vibegarden/signin/")) { asked.push(JSON.parse(route.request().postData())); return route.fulfill({ contentType: "application/json", body: '{"ok":true,"took":false,"who":"member"}' }); }
+    if (url.pathname.startsWith("/vibegarden/signin/")) { asked.push(JSON.parse(route.request().postData())); await new Promise((done) => setTimeout(done, checkMs)); return route.fulfill({ contentType: "application/json", body: '{"ok":true,"took":false,"who":"member"}' }); }
+    if (url.pathname === "/in") return route.fulfill({ contentType: "text/html", body: "<!doctype html><h1>Hello</h1>" });
     return route.fulfill({ contentType: "text/html", body: '<!doctype html><h1>Log in</h1><form><input type="email"><input type="password"></form>' });
   });
   await page.goto("http://garden.test/vibegarden/");
@@ -2142,7 +2144,12 @@ test("a journey shown with a demo login still leads to a real sign-in: the count
 
   // One page: not the one sent on to a page below it, nor a way in itself (door)
   const count = page.locator("#wallLine .wall-count");
-  assert.equal(await count.locator("span").textContent(), "1 page needs a sign-in");
+  assert.equal(await count.textContent(), "1 page needs a sign-in");
+  // One line in the bar at a time: what the garden is doing first
+  await page.evaluate(() => vibegardenTest.receive({ stage: "Taking pictures of Member’s pages… 3 of 13" }));
+  await page.waitForFunction(() => document.getElementById("wallLine").hidden, null, { timeout: 3000 });
+  await page.evaluate(() => vibegardenTest.receive({ stage: null }));
+  await count.waitFor({ timeout: 3000 });
   await count.click();
   const go = page.locator(".noshot .mend-choices .tape-go");
   await go.waitFor({ timeout: 4000 });
@@ -2160,6 +2167,11 @@ test("a journey shown with a demo login still leads to a real sign-in: the count
   await page.waitForTimeout(500);
   assert.equal(await sheet.count(), 1, "still open");
   assert.equal(await email.inputValue(), "sam@", "with what was typed");
+  // Past the form: the check takes a moment, and says so until it is judged
+  checkMs = 1500;
+  await page.evaluate(() => { document.querySelector(".sheet-frame").src = "/in"; });
+  await page.waitForFunction(() => document.querySelector(".sheet-say").textContent === "Opening Member’s pages…", null, { timeout: 4000 });
+  await page.waitForFunction(() => document.querySelector(".sheet-say").textContent === "", null, { timeout: 4000 });
   // And goes once a real sign-in got in some other way
   const signed = demo(11);
   signed.roles.find((r) => r.name === "member").signin = "ok";
@@ -2177,6 +2189,7 @@ test("a journey shown with a demo login still leads to a real sign-in: the count
   await grown(page);
   await pickJourney(page, "admin");
   assert.deepEqual(await page.locator("#demoBar .demo-do button").allTextContents(), ["Use this browser’s sign-in", "Sign in as someone else", "Stop using it"]);
+  assert.ok(await page.evaluate(() => { const b = document.getElementById("demoBar"); return vibegardenTest.free.y0 >= b.offsetTop + b.offsetHeight; }), "the tree stands under the bar, its top in view");
   await page.locator("#demoBar .tape-use").click();
   await page.waitForFunction(() => document.querySelector("#demoBar .tape-say").textContent === "This browser’s sign-in doesn’t open Admin’s pages.", null, { timeout: 4000 });
   assert.ok(asked.some((b) => b.who === "admin" && b.use), "asked for Admin, by the person's press");

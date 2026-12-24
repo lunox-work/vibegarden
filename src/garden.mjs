@@ -59,7 +59,7 @@ import { readIcon } from "./icon.mjs";
 import { COPY, COPY_INSIDE, PERSON_ALONE } from "./change-demo.mjs";
 import { DEMO_WAYS } from "./visual-history.mjs";
 import { devMade, devPrint, devRefused, dropDev, refuseDev, saveDev, tryDevSignin } from "./dev-signin.mjs";
-import { OPENS_LATE, borrowOff, browserIs, demoRoles, demoStopped, dropBorrowed, judgeBorrowed, savedRoles, savedState, sessionsDir, setDemo, stopDemo } from "./signin.mjs";
+import { OPENS_LATE, borrowOff, browserIs, demoRoles, demoStopped, dropBorrowed, judgeBorrowed, savedRoles, savedState, sessionsDir, setDemo, stopDemo, withAccount } from "./signin.mjs";
 import { accountIn, copyEnds, ranOutAt } from "./no-refresh.mjs";
 import { NO_SIGNIN_LOG } from "./signin-report.mjs";
 import { LAST_WAYS, NO_LAST_WAYS, lastWays } from "./signin-ways.mjs";
@@ -302,8 +302,10 @@ export function createGarden({
   // When each saved sign-in was written, as last read: one written since is
   // that journey's alone to take up (signedIn)
   let sessionStamps = new Map();
-  // Whose each saved sign-in is, where it says (accountIn)
+  // Whose each saved sign-in is, as a print, or null where it doesn't say
+  // (accountIn). Kept with each picture taken with it (whose)
   let accounts = new Map();
+  const readAccounts = async (saved) => new Map(await Promise.all(saved.map(async (s) => [s.name, accountIn(await savedState(repo, s.name).catch(() => null))])));
   // How many times another person's took its place, on the graph as role.turn:
   // the comparisons made as the last one are made again
   const turns = new Map();
@@ -323,7 +325,7 @@ export function createGarden({
   async function readJourneys() {
     const saved = await savedRoles(repo).catch(() => []);
     sessionStamps = await stampsOf(saved);
-    accounts = new Map(await Promise.all(saved.map(async (s) => [s.name, accountIn(await savedState(repo, s.name).catch(() => null))])));
+    accounts = await readAccounts(saved);
     await readCopies(saved);
     signedInAs = new Set(saved.map((s) => s.name));
     borrowedAs = borrowedOf(saved);
@@ -528,6 +530,23 @@ export function createGarden({
   // the pictures, since a page taken again loses its entry first
   const openedOnce = new Set();
   const noteOpened = () => { for (const [key, p] of pictures) if (p.status === "captured" || p.opened) openedOnce.add(key); };
+  // Pictures ([key, picture]) gone for good: from the tree, from disk, and
+  // from what was opened before
+  async function forgetPictures(gone) {
+    for (const [key] of gone) { pictures.delete(key); openedOnce.delete(key); replaced.delete(key); }
+    if (!out || !gone.length) return;
+    await writePictures(out, new Map(pictures));
+    for (const [, p] of gone) await dropShots(out, p, null);
+  }
+  // What was seen as one person, with another's sign-in saved now: never
+  // shown as theirs, nor where the first was sent. One that signed out and
+  // didn't say who it was (LEFT) is another's too
+  const LEFT = "left";
+  function othersPictures() {
+    const gone = [...pictures, ...replaced].filter(([, p]) => !isSketch(p) && accounts.has(p.role) && (p.whose ?? null) !== accounts.get(p.role));
+    for (const who of new Set(gone.map(([, p]) => p.role))) { turns.set(who, (turns.get(who) ?? 0) + 1); log(`${who}'s sign-in is another person's: its pages are opened again`); }
+    return forgetPictures(gone).catch((error) => log(`pictures: couldn't save: ${error.message}`, "error"));
+  }
   // The lane in hand, for the tree: whose it is (role), the pages being
   // pictured now, every branch's at once (pages, their node ids; page, the
   // latest of them), and that lane's count. Not null from a pass's first
@@ -797,7 +816,7 @@ export function createGarden({
     const kept = await saved, browsed = await addressesRead;
     if (gen !== generation) return dropped();
     // A page the app never answered for when it was last tried is no try
-    if (kept) { for (const [key, p] of kept) if (noAnswer(p)) kept.delete(key); pictures = kept; noteOpened(); for (const key of keyless(kept)) stale.add(key); }
+    if (kept) { for (const [key, p] of kept) if (noAnswer(p)) kept.delete(key); pictures = kept; await othersPictures(); noteOpened(); for (const key of keyless(kept)) stale.add(key); }
     if (browsed) addresses = browsed;
     await timed(tl, "draw", "Building the graph", async () => build(), () => `${graph.nodes.length} nodes`);
     step(tl, "tree", "Tree drawn (pages)", { mark: true });
@@ -1352,7 +1371,9 @@ export function createGarden({
       const named = !sameSet(new Set(saved.map((s) => s.name)), signedInAs) || !sameSet(borrowedOf(saved), borrowedAs) || (await borrowOff(repo).catch(() => false)) !== borrowingOff || (await browserIs(repo).catch(() => null)) !== browserSaid || !sameSet(new Set(await demoRoles(repo).catch(() => [])), demosOn);
       // The same names, written again: it matters while a sign-in is wanted
       const wanted = graph.roles.some((r) => r.signin === "out" || r.ranOut) || everyView(graph).some((p) => p.broken?.why === "signin");
-      if (!named && !wanted) return;
+      // Another person's, under the same name (vibegarden signin --window)
+      const another = async () => [...await readAccounts(saved)].some(([who, whose]) => whose !== (accounts.get(who) ?? null));
+      if (!named && !wanted && !await another()) return;
       log("sign-ins changed on disk");
       await signedIn();
     } finally { sessionsLooking = false; }
@@ -1497,11 +1518,7 @@ export function createGarden({
         await writing;
         await dropBorrowed(repo, who);
         const lost = [...pictures].filter(([, p]) => p.role === who && !isSketch(p));
-        for (const [key] of lost) { pictures.delete(key); openedOnce.delete(key); }
-        if (out && lost.length) {
-          await writePictures(out, new Map(pictures));
-          for (const [, p] of lost) await dropShots(out, p, null);
-        }
+        await forgetPictures(lost);
         signinLog.say(who, "browser", "no", "forgotten", "it never held a sign-in");
         log(`this browser's sign-in for ${who}: forgotten, it never held a sign-in`, "warn");
         if (sessionsTimer) sessionsSeen = await sessionsPrint().catch(() => sessionsSeen);
@@ -1559,7 +1576,7 @@ export function createGarden({
           if (sessionsTimer) sessionsSeen = await sessionsPrint().catch(() => sessionsSeen);
           return false;
         }
-        await saveDev(repo, who, got.state, print);
+        await saveDev(repo, who, await withAccount(got.state, baseUrl), print);
         attempt.done("in", "got in", [tried.length ? `opened ${tried.at(-1).path}` : null, got.is === who ? "the app says it is theirs" : null].filter(Boolean).join("; ") || null);
         log(`dev sign-in for ${who}: got in`);
         return changed();
@@ -1614,7 +1631,7 @@ export function createGarden({
         const total = targets.filter((t) => t.url).length;
         const user = who === "guest" ? null : graph.roles.find((r) => r.name === who)?.user ?? who;
         const ms = laneMs ?? Math.max(LANE_MS, LANE_PAGE_MS * targets.length);
-        const stop = new AbortController(), epoch = epochOf(who), outdated = () => epoch !== epochOf(who);
+        const stop = new AbortController(), whose = accounts.get(who) ?? null, epoch = epochOf(who), outdated = () => epoch !== epochOf(who);
         const me = { role: who, stop, late: false, down: false, copy: at !== baseUrl, over: false, arm: null, ended: null };
         let timer = null;
         me.arm = () => { clearTimeout(timer); timer = setTimeout(() => { me.late = true; stop.abort(); }, ms); timer.unref?.(); };
@@ -1739,7 +1756,7 @@ export function createGarden({
           if (entry.status !== "failed" && !(isSketch(entry) && entry.retry && !entry.screenshot)) answeredPages.add(key);
           else answeredPages.delete(key);
           fill(who, { done: counted(0).done });
-          pictures.set(key, { ...entry, ...opened, ...tries, profiles: entry.profiles && { ...entry.profiles }, outcomes: entry.outcomes && { ...entry.outcomes } });
+          pictures.set(key, { ...entry, ...opened, ...tries, ...(whose && !isSketch(entry) ? { whose } : {}), profiles: entry.profiles && { ...entry.profiles }, outcomes: entry.outcomes && { ...entry.outcomes } });
           // The same sign-in form at more than one address is the app's
           // door, not its pages: each counts as stopped at sign-in
           for (const door of doors(pictures, entry)) { drops.push([pictures.get(door), null]); const { role, path, at } = pictures.get(door); pictures.set(door, { role, path, status: "gate", at }); }
@@ -2261,7 +2278,7 @@ export function createGarden({
     // What the sign-ins folder holds now is seen: the poll doesn't take the
     // same sign-in for another
     if (sessionsTimer) sessionsSeen = await sessionsPrint().catch(() => sessionsSeen);
-    const before = sessionStamps, were = accounts;
+    const before = sessionStamps;
     await readJourneys();
     // The journeys whose sign-in is another now, or came or went: each one's
     // lane begins again with it, and no other journey's is touched
@@ -2270,18 +2287,12 @@ export function createGarden({
       if (who === renewed && before.has(who) && sessionStamps.has(who)) continue;
       epochs.set(who, epochOf(who) + 1);
       freeLane(who, { end: true });
+      if (!sessionStamps.has(who)) for (const p of pictures.values()) if (p.role === who && !isSketch(p) && !p.whose) p.whose = LEFT;
     }
-    // Another person's sign-in in the last one's place: what that one was
-    // shown, and where they were sent, says nothing of this one
-    const other = new Set(renewed ? [] : [...accounts].filter(([who, whose]) => whose && were.get(who) && were.get(who) !== whose).map(([who]) => who));
-    for (const who of other) turns.set(who, (turns.get(who) ?? 0) + 1);
+    othersPictures();
     build();
     // And every page of a signed-in user's journey its sign-in didn't get into (notInWith)
-    const broken = everyView(graph).filter((p) => (renewed ? p.role === renewed && notInWith(pictures.get(pictureKey(p.role, p.path))) : p.broken || (other.has(p.role) && pictures.has(pictureKey(p.role, p.path))) || (p.role !== "guest" && notInWith(pictures.get(pictureKey(p.role, p.path)))))).map((p) => pictureKey(p.role, p.path));
-    // One the last person was sent away from is in no journey of theirs (not),
-    // so retakePages has none: forgotten, and so opened as this one
-    const listed = new Set(broken);
-    for (const [key, p] of [...pictures]) if (other.has(p.role) && !isSketch(p) && !listed.has(key)) pictures.delete(key);
+    const broken = everyView(graph).filter((p) => (renewed ? p.role === renewed && notInWith(pictures.get(pictureKey(p.role, p.path))) : p.broken || (p.role !== "guest" && notInWith(pictures.get(pictureKey(p.role, p.path)))))).map((p) => pictureKey(p.role, p.path));
     log(renewed ? `renewed: ${renewed}` : `signed in: ${graph.roles.map((r) => r.name).join(", ")}`);
     if (!renewed) for (const heard of signinHeard) heard();
     if (!retakePages(broken)) { publish(); schedulePictures(0); }
@@ -2303,12 +2314,8 @@ export function createGarden({
       while ((lane && lane.role !== "guest") || copyRun) await (copyRun ?? lane.ended);
       result = await clean();
       const gone = [...pictures].filter(([, p]) => p.role !== "guest");
-      for (const [key] of gone) pictures.delete(key);
+      await forgetPictures(gone);
       for (const key of [...openedOnce]) if (!key.startsWith("guest ")) openedOnce.delete(key);
-      if (out && gone.length) {
-        await writePictures(out, new Map(pictures));
-        for (const [, p] of gone) await dropShots(out, p, null);
-      }
       // And what a page in flight left when its journey was stopped
       if (out) await dropStrayShots(out, (graph?.roles ?? []).filter((r) => r.name !== "guest").map((r) => r.name), pictures);
       if (sessionsTimer) sessionsSeen = await sessionsPrint().catch(() => sessionsSeen);

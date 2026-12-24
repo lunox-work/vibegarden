@@ -31,6 +31,12 @@ What changed in each release of the [`vibegarden`](https://www.npmjs.com/package
 - A sign-in is no longer turned down, nor a user's pictures stopped, because the app was slow to open its pages.
 - "1 page needs a sign-in" leads to a page with something to press where an old sign-in ran out, and leaves out pages no sign-in would open. A second user on a demo login can use this browser's sign-in.
 - Signing in to your app as someone else opens every page again as them, with a before and after of their own. Before, pages the first account was sent away from stayed shut.
+- What the garden saw as one account is never shown as another's: signing out and in as someone else, or doing so while the garden is off, opens every page again, where some of the first account's pages stayed.
+- Opening the garden in a second browser where you aren't signed in no longer ends the sign-in taken from the first.
+- After you sign in over the garden, or use this browser's sign-in, it says "Opening Member’s pages…" while it checks. A check cut short by a dev server still building the page is made once more by itself.
+- The bar over a demo login's tree no longer covers its top. The sign-in opens over the tree, with nothing half behind it, and "10 pages need a sign-in" no longer runs out of the top bar while pictures are taken.
+- With more than one kind of user, a demo login's count leaves out the pages that are another user's, which no sign-in as this one would open.
+- An old version of an app whose settings name its SQLite file by its full path opens a copy of it too, never yours.
 - An app that writes `signedIn` and `signedOut` in its code no longer has two users by those names.
 
 ## 0.6.12 (2026-12-23)

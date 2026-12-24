@@ -271,14 +271,16 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 /* Clear of the last change (latest.js), which sits to its left */
 @media(min-width:681px) and (max-width:1360px){.app:has(.last-change:not([hidden])) .demo-bar{left:auto;right:16px;translate:none;max-width:calc(100vw - 320px)}}
 .demo-bar[hidden],.app[data-mode=replay] .demo-bar,.app[data-nursery] .demo-bar{display:none}
-.demo-bar p{margin:0;font:12.5px/1.4 var(--sans);color:var(--ink-2);text-wrap:balance}
+.demo-bar p{margin:0;font:12.5px/1.4 var(--sans);color:var(--ink-2);text-align:center;text-wrap:balance}
 .demo-more{flex-basis:100%;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px 12px}
 .demo-more .copy.mend-b{margin:0}
 .demo-do{display:flex;flex-wrap:wrap;justify-content:center;gap:6px}
 .demo-do .copy.mend-b{margin:0}
 /* The sign-in sheet (sheet.js): the app's own sign-in page in a frame over
    the garden, with the separate window as the quiet way out */
-.sheet{position:absolute;z-index:40;left:50%;top:50%;translate:-50% -50%;display:flex;flex-direction:column;width:min(460px,calc(100% - 24px));height:min(640px,calc(100% - 88px));overflow:hidden;background:var(--paper-2);border:1px solid var(--line);border-radius:16px;box-shadow:0 2px 6px -3px color-mix(in srgb,var(--shade) 30%,transparent),0 30px 70px -28px color-mix(in srgb,var(--shade) 70%,transparent);animation:sheet-in .28s var(--ease-out) both}
+/* Over the tree it opens, and the ask it was opened from waits behind it */
+.app:has(>.sheet) :is(.demo-bar,.tapes){visibility:hidden}
+.sheet{position:absolute;z-index:40;left:var(--free-x,50%);top:50%;translate:-50% -50%;display:flex;flex-direction:column;width:min(460px,calc(100% - 24px));height:min(640px,calc(100% - 88px));overflow:hidden;background:var(--paper-2);border:1px solid var(--line);border-radius:16px;box-shadow:0 2px 6px -3px color-mix(in srgb,var(--shade) 30%,transparent),0 30px 70px -28px color-mix(in srgb,var(--shade) 70%,transparent);animation:sheet-in .28s var(--ease-out) both}
 @keyframes sheet-in{from{opacity:0;translate:-50% calc(-50% + 10px)}}
 .sheet-head{display:flex;align-items:flex-start;gap:12px;padding:14px 12px 12px 18px;border-bottom:1px solid var(--line)}
 .sheet-words{flex:1;min-width:0}
@@ -293,6 +295,7 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 .sheet-say{flex:1;min-width:0;margin:0;font:12px/1.4 var(--sans);color:var(--ink-2)}
 .sheet-say.waiting::before{content:"";display:inline-block;width:6px;height:6px;margin-right:6px;border-radius:50%;background:var(--accent);vertical-align:1px;animation:growing-dot 1.4s ease-in-out infinite}
 .sheet-window{padding:5px 12px;font-size:12.5px}
+@media(max-width:680px){.sheet{left:50%}}
 @media(max-width:520px){.sheet{width:calc(100% - 12px);height:calc(100% - 72px);border-radius:14px}}
 @media(prefers-reduced-motion:reduce){.sheet{animation:none}.sheet-say.waiting::before{animation:none}}
 @media(prefers-reduced-motion:reduce){.tape,.tape.going{animation:none}.tape-say.waiting::before,.tape-wait::before{animation:none}}
@@ -1721,7 +1724,8 @@ body{background:var(--s-bg)}
   .summary .line{font-size:13px;color:var(--muted);line-height:1.2;text-align:right;text-wrap:balance}
   .summary .line:has(.notice){font-size:11.5px}
   /* On two lines, no wider than its words, so the padlock stays beside them */
-  .summary .wall-count span{width:min-content;min-width:12.5ch}
+  .summary .wall-count span span{display:block;white-space:nowrap}
+  .summary .wall-line{margin-right:4px}
   .looks{position:static;translate:none;flex:none}
   .looks .theme{width:34px;height:34px}
   .app[data-season][data-mode=tree] .summary{max-width:228px}

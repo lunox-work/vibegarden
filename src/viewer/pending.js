@@ -30,8 +30,9 @@ function nextStep(node) {
   if (node.status !== "observed" && needsSignin(r)) return SIGNIN_NEXT(signinName(r));
   // No page asks a sign-in of this user yet: Visitor's page is the one to see
   if (node.status !== "observed" && r.signin === "visitor") return FILL_WORDS.likeVisitorNext;
-  // Sent on to a page below it: the app's own way in, which no sign-in opens
-  if (sentOnDown(node)) return null;
+  // Sent on to a page below it, a way in, or another user's page: no
+  // sign-in as this one opens it (door, brokenOf in src/pictures.mjs)
+  if (sentOnDown(node) || node.door) return null;
   if (node.status !== "observed" && r.signin === "demo") return node.path.includes(":") && !node.reason ? "No page the demo login opened links here yet." : LIVE?.preview ? WALL_WORDS.previewDemo : `Sign in as ${journeyUser(r)} to see it: the demo login couldn’t open it.`;
   // Sent to another page: the Note says where
   if (node.status === "blocked" && node.reason && node.reason !== "Sign-in gate") return null;
@@ -80,7 +81,8 @@ function noteLine(node) {
 // login opened (its sketch is its picture for now), nor a page with no
 // address a demo login has nothing to open by, nor a page a visitor opens,
 // nor one that sent the demo login on to a page below it, nor a way in
-// itself (/auth/callback: door, brokenOf in src/pictures.mjs).
+// itself (/auth/callback) or another user's page (door, brokenOf in
+// src/pictures.mjs).
 // Its frame wears the padlock
 // (wallMark, tape.js) and the footer counts its journey's (renderHeadline)
 const SIGNIN_STOP = /^Went to \/(?:.*\/)?(?:log-?in|sign-?in|auth)\b/i;

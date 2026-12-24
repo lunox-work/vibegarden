@@ -41,7 +41,7 @@ import { areasOf, capture, drawnAlike, pixelsBoth, shotOf, versionAt, viewport, 
 import { PERSON_ALONE, furnishWith, wayNamed } from "./change-demo.mjs";
 import { changesBetween, inOneLine } from "./change-match.mjs";
 import { createPackages, nearestModules } from "./change-packages.mjs";
-import { peopleIn } from "./no-refresh.mjs";
+import { accountIn } from "./no-refresh.mjs";
 import { createRules } from "./change-code.mjs";
 import { formattingOnly } from "./change-formatting.mjs";
 import { pinsOf } from "./change-pins.mjs";
@@ -292,9 +292,9 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   // The journeys compared as Visitor on the pages Visitor has (likeVisitor)
   let asVisitor = [];
 
-  // Whose it is, where it says: a page seen as one person never stands beside
-  // the other side of its change seen as another. Hashed, for the store's keys
-  const whoseOf = ({ cookies, storage, session = [] }) => { const people = peopleIn({ cookies, origins: [{ localStorage: storage, sessionStorage: session }] }); return people && digest([people]).slice(0, 12); };
+  // Whose it is, where it says (accountIn): a page seen as one person never
+  // stands beside the other side of its change seen as another
+  const whoseOf = ({ cookies, storage, session = [], account }) => accountIn({ cookies, account, origins: [{ localStorage: storage, sessionStorage: session }] });
   const signinOf = async (who) => {
     const held = who && await signin(who).catch(() => null);
     return held ? { ...held, print: digest([held.cookies, held.storage, ...(held.session?.length ? [held.session] : [])]), whose: whoseOf(held) } : null;

@@ -92,7 +92,7 @@ export async function frameSignin(file, appOrigin) {
   const storage = (origin?.localStorage ?? []).map(({ name, value }) => ({ name, value }));
   const dbs = origin?.indexedDB ?? [];
   const session = (origin?.sessionStorage ?? []).filter((e) => typeof e?.name === "string" && typeof e.value === "string").map(({ name, value }) => ({ name, value }));
-  return { usable: true, cookies, storage, dbs, session };
+  return { usable: true, cookies, storage, dbs, session, ...(state.account ? { account: state.account } : {}) };
 }
 
 // target(): the app's origin, or null while it has none. sessions(): the

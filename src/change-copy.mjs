@@ -234,11 +234,16 @@ async function linkEnv(repo, copy, app, { databases = true } = {}) {
 // running now who is signed in, and be refused. Only that address, at this
 // computer; a setting that names anything else stays. dirs: the folders whose
 // .env files the version reads; appAt: the app's address now, or null; url: the
-// version's. What its own terminal set comes first, as it does for the app
+// version's. What its own terminal set comes first, as it does for the app.
+// repo, copy: a SQLite file a setting names by its full path in the app
+// (DATABASE_URL=file:/home/me/shop/dev.db) is said again as the version's own
+// copy (copyDatabases): it would open the person's, and may write to it
 const LOADED = [".env", ".env.development", ".env.local", ".env.development.local"];
-export async function ownAddress(dirs, appAt, url, env = process.env) {
-  let port;
-  try { const at = new URL(appAt); if (!["localhost", "127.0.0.1", "[::1]"].includes(at.hostname)) return {}; port = at.port || "80"; } catch { return {}; }
+export async function ownAddress(dirs, appAt, url, env = process.env, { repo = null, copy = null } = {}) {
+  let port = null;
+  try { const at = new URL(appAt); if (["localhost", "127.0.0.1", "[::1]"].includes(at.hostname)) port = at.port || "80"; } catch { /* not known */ }
+  const homes = repo && copy ? [...new Set([await realpath(repo).catch(() => resolve(repo)), resolve(repo)])].sort((a, b) => b.length - a.length) : [];
+  if (!port && !homes.length) return {};
   const set = {}, own = new URL(url).origin, names = new RegExp(`\\bhttps?://(?:localhost|127\\.0\\.0\\.1|\\[::1\\]):${port}(?!\\d)`, "g");
   for (const dir of dirs) for (const name of LOADED) {
     const text = await readFile(join(dir, name), "utf8").catch(() => "");
@@ -250,7 +255,11 @@ export async function ownAddress(dirs, appAt, url, env = process.env) {
     }
   }
   const said = { ...set, ...env };
-  return Object.fromEntries(Object.keys(said).filter((key) => typeof said[key] === "string" && said[key].search(names) >= 0).map((key) => [key, said[key].replace(names, own)]));
+  const its = (value) => {
+    const now = port ? value.replace(names, own) : value;
+    return DATABASE.test(now.replace(/\?.*$/, "")) ? homes.reduce((text, home) => text.replaceAll(`${home}${sep}`, `${copy}${sep}`), now) : now;
+  };
+  return Object.fromEntries(Object.entries(said).filter(([, value]) => typeof value === "string" && its(value) !== value).map(([key, value]) => [key, its(value)]));
 }
 
 // The app's SQLite files git doesn't track (dev.db, data/app.sqlite): a
@@ -453,7 +462,7 @@ export async function withChangeCopy({ repo, app, out, version, signal, quiet = 
         // Next asks itself at localhost for what a middleware lets through
         const host = furnish && framework === "next" ? "localhost" : "127.0.0.1", port = await freePort(), url = new URL(`http://${host}:${port}/`);
         furnished = await furnish?.({ dir, copy, home: dirname(copy), url: url.origin, framework }) ?? null;
-        const own = furnished ? {} : await ownAddress(new Set([copy, dir]), appAt, url);
+        const own = furnished ? {} : await ownAddress(new Set([copy, dir]), appAt, url, process.env, { repo, copy });
         const asked = new URL(typeof first === "string" && first.startsWith("/") && !first.startsWith("//") ? first : "/", url);
         // Its predev may need what only its maker's machine has (a server key) and
         // stop the dev server before it starts: then once more without it
@@ -693,7 +702,7 @@ export function createWarmCopies({ repo, app = null, out, packages = null, appAt
       ? [nodeBinary(), bin, ...own[1].split(/\s+/).filter(Boolean), "--host", "127.0.0.1", "--port", String(port), "--strictPort"]
       : [...(through ?? [manager]), ...devArgs(manager, "vite", "127.0.0.1", port, more)];
     lane.server = keptProcess(command, args, {
-      cwd: lane.dir, quiet, heard: true, env: { ...terminalEnv(process.env), ...await ownAddress(new Set([lane.copy, lane.dir]), await appAt(), `http://127.0.0.1:${port}/`), BROWSER: "none", PORT: String(port), VIBEGARDEN_HISTORICAL: "1", ...asPlaced(manager) },
+      cwd: lane.dir, quiet, heard: true, env: { ...terminalEnv(process.env), ...await ownAddress(new Set([lane.copy, lane.dir]), await appAt(), `http://127.0.0.1:${port}/`, process.env, { repo, copy: lane.copy }), BROWSER: "none", PORT: String(port), VIBEGARDEN_HISTORICAL: "1", ...asPlaced(manager) },
     });
     // Read to its end, or the server would wait to be heard; its first error
     // is told in the Dev panel where it stops
