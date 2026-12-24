@@ -89,11 +89,16 @@ async function sheetLook() {
   } catch { onApp = false; }
   // Off the app, or a page the browser wouldn't show in a frame
   if (!onApp) { if (!s.tab && s.frame) sheetAway(); return; }
-  if (form) return;
+  if (form) { s.asked = true; return; }
   s.busy = true;
+  // Past the app's sign-in form, and the check takes a moment: said, so the
+  // sheet doesn't look stuck
+  const said = s.asked && !s.tab && !s.say.textContent ? setTimeout(() => { if (sheet === s) mendTell(s.say, DEMO_WORDS.quiet(userNamed(s.who)), true); }, 300) : null;
   const answer = await borrowOffer({ use: true });
+  clearTimeout(said);
   s.busy = false;
   if (sheet !== s) return;
+  if (s.say.classList.contains("waiting") && !s.tab) mendTell(s.say, "");
   // Another user's: kept for them, and the app stays here to sign out of
   if (answer?.is) { mendTell(s.say, MEND_WORDS.other(userNamed(answer.is), userNamed(s.who))); return; }
   if (answer?.took) { closeSheet({ done: true }); return; }

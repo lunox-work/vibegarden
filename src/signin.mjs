@@ -33,7 +33,7 @@ import { SESSION_DB_WORDS, SESSION_PATHS, elsewhere, looksLikeSession, readSessi
 import { MAX_SESSION, MAX_SESSION_KEYS, MAX_SESSION_VALUE, SESSION_MARK, holdSessionStorage, readSessionStorage, withSessionStorage } from "./session-storage.mjs";
 import { exists, firstLine, writeWhole } from "./util.mjs";
 import { sameUnderLocale } from "./locale.mjs";
-import { DUE_MS, copyEnds, withoutRefresh } from "./no-refresh.mjs";
+import { DUE_MS, copyEnds, peopleIn, withoutRefresh } from "./no-refresh.mjs";
 import { dropRenewals, guardOf, guardWrites } from "./guard.mjs";
 import { contextOptions } from "./browser.mjs";
 import { loadSettings } from "./settings.mjs";
@@ -243,6 +243,25 @@ export function stateAt(state, app) {
   };
 }
 
+// What the app's session endpoint says of a sign-in ({ user, … }), asked with
+// the app's own cookies alone, or null
+async function sessionOf(state, app) {
+  const { hostname } = new URL(app), cookie = (state.cookies ?? []).filter((c) => cookieFits(c, hostname)).map((c) => `${c.name}=${c.value}`).join("; ");
+  if (!cookie) return null;
+  for (const path of SESSION_PATHS) {
+    const said = await fetch(new URL(path, app), { headers: { cookie, accept: "application/json" }, redirect: "manual", signal: AbortSignal.timeout(3000) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    if (said?.user) return said;
+  }
+  return null;
+}
+// A sign-in about to be saved, with whose it is where only the app can say
+// (a cookie no one else can read: Auth.js's, Better Auth's), as a print. What
+// was seen as one person is never shown as another's (accountIn)
+export async function withAccount(state, app) {
+  const user = peopleIn(state) ? null : (await sessionOf(state, app))?.user, who = user?.id ?? user?.email;
+  return who ? { ...state, account: createHash("sha256").update(String(who)).digest("hex") } : state;
+}
+
 // The journey a sign-in is, by what the app compares to tell its people
 // apart (src/people.mjs): asked of its session endpoint, else read from the
 // session or token the browser keeps. Null when neither says, or only one
@@ -251,12 +270,10 @@ export function stateAt(state, app) {
 export async function whose(state, app, roles) {
   const people = roles.filter((r) => r.fields && Object.keys(r.fields).length);
   if (people.length < 2) return null;
-  const { hostname } = new URL(app), kept = [...(savedOrigin(state, app)?.localStorage ?? []), ...(savedOrigin(state, app)?.sessionStorage ?? [])];
-  const told = [], cookie = (state.cookies ?? []).filter((c) => cookieFits(c, hostname)).map((c) => `${c.name}=${c.value}`).join("; ");
-  for (const path of SESSION_PATHS) {
-    const said = await fetch(new URL(path, app), { headers: { cookie, accept: "application/json" }, redirect: "manual", signal: AbortSignal.timeout(3000) }).then((r) => (r.ok ? r.json() : null), () => null).catch(() => null);
-    if (said?.user) { told.push(said); break; }
-  }
+  const kept = [...(savedOrigin(state, app)?.localStorage ?? []), ...(savedOrigin(state, app)?.sessionStorage ?? [])];
+  const told = [];
+  const said = await sessionOf(state, app);
+  if (said) told.push(said);
   for (const { value } of kept) {
     for (const text of [value, ...[...value.matchAll(/eyJ[\w-]+\.(eyJ[\w-]+)\./g)].map((m) => Buffer.from(m[1], "base64url").toString())]) try { const v = JSON.parse(text); if (v && typeof v === "object") told.push(v); } catch { /* no JSON */ }
   }
@@ -671,7 +688,7 @@ export async function openSignin({ repo, app, base = "", who = "member", path = 
         await mkdir(dir, { recursive: true, mode: 0o700 });
         // With the tab's sessionStorage beside the rest, which Playwright's
         // state has no place for (src/session-storage.mjs)
-        await writeFile(tmp, JSON.stringify(withSessionStorage(await context.storageState({ indexedDB: true }), origin, now?.session ?? []), null, 2), { mode: 0o600 });
+        await writeFile(tmp, JSON.stringify(await withAccount(withSessionStorage(await context.storageState({ indexedDB: true }), origin, now?.session ?? []), origin), null, 2), { mode: 0o600 });
         await chmod(tmp, 0o600);
         // Somebody else's account: a page can say "not for you" and still
         // open, so this is asked before any page is

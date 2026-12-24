@@ -42,6 +42,9 @@ function measureFree() {
   // The line over the lawn (tape.js) keeps to the room left
   app.style.setProperty("--free-x", `${(free.x0 + free.x1) / 2}px`);
   app.style.setProperty("--free-w", `${free.x1 - free.x0}px`);
+  // The tree stands under that line, never behind it
+  const line = $("demoBar");
+  if (mode === "tree" && line.offsetHeight) free.y0 = Math.max(free.y0, line.offsetTop + line.offsetHeight + 6);
 }
 // Fit the actual crown and roots inside the button. Measure in layout
 // coordinates so the open page's own entrance transform does not skew the fit.

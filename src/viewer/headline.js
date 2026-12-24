@@ -62,7 +62,9 @@ renderHeadline();
 function renderWallLine() {
   const line = $("wallLine");
   const r = graph.roles.find((x) => x.name === role);
-  const walled = r && r.name !== "guest" && !tapeQuiet(r) ? pagesOf(graph, r.name).filter(walledOff) : [];
+  // The bar past a phone has room for one line: what the garden is doing
+  const busy = !narrow() && !!$("headLine").querySelector(".growing");
+  const walled = r && r.name !== "guest" && !busy && !tapeQuiet(r) ? pagesOf(graph, r.name).filter(walledOff) : [];
   const key = walled.length ? JSON.stringify([r.name, walled.length, walled[0].id]) : "";
   if (line.dataset.key === key) return;
   line.dataset.key = key;
@@ -72,7 +74,10 @@ function renderWallLine() {
   const first = walled.find((n) => !n.path.includes(":")) ?? walled[0];
   const b = el("button", "wall-count");
   b.type = "button";
-  b.append(el("span", null, WALL_WORDS.count(walled.length)));
+  // "10 pages" over "need a sign-in" where it takes two lines (viewer.css)
+  const words = el("span"), [, pages, need] = /^(.*?) (need.*)$/.exec(WALL_WORDS.count(walled.length));
+  words.append(el("span", null, pages), " ", el("span", null, need));
+  b.append(words);
   b.title = WALL_WORDS.countTitle(journeyUser(r));
   b.insertAdjacentHTML("afterbegin", '<svg viewBox="0 0 10 13" width="10" height="13" aria-hidden="true"><path d="M3 6.2V4.2a2 2 0 0 1 4 0v2" fill="none" stroke="var(--shackle)" stroke-width="1.4" stroke-linecap="round"/><rect x="1" y="5.6" width="8" height="6.6" rx="1.8" fill="var(--tape)"/></svg>');
   b.addEventListener("click", (e) => { e.stopPropagation(); choose(first.id); });

@@ -117,6 +117,11 @@ test("a setting that names the running app's own address names the version's, an
   // The terminal's own comes first, as for the app
   assert.deepEqual(Object.keys(await ownAddress([dir], "http://localhost:3000/", at, { BETTER_AUTH_URL: "https://example.test" })), ["NEXT_PUBLIC_APP_URL", "ORIGINS"]);
   assert.deepEqual([await ownAddress([dir], null, at, {}), await ownAddress([dir], "https://example.test/", at, {})], [{}, {}]);
+  // A SQLite file named by its full path in the app is the version's own
+  // copy; one anywhere else, and any other path, stay
+  const full = await tempFolder(t, "own-database", {}), copy = join(full, "..", "version");
+  await putFiles(full, { ".env": `DATABASE_URL="file:${full}/data/dev.db?mode=rwc"\nOTHER=file:/elsewhere/dev.db\nUPLOADS=${full}/uploads\n` });
+  assert.deepEqual(await ownAddress([full], null, at, {}, { repo: full, copy }), { DATABASE_URL: `file:${copy}/data/dev.db?mode=rwc` });
   // And the version's dev server is given it
   const repo = await tempFolder(t, "own-address-run", {
     "package.json": { scripts: { dev: "vite" }, devDependencies: { vite: "5" } }, ".gitignore": "node_modules\n.env\n", ".env": "APP_URL=http://localhost:3000\n",

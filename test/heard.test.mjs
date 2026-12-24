@@ -5,10 +5,12 @@
 // on the app's origin; a copy whose cookie went from it is let go once what
 // the browser sends now opens nothing
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
 import { test } from "node:test";
 import { join } from "node:path";
 import { tempFolder } from "./fixtures/folder.mjs";
 import { TAKE_HEADER, cookiePairs, copyGone, createTake, fromPerson, heardPrint, maybeSession } from "../src/host/take.mjs";
+import { accountIn } from "../src/no-refresh.mjs";
 import { savedRoles, savedState } from "../src/signin.mjs";
 import { createSigninLog } from "../src/signin-report.mjs";
 
@@ -76,7 +78,7 @@ async function hearing(t, { opens = async () => true, app = "http://127.0.0.1:30
     signedIn: async () => { const saved = (await savedRoles(repo)).find((r) => r.name === "member"); Object.assign(roles[1], saved?.borrowed ? { signin: "ok", borrowed: true } : { signin: "none", borrowed: undefined }); },
   };
   const take = createTake({ repo, garden, log, settleMs, fronts, opens: async (state, hrefs) => { checked.push(state); return opens(state, hrefs); } });
-  const hear = async (cookie, { site = "same-origin", origin = app } = {}) => { await take.heard({ cookie, site, origin }); await new Promise((done) => setTimeout(done, settleMs + 20)); await take.hearing; };
+  const hear = async (cookie, { site = "same-origin", origin = app, agent } = {}) => { await take.heard({ cookie, site, origin, agent }); await new Promise((done) => setTimeout(done, settleMs + 20)); await take.hearing; };
   const offer = (cookie, body = {}, site = "same-origin") => take.respond({ method: "POST", action: "take", origin: app, header: (name) => ({ [TAKE_HEADER]: take.token, "content-type": "application/json", cookie, "sec-fetch-site": site })[name], text: JSON.stringify({ storage: {}, seen: [], ...body }) });
   return { take, hear, offer, checked, roles, repo, log, member: () => roles[1] };
 }
@@ -97,6 +99,17 @@ test("an HttpOnly session heard on the garden's own requests is taken with no cl
   await h.hear("theme=dark; acme_session=Fe26.2**s3cret");
   await h.hear("acme_session=Fe26.2**s3cret; theme=light");
   assert.equal(h.checked.length, n, "the same sign-in, and a theme changes nothing");
+});
+
+test("a second browser open on the garden with nobody signed in says nothing of the first one's sign-in", async (t) => {
+  const h = await hearing(t, { opens: async (state) => state.cookies.some((c) => c.name === "acme_session") });
+  await h.hear("acme_session=1", { agent: "Chrome" });
+  assert.equal(h.member().borrowed, true, "taken from the first");
+  await h.hear("", { agent: "Claude" });
+  await h.hear("theme=dark", { agent: "Claude" });
+  assert.equal(h.member().borrowed, true, "the second never held it");
+  await h.hear("", { agent: "Chrome" });
+  assert.ok(!h.member().borrowed, "the first signed out");
 });
 
 test("only the person's own browser on the app's origin is heard, and nothing is heard twice when the page offers it itself", async (t) => {
@@ -200,4 +213,25 @@ test("in front of the app, an HttpOnly session heard on the proxy's own origin i
   assert.equal(front.checked.length, n + 1, "and its renewal, made anew by the app, is taken again");
   await front.hear("acme_session=Fe26.2**three", { origin: proxy, site: "cross-site" });
   assert.equal(front.checked.length, n + 1, "a page on another site is still not heard");
+});
+
+// Auth.js writes its cookie anew each time it is read, so only the app can
+// say whose it is: asked once, as the sign-in is saved, and kept as a print
+test("whose a sign-in is comes from the app's session endpoint where its cookie doesn't say, and outlives a cookie written anew", async (t) => {
+  const people = { "a1": "ana@example.test", "a2": "ana@example.test", "b1": "ben@example.test" };
+  const server = createServer((req, res) => {
+    const who = people[/authjs\.session-token=(\w+)/.exec(req.headers.cookie ?? "")?.[1]];
+    if (req.url !== "/api/auth/session") { res.writeHead(404); return res.end(); }
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(who ? { user: { email: who } } : null));
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => server.close());
+  const app = `http://127.0.0.1:${server.address().port}`, h = await hearing(t, { app });
+  const whose = async (value) => { await h.hear(`authjs.session-token=${value}`, { origin: app }); return accountIn(await savedState(h.repo, "member")); };
+  const ana = await whose("a1");
+  assert.match(ana, /^[0-9a-f]{16}$/);
+  assert.equal(await whose("a2"), ana, "the same person, their cookie written anew");
+  assert.notEqual(await whose("b1"), ana, "another");
+  assert.doesNotMatch(JSON.stringify(await savedState(h.repo, "member")), /example\.test/, "a print, never the address");
 });

@@ -150,8 +150,8 @@ export function createHost({
     signin: async (who) => {
       const file = (await savedRoles(repo)).find((s) => s.name === who)?.storageState, at = file && await garden.appAddress?.();
       if (!at) return null;
-      const { cookies, storage, session } = await frameSignin(file, new URL(at).origin);
-      return cookies.length || storage.length || session.length ? { cookies, storage, ...(session.length ? { session } : {}) } : null;
+      const { cookies, storage, session, account } = await frameSignin(file, new URL(at).origin);
+      return cookies.length || storage.length || session.length ? { cookies, storage, ...(session.length ? { session } : {}), ...(account ? { account } : {}) } : null;
     },
     // And, before that one, the ways its demo login opens pages
     appAt: async () => (await garden.appAddress?.().catch(() => null)) ?? null,
@@ -571,7 +571,7 @@ export function createHost({
   const hear = (decision, origin, header) => {
     if (!take || !HEARD.has(decision.type)) return;
     if (decision.type === "heard" && header(TAKE_HEADER) !== take.token) return;
-    take.heard({ cookie: header("cookie") ?? "", site: header("sec-fetch-site") ?? null, origin });
+    take.heard({ cookie: header("cookie") ?? "", site: header("sec-fetch-site") ?? null, origin, agent: header("user-agent") ?? "" });
   };
 
   // One page's history (page-history.mjs), asked for when the page is opened
