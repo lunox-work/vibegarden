@@ -12,15 +12,25 @@ const WHOLE_WORDS = {
 };
 const WHOLE_AT_ONCE = 2;
 const wholeShown = () => (mode === "replay" && replay?.change?.whole ? replay.change : null);
-function openWhole(c) {
+// behind: only what changed on none of its pages, the pages put away until it
+// is asked for again
+function openWhole(c, behind = false) {
   lightChangedPage(null);
   if (narrow()) openPanel("changesPanel", false);
-  if (wholeShown()?.id === c.id) return;
+  const shown = wholeShown();
+  if (shown?.id === c.id) {
+    if (!!shown.behind === behind) return;
+    shown.behind = behind;
+    changedChipsAgain();
+    wholeAgain();
+    shown.frame?.scrollTo({ top: 0 });
+    return;
+  }
   // One still being made ready goes before the others (want, src/host/stops.mjs)
   const stop = stopOf(c);
   if (stop?.state === "building" && stop.commit && LIVE.timeUrl) pastSaid(stop.commit, true).catch(() => {});
   const target = { id: `change:${c.id}`, type: "change", role, path: null, label: WHOLE_WORDS.title, status: "observed", evidence: [], whole: true };
-  choose(target.id, { page: target, change: { id: c.id, whole: true, role, parts: [] } });
+  choose(target.id, { page: target, change: { id: c.id, whole: true, behind, role, parts: [] } });
 }
 // Its part of the page: a comparison for each page there is one of
 function fillWhole(change, frame, asking) {
@@ -82,8 +92,11 @@ function wholeAgain() {
   const some = change.parts.length > 0, coming = paths.some((path) => changedPageState(c, path) === "coming") || (!some && changeState(c) === "coming");
   change.note.textContent = coming ? (some ? WHOLE_WORDS.more : WHOLE_WORDS.wait) : some ? ""
     : stopOf(c)?.why ?? (!changedPages(c).length ? WHOLE_WORDS.pages : !touchedPages(c).length ? WHOLE_WORDS.same : WHOLE_WORDS.none);
-  // On no page there is one of: what changed behind them, here
-  const rules = some ? [] : changedRules(c), key = JSON.stringify(rules);
+  // What changed behind no page there is one of, here
+  const rules = some ? pagelessRules(c) : changedRules(c), key = JSON.stringify(rules);
+  const alone = !!change.behind && some && rules.length > 0;
+  change.list.hidden = change.note.hidden = alone;
+  change.frame?.classList.toggle("behind-alone", alone);
   if (change.rules?.dataset.key === key || (!change.rules && !rules.length)) return;
   change.rules?.remove();
   change.rules = null;

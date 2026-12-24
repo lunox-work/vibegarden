@@ -61,6 +61,8 @@ function manager(fails = false) {
   return { ran, options: { has: () => true, start } };
 }
 
+// One page of a change before and after, on its own: past the list, whose card opens them all
+const openChanged = (page, id, path = null) => page.evaluate(([id, path]) => vibegardenTest.openChanged(id, path ?? undefined), [id, path]);
 test("packages installed from package.json (change-packages) are said on the side that ran with them (change-copy, visual-history) and by the page (viewer/visual.js); an install that failed says the installer's last line", async (t) => {
   const npm = manager(), out = await tempFolder(t, "contract-loose", {});
   const made = await site(t, { "src/main.js": main("Old", false), ...withVite("4", "3") }, { "src/main.js": main("New", false), ...withVite("5") }, () => ({ out, packages: createPackages(out, npm.options) }));
@@ -79,7 +81,7 @@ test("packages installed from package.json (change-packages) are said on the sid
   await page.setContent(renderHtml(graph, { testHooks: true, live: { changes: said(changes), visual: VISUAL } }));
   await grown(page);
   await opened(page);
-  await page.locator(`#changesList .change[data-id="${changes[0].id}"] button.change-chip`).first().click();
+  await openChanged(page, changes[0].id);
   await page.locator(".changed-page .changed-loose").waitFor({ timeout: 5000 });
   assert.equal(await page.locator(".changed-page .changed-loose").innerText(), `Before: ${LOOSE_PACKAGES}`);
   assert.deepEqual(errors, []);
@@ -110,11 +112,11 @@ test("a version that can't be opened is told once for its change (visual-history
   await grown(page);
   await opened(page);
   const row = page.locator(`#changesList .change[data-id="${newest.id}"]`);
-  assert.equal(await row.locator("button.change-chip").count(), 0, "no button that would open the same dead end");
+  assert.equal(await row.locator(".change-count").count(), 0, "no count of what can't be seen");
   assert.equal(await row.locator(".change-chip").count(), 0, "nor a name with nowhere to go");
   assert.doesNotMatch(await row.innerText(), /No before and after|No visible changes/, "and nothing said of it");
   await page.evaluate(() => vibegardenTest.setRole("guest"));
-  assert.equal(await row.locator("button.change-chip").count(), 0, "in another journey too");
+  assert.equal(await row.locator(".change-count").count(), 0, "in another journey too");
   assert.deepEqual(errors, []);
 });
 
