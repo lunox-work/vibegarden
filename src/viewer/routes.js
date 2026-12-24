@@ -199,7 +199,7 @@ function routeTrace(source, dest) {
   if (dest.parent?.id === source.page.id && !dest.lie) {
     points = [...dest.limbs, dest.segment].flatMap((w) => w.samples.map((p) => moved(swayPage(w), p)));
   } else {
-    const from = moved(source, source.segment.to), to = moved(dest, dest.segment.to);
+    const from = moved(source, stopSpot(source)), to = moved(dest, stopSpot(dest));
     const lift = Math.min(24, Math.hypot(to.x - from.x, to.y - from.y) * 0.2);
     const curve = {
       from, to,
@@ -325,6 +325,29 @@ function drawRoutes(fr, px) {
 const NODE_R = 4.4, NODE_RIM = 1.6, NODE_RING = 1.5;
 // One size for every node; a little smaller on a tree drawn small
 const nodeR = () => NODE_R * (0.6 + 0.4 * routeZoom());
+// On a fir (fir.js) a standing page's node is a bauble hung from the end of
+// its bough by a thread, swinging a little in its own time: bigger than a
+// node, matt, under a small cap. It says what a node says: a ball in its
+// line's colour for a page the browser opened, a clear one, its rim alone,
+// for a pending page
+const BAUBLE_R = 1.7, BAUBLE_THREAD = 12;
+const baubled = (n) => !!model?.fir && !n.lie && !groundRootOf(n);
+// A bauble is a thing on the tree, so it grows with the tree as the view
+// comes closer: how many times its size at the whole tree's view, and its
+// radius on the screen now
+const baubleZoom = () => clamp(cam.k / fitView().k, 1, 8);
+const baubleR = () => nodeR() * BAUBLE_R * baubleZoom();
+// How far round its thread a bauble has swung now, in radians
+function baubleSwing(n) {
+  if (reduceMotion) return 0;
+  const own = (hash(`bauble:${n.page.path}`) % 1000) / 1000, t = performance.now() / 1000;
+  return 0.075 * Math.sin(t * (1.5 + 0.5 * own) + own * TAU) + 0.03 * Math.sin(t * 0.63 + own * 9);
+}
+// Where a page's node is: the end of its stem, or hung under it
+function stopSpot(n) {
+  const p = n.segment.to;
+  return baubled(n) ? { x: p.x, y: p.y - (BAUBLE_THREAD * baubleZoom() + baubleR()) / cam.k } : p;
+}
 // A node's alpha: the page in hand at full strength, the rest fading under a
 // hover and a search that doesn't match them
 function nodeAlpha(n) {
@@ -338,17 +361,41 @@ function drawStops(vf, px) {
   const node = (n) => {
     if (hushed(n)) return;
     const s = n.segment;
-    const come = vf === Infinity ? 1 : clamp((vf - s.arc1) / 24, 0, 1);
+    // The farthest page's node is whole once the veins have reached the end of the wood
+    const come = vf >= model.maxArc ? 1 : clamp((vf - s.arc1) / 24, 0, 1);
     if (!come) return;
-    const p = s.to, colour = s.shade ?? (n.routeColor ? routeStyle(n.routeColor) : col("nodeMuted"));
+    let p = stopSpot(n);
+    const ball = baubled(n), colour = s.shade ?? (n.routeColor ? routeStyle(n.routeColor) : col("nodeMuted"));
     const held = n === hotSec || n === focusSec || n.page === selectedPage() || n === routeHover?.source;
-    const R = (held ? r * 1.3 : r) * px;
+    const R = (held ? 1.3 : 1) * (ball ? baubleR() : r) * px;
     ctx.globalAlpha = nodeAlpha(n) * come * (n.fade ?? 1);
-    ctx.fillStyle = col("paper"); ctx.beginPath(); ctx.arc(p.x, p.y, R + NODE_RIM * px, 0, Math.PI * 2); ctx.fill();
+    if (ball) {
+      // Swung about the end of its bough, on its thread, under its cap
+      const sw = baubleSwing(n), len = s.to.y - p.y;
+      p = { x: s.to.x + Math.sin(sw) * len, y: s.to.y - Math.cos(sw) * len };
+      const q = px * baubleZoom(), ux = (s.to.x - p.x) / len, uy = (s.to.y - p.y) / len, cap = { x: p.x + ux * (R + 1.2 * q), y: p.y + uy * (R + 1.2 * q) };
+      ctx.strokeStyle = col("baubleCap", 0.9); ctx.lineWidth = 0.7 * q; ctx.lineCap = "butt";
+      ctx.beginPath(); ctx.moveTo(s.to.x, s.to.y); ctx.lineTo(cap.x, cap.y); ctx.stroke();
+      ctx.lineWidth = 2.6 * q; ctx.beginPath(); ctx.moveTo(p.x + ux * (R - 0.4 * q), p.y + uy * (R - 0.4 * q)); ctx.lineTo(cap.x, cap.y); ctx.stroke();
+      // Solid, however faint it is drawn: a muted ball is paler, and no needles show through it
+      const faint = ctx.globalAlpha;
+      ctx.globalAlpha = come * (n.fade ?? 1);
+      ctx.fillStyle = col("paper"); ctx.beginPath(); ctx.arc(p.x, p.y, R, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = faint;
+    } else {
+      ctx.fillStyle = col("paper"); ctx.beginPath(); ctx.arc(p.x, p.y, R + NODE_RIM * px, 0, Math.PI * 2); ctx.fill();
+    }
     if (n.page.status === "observed") { ctx.fillStyle = colour; ctx.beginPath(); ctx.arc(p.x, p.y, R, 0, Math.PI * 2); ctx.fill(); }
     else {
       ctx.strokeStyle = colour; ctx.lineWidth = NODE_RING * px;
       ctx.beginPath(); ctx.arc(p.x, p.y, R - (NODE_RING / 2) * px, 0, Math.PI * 2); ctx.stroke();
+    }
+    if (ball) {
+      // Matt, and round: lit softly from up and to the left, in shade below
+      const k = n.page.status === "observed" ? 1 : 0.5, round = ctx.createRadialGradient(p.x - R * 0.32, p.y + R * 0.36, R * 0.05, p.x - R * 0.1, p.y + R * 0.12, R * 1.08);
+      round.addColorStop(0, col("baubleGlint", 0.26 * k)); round.addColorStop(0.5, col("baubleGlint", 0)); round.addColorStop(0.62, col("baubleShade", 0)); round.addColorStop(1, col("baubleShade", 0.34 * k));
+      ctx.fillStyle = round; ctx.beginPath(); ctx.arc(p.x, p.y, R, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = col("baubleShade", 0.22); ctx.lineWidth = 0.6 * px; ctx.beginPath(); ctx.arc(p.x, p.y, R - 0.3 * px, 0, Math.PI * 2); ctx.stroke();
     }
     const traced = routeHover?.pages.has(n);
     if (held || traced) {

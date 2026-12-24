@@ -364,7 +364,8 @@ function buildTree(roleName, shape = null, only = null, whole = false) {
   function stem(k, p, dir, arc, via) {
     // Thin wood bends more than thick; a page with no children most
     const thin = clamp(1.2 - k.r / R.r, 0.2, 1);
-    k.bend = bendOf(k.page.path); k.way = [lerp(0.5, 0.28, k.bough), 0.55, lerp(0.8, 0.35, k.bough) * thin];
+    // A fir's bough doesn't arch over: it sweeps out and its end turns up
+    k.bend = bendOf(k.page.path); k.way = fir && !k.pole && !k.off ? [0.85, 0.55, 0] : [lerp(0.5, 0.28, k.bough), 0.55, lerp(0.8, 0.35, k.bough) * thin];
     const [lift, follow, droop] = k.way, c = curve(p, dir, k.pos, lift, follow, k.bend, droop);
     Object.assign(k, { from: p, c1: c.c1, c2: c.c2, endDir: c.endDir, len: c.len, arc0: arc, arc1: arc + c.len, limbs: via });
     k.angle = Math.atan2(k.pos.x - p.x, k.pos.y - p.y);
@@ -478,7 +479,7 @@ function buildTree(roleName, shape = null, only = null, whole = false) {
   // Up a fir's pole from page n, a limb to each bough in turn, so its lines
   // and its wood are drawn as any fork's are; then the next page on the pole
   function pole(n, kids) {
-    const up = (k) => k.attach ?? k.pos.y + FIR_DROOP * Math.abs(k.pos.x);
+    const up = (k) => k.attach ?? firLeaves(k.pos);
     const boughs = kids.filter((k) => !k.pole).sort((a, b) => up(a) - up(b)), next = kids.filter((k) => k.pole);
     let p = n.pos, arc = n.arc1, via = [], girth = 0, below = null;
     boughs.forEach((k, i) => {
@@ -488,7 +489,7 @@ function buildTree(roleName, shape = null, only = null, whole = false) {
       if (below) below.r1 = limb.r0; else girth = limb.r0;
       limbs.push(limb);
       below = limb; via = [...via, limb]; arc = limb.arc1; p = q;
-      stem(k, q, { x: Math.sign(k.pos.x) || 1, y: -0.1 }, arc, via);
+      stem(k, q, { x: Math.sign(k.pos.x) || 1, y: 0.3 }, arc, via);
     });
     for (const k of next) { stem(k, p, { x: 0, y: 1 }, arc, via); if (!below) girth = Math.max(girth, k.r); }
     return girth;

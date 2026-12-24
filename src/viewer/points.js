@@ -144,8 +144,11 @@ function positionPoints({ decide = true } = {}) {
   for (const n of model.branches) {
     // Anchored on the page's node, at the end of its stem; the label sits
     // level with it (labelPass)
-    const p = toScreen(n.segment.to.x, n.segment.to.y);
+    const at = stopSpot(n), p = toScreen(at.x, at.y);
     n.el.style.transform = `translate(${p.x}px,${p.y}px)`;
+    // Clear of a bauble, which is bigger than a node and grows with the view (routes.js)
+    const off = baubled(n) ? `${(LABEL_OFF + baubleR() - nodeR()).toFixed(1)}px` : "";
+    if (n.el._off !== off) { n.el._off = off; if (off) n.el.style.setProperty("--label-off", off); else n.el.style.removeProperty("--label-off"); }
     // Labels lean away from the branch they hang off; on the ground, away
     // from the trunk
     const lying = groundRootOf(n)?.lie.kind === "fallen";
@@ -236,7 +239,7 @@ function labelPass() {
   const sel = selectedPage();
   // Every node, which no label may cover: a label over another page's node
   // would read as that page's
-  const nodes = model.branches.filter((n) => !hushed(n)).map((n) => ({ n, ...toScreen(n.segment.to.x, n.segment.to.y) })), nr = nodeR() + NODE_RIM + 2;
+  const nodes = model.branches.filter((n) => !hushed(n)).map((n) => { const at = stopSpot(n); return { n, ...toScreen(at.x, at.y) }; }), nr = model.fir ? baubleR() + NODE_RIM + 2 : nodeR() + NODE_RIM + 2;
   // Every page's own stem, for counting the wood a label would cross
   const wood = model.branches.map((n) => {
     const pts = n.segment.samples.filter((_, i) => i % 2 === 0).map((s) => ({ ...toScreen(s.x, s.y), r: s.r * cam.k }));
@@ -252,7 +255,7 @@ function labelPass() {
     if (!n.tagW) n.tagW = n.el.firstChild.offsetWidth;
     const w = n.tagW || 14 + n.page.label.length * 7, h = 21;
     n.spots = [];
-    const p = toScreen(n.segment.to.x, n.segment.to.y), o = LABEL_OFF;
+    const at = stopSpot(n), p = toScreen(at.x, at.y), o = LABEL_OFF + (baubled(n) ? baubleR() - nodeR() : 0);
     // A label in view keeps its side unless the other is clearly better
     const side = labelsInView() && n.el._side !== undefined && !n.el.classList.contains("quiet") ? n.el._side : null;
     for (const left of [n.prefLeft, !n.prefLeft]) {
