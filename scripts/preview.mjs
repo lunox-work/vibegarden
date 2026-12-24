@@ -3,6 +3,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { pickStops } from "../src/change-stops.mjs";
 import { renderHtml } from "../src/render.mjs";
 import { withBackendChanges, withChanges, withNursery } from "../test/fixtures/sample-graph.mjs";
 import { picturedSampleGraph } from "../test/fixtures/sample-pictures.mjs";
@@ -15,5 +16,5 @@ await mkdir(dirname(file), { recursive: true });
 // app's history fills the list of changes down the left. Pages nothing
 // links to, of several kinds, stand on the bed round the trunk
 const graph = withNursery(withChanges(withBackendChanges(await picturedSampleGraph(dirname(file), { roles: ["member", "guest", "admin", "staff"], needs: { admin: "none", staff: "out" } }))));
-await writeFile(file, renderHtml(graph));
+await writeFile(file, renderHtml({ ...graph, stops: pickStops(graph.changes).ids }));
 console.log(`Preview: ${file}`);

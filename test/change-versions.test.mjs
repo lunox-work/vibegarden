@@ -177,10 +177,11 @@ test("a config that looks at the commit has every version opened, and a style fi
   assert.equal(pagesAsked(styled.asked), 4);
 });
 
-test("versions with the same packages run in one warm copy, started once, and nothing prepared is left once it ends", async (t) => {
+test("versions with the same packages run in one warm copy, started once, and nothing prepared is left once nothing more is asked for", async (t) => {
   const { run } = await history(t, [{ "src/main.js": words("1") + "document.body.textContent = 1;" }, { "src/main.js": "document.body.textContent = 2;" }, { "src/main.js": "document.body.textContent = 3;" }]);
-  const { out, asked } = await run();
+  const { api, out, asked } = await run();
   assert.deepEqual(startsOf(asked), ["cold"], "three versions for two changes, from one start");
+  await api.tidy();
   assert.ok(!(await readdir(out)).includes("prepared"));
 });
 
@@ -251,4 +252,13 @@ test("a version whose packages can't be installed is never started, says the ins
   assert.deepEqual(api.comparisons.whole, { c0: "npm error code E404", c1: "npm error code E404" });
   assert.deepEqual(api.comparisons.pages.c2, { guest: { "/": "ready", "/orders": "ready" } });
   assert.deepEqual(Object.keys(api.comparisons.prefetch).sort(), ["c0", "c1", "c2"]);
+});
+
+test("a change whose version may open on another try isn't said to look the same: nothing of it was seen", async (t) => {
+  const step = (n, pkg) => ({ "src/main.js": `document.body.textContent = ${n};`, "package.json": JSON.stringify({ scripts: { dev: "vite" }, devDependencies: { vite: String(pkg) } }), "package-lock.json": `{"lockfileVersion":3,"n":${pkg}}` });
+  const { run } = await history(t, [step(1, 5), step(2, 6)]);
+  const packages = { take: async () => { throw Object.assign(new Error("This version’s packages couldn’t be installed."), { why: { retry: true } }); }, clear: async () => {} };
+  const { api } = await run({ packages });
+  const [entry] = Object.keys(api.comparisons.prefetch).map((id) => ({ id, kind: "commit" }));
+  assert.deepEqual([entry.id, api.comparisons.pages.c0, api.alike(entry)], ["c0", undefined, false]);
 });

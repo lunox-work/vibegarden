@@ -124,17 +124,14 @@ function retryHashOpen() {
 // their pages are compared (renderChanges, changes.js): the garden may not
 // have read the turn yet. Its card is shown at once, and its first page as
 // soon as there is something to open, unless the person has moved on. One
-// that isn't among the newest is read back to, once the newest have had time
-const CHANGE_COMES_MS = 8000, CHANGE_WAIT_MS = 120000, CHANGE_PAGES_BACK = 10;
+// that isn't among the changes shown leaves the tree as it is
+const CHANGE_COMES_MS = 8000, CHANGE_WAIT_MS = 120000;
 function openNamedChange(want) {
   want.since ??= performance.now();
   const waited = performance.now() - want.since;
   const c = allChanges().find((x) => [x.id.slice(x.id.indexOf(":") + 1), ...(x.landed ?? [])].some((id) => id.startsWith(want.value)));
-  want.timer ??= setTimeout(() => { if (hashTarget === want) retryHashOpen(); }, CHANGE_COMES_MS + 50);
-  if (!c) {
-    if (waited > CHANGE_COMES_MS && changesHeld.more && older === null && (want.back = (want.back ?? 0) + 1) <= CHANGE_PAGES_BACK) olderChanges();
-    return;
-  }
+  want.timers ??= [CHANGE_COMES_MS, CHANGE_WAIT_MS].map((ms) => setTimeout(() => { if (hashTarget === want) retryHashOpen(); }, ms + 50));
+  if (!c) { if (waited > CHANGE_WAIT_MS) hashTarget = null; return; }
   const path = openPages(c)[0], n = path ? changedNode(c, path) ?? removedPage(c, path) : null;
   if (n) { hashTarget = null; openChangedPage(n, c); return; }
   if (!want.shown) {

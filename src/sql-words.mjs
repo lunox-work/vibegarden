@@ -53,6 +53,8 @@ function whom(roles = []) {
 export function policyWords(stmt) {
   const what = WHAT[stmt.cmd_name ?? "all"] ?? null;
   if (!what) return null;
+  // A restrictive one lets nobody in: it narrows what the others allow
+  if (stmt.permissive !== true) return { what, value: null };
   const conditions = [stmt.qual, stmt.with_check].filter(Boolean);
   if (conditions.length === 2 && JSON.stringify(strip(conditions[0])) !== JSON.stringify(strip(conditions[1]))) return { what, value: null };
   const who = whom(stmt.roles), said = conditions.length ? which(conditions[0]) : null;

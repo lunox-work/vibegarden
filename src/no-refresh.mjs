@@ -19,6 +19,7 @@
 // An opaque session cookie (Auth.js's or Better Auth's session token) is
 // the session itself, not a refresh token: it is kept as it is.
 // Spec: docs/specs/2026-12-18-sign-in-that-holds-design.md, F2
+import { createHash } from "node:crypto";
 
 // A name made for a refresh token alone: refresh_token, refreshToken,
 // sb-refresh-token, __refresh_abc, jwt-refresh
@@ -228,11 +229,13 @@ export function peopleIn(state) {
   const subs = [...new Set(holders(state).map((h) => h.sub))].sort();
   return subs.length ? subs.join(" ") : null;
 }
-// Whose sign-in a state is, as far as it says: those users, else Better Auth's session cookie, the same for as long as the
-// session lasts. Null where it can't be told (Auth.js writes its cookie anew
-// each time it is read). To compare two, never to show or keep
+// Whose sign-in a state is, as a print: those users, else the one the app
+// named as it was saved (account, withAccount in src/signin.mjs), else Better
+// Auth's session cookie, the same for as long as the session lasts. Null
+// where it can't be told
 export function accountIn(state) {
-  return peopleIn(state) ?? (state?.cookies ?? []).find((c) => /better-auth\.session_token$/.test(c.name))?.value ?? null;
+  const whose = peopleIn(state) ?? state?.account ?? (state?.cookies ?? []).find((c) => /better-auth\.session_token$/.test(c.name))?.value;
+  return whose ? createHash("sha256").update(whose).digest("hex").slice(0, 16) : null;
 }
 // Auth.js's (v4 and v5, chunked, __Secure- and __Host- prefixed) and Better Auth's
 const SERVER_SESSION = /^(?:__(?:Secure|Host)-)?(?:authjs|next-auth)\.session-token(?:\.\d+)?$|^(?:__(?:Secure|Host)-)?better-auth\.session_token$/;

@@ -388,7 +388,20 @@ export const NO_ADDRESS = "no page of theirs has an address to open yet", PAST_L
 // long), whose pages nothing tries again until the person asks: neither a
 // demo login nor its copy will run there, so it is "stuck", never "trying"
 // or "making"
+// The pages of a journey shown with a demo login that are another user's:
+// it was let in and sent on from them (a dietitian from /patient/plan to
+// /dietitian), not to sign in or to finish signing up, and another signed-in
+// user opened them. No sign-in as this one would. (role, path) → whether
+function anothersIn(pictures) {
+  const by = new Map();
+  for (const p of pictures?.values() ?? []) if (p.role !== "guest" && (p.status === "captured" || (isSketch(p) && p.screenshot))) by.set(p.path, (by.get(p.path) ?? new Set()).add(p.role));
+  return (role, path) => {
+    const p = pictures?.get(sketchKey(role, path));
+    return !!p?.landed && !p.screenshot && !SIGNIN_PATH.test(p.landed) && !STEP.test(p.landed) && [...by.get(path) ?? []].some((r) => r !== role);
+  };
+}
 export function demoOf(graph, pictures, demos = null, copies = false, asked = null, stopped = null, inside = false, { limit = null, settled = false, halted = null } = {}) {
+  const anothers = anothersIn(pictures);
   for (const role of graph.roles ?? []) {
     delete role.demo;
     delete role.ranOut;
@@ -420,7 +433,7 @@ export function demoOf(graph, pictures, demos = null, copies = false, asked = nu
     // Opened from a copy alone; or here, with some left that a copy may open
     const here = tried.some((p) => p.screenshot && !p.copy), more = state === "ready" && here && copies && !left ? tried.filter(serverKept).length : 0;
     const auto = state === "ready" && !demos.has(role.name) && !stopped?.has(role.name);
-    role.demo = { state, opened, of: pages.length, ...(tried.some((p) => p.screenshot && p.way === "server") ? { appData: true } : {}), ...(tried.some((p) => p.screenshot && p.samples) ? { samples: true } : {}), ...(copied && !here ? { copy: true } : {}), ...(more ? { more, ...(asked?.has(role.name) && demos.has(role.name) ? { opening: true } : {}) } : {}), ...(state === "stuck" && often ? { why: often } : {}), ...(state === "none" ? { why: !pages.length ? ALL_VISITORS : untried.length ? PAST_LIMIT : NO_ADDRESS } : {}), ...(state === "stuck" && inside ? { init: true } : {}), ...(auto ? { auto } : {}) };
+    role.demo = { state, opened, of: pages.filter((n) => !anothers(role.name, n.path)).length, ...(tried.some((p) => p.screenshot && p.way === "server") ? { appData: true } : {}), ...(tried.some((p) => p.screenshot && p.samples) ? { samples: true } : {}), ...(copied && !here ? { copy: true } : {}), ...(more ? { more, ...(asked?.has(role.name) && demos.has(role.name) ? { opening: true } : {}) } : {}), ...(state === "stuck" && often ? { why: often } : {}), ...(state === "none" ? { why: !pages.length ? ALL_VISITORS : untried.length ? PAST_LIMIT : NO_ADDRESS } : {}), ...(state === "stuck" && inside ? { init: true } : {}), ...(auto ? { auto } : {}) };
     // A sign-in that ran out (the garden never renews one) is stood in for
     // the same way, and said: ranOut. A fresh one takes its place
     if (state === "ready" && (demos.has(role.name) || auto)) Object.assign(role, { signin: "demo", state: DEMO_STATE, label: roleLabel({ ...role, label: DEMO_STATE }), ...(role.signin === "out" ? { ranOut: true } : {}) });
@@ -680,6 +693,7 @@ function theirsOf(graph, pictures) {
 // page that a signed-in journey opened isn't broken: a visitor can't see
 // it, and someone can. Spec: docs/specs/2026-12-12-ground-design.md
 export function brokenOf(graph, pictures) {
+  const anothers = anothersIn(pictures), demoed = new Set((graph.roles ?? []).filter((r) => r.signin === "demo").map((r) => r.name));
   const opened = new Set(everyView(graph).filter((n) => n.role !== "guest" && n.status === "observed").map((n) => n.path));
   const waiting = new Set((graph.roles ?? []).filter((r) => needsSignin(r) || r.signin === "demo").map((r) => r.name));
   for (const page of everyView(graph)) {
@@ -692,8 +706,9 @@ export function brokenOf(graph, pictures) {
     page.broken = broken;
     // A way in (/auth/callback, /reset-password) that sends a signed-in user
     // on, or back to sign in, is no page of theirs a sign-in would open: the
-    // viewer never counts it as one that needs a sign-in (walledOff)
-    if (page.role !== "guest" && page.status !== "observed" && DOOR_PAGE.test(page.path)) page.door = true; else delete page.door;
+    // viewer never counts it as one that needs a sign-in (walledOff). Nor is
+    // another user's page a demo login was sent on from
+    if (page.role !== "guest" && page.status !== "observed" && (DOOR_PAGE.test(page.path) || (demoed.has(page.role) && anothers(page.role, page.path)))) page.door = true; else delete page.door;
   }
 }
 

@@ -20,6 +20,7 @@ import { readDemo } from "../src/demo/read.mjs";
 import { ironSeal, readSealed, sessionPayload } from "../src/demo/sealed.mjs";
 import { placePackages } from "../src/place-packages.mjs";
 import { appContext, walk } from "../src/routes/files.mjs";
+import { tempFolder } from "./fixtures/folder.mjs";
 
 const base = await realpath(await mkdtemp(join(tmpdir(), "vibegarden-copy-sessions-")));
 test.after(() => rm(base, { recursive: true, force: true }));
@@ -155,6 +156,18 @@ test("a copy finds its app's server in the scripts its dev script runs, and serv
   // The same rule as 16's Turbopack rules in withVibegarden: 15.6 by its version alone
   assert.deepEqual(await linkedArgs(await at("15.6.0-canary.12", ""), "next"), ["--webpack"]);
   assert.deepEqual([[16, 0], [15, 6], [15, 5], [14, 2], []].map(nextLikeSixteen), [true, true, false, false, false]);
+});
+
+test("a postcss.config.js written as a module gets the name webpack reads it by, in the copy, and no other config does", async (t) => {
+  const MODULE = 'const config = { plugins: {} };\n\nexport default config;\n', names = async (files, version = "16.0.1") => {
+    const dir = await tempFolder(t, "postcss", { "package.json": {}, "node_modules/next/package.json": { version }, ...files });
+    await linkedArgs(dir, "next");
+    return (await readdir(dir)).filter((name) => name.startsWith("postcss"));
+  };
+  assert.deepEqual(await names({ "postcss.config.js": MODULE }), ["postcss.config.mjs"]);
+  assert.deepEqual(await names({ "postcss.config.js": "module.exports = { plugins: {} };\n" }), ["postcss.config.js"]);
+  assert.deepEqual(await names({ "postcss.config.js": MODULE, "package.json": { type: "module" } }), ["postcss.config.js"], "read as one already");
+  assert.deepEqual(await names({ "postcss.config.js": MODULE }, "15.1.0"), ["postcss.config.js"], "webpack all along: as the app has it");
 });
 
 // The copy's node_modules as startCopy makes it: a folder of links to the app's

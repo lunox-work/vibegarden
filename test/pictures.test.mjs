@@ -567,6 +567,32 @@ test("a visitor stopped at sign-in makes Member a journey that needs one; a save
   assert.deepEqual((await as("ben", 1)).sort(), ["member /", "member /pricing"]);
   assert.deepEqual(await as("ben", 2), []);
 
+  // Signed out, then another person: nothing the last one saw stands as theirs
+  await rm(join(out, "..", "sessions", "app", "member.json"));
+  await g.signedIn();
+  await settle(g);
+  assert.equal(page("member", "/pricing").status, "observed", "what was seen stays while nobody is signed in");
+  const n = calls.length, seen = [], stop = g.subscribe((s) => { const p = s.graph?.nodes.find((x) => x.path === "/pricing")?.views.member; if (p && s.graph.roles.find((r) => r.name === "member").signin !== "none") seen.push([calls.length > n, p.status]); });
+  assert.deepEqual((await as("cam", 1)).sort(), ["member /", "member /pricing"]);
+  stop?.();
+  assert.ok(seen.every(([opened, status]) => opened || status !== "observed"), "pending until it is opened as them");
+  // The same person again, after a sign-out: their pages are theirs still
+  const file = join(out, "..", "sessions", "app", "member.json"), held = await readFile(file, "utf8");
+  await rm(file);
+  await g.signedIn();
+  await writeFile(file, held);
+  const m = calls.length;
+  await g.signedIn();
+  await settle(g);
+  assert.deepEqual(calls.slice(m).flat(), []);
+  // Another person's saved under the same name by a terminal, which tells
+  // the garden nothing: seen on disk
+  const last = calls.length;
+  await writeFile(file, held.replace(/e30\.[\w-]+\.x/, `e30.${Buffer.from(JSON.stringify({ sub: "dan", exp: 1 })).toString("base64url")}.x`));
+  for (let i = 0; i < 60 && calls.length === last; i++) await new Promise((r) => setTimeout(r, 50));
+  await settle(g);
+  assert.deepEqual(calls.slice(last).flat().sort(), ["member /", "member /pricing"]);
+
   // Try again: the page alone, taken again
   assert.equal(g.retakePages([pictureKey("member", "/pricing"), "member /nowhere"]), 1);
   await settle(g);
@@ -1283,19 +1309,23 @@ test("addresses guessed from the code: tried in turn, one that opens the page is
   assert.deepEqual(found.get("/blog/:slug"), ["/blog/hello-world"], "a content file in the route's folder");
 
   // /events/gone isn't there: the app's not-found page
+  // and the app is too busy for /events/42 the first time
   const calls = [], fake = fakeBrowser([]);
+  let busy = true;
   const takePictures = async (o) => {
     calls.push(o.targets.filter((x) => x.url).map((x) => `${x.url}${x.guess ? " (guess)" : ""}`));
     const gone = o.targets.filter((x) => x.url === "/events/gone");
     for (const x of gone) o.onPicture({ role: x.role, path: x.path, status: "failed", reason: "Showed the app's not-found page", url: "http://localhost/events/gone", at: new Date().toISOString() });
-    await fake({ ...o, targets: o.targets.filter((x) => x.url && !gone.includes(x)) });
+    const late = busy ? o.targets.filter((x) => x.url === "/events/42") : [];
+    for (const x of late) { busy = false; o.onPicture({ role: x.role, path: x.path, status: "failed", reason: "page.goto: Timeout 15000ms exceeded.", retry: true, at: new Date().toISOString() }); }
+    await fake({ ...o, targets: o.targets.filter((x) => x.url && !gone.includes(x) && !late.includes(x)) });
   };
   const g = createGarden({ repo, out, appUrl: await appServer(t), pictures: true, takePictures, throttleMs: 0, pictureDelayMs: 0 });
   t.after(() => g.close());
   await g.start();
-  for (let i = 0; i < 400 && calls.length < 2; i++) await new Promise((r) => setTimeout(r, 5));
+  for (let i = 0; i < 400 && calls.length < 3; i++) await new Promise((r) => setTimeout(r, 5));
   await settle(g);
-  assert.deepEqual(calls, [["/", "/blog/hello-world (guess)", "/events/gone (guess)"], ["/events/42 (guess)"]]);
+  assert.deepEqual(calls, [["/", "/blog/hello-world (guess)", "/events/gone (guess)"], ["/events/42 (guess)"], ["/events/42 (guess)"]], "one that ran out of time once more");
   const page = (path) => oldShape(g.graph).nodes.find((n) => n.type === "page" && n.path === path);
   assert.equal(page("/events/:id").status, "observed", "the guess that opened it");
   assert.equal(page("/events/:id").broken ?? null, null, "the one that didn't left nothing behind");
@@ -1312,6 +1342,21 @@ const sketchGraph = () => ({ roles: [{ name: "guest", kind: "account" }, { name:
 ] });
 const sketched = (role, path, extra = {}) => ({ role, path, status: "sketch", at: at(20), url: `http://localhost:5210${path}`, screenshot: `shots/sketch-${role}-${path.length}-desktop.jpg`, heading: "Your account", summary: "", ...extra });
 const withSketches = (map, ...entries) => { for (const e of entries) map.set(sketchKey(e.role, e.path), e); return map; };
+
+// A dietitian's demo login is let in and sent on from a patient's pages:
+// none of them is one a sign-in as a dietitian would open
+test("another user's page a demo login was sent on from is not one that needs a sign-in, nor counted against it", () => {
+  const roles = ["guest", "nutri", "patient"], paths = ["/nutri", "/patient", "/reports", "/welcome"];
+  const graph = { roles: roles.map((name) => ({ name, kind: "account" })), edges: [], nodes: roles.flatMap((role) => paths.map((path) => pageNode(path, { id: `route:${role}:${path}`, role }))) };
+  const sent = (role, path, landed) => sketched(role, path, { screenshot: null, landed, reason: `Went to ${landed} instead` });
+  const g = applyPictures(graph, withSketches(pics(...paths.map((path) => ({ path, status: "gate", at: at(1) }))),
+    sketched("nutri", "/nutri"), sent("nutri", "/patient", "/nutri"), sent("nutri", "/reports", "/nutri"), sent("nutri", "/welcome", "/login"),
+    sent("patient", "/nutri", "/patient"), sketched("patient", "/patient"), sent("patient", "/reports", "/patient"), sketched("patient", "/welcome")), { saved: new Set(), demos: new Set() });
+  const doors = (role) => oldShape(g).nodes.filter((n) => n.role === role && n.door).map((n) => n.path);
+  assert.deepEqual([doors("nutri"), doors("patient")], [["/patient"], ["/nutri"]], "not one nobody opened, nor one it was sent to sign in from");
+  const demo = (role) => { const d = g.roles.find((r) => r.name === role).demo; return [d.state, d.opened, d.of]; };
+  assert.deepEqual([demo("nutri"), demo("patient")], [["ready", 1, 3], ["ready", 2, 3]]);
+});
 
 test("a sketch never opens its page: it stays pending, with its reason, no vein and no reach, and its journey still needs a sign-in", () => {
   const visitor = [captured("/", { links: ["/account"] }), { path: "/account", status: "gate", at: at(1) }];

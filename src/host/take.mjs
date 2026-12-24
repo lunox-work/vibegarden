@@ -79,7 +79,7 @@ import { roleUser } from "../journeys.mjs";
 import { NO_SIGNIN_LOG } from "../signin-report.mjs";
 import { looksLikeSession, sessionNamed } from "../signin-words.mjs";
 import { createHash } from "node:crypto";
-import { borrowOff, borrowedState, browserIs, dropBorrowed, opensWith, saveBorrowed, savedOrigin, savedPrint, savedState, setBorrowOff, setBrowserIs, signinPrint, whose } from "../signin.mjs";
+import { borrowOff, borrowedState, browserIs, dropBorrowed, opensWith, saveBorrowed, savedOrigin, savedPrint, savedState, setBorrowOff, setBrowserIs, signinPrint, whose, withAccount } from "../signin.mjs";
 import { DUE_MS, copyEnds, sameSession } from "../no-refresh.mjs";
 import { pageHref } from "../app-base.mjs";
 import { MAX_SESSION_KEYS } from "../session-storage.mjs";
@@ -213,13 +213,18 @@ export function createTake({ repo, garden, opens = opensInBrowser, opensMs = OPE
     return no({ who, signedOut: true });
   }
 
-  // What the person's browser last sent the app's origin ({ print, pairs }),
-  // and the host's own offer of it, waiting for the page's (hearing)
-  let heardLast = null, heardWait = null, hearing = null;
+  // What each of the person's browsers, by its name (agent), last sent the
+  // app's origin ({ print, pairs }), with the host's own offer of it, waiting
+  // for the page's (wait), and the offer under way (hearing). Each by itself:
+  // a second browser open on the garden with nobody signed in says nothing of
+  // the first one's sign-in
+  const heardBy = new Map(), HEARD_BROWSERS = 20;
+  let hearing = null;
+  const hears = (agent, what) => { clearTimeout(heardBy.get(agent)?.wait); heardBy.delete(agent); if (what) heardBy.set(agent, what); if (heardBy.size > HEARD_BROWSERS) heardBy.delete(heardBy.keys().next().value); };
   // A request to the garden on the app's origin, with its Cookie header and
   // sec-fetch-site. offered: the request is the page's own take, which
   // offers what it carries itself
-  function heard({ cookie = "", site = null, origin = null, offered = false } = {}) {
+  function heard({ cookie = "", site = null, origin = null, agent = "", offered = false } = {}) {
     if (String(cookie).length > TAKE_MAX) return null;
     return (async () => {
       const app = await garden.appAddress?.().catch(() => null);
@@ -227,16 +232,16 @@ export function createTake({ repo, garden, opens = opensInBrowser, opensMs = OPE
       // origin and the app's cookies come with it: its address is the app's
       if (!app || !fromPerson({ site, origin, app: fronts ? origin : app })) return;
       const pairs = cookiePairs(cookie), print = heardPrint(pairs, readable);
-      if (offered) { clearTimeout(heardWait); heardWait = null; heardLast = { print, pairs }; return; }
-      if (heardLast?.print === print) return;
-      const before = heardLast;
-      heardLast = { print, pairs };
-      clearTimeout(heardWait);
-      heardWait = setTimeout(() => { heardWait = null; hearing = offerHeard(before, pairs, cookie).catch(() => {}).finally(() => { hearing = null; }); }, settleMs);
-      heardWait.unref?.();
+      if (offered) { hears(agent, { print, pairs }); return; }
+      const before = heardBy.get(agent);
+      if (before?.print === print) return;
+      const now = { print, pairs, wait: null };
+      hears(agent, now);
+      now.wait = setTimeout(() => { hearing = offerHeard(before, pairs, cookie, agent).catch(() => {}).finally(() => { hearing = null; }); }, settleMs);
+      now.wait.unref?.();
     })().catch(() => {});
   }
-  async function offerHeard(before, pairs, cookie) {
+  async function offerHeard(before, pairs, cookie, agent) {
     const roles = garden.graph?.roles ?? [], first = roles.find((r) => r.kind !== "context" && r.name !== "guest");
     const app = await garden.appAddress?.().catch(() => null);
     if (!first || !app) return;
@@ -253,7 +258,7 @@ export function createTake({ repo, garden, opens = opensInBrowser, opensMs = OPE
       if (answer.status === 409 || answer.body?.retry) again = true;
     }
     // Busy with another check, or it ran out: heard again on the next request
-    if (again && heardLast?.pairs === pairs) heardLast = before;
+    if (again && heardBy.get(agent)?.pairs === pairs) hears(agent, before);
   }
 
   // The cookie names the person's page said its script reads (seen), the
@@ -309,7 +314,7 @@ export function createTake({ repo, garden, opens = opensInBrowser, opensMs = OPE
       // page's offer after the host's own): kept with that, as it is
       if (!heard) {
         const kept = await savedState(repo, aim.who), flags = (st) => JSON.stringify((st?.cookies ?? []).map((c) => [c.name, !!c.httpOnly]).sort());
-        if (kept && flags(kept) !== flags(state) && !checking) await saveBorrowed(repo, aim.who, state);
+        if (kept && flags(kept) !== flags(state) && !checking) await saveBorrowed(repo, aim.who, { ...state, ...(kept.account ? { account: kept.account } : {}) });
       }
       return { status: 200, body: { ok: true, took: true, who: aim.who, same: true } };
     }
@@ -387,7 +392,7 @@ export function createTake({ repo, garden, opens = opensInBrowser, opensMs = OPE
         if (holder.signin === "ok" && !holder.borrowed) return no({ who: aim.who, is: keeper });
         log.say(keeper, "browser", "in", "got in", `the app says this browser's sign-in is a ${roleUser(holder)}'s`);
       } else attempt.done("in", "got in", [tried.length ? `opened ${tried.at(-1).path}` : null, is ? "the app says it is theirs" : null].filter(Boolean).join("; ") || null);
-      await saveBorrowed(repo, keeper, state);
+      await saveBorrowed(repo, keeper, await withAccount(state, app));
       if (use === true) {
         await setBorrowOff(repo, false);
         // Pressed on a journey's own tape: the person says whose it is. The
@@ -432,7 +437,7 @@ export function createTake({ repo, garden, opens = opensInBrowser, opensMs = OPE
     if (!body || typeof body !== "object") return { status: 400, body: { ok: false } };
     if (action === "take") {
       if (Array.isArray(body.seen) && body.seen.length <= MAX_KEYS && body.seen.every((n) => typeof n === "string")) remember(body.seen);
-      await heard({ cookie: header("cookie") ?? "", site: header("sec-fetch-site"), origin, offered: true });
+      await heard({ cookie: header("cookie") ?? "", site: header("sec-fetch-site"), origin, agent: header("user-agent") ?? "", offered: true });
       return take(body, { cookie: header("cookie") ?? "" });
     }
     if (action === "drop") return drop(body);

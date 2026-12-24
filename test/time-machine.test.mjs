@@ -1,5 +1,5 @@
-// The time machine: the app as a day's last commit had it (treeAt in
-// src/garden.mjs) and a day picked in Changes (src/viewer/time.js). A
+// The time machine: the app as one commit had it (treeAt in
+// src/garden.mjs) and a change picked in Changes (src/viewer/time.js). A
 // version's pictures need its dev server, which the app here hasn't got: the
 // garden's own words for that are what is checked
 import assert from "node:assert/strict";
@@ -33,7 +33,7 @@ async function app(t) {
   return { root, out: join(root, "..", `out-${Math.random().toString(36).slice(2)}`), first: git(root, "rev-parse", "HEAD^"), last: git(root, "rev-parse", "HEAD") };
 }
 const garden = (t, { root, out }, options = {}) => {
-  const g = createGarden({ repo: root, out, throttleMs: 0, prompts: false, pictures: true, sketches: false, daysAhead: false, takePictures: async () => [], ...options });
+  const g = createGarden({ repo: root, out, throttleMs: 0, prompts: false, pictures: true, sketches: false, versionsAhead: false, takePictures: async () => [], ...options });
   t.after(() => g.close());
   return g;
 };
@@ -56,34 +56,24 @@ test("a commit's tree is the routes it had, kept, and says why a version can't b
   for (const bad of [null, "", "HEAD", "--all", "../x", "0".repeat(40)]) assert.equal(await g.treeAt(bad), null);
 });
 
-test("days are read ahead only when asked to be, and none is offered where the garden takes no pictures", async (t) => {
+test("a version is made ahead only when the host asks for it, says why it couldn't be, and none is offered where the garden takes no pictures or is told not to", async (t) => {
   const a = await app(t);
   const off = garden(t, a, { pictures: false });
   assert.equal(off.treeAt, undefined);
   const still = garden(t, a);
   await still.start();
   await still.historyDone();
-  still.readDaysAhead();
-  await new Promise((r) => setTimeout(r, 300));
-  assert.ok(!existsSync(join(a.out, "time")), "nothing read ahead");
-  // Two days with two commits each before today's: the last of each is made ready, and no other
-  git(a.root, "checkout", "-q", "--orphan", "days");
-  const made = [];
-  for (const at of [9, 9, 5, 5, 0]) {
-    await putFiles(a.root, { "src/pages/P0.tsx": `${page}// ${made.length}\n` });
-    gitOn(a.root, at, "add", "-A");
-    gitOn(a.root, at, "commit", "-qm", `Version ${made.length}`);
-    made.push(git(a.root, "rev-parse", "HEAD"));
-  }
-  const b = { ...a, out: `${a.out}-ahead` }, ahead = garden(t, b, { daysAhead: true });
+  assert.equal(still.versionAhead, undefined, "told not to");
+  assert.equal(garden(t, a, { pictures: false, versionsAhead: true }).versionAhead, undefined, "no pictures, no versions");
+  const ahead = garden(t, { ...a, out: `${a.out}-ahead` }, { versionsAhead: true }), root = join(`${a.out}-ahead`, "time");
   await ahead.start();
   await ahead.historyDone();
-  assert.ok(!existsSync(join(b.out, "time")), "not before the host says the newest changes are compared");
-  ahead.readDaysAhead();
-  const read = async () => (await readdir(join(b.out, "time")).catch(() => [])).sort();
-  assert.ok(await until(async () => (await read()).length >= 2));
-  await new Promise((r) => setTimeout(r, 400));
-  assert.deepEqual(await read(), [made[1], made[3]].sort(), "each day's last commit; today's is Live");
+  assert.ok(!existsSync(root), "nothing before it is asked for");
+  const why = await ahead.versionAhead(a.first);
+  assert.deepEqual(await readdir(root), [a.first], "that version, and no other");
+  assert.equal(why, (await ahead.treeAt(a.first)).whyNot, "no dev server: the reason the viewer gives");
+  assert.ok(why);
+  assert.equal(await ahead.versionAhead("0".repeat(40)), "This version couldn’t be read.");
 });
 
 test("the day a person is on goes before every other day asked for", async (t) => {
@@ -108,7 +98,7 @@ test("the day a person is on goes before every other day asked for", async (t) =
 });
 
 test("old versions are tidied away past a limit, never a picture another one borrowed", async (t) => {
-  const a = await app(t), g = garden(t, a, { daysAhead: true }), root = join(a.out, "time");
+  const a = await app(t), g = garden(t, a, { versionsAhead: true }), root = join(a.out, "time");
   const id = (i) => String(i).padStart(40, "b"), at = (days) => new Date(Date.now() - days * DAY);
   const put = async (name, days, files) => {
     await mkdir(join(root, name, "shots"), { recursive: true });
@@ -122,7 +112,7 @@ test("old versions are tidied away past a limit, never a picture another one bor
   await put(id(201), .1, { "tree.json": "{}" });
   await g.start();
   await g.historyDone();
-  g.readDaysAhead();
+  await g.versionAhead(a.first);
   assert.ok(await until(() => !existsSync(join(root, id(90))) && !existsSync(join(root, id(94), "version.json"))));
   await until(() => !existsSync(join(root, id(200))) && !existsSync(join(root, id(94), "shots", "own.jpg")), 3000);
   const left = new Set(await readdir(root));
@@ -143,7 +133,8 @@ test("closing the garden ends a version being opened, and leaves no checkout beh
 const TIME = "http://garden.test/vibegarden/time";
 const sha = (i) => String(i).padStart(40, "a");
 const commit = (i) => ({ id: `commit:${sha(i)}`, kind: "commit", at: new Date(Date.now() - i * 40 * DAY - 60e3).toISOString(), label: `Change ${i}`, labelFrom: "subject", by: "Lovable", files: [], pages: ["/"], byPage: {}, changes: 1, added: 1, removed: 0 });
-async function viewer(t, live, answer, { list = [0, 1, 2].map(commit), commits, clock = false } = {}) {
+// list: the changes shown, newest first, each a stop with its own commit
+async function viewer(t, live, answer, { list = [0, 1, 2].map(commit), stops = list.map((c) => ({ id: c.id, commit: c.id.slice(7), state: "ready" })), clock = false } = {}) {
   const browser = await launch();
   t.after(() => browser.close());
   const p = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" })).newPage();
@@ -155,127 +146,164 @@ async function viewer(t, live, answer, { list = [0, 1, 2].map(commit), commits, 
     const asked = new URL(route.request().url()).searchParams, body = await answer(asked.get("at"), asked);
     return route.fulfill({ status: body ? 200 : 404, headers: { "access-control-allow-origin": "*" }, contentType: "application/json", body: JSON.stringify(body ?? {}) });
   });
-  const changes = { key: "k0", list, commits, more: false, reading: false, failed: null };
+  const changes = { key: "k0", list, stops, reading: false, failed: null };
   await p.setContent(renderHtml(sampleGraph(), { testHooks: true, live: live && { changes, ...live } }));
   await p.waitForFunction(() => document.querySelectorAll(".pt").length, null, { timeout: 15000 });
-  return { p, errors, paths: () => p.evaluate(() => [...vibegardenTest.model.info.values()].map((n) => n.page.path)) };
+  const row = (i) => p.locator(`#changesList .change[data-id="${list[i].id}"]`);
+  return { p, errors, row, mark: (i) => row(i).locator(".stop-say"), at: () => p.locator("#timeRange").evaluate((r) => Number(r.getAttribute("aria-valuenow"))), paths: () => p.evaluate(() => [...vibegardenTest.model.info.values()].map((n) => n.page.path)) };
 }
+const inPast = (p, on = true) => p.waitForFunction((on) => document.querySelector(".app").hasAttribute("data-past") === on, on, { timeout: 15000 });
+// One node a page, as a garden sends it
+const pictured = (at) => { const g = sampleGraph(); pageNodes(g); return { ...g, past: at, taking: false }; };
+const bare = (at, more) => ({ ...sampleGraph(), nodes: [], edges: [], past: at, taking: false, ...more });
 
-test("a day picked puts the tree at that day, live news waits, and Live goes back", async (t) => {
+test("a row clicked puts the tree at that change and opens its card, live news waits, and Live goes back", async (t) => {
   const old = sampleGraph(), gone = "/pricing";
   old.nodes = old.nodes.filter((n) => n.path !== gone);
   old.edges = old.edges.filter((e) => ![e.from, e.to].some((id) => String(id).includes(gone)));
   // One node a page, as a garden sends it
   pageNodes(old);
-  const { p, errors, paths } = await viewer(t, { timeUrl: TIME }, (at) => ({ ...old, past: at, taking: false }));
+  // One fetched ahead isn't whole yet, so a click asks, however slow the machine
+  const wanted = [];
+  const { p, errors, paths, row, mark, at } = await viewer(t, { timeUrl: TIME }, (commit, asked) => { if (asked.has("want")) wanted.push(commit); return { ...old, past: commit, taking: !asked.has("want") }; });
   assert.ok((await paths()).includes(gone));
   assert.equal(await p.locator("#timeSlider").isVisible(), true, "the reel stands under the tree");
-  await p.locator("#changesList button.change-on").first().click();
-  await p.waitForFunction(() => document.querySelector(".app").hasAttribute("data-past"), null, { timeout: 15000 });
+  assert.equal(await p.locator("#timeRange").getAttribute("aria-valuemax"), "2", "the same three as the list");
+  await row(2).locator(".change-head").click();
+  await inPast(p);
+  assert.deepEqual(wanted, [sha(2)], "its own commit, asked for first");
   assert.ok(!(await paths()).includes(gone), "a page added since isn't there");
+  assert.equal(await row(2).locator(".change-head").getAttribute("aria-expanded"), "true");
+  assert.match(await mark(2).innerText(), /^First · Viewing /);
+  assert.equal(await at(), 0, "and the reel stands there");
+  assert.deepEqual(await p.locator("#changesList .after-time").count(), 2, "what came after is set back");
+  // Its card anywhere is the row's: on the one the tree is at, a click folds it and the tree stays
+  await row(2).locator(".change-card").click({ position: { x: 5, y: 5 } });
+  assert.equal(await row(2).locator(".change-head").getAttribute("aria-expanded"), "false");
+  assert.equal(await at(), 0);
   // A live graph while in the past is held, not drawn
   await p.evaluate((g) => vibegardenTest.receive({ stage: null, graph: g }), sampleGraph());
   assert.ok(!(await paths()).includes(gone));
   await p.locator("#timeRange").focus();
   await p.keyboard.press("End");
-  await p.waitForFunction(() => !document.querySelector(".app").hasAttribute("data-past"), null, { timeout: 15000 });
+  await inPast(p, false);
   assert.ok((await paths()).includes(gone));
+  // The bar's own way back, and the latest row's
+  for (const back of [p.locator("#treeBack"), row(0).locator(".change-head")]) {
+    await row(1).locator(".change-head").click();
+    await inPast(p);
+    await back.click();
+    await inPast(p, false);
+    assert.equal(await at(), 2);
+  }
   assert.deepEqual(errors, []);
 });
 
-test("a scroll over the tree zooms it and leaves Changes and the day alone; one over the reel scrolls Changes", async (t) => {
-  const { p, errors } = await viewer(t, { timeUrl: TIME }, () => sampleGraph(), { list: Array.from({ length: 40 }, (_, i) => commit(i)) });
-  const at = () => p.evaluate(() => ({ k: vibegardenTest.cam.k, top: document.getElementById("changesList").parentElement.scrollTop, day: document.getElementById("timeRange").getAttribute("aria-valuenow") }));
-  await p.waitForFunction(() => document.getElementById("changesList").parentElement.scrollTop > 0);
-  const tree = await p.locator("#stage").boundingBox(), was = await at();
-  await p.mouse.move(tree.x + tree.width * 0.6, tree.y + tree.height * 0.4);
-  await p.mouse.wheel(0, -300);
-  await p.waitForFunction((k) => vibegardenTest.cam.k > k * 1.2, was.k);
-  await p.waitForTimeout(200);
-  const zoomed = await at();
-  assert.deepEqual([zoomed.top, zoomed.day], [was.top, was.day]);
-  await p.locator("#timeRange").hover();
-  await p.mouse.wheel(0, -300);
-  await p.waitForFunction((top) => document.getElementById("changesList").parentElement.scrollTop < top, was.top);
-  assert.equal((await at()).k, zoomed.k);
-  assert.deepEqual(errors, []);
-});
-
-test("a day that can't be built says why, and the tree stays; with no garden to ask, a day is only words", async (t) => {
+test("a change whose version can't be built says why on its card, and the tree stays; with no garden to ask there is no reel, and a row only opens", async (t) => {
   const why = "This version’s packages couldn’t be installed.";
-  const { p, errors } = await viewer(t, { timeUrl: TIME }, (at) => ({ ...sampleGraph(), nodes: [], edges: [], past: at, taking: false, whyNot: why }));
-  const day = p.locator("#changesList button.change-on").first();
-  await day.click();
-  await p.waitForFunction((why) => document.querySelector("#changesList button.change-on").title === why, why, { timeout: 15000 });
-  assert.equal(await day.isDisabled(), true);
+  const { p, errors, row } = await viewer(t, { timeUrl: TIME }, (at) => bare(at, { whyNot: why }));
+  await row(2).locator(".change-head").click();
+  await row(2).locator(".change-why").waitFor({ timeout: 15000 });
+  assert.equal(await row(2).locator(".change-why").innerText(), why);
+  assert.match(await p.locator("#timeSaid").innerText(), new RegExp(`^\\w+ \\d+: ${why}$`), "with its day, since the reel stays at the version on screen");
+  assert.equal(await p.locator("#changesList .at-time .change-head").count(), 1);
+  assert.equal(await row(2).evaluate((li) => li.classList.contains("at-time")), false);
+  assert.equal(await row(2).locator(".change-head").getAttribute("aria-expanded"), "true", "its card opens all the same");
   assert.equal(await p.locator(".app").getAttribute("data-past"), null);
   assert.deepEqual(errors, []);
   const plain = await viewer(t, {}, () => ({}));
-  assert.equal(await plain.p.locator("#changesList button.change-on").count(), 0);
-  assert.ok(await plain.p.locator("#changesList span.change-on").count());
+  await plain.row(2).locator(".change-head").click();
+  assert.equal(await plain.row(2).locator(".change-head").getAttribute("aria-expanded"), "true");
   assert.equal(await plain.p.locator("#timeSlider").isVisible(), false);
   assert.deepEqual(plain.errors, []);
 });
 
-test("a day opens the newest commit made by its end, not what a prompt typed that day became later", async (t) => {
-  const noon = (days, hour = 12) => { const d = new Date(Date.now() - days * DAY); d.setHours(hour, 0, 0, 0); return d; };
-  const row = (i, at) => ({ ...commit(i), id: `commit:${sha(i)}`, at: at.toISOString() });
-  const prompt = (id, at, landed) => ({ id: `prompt:${id}`, kind: "prompt", at: at.toISOString(), text: `Prompt ${id}`, agent: "claude-code", pages: ["/"], byPage: {}, files: [], added: 1, removed: 0, ...(landed ? { landed } : {}) });
-  // 20 days ago: commit 5, then a prompt whose work was committed 10 days ago as commit 3, which has no
-  // row of its own. 15 days ago: only a question
-  const list = [row(1, noon(1)), prompt("c", noon(10, 9)), prompt("b", noon(15)), prompt("a", noon(20, 20), [sha(3)]), row(5, noon(20)), row(6, noon(40))];
-  const commits = [[1, 1], [3, 10], [5, 20], [6, 40]].map(([i, days]) => [sha(i), noon(days).getTime()]);
-  const wanted = [];
-  const { p, errors } = await viewer(t, { timeUrl: TIME }, (at, asked) => { if (asked.has("want")) wanted.push(at); return { ...sampleGraph(), nodes: [], edges: [], past: at, taking: false, whyNot: "No" }; }, { list, commits });
-  const click = async (days) => {
-    wanted.length = 0;
-    await p.evaluate((day) => [...document.querySelectorAll("#changesList button.change-on")].find((b) => new Date(b.dataset.when).toDateString() === day).click(), noon(days).toDateString());
-    await until(() => wanted.length, 3000);
-    return wanted[0] ?? null;
-  };
-  assert.equal(await click(20), sha(5), "that day's own commit");
-  assert.equal(await click(10), sha(3), "a commit with no row, on the day it was made");
-  assert.equal(await click(40), sha(6));
-  assert.equal(await p.locator("#timeRange").getAttribute("aria-valuemax"), "3", "a day that changed nothing is no stop");
+test("the reel stands still with every date in view, and a date clicked puts the tree at it; a scroll never does: over the tree and the reel it zooms, over the list it scrolls", async (t) => {
+  const { p, errors, at, row } = await viewer(t, { timeUrl: TIME }, pictured, { list: [0, 1, 2, 3, 4].map(commit) });
+  const dates = p.locator("#timeDays .time-date"), places = () => dates.evaluateAll((all) => all.map((d) => Math.round(d.parentElement.getBoundingClientRect().left)));
+  const zoom = () => p.evaluate(() => vibegardenTest.cam.k), node = () => p.locator(".time-node").evaluate((n) => { const r = n.getBoundingClientRect(); return r.left + r.width / 2; });
+  const reel = await p.locator("#timeRange").boundingBox(), start = await places();
+  assert.equal(await dates.count(), 5);
+  for (let i = 0; i < 5; i++) assert.equal(await dates.nth(i).isVisible(), true);
+  assert.ok(start.every((x, i) => !i || x > start[i - 1] + 40) && start[0] >= Math.floor(reel.x) && start[4] < reel.x + reel.width, `side by side inside the reel: ${start}`);
+  // A scroll, a mouse's notch or a trackpad's small steps
+  const over = await p.locator("#changesPanel").boundingBox();
+  for (const [where, x, y] of [["the tree", over.x + over.width + 80, 300], ["the reel", reel.x + 20, reel.y + 20]]) {
+    const before = await zoom();
+    await p.mouse.move(x, y);
+    await p.mouse.wheel(0, -100);
+    for (let i = 0; i < 10; i++) await p.mouse.wheel(0, -20);
+    assert.ok(await until(async () => await zoom() > before, 2000), `over ${where} it zooms`);
+    assert.equal(await at(), 4, `over ${where} the tree stays on Live`);
+  }
+  const list = await p.locator("#changesList").boundingBox();
+  await p.mouse.move(list.x + 60, 300);
+  for (let i = 0; i < 12; i++) await p.mouse.wheel(0, -60);
+  await p.waitForTimeout(300);
+  assert.equal(await at(), 4);
+  // The dates, clicked: the node goes there, and they stay where they are
+  for (const i of [1, 3, 0]) {
+    await dates.nth(i).click();
+    assert.ok(await until(async () => await at() === i, 2000));
+    await inPast(p);
+    assert.ok(Math.abs(await node() - (start[i] + reel.width / 10)) < 2, "the node is on its date");
+    assert.deepEqual(await places(), start);
+    assert.equal(await row(4 - i).evaluate((li) => li.classList.contains("at-time")), true, "and its row says the same");
+  }
+  // Dragged, it stays
+  await p.mouse.move(reel.x + reel.width / 2, reel.y + 20);
+  await p.mouse.down();
+  await p.mouse.move(reel.x + reel.width / 2 + 200, reel.y + 20, { steps: 5 });
+  await p.mouse.up();
+  assert.deepEqual([await at(), await places()], [0, start]);
   assert.deepEqual(errors, []);
 });
 
-test("a day picked while it is being asked for ahead is still asked for as the one wanted", async (t) => {
-  const ahead = [], wanted = [];
-  let answerAhead;
-  const held = new Promise((done) => { answerAhead = done; });
-  const { p, errors } = await viewer(t, { timeUrl: TIME }, async (at, asked) => {
-    if (asked.has("want")) wanted.push(at);
-    else { ahead.push(at); await held; }
-    return { ...sampleGraph(), nodes: [], edges: [], past: at, taking: false, whyNot: "No" };
-  }, { list: [0, 1, 2, 3].map(commit) });
-  const days = p.locator("#changesList button.change-on:not(.is-live)");
-  await days.nth(0).evaluate((b) => b.click());
-  assert.ok(await until(() => ahead.includes(sha(2)), 5000), "the day beside it, asked for ahead");
-  await days.nth(1).evaluate((b) => b.click());
-  assert.ok(await until(() => wanted.includes(sha(2)), 5000), "and picked before that was answered");
-  answerAhead();
+test("no two dates on the reel lie over each other: every one where there is room, else the one shown, or the one under the pointer", async (t) => {
+  // Each more than a year back but the newest, so its date has its year
+  const { p } = await viewer(t, { timeUrl: TIME }, pictured, { list: [0, 12, 24, 36, 48].map(commit) });
+  const read = () => p.evaluate(() => [...document.querySelectorAll(".time-date")].filter((d) => getComputedStyle(d).opacity !== "0").map((d) => { const range = document.createRange(); range.selectNodeContents(d); const { left, right } = range.getBoundingClientRect(); return { left, right }; }));
+  for (const [width, dates] of [[1440, 5], [1000, 5], [700, 1]]) {
+    await p.setViewportSize({ width, height: 900 });
+    assert.ok(await until(async () => (await read()).length === dates), `${width}: ${dates} dates`);
+    assert.ok((await read()).every((d, i, all) => !i || d.left > all[i - 1].right), `${width}: apart`);
+    if (process.env.SHOTS) await p.screenshot({ path: `${process.env.SHOTS}/reel-${width}.png` });
+  }
+  await p.locator(".time-day").nth(1).hover();
+  assert.ok(await until(async () => (await read()).length === 1));
+  assert.equal(await p.evaluate(() => getComputedStyle(document.querySelectorAll(".time-date")[1]).opacity), "1", "the one pointed at");
+});
+
+test("one stop is no reel", async (t) => {
+  const { p, errors, mark } = await viewer(t, { timeUrl: TIME }, pictured, { list: [commit(0)] });
+  assert.equal(await p.locator("#timeSlider").isVisible(), false);
+  assert.match(await mark(0).innerText(), /^Live · /);
   assert.deepEqual(errors, []);
 });
 
-test("a day still on its way says so for as long as it takes, and one the garden can't give says that", async (t) => {
-  let answer = (at) => ({ ...sampleGraph(), nodes: [], edges: [], past: at, taking: true });
-  const { p, errors } = await viewer(t, { timeUrl: TIME }, (at) => answer(at), { clock: true });
-  const day = p.locator("#changesList button.change-on").first(), title = () => day.getAttribute("title");
+test("a stop still on its way says it is building for as long as it takes and is gone to once built; nothing beside it is started; one the garden can't give says that", async (t) => {
+  let answer = (at) => bare(at, { taking: true });
+  const plain = [];
+  const { p, errors, row, mark } = await viewer(t, { timeUrl: TIME }, (at, asked) => { if (!asked.has("want") && !asked.has("stored")) plain.push(at); return asked.has("stored") ? null : answer(at); }, { clock: true });
   await p.clock.fastForward(1000);
-  await day.click();
+  await row(1).locator(".change-head").click();
   // Some seven minutes of asking
   for (let i = 0; i < 200; i++) { await p.clock.fastForward(3100); await p.waitForTimeout(8); }
-  assert.match(await day.innerText(), /^Building/);
-  assert.equal(await title(), "Building this version…");
-  // It never answers again: given up on, then offered again
+  assert.match(await mark(1).innerText(), /^Building · /);
+  assert.equal(await p.locator(".app").getAttribute("data-past"), null, "what is on screen stays");
+  assert.deepEqual(plain, [], "its neighbours are only fetched where the garden has them");
+  answer = pictured;
+  assert.ok(await until(async () => { await p.clock.fastForward(3100); return await p.locator(".app").getAttribute("data-past") !== null; }));
+  // The other never answers: said, then offered again
   answer = () => null;
-  assert.ok(await until(async () => { await p.clock.fastForward(3100); return await title() === "This version couldn’t be built."; }));
-  assert.equal(await day.isDisabled(), true);
+  await row(2).locator(".change-head").click();
+  const why = row(2).locator(".change-why");
+  assert.ok(await until(async () => { await p.clock.fastForward(500); return await why.count() === 1; }));
+  assert.equal(await why.innerText(), "This version couldn’t be built.");
+  assert.match(await p.locator("#timeTold").textContent(), /couldn’t be built/, "a screen reader hears it");
   await p.clock.fastForward(11_000);
-  assert.ok(await until(async () => !await day.isDisabled(), 3000));
-  await day.click();
-  assert.ok(await until(async () => await title() === "This version couldn’t be built.", 3000), "said at once, not a click that does nothing");
+  assert.ok(await until(async () => await why.count() === 0, 3000));
+  assert.equal(await p.locator("#timeSaid").textContent(), "", "and the reel says no more of it");
   assert.deepEqual(errors, []);
 });
 
@@ -288,11 +316,46 @@ test("the picture of a page the newest change removed comes once the version bef
   }
   let stored = false, asks = 0;
   const comparisons = { going: true, why: {}, words: {}, rules: {}, planned: [], pages: { [gone.id]: { member: { "/old": "gone" }, guest: { "/old": "gone" } } } };
-  const { p, errors } = await viewer(t, { timeUrl: TIME, visual: { url: "http://garden.test/vibegarden/visual", token: "t", comparisons } }, (at, asked) => { if (!asked.has("stored")) return null; asks++; return stored ? old : null; }, { list: [gone, commit(1)], clock: true });
+  const { p, errors } = await viewer(t, { timeUrl: TIME, visual: { url: "http://garden.test/vibegarden/visual", token: "t", comparisons } }, (at, asked) => { if (!asked.has("before") || !asked.has("stored")) return null; asks++; return stored ? old : null; }, { list: [gone, commit(1)], clock: true });
   assert.ok(await until(async () => { await p.clock.fastForward(100); return asks === 1; }));
   assert.equal(await p.locator(".change-picture").count(), 0);
   stored = true;
   assert.ok(await until(async () => { await p.clock.fastForward(2000); return await p.locator(".change-picture").count() === 1; }));
   assert.equal(asks, 2);
+  assert.deepEqual(errors, []);
+});
+
+test("one left while it is being built and come back to, or clicked twice, is gone to once built; one left for good waits with a dot, and a click goes to it", async (t) => {
+  let built = new Set();
+  const { p, errors, row, at } = await viewer(t, { timeUrl: TIME }, (at, asked) => (asked.has("stored") ? null : built.has(at) ? pictured(at) : bare(at, { taking: true })), { list: [0, 1, 2, 3, 4].map(commit) });
+  const date = (i) => p.locator("#timeDays .time-day").nth(i), viewing = (i) => p.waitForFunction((id) => document.querySelector(`#changesList .change[data-id="${id}"] .stop-on`).classList.contains("is-on"), commit(i).id, { timeout: 15000 });
+  await date(2).click();
+  await row(2).locator(".stop-on.is-building").waitFor();
+  await date(1).click();
+  await date(2).click();
+  await date(2).click();
+  built = new Set([sha(2), sha(3)]);
+  await viewing(2);
+  assert.equal(await at(), 2);
+  // The other was left: ready, and nothing moves
+  await row(3).locator(".stop-on.is-ready").waitFor();
+  assert.equal(await at(), 2);
+  await row(3).locator(".change-head").click();
+  await viewing(3);
+  assert.deepEqual(errors, []);
+});
+
+test("where the change on screen gives its place to another, a click on the other goes to it", async (t) => {
+  const list = [0, 1, 2, 3, 4].map(commit), other = { ...commit(2.5), id: `commit:${"b".repeat(40)}`, label: "Its neighbour" };
+  const { p, errors, row } = await viewer(t, { timeUrl: TIME }, pictured, { list });
+  await row(2).locator(".change-head").click();
+  await inPast(p);
+  const next = list.map((c, i) => (i === 2 ? other : c));
+  await p.evaluate((changes) => vibegardenTest.receive({ stage: null, notice: null, changes }), { key: "k1", list: next, stops: next.map((c) => ({ id: c.id, commit: c.id.slice(7), state: "ready" })), reading: false, failed: null });
+  const its = p.locator(`#changesList .change[data-id="${other.id}"]`);
+  await its.waitFor();
+  assert.equal(await its.locator(".stop-on.is-on").count(), 0, "it isn't the one on screen");
+  await its.locator(".change-head").click();
+  await its.locator(".stop-on.is-on").waitFor({ timeout: 15000 });
   assert.deepEqual(errors, []);
 });

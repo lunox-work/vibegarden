@@ -67,6 +67,11 @@ test("a dev server is started once its port takes a connection, and its first pa
   assert.equal(await start({ lane: "c" }), "new 1 /");
 });
 
+test("a Next version is served at localhost, the name Next asks itself by, whoever opens it", async (t) => {
+  const { start } = await app(t);
+  assert.equal(await start({}, async (url) => url.hostname), "localhost");
+});
+
 test("what a Next version built is kept for its lane, after a try that failed too, and no other lane has it", async (t) => {
   const { start, out } = await app(t);
   assert.match(await start(), /^new /);
@@ -117,6 +122,11 @@ test("a setting that names the running app's own address names the version's, an
   // The terminal's own comes first, as for the app
   assert.deepEqual(Object.keys(await ownAddress([dir], "http://localhost:3000/", at, { BETTER_AUTH_URL: "https://example.test" })), ["NEXT_PUBLIC_APP_URL", "ORIGINS"]);
   assert.deepEqual([await ownAddress([dir], null, at, {}), await ownAddress([dir], "https://example.test/", at, {})], [{}, {}]);
+  // A SQLite file named by its full path in the app is the version's own
+  // copy; one anywhere else, and any other path, stay
+  const full = await tempFolder(t, "own-database", {}), copy = join(full, "..", "version");
+  await putFiles(full, { ".env": `DATABASE_URL="file:${full}/data/dev.db?mode=rwc"\nOTHER=file:/elsewhere/dev.db\nUPLOADS=${full}/uploads\n` });
+  assert.deepEqual(await ownAddress([full], null, at, {}, { repo: full, copy }), { DATABASE_URL: `file:${copy}/data/dev.db?mode=rwc` });
   // And the version's dev server is given it
   const repo = await tempFolder(t, "own-address-run", {
     "package.json": { scripts: { dev: "vite" }, devDependencies: { vite: "5" } }, ".gitignore": "node_modules\n.env\n", ".env": "APP_URL=http://localhost:3000\n",
@@ -292,6 +302,43 @@ test("a warm copy whose dev server doesn't see the files it was switched to is s
   assert.equal(await open(first), "one");
 });
 
+test("a dev server that says 503 until what makes the app's pages is up is waited for", async (t) => {
+  const { commit, open } = await viteApp(t, { vite: VITE.replace("createServer((req, res) => {", 'const from = Date.now();\ncreateServer((req, res) => {\n  if (Date.now() - from < 900) { res.writeHead(503); res.end("Runner is unavailable"); return; }') });
+  // With "vite dev" for its script, which is Vite alone as well
+  const said = await commit({ "package.json": JSON.stringify({ scripts: { dev: "vite dev" } }), "page.txt": "up" }, "Dev");
+  assert.equal(await open(said), "up");
+});
+
+test("a file of types alone, served as nothing before and after, isn't waited for: the others say the version was seen", async (t) => {
+  // Vite's own answer for one: an empty module
+  const { commit, open, started, first } = await viteApp(t, { vite: VITE.replace('readFileSync(req.url === "/"', 'req.url.includes("types.ts") ? "" : readFileSync(req.url === "/"') });
+  const typed = await commit({ "page.txt": "two", "src/main.js": "two", "src/types.ts": "export type A = 1;" }, "Two");
+  const retyped = await commit({ "page.txt": "three", "src/main.js": "three", "src/types.ts": "export type A = 2;" }, "Three");
+  assert.equal(await open(first), "one");
+  const began = Date.now();
+  for (const [version, text] of [[typed, "two"], [retyped, "three"], [typed, "two"]]) assert.equal(await open(version), text);
+  assert.ok(Date.now() - began < 7000, "never the whole wait");
+  assert.equal(await started(), 1);
+});
+
+test("a warm copy starts its dev server again where a version no longer has an icon, which Tailwind's plugin would go on asking for", async (t) => {
+  const { commit, open, started, first } = await viteApp(t);
+  const drawn = await commit({ "page.txt": "two", "src/logo.svg": "<svg/>" }, "Icon");
+  assert.deepEqual([await open(first), await open(drawn), await started()], ["one", "two", 1], "a new one is no reason");
+  assert.deepEqual([await open(first), await started()], ["one", 2]);
+});
+
+test("a page that says its dev server broke is doubted only where the server has shown another version since it started; it is started again before that version's next page", async (t) => {
+  const { warm, commit, open, started, first } = await viteApp(t);
+  const second = await commit({ "page.txt": "two", "src/main.js": "two" }, "Two");
+  const doubted = (version) => warm.with({ version, signal: new AbortController().signal }, async (url, dir, framework, furnished, { doubt }) => doubt());
+  assert.equal(await open(first), "one");
+  assert.equal(await doubted(first), false, "it was started for this one: what it says stands");
+  assert.deepEqual([await open(second), await doubted(second), await started()], ["two", true, 1]);
+  assert.deepEqual([await open(second), await started()], ["two", 2]);
+  assert.equal(await doubted(second), false);
+});
+
 test("a warm copy starts its dev server again where a version changes what it reads as it starts", async (t) => {
   const { commit, open, started, first } = await viteApp(t);
   const configured = await commit({ "vite.config.js": "export default {}", "page.txt": "three" }, "Config");
@@ -360,6 +407,18 @@ test("building ahead asks the dev server once for every module the app's start r
   assert.equal(asked.length, 3);
 });
 
+test("building ahead a large app says nothing of a leak: each request has a signal of its own", async (t) => {
+  const many = Array.from({ length: 1700 }, (_, i) => `import "/m${i}.js";`).join("");
+  const server = createServer((req, res) => res.end(req.url === "/" ? `<script type="module">${many}</script>` : ""));
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  const warned = [], hear = (warning) => warned.push(warning.name);
+  process.on("warning", hear);
+  t.after(() => { process.off("warning", hear); server.close(); });
+  assert.equal(await buildAhead(new URL(`http://127.0.0.1:${server.address().port}/`), new AbortController().signal), true);
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(warned, []);
+});
+
 test("a version's packages are installed ahead from its package files alone, and only where they aren't the app's", async (t) => {
   const { repo, commit, first, out, git } = await viteApp(t);
   const given = [];
@@ -408,4 +467,18 @@ test("where git refuses worktrees, as a builder's sandbox does, versions are wri
     await warm.close();
     assert.deepEqual(await readdir(join(out, "worktrees")), []);
   });
+});
+
+test("a copy in use is no copy to switch: one that needs it now is told so, one looked for ahead isn't", async (t) => {
+  const repo = await tempFolder(t, "warm-busy", { "package.json": { scripts: { dev: "vite" } }, ".gitignore": "node_modules\n", "index.html": "one", "node_modules/vite/bin/vite.js": VITE, "node_modules/.bin/vite": VITE });
+  await chmod(join(repo, "node_modules/.bin/vite"), 0o755);
+  const git = (...args) => execFileSync("git", ["-C", repo, "-c", "user.name=T", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8" }).trim();
+  const commit = () => { git("add", "."); git("commit", "-qm", "step"); return { rev: git("rev-parse", "HEAD") }; };
+  git("init", "-q");
+  const a = commit();
+  await writeFile(join(repo, "index.html"), "two");
+  const b = commit(), warm = createWarmCopies({ repo, out: await tempFolder(t, "warm-busy-out", {}), quiet: true }), { signal } = new AbortController();
+  t.after(() => warm.close());
+  await warm.with({ version: a, signal }, async () => assert.deepEqual([await warm.running(b), await warm.running(b, { free: true })], [true, false]));
+  assert.equal(await warm.running(b, { free: true }), true);
 });

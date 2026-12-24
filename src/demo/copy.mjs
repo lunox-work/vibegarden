@@ -28,7 +28,7 @@
 import { createCipheriv, createHmac, createPublicKey, createSign, generateKeyPairSync, hkdfSync } from "node:crypto";
 import { createServer } from "node:http";
 import { constants } from "node:fs";
-import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rm } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { keptProcess } from "../kept-process.mjs";
@@ -359,10 +359,22 @@ const installedAt = async (dir, name) => Number.parseInt(await readFile(join(dir
 const versionAt = async (dir, name) => readFile(join(dir, "node_modules", name, "package.json"), "utf8").then((t) => JSON.parse(t).version.split(".").map((n) => Number.parseInt(n, 10)), () => [0, 0]);
 export const linkedArgs = async (dir, framework) => {
   if (framework !== "next") return [];
-  if (nextLikeSixteen(await versionAt(dir, "next"))) return ["--webpack"];
-  const cli = await readFile(join(dir, "node_modules", "next", "dist", "bin", "next"), "utf8").catch(() => "");
-  return /\.option\(\s*['"]--webpack['"]/.test(cli) ? ["--webpack"] : [];
+  if (!nextLikeSixteen(await versionAt(dir, "next"))) {
+    const cli = await readFile(join(dir, "node_modules", "next", "dist", "bin", "next"), "utf8").catch(() => "");
+    if (!/\.option\(\s*['"]--webpack['"]/.test(cli)) return [];
+  }
+  await styledByWebpack(dir);
+  return ["--webpack"];
 };
+// Turbopack reads a postcss.config.js written as a module whatever the package
+// is; with webpack Next reads it as one only by its name, and every page
+// fails. dir is a copy, never the app's own folder
+async function styledByWebpack(dir) {
+  const at = join(dir, "postcss.config.js"), text = await readFile(at, "utf8").catch(() => "");
+  if (!/^\s*export\s+default\b/m.test(text)) return;
+  const { type } = await readFile(join(dir, "package.json"), "utf8").then(JSON.parse).catch(() => ({}));
+  if (type !== "module") await rename(at, join(dir, "postcss.config.mjs")).catch(() => {});
+}
 // What its demo login opens the pages of an app run so with
 export const inCopy = (demo, furnished) => ({ ...demo, supabaseRefs: [], cookiesFor: furnished.cookiesFor, inCopy: true });
 

@@ -38,14 +38,14 @@
 <main class="stage" id="stage">
 <canvas id="tree" role="img" aria-label="Sitemap of the app, drawn as a tree: each page on it is a button"></canvas>
 <button type="button" class="app-tag" id="appTag" aria-label="About this app" aria-controls="appTagInfo" aria-expanded="false" popovertarget="appTagInfo" hidden>
-<span class="app-tag-carving" aria-hidden="true"><img id="appTagIcon" alt="" hidden><span class="app-tag-symbol"></span><svg class="app-tag-scratch" id="appTagScratch"></svg></span>
+<span class="app-tag-carving" aria-hidden="true"><img id="appTagIcon" alt="" hidden><span class="app-tag-symbol"></span><svg class="app-tag-cut" id="appTagCut"></svg></span>
 <span class="app-tag-glint" aria-hidden="true"><span></span><span></span><span></span></span>
 </button>
 <div class="points" id="points"></div>
 <div class="stones" id="stones"></div>
 <div class="signs" id="signs"></div>
 <div class="tapes" id="tapes"></div>
-<div class="time-slider" id="timeSlider" hidden><button type="button" class="time-said" id="timeSaid" disabled></button><div class="time-reel" id="timeRange" role="slider" tabindex="0" aria-label="Day of the app’s history" aria-valuemin="0"><div class="time-days" id="timeDays"></div><span class="time-node" aria-hidden="true"></span></div></div>
+<div class="time-slider" id="timeSlider" hidden><button type="button" class="time-said" id="timeSaid" disabled></button><span class="sr" id="timeTold" role="status"></span><div class="time-reel" id="timeRange" role="slider" tabindex="0" aria-label="Change the app is shown at" aria-valuemin="0"><div class="time-days" id="timeDays"></div><span class="time-node" aria-hidden="true"></span></div></div>
 <div class="demo-bar" id="demoBar" role="group" aria-label="Demo login" hidden></div>
 </main>
 <section class="app-tag-info" id="appTagInfo" popover aria-labelledby="appTagName">
@@ -58,7 +58,7 @@
 <section class="last-change" id="lastChange" aria-label="Last change" aria-live="polite" hidden></section>
 <aside class="panel left" id="changesPanel" aria-label="Changes">
 <div class="panel-head"><div><h2 class="changes-title">Changes</h2><p class="changes-hint" id="changesHint"></p></div><button type="button" class="close" data-close="changesPanel" aria-label="Close changes">×</button></div>
-<div class="panel-body"><p class="changes-older" id="changesOlder" role="status" hidden>Loading history…</p><ol class="changes" id="changesList"></ol></div>
+<div class="panel-body"><p class="changes-reading" id="changesReading" role="status" hidden></p><ol class="changes" id="changesList"></ol></div>
 <ul class="compose-sent" id="composeSent" aria-label="Sent to your agent" aria-live="polite" hidden></ul>
 <form class="compose" id="changesCompose"><ol class="compose-edits" id="composeEdits" aria-label="Edits to send" hidden></ol><textarea id="changesPrompt" rows="1" maxlength="8000" placeholder="Type a prompt" aria-label="Type a prompt"></textarea><p class="compose-say" id="composeSay" role="status" hidden></p><div class="compose-foot"><span class="compose-beta" title="Sending to your agent is new. It may change.">Beta</span><label class="compose-to"><span class="sr">Send to</span><select id="composeTo"></select></label><button type="submit" class="compose-send send-go" id="composeSend">Send</button></div></form>
 </aside>

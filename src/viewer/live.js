@@ -165,7 +165,6 @@ function receive(snapshot) {
   if (timeView && snapshot.graph) { heldGraph = snapshot.graph; snapshot = { ...snapshot, graph: undefined }; }
   // The app's changes, before a graph of the same message is drawn beside them
   if (snapshot.changes) changesReceive(snapshot.changes, !!(snapshot.graph ?? graph)?.shell);
-  else changesNudge();
   const stageChanged = (snapshot.stage ?? null) !== liveStage || (snapshot.notice ?? null) !== liveNotice;
   liveStage = snapshot.stage ?? null;
   liveNotice = snapshot.notice ?? null;

@@ -258,7 +258,7 @@ const env = (t, values) => {
 
 // The host's part of the comparisons made beforehand, with a visual history
 // that notes what it is asked and holds each asking until told to end it
-test("a reset of all or of the history compares the newest changes again, and the Dev panel says where that work is", async (t) => {
+test("a reset of all or of the history compares the changes shown again, and the Dev panel says where that work is", async (t) => {
   const { root, repo } = await withHistory();
   env(t, { VIBEGARDEN_DEVTOOLS: "1", HOME: root });
   const out = join(homedir(), ".vibegarden", "app");
@@ -279,45 +279,35 @@ test("a reset of all or of the history compares the newest changes again, and th
   t.after(() => removeFolder(root));
   const token = /"devTools":\{"url":"[^"]+","token":"([0-9a-f]+)"/.exec(await (await fetch(url)).text())[1];
   const ask = async (action, method = "GET") => (await fetch(`${url}dev/${action}`, { method, headers: { "x-vibegarden-dev": token } })).json();
-  const GOING = "Comparing the newest changes in every journey.";
-  const ENDED = "The newest changes are looked at. Older ones are compared as the list is read back.";
-  // Asked more often than `from` times, and as often as it will be: once
-  // with the newest changes and once more when the whole history says
-  // something else, so the count is taken when the history is read
-  const askedSince = async (from) => {
-    for (let i = 0; i < 300 && (asked.length <= from || !garden.history); i++) await new Promise((r) => setTimeout(r, 100));
-    await garden.historyDone();
-    await new Promise((r) => setTimeout(r, 200));
-    return asked.length - from;
-  };
-  // Never before the tree and Visitor's pictures, and it says which it waits for
-  assert.match((await ask("work")).visual.status, /^(Waiting for the tree\.|Waiting for Visitor’s pictures\.|Waiting for the history of changes\.|Comparing )/);
-  const first = await askedSince(0);
-  assert.ok(first >= 1);
-  assert.equal(garden.firstLeafed, true, "asked once Visitor's pictures were in");
-  assert.deepEqual([asked.at(-1).role, asked.at(-1).full, asked.at(-1).graph.name], ["guest", true, garden.graph.name]);
-  assert.deepEqual(asked.at(-1).changes.map((c) => c.label), ["Change pricing", "Start"], "the whole history in hand");
+  const GOING = "Comparing the changes shown, in every journey.";
+  const ENDED = "The changes shown are looked at. Any other is compared when it is opened.";
+  const status = async () => (await ask("work")).visual.status;
+  // Each asking ended as it comes, until every change shown has been looked at
+  const looked = async () => { for (let i = 0; i < 300 && await status() !== ENDED; i++) { end(); await new Promise((r) => setTimeout(r, 50)); } return status(); };
+  const askedSince = async (from) => { for (let i = 0; i < 300 && asked.length <= from; i++) await new Promise((r) => setTimeout(r, 50)); return asked.length - from; };
+  assert.match(await status(), /^(Waiting for the tree\.|Waiting for the history of changes\.|Comparing |Nothing under way)/);
+  assert.ok(await askedSince(0) >= 1);
+  assert.deepEqual([asked[0].role, asked[0].graph.name, asked[0].ids.length], ["guest", garden.graph.name, 1], "the latest change, by itself");
+  assert.equal(await status(), GOING);
+  assert.equal(await looked(), ENDED);
+  const newest = asked[0].ids[0], label = (id) => asked.at(-1).changes.find((c) => c.id === id).label;
+  assert.equal(label(newest), "Change pricing");
+  assert.equal(label(asked.at(-1).ids[0]), "Start", "then the first");
+  assert.deepEqual([asked.at(-1).full, asked.at(-1).changes.map((c) => c.label)], [true, ["Change pricing", "Start"]], "with the whole history in hand");
   let work = await ask("work");
-  assert.equal(work.visual.status, GOING);
-  assert.deepEqual(work.visual.counts, { askings: first });
+  assert.deepEqual(work.visual.counts, { askings: asked.length });
   assert.equal(work.logic.status, "No logic examples: the app's .vibegarden settings name none.");
-  end();
-  await new Promise((r) => setTimeout(r, 50));
-  assert.equal((await ask("work")).visual.status, ENDED);
   for (const [n, action] of [[1, "all"], [2, "history"]]) {
     const before = asked.length;
     assert.equal((await ask(action, "POST")).ok, true);
     assert.equal(cleared, n, `${action}: what the visual history kept was cleared`);
-    assert.notEqual((await ask("work")).visual.status, ENDED, `${action}: nothing is said to be looked at`);
-    const again = await askedSince(before);
-    assert.ok(again >= 1, `${action}: the newest changes are compared again`);
+    assert.notEqual(await status(), ENDED, `${action}: nothing is said to be looked at`);
+    assert.ok(await askedSince(before) >= 1, `${action}: the changes shown are compared again`);
+    assert.deepEqual(asked[before].ids, [newest], "the latest first again");
+    assert.equal(await looked(), ENDED);
     work = await ask("work");
-    assert.equal(work.visual.status, GOING);
-    assert.deepEqual(work.visual.counts, { askings: again }, "counted from nothing");
+    assert.deepEqual(work.visual.counts, { askings: asked.length - before }, "counted from nothing");
     assert.deepEqual([asked.at(-1).role, asked.at(-1).full, asked.at(-1).changes.length], ["guest", true, 2]);
-    end();
-    await new Promise((r) => setTimeout(r, 50));
-    assert.equal((await ask("work")).visual.status, ENDED);
   }
 });
 
@@ -336,11 +326,11 @@ test("a reset during a picture pass empties the list of changes, and its rows co
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   await page.goto(url);
   // The app's two commits, though the pass is held and no comparison has been
-  // made: their places in grey, the newest at the foot, until they are looked at
+  // made: in their words, the latest at the foot, until they are looked at
   const row = "#changesList > li[data-id]", rows = () => page.locator(row).count();
-  const ids = () => page.locator(row).evaluateAll((all) => all.map((li) => li.className));
+  const ids = () => page.locator(row).evaluateAll((all) => all.map((li) => li.querySelector(".stop-n")?.textContent));
   await page.waitForFunction(() => document.querySelectorAll("#changesList > li[data-id]").length === 2, null, { timeout: 15000 });
-  assert.deepEqual(await ids(), ["change-coming", "change-coming"]);
+  assert.deepEqual(await ids(), ["2", "1"]);
   for (let i = 0; i < 200 && !pass; i++) await new Promise((r) => setTimeout(r, 10));
   const reset = garden.reset({ kind: "all", clean: () => new Promise((end) => { clean = end; }) });
   await page.locator(".stage.dev-blank").waitFor();
@@ -353,7 +343,7 @@ test("a reset during a picture pass empties the list of changes, and its rows co
   clean();
   await reset;
   await page.waitForFunction(() => document.querySelectorAll("#changesList > li[data-id]").length === 2, null, { timeout: 15000 });
-  assert.deepEqual(await ids(), ["change-coming", "change-coming"]);
+  assert.deepEqual(await ids(), ["2", "1"]);
   // Past a phone the list is the shell's column, open through the reset
   assert.equal(await page.locator("#changesPanel").evaluate((p) => p.classList.contains("open")), true);
 });

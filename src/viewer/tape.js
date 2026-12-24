@@ -141,6 +141,13 @@ function renderDemoBar() {
   const part = demo && r.demo && r.demo.opened < r.demo.of ? [r.demo.opened, r.demo.of] : null;
   const key = on ? JSON.stringify([r.name, journeyUser(r), !!LIVE?.mend, demo, !!r.ranOut, r.demo?.more ?? 0, !!r.demo?.opening, demoData(r.demo), part, tapeSecond(r.name), stopped, stopped ? r.filling.why ?? null : null, !!r.demo && !r.demo.opened]) : "";
   if (demoBar.dataset.key === key) return;
+  const tall = demoBar.offsetHeight;
+  fillDemoBar(r, { key, on, demo, stopped, part });
+  // The room it leaves the tree is another: framed again, unless the person
+  // moved it, once what is drawing now (a journey switched to) is done
+  if (demoBar.offsetHeight !== tall) requestAnimationFrame(() => { if (mode !== "tree") return; measureFree(); if (!userMovedCamera) flyTo(treeView); });
+}
+function fillDemoBar(r, { key, on, demo, stopped, part }) {
   const focused = demoBar.contains(document.activeElement) ? [...demoBar.querySelectorAll("button")].indexOf(document.activeElement) : -1;
   demoBar.dataset.key = key;
   demoBar.hidden = !on;
@@ -184,7 +191,7 @@ function tapeWords(t, r) {
 // there are none. Never a pattern page, which has no address to open. A
 // few, since any one of them may send a signed-in user on elsewhere
 function tapeAims(name) {
-  const stopped = (n) => n.status === "blocked" && (n.reason === "Sign-in gate" || /^Went to \/(?:.*\/)?(?:log-?in|sign-?in|auth)\b/i.test(n.reason ?? ""));
+  const stopped = (n) => n.status === "blocked" && (n.reason === "Sign-in gate" || SIGNIN_STOP.test(n.reason ?? ""));
   const pages = pagesOf(graph, name).filter((n) => !n.path.includes(":"));
   const kept = new Set(pagesOf(graph, "guest").filter((n) => stopped(n)).map((n) => n.path));
   const deep = (p) => p.path.split("/").filter(Boolean).length;
@@ -245,11 +252,17 @@ function signinChoices(name, say, path = null) {
     use.addEventListener("click", async (e) => {
       e.stopPropagation();
       use.disabled = true;
-      const answer = await borrowOffer({ use: true, again: true, who: name });
+      mendTell(say, DEMO_WORDS.quiet(user), true);
+      const ask = () => borrowOffer({ use: true, again: true, who: name });
+      // A check the garden cut short is most often a dev server building the
+      // page for the first time: once more, now that it has
+      let answer = await ask();
+      if (answer?.ok && answer.retry) answer = await ask();
       use.disabled = false;
       if (answer?.is) mendTell(say, MEND_WORDS.other(userNamed(answer.is), user));
       // A check that took too long wasn't judged: said, to be pressed again
-      else if (answer?.retry && answer.reason) mendTell(say, answer.reason);
+      // nor was one a busy garden put off
+      else if (!answer || answer.busy || answer.retry) mendTell(say, answer?.reason ?? LATE_WORDS);
       else if (!answer?.took) mendTell(say, BORROW_WORDS.refused(user));
     });
     if (second) out.unshift(use); else out.push(use);

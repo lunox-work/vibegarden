@@ -284,6 +284,10 @@ test("a line of Changes with no before or after is said by its name, and once", 
   assert.equal(wordsFor({ ...m, rules: [{ kind: "sql", name: "Orders: new column “paid”", before: null, after: null }] }), "Orders: new column “paid”");
   const plans = { kind: "backend", name: "/api/plans: changed", before: null, after: null }, guard = { kind: "backend", name: "Check before pages open: changed", before: null, after: null };
   assert.equal(wordsFor({ ...m, rules: [plans, guard], behind: [{ kind: "api", name: "/api/plans", did: "edited", pages: ["/pricing"] }] }), "Check before pages open: changed; edited /api/plans, behind Pricing");
+  // One that says what the edit does stands in place of the part's name
+  const refuses = { ...plans, label: "/api/plans", name: "/api/plans: changed, can now answer “sign in first” (401)", pages: ["/pricing"] }, price = { ...plans, label: "Code behind /api/plans", name: "Code behind /api/plans, Team “cents”", before: "1200", after: "1500", file: "lib/billing.ts", pages: ["/pricing"] };
+  assert.equal(wordsFor({ ...m, rules: [refuses], behind: [{ kind: "api", name: "/api/plans", did: "edited", pages: ["/pricing"] }] }), "/api/plans: changed, can now answer “sign in first” (401), behind Pricing");
+  assert.equal(wordsFor({ ...m, rules: [price], shared: [{ file: "lib/billing.ts", pages: ["/pricing"] }] }), "Code behind /api/plans, Team “cents”: 1200 → 1500, behind Pricing");
 });
 
 test("the notes are kept private, hold no secrets, and are kept by session", async () => {
