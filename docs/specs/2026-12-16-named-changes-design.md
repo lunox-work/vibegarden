@@ -4,6 +4,8 @@ Status: built 16 and 17 December 2026, released in 0.6.2.
 Since then (17 December 2026): `src/change-html.mjs` is `src/visual-history.mjs` and the viewer's `change-html.js` is `visual.js`, the names the visual history goes by, and the changes on the person's screen are read before the rest.
 Since then (17 December 2026): a rule is shown [before and after](2026-12-17-logic-before-after-design.md), as a dashed tag on its field or link where that is certain, else two cards, with its code; still never an outline.
 Since then (24 December 2026): a line with a place on the two pages has that outline before it, small and grey, in its colour while the line is pointed at or chosen (for a rule, its four corners), and the hint says to hover.
+Since then (24 December 2026): "Looks different here" is gone. A place no line explains is looked into (`src/change-reasons.mjs`): rarer styles, words styled in their line, what `::before` and `::after` draw, where it stands and its size, then what the pictures show. A place where only the smoothing of an edge differs is no change.
+Since then (24 December 2026): one that moved in a part that stayed where it was, such as a heading in its table cell, says how far, where it only looked different.
 Since then (24 December 2026): the card of a change says none of these lines, at rest or opened, nor its files or its commit's number; they are over the two pages. The commit is an icon in the time's place while that is pointed at.
 
 A change opens as Before and After with boxes over what differs. The boxes don't say what happened, a page that is new is left out, and a rule the page doesn't print (an upload limit) never shows. This design gives every change a kind and says it in a line:
@@ -75,6 +77,7 @@ What matched is compared, and what didn't was added or removed. Something that o
 | Size | "Title larger, 18 → 24 px" |
 | Colour | "Button colour changed" |
 | Space, border, shape | "More space around it", "Corners rounder" |
+| Place in a part that stayed where it was | "Moved 12 px left" |
 | Order among its neighbours | "Moved up", the fewest that can have moved |
 | A text that is now a link or button, or no longer one | "Now a link" |
 | More than three styles at once | "Restyled" |
@@ -90,7 +93,7 @@ Changes are grouped by the nearest part a person would point at: a landmark, sec
 - A container shows five lines, then "4 more".
 - **Redesigned:** where more than half of what a container had has no counterpart, and something else came, it says that and lists nothing. A long list there would be noise. More of the same part isn't a redesign, and nor are new words in the same places.
 - **On many pages:** a container with the same changes on several pages, such as a header, is one line in the card, "Header, on 12 pages". Pages with nothing else to show are folded under it.
-- **Differs, but no element says why:** it says "Looks different here" over that place, told from the pixels of each element at its own place where nothing that moved or changed is over it. A difference is never hidden because it has no name.
+- **Differs, but no line says why:** the place is told from the pixels of each element at its own place where nothing that moved or changed is over it, and gets a reason: a style, a painted shape, its place or size, else what the pictures show ("Shape added, 64 × 64 px"). A difference is never hidden for want of a name; only an edge smoothed otherwise, with the same shape, place and colour, is none.
 
 ## Part 3: what the app does differently
 

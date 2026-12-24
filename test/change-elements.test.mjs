@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { launchBrowser } from "../src/browser.mjs";
+import { areasOf, pixelsBoth, shotOf } from "../src/change-capture.mjs";
 import { partsIn } from "../src/change-elements.mjs";
 import { changesBetween } from "../src/change-match.mjs";
 
@@ -58,4 +59,18 @@ test("a field keeps the words of its own label, and nothing of what is set in it
     { x: undefined, n: "Search", l: undefined },
     { x: "Email", n: undefined, l: undefined },
   ]);
+});
+
+test("what only CSS draws and words styled in their line are taken, and say why a page looks different", async () => {
+  const side = async (css, words = "Acme") => {
+    const html = `<style>body{margin:0;font:16px Arial}.card{position:relative;width:300px;height:200px;border:1px solid #ccc}${css}</style><div class="card"><h2>Plans</h2><p><span class="mark">${words}</span>board</p></div>`;
+    return { parts: await partsOf(html), shot: await shotOf(browser, html) };
+  };
+  const plain = await side("");
+  const said = async (css) => { const now = await side(css), pixels = pixelsBoth(plain.shot, now.shot); return changesBetween(plain.parts, now.parts, { pixels, areas: areasOf(pixels) }).flatMap((g) => g.lines.map((l) => `${g.name}: ${l.text}`)); };
+  assert.deepEqual(await said(".card::after{content:'';position:absolute;right:10px;bottom:10px;width:40px;height:40px;background:teal}"), ["Plans: Painted shape added"]);
+  // Of an element that is no part of its own
+  assert.deepEqual(await said("p::after{content:'New';color:red;margin-left:80px}"), ["Plans: “Acmeboard”: painted “New” added"]);
+  assert.deepEqual(await said(".mark{font-style:italic;color:goldenrod}"), ["Plans: “Acmeboard”: “Acme” colour changed, now italic"]);
+  assert.deepEqual(await said(".card::after{content:none}"), []);
 });
