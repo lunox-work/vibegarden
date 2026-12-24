@@ -204,7 +204,7 @@ test("examples run in the background are there when opened, and give way to one 
   assert.deepEqual(await readdir(join(`${fixture.out}-2`, "behavior", "worktrees")).catch(() => []), []);
 });
 
-test("the examples of the changes shown, and of a page whose own history is opened, are looked at then, not at the next word from the garden", { skip }, async (t) => {
+test("the examples of the changes shown are looked at then, not at the next word from the garden, and an open page adds none", { skip }, async (t) => {
   const change = (i) => ({ id: `c${i}`, kind: "commit", at: new Date(Date.UTC(2026, 0, i)).toISOString(), pages: ["/"], byPage: { "/": { files: [] } }, recipe: { commit: `sha${i}` } });
   const changes = Array.from({ length: 9 }, (_, i) => change(9 - i)), heard = new Set();
   let runs = 0;
@@ -222,5 +222,5 @@ test("the examples of the changes shown, and of a page whose own history is open
   const first = await settled();
   assert.ok(looked.has("c4") && first >= 2, "the five, and again for the one that took c5's place");
   await host.handleWeb(new Request("http://localhost:5173/vibegarden/history?path=/"), { address: "127.0.0.1" });
-  assert.equal(await settled(), first + 1, "the page's own");
+  assert.equal(await settled(), first, "an open page lists the changes shown alone");
 });

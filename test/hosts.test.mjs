@@ -524,7 +524,7 @@ test("before and after beforehand: the newest change as soon as there is a tree,
   assert.equal(noted.closed, 1);
 });
 
-test("the changes the list waits on: the ones it shows are planned before anything is compared, and a page's own history adds none", async (t) => {
+test("the changes the list waits on: the ones it shows are planned before anything is compared, and an open page lists those alone", async (t) => {
   const root = await folder(t, APP), { noted, make } = notedVisual();
   const garden = readingGarden({
     firstLeafed: false, leafed: false, lanesPending: true, changes: { key: "k1", list: [], more: false, reading: false, failed: null },
@@ -539,8 +539,13 @@ test("the changes the list waits on: the ones it shows are planned before anythi
   garden.grow(grown());
   await tick();
   assert.deepEqual(noted.planned.at(-1), ["commit:b", "commit:a"], "on their way");
-  await get(`${base}/vibegarden/history?path=/pricing`);
-  assert.deepEqual(noted.planned.at(-1), ["commit:b", "commit:a"], "those are compared as they are opened");
+  // An open page lists the changes shown that touched it, oldest first, never the commits between
+  const own = JSON.parse((await get(`${base}/vibegarden/history?path=/`)).body);
+  assert.deepEqual(own.changes.map((c) => c.id), ["commit:a", "commit:b"]);
+  assert.equal(own.file, "src/pricing.tsx");
+  assert.equal(own.created, false, "the change that made it isn't one of them");
+  assert.deepEqual(JSON.parse((await get(`${base}/vibegarden/history?path=/pricing`)).body).changes, [], "none of them touched this one");
+  assert.deepEqual(noted.planned.at(-1), ["commit:b", "commit:a"], "and nothing more is planned");
   // A garden that takes no pictures: every page is compared as it is opened,
   // and copies of the app are started for the changes shown
   assert.equal(noted.byHand, 0);

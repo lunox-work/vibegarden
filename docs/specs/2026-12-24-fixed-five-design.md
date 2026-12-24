@@ -1,6 +1,6 @@
 # Five from the past, then only what is made from here
 
-Status: agreed 24 December 2026, not built.
+Status: agreed 24 December 2026. Built so far: an open page's list (the host's `/history` answers with the listed changes that touched the page). Not built: the fixed pick, changes added since, every page ahead, no button without a kept result, the line under the tree.
 
 Changes part of [five stops](2026-12-23-five-stops-design.md): the five are picked once and stay, a new change is added and none leaves, every page of a listed change is compared ahead, and an open page's list is no longer its whole history.
 

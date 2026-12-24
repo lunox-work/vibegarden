@@ -6,6 +6,8 @@ Since then: made faster the same day, after a run was timed step by step. Four t
 
 Since then (24 December 2026): code behind the pages counts as touching one, also where no page is known to use it (a webhook, a new setting, the check before pages open), since [every backend change says something](2026-12-23-backend-changes-design.md).
 
+Since then (24 December 2026, later): an open page's list is those of the changes shown that touched it, no longer its whole history ([fixed five](2026-12-24-fixed-five-design.md), which also fixes the five and adds each change made since; those parts are not built yet).
+
 ## Why
 
 On a new install the garden works through a history nobody asked for: the newest 20 changes compared in every journey, back to 200 while few show something, then the trees and pictures of up to 60 days. The list down the left grows and shifts for minutes while that runs. A person wants to see two things at once, the app as it is and what was just done to it, and after that a sense of how it got here. Five changes give that.

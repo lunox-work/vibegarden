@@ -23,7 +23,7 @@ Each is a prompt you typed to Claude Code, or a commit no prompt made (one built
 - **One still on its way says Building.** Click it and it goes next.
 - **They hold still.** A new change takes the last row at once. The three between are picked again only once the history has grown by a quarter. Changes to tests, docs or tooling alone are never picked, and one that turns out to look the same before and after gives its place to a change close by, the one whose code changed most of what a page shows; your own prompts keep theirs.
 
-The changes in between are on the pages they changed: open a page for every one of its own. A box at the foot takes your next prompt; sending it from the garden is coming soon.
+A box at the foot takes your next prompt; sending it from the garden is coming soon.
 
 **Timeline**, in the bar over the list, opens the same prompts and changes as a timeline, a line or two each, in a panel of its own over the list.
 
@@ -39,7 +39,7 @@ A page that a change added or removed says **New** or **Removed**, and opens bes
 
 ## An open page's changes
 
-Open a page and the list is that page's own, every change and not five: when it was created, every prompt and commit that changed it since, the newest at the foot, and **Live**, the page as it is now. Click any change to see the page before and after it, the same view as from the tree. It looks inside merged branches and follows a file that was renamed, so it goes back to the page's first commit.
+Open a page and the list is those of the changes shown that touched it, the newest at the foot, and **Live**, the page as it is now. Click one to see the page before and after it, the same view as from the tree. A page none of them touched says “No changes to this page among the ones shown.” The commits between are not listed: nothing has compared them, so each would have to start an old version of your app first.
 
 ## The app at a change
 
@@ -54,7 +54,7 @@ Click a change in **Changes**, or its date on the line under the tree, and the g
 
 The local garden opens each changed page at both revisions, works out where they differ and keeps the result, so a comparison opens at once.
 
-- **The latest first, beside the tree.** The latest change is compared in every journey while the garden takes the tree's pictures. Once both are done it makes the other four ready, 2, 3, 4 and then 5, each one's before and after and then its tree. Nothing else is compared until you open it: a page's own older changes are too when you click them.
+- **The latest first, beside the tree.** The latest change is compared in every journey while the garden takes the tree's pictures. Once both are done it makes the other four ready, 2, 3, 4 and then 5, each one's before and after and then its tree. Nothing else is compared until you open it.
 - **Kept.** What was made is used again when the garden restarts, and a new change is the only one it makes ready.
 - **The likeliest page first.** A change’s rules are read before its pages are compared, and its pages are taken with the likeliest to show something first.
 - **By version.** It opens each revision it needs once, with every page any change wants of it, in a copy of the app that stays running.

@@ -171,9 +171,8 @@ export function createHost({
     // history waits for them, and all of it for the app
     busy: () => !!(garden.lanesPending ?? garden.picturing), away: () => !!garden.appAway, log: logs.visual,
   }) : null;
-  // The changes shown (below), and those of the pages whose own history was opened
+  // The changes shown (below)
   let stops = null;
-  const pageChanges = new Set();
   const tellCompared = () => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice: said(), ...appSaid(), ...comparing() })}\n\n`); };
   // Which comparisons the viewer may open (src/viewer/ready.js): what the
   // visual history has looked at so far (the newest changes, in every
@@ -192,16 +191,15 @@ export function createHost({
   const logic = !preview && out && garden.historyDone ? createLogicHistory({
     repo, out, history: () => garden.historyDone(), push: () => tellCompared(),
     context: () => ({ app: garden.state?.scan?.app || app, scenarios: garden.state?.settings?.behavior ?? [] }), log: logs.logic,
-    only: () => (stops ? new Set([...stops.ids, ...pageChanges]) : null),
+    only: () => (stops ? new Set(stops.ids) : null),
   }) : null;
-  // The logic examples of the changes shown and of those of a page whose
-  // history was opened, once the whole history is read and
+  // The logic examples of the changes shown, once the whole history is read and
   // again whenever the list of changes says something else (its key: the
   // changes, the settings' examples, the app)
   let logicSeen = null;
   function logicDue() {
     if (!logic) return;
-    const key = garden.changes?.key ? `${garden.changes.key} ${stops?.ids.join() ?? ""} ${pageChanges.size}` : null;
+    const key = garden.changes?.key ? `${garden.changes.key} ${stops?.ids.join() ?? ""}` : null;
     if (!key || !garden.history || key === logicSeen) return;
     logicSeen = key;
     logic.index();
@@ -539,14 +537,16 @@ export function createHost({
     take.heard({ cookie: header("cookie") ?? "", site: header("sec-fetch-site") ?? null, origin, agent: header("user-agent") ?? "" });
   };
 
-  // One page's history (page-history.mjs), asked for when the page is opened
-  // Its changes are compared as they are opened, never beforehand: a page may have dozens
+  // An open page's changes: those of the list that touched it, oldest first
+  // (docs/specs/2026-12-24-fixed-five-design.md). The page's own history
+  // (page-history.mjs) says its file and whether the oldest of them made it;
+  // the commits between are not listed, since nothing compares them ahead
   const historyBody = async (url) => {
-    const page = await garden.pageHistories.page(url.searchParams.get("path") ?? "");
-    const ids = (page?.changes ?? []).map((c) => c.id).filter(Boolean);
-    for (const one of ids) pageChanges.add(one);
-    logicDue();
-    return JSON.stringify(page);
+    const path = url.searchParams.get("path") ?? "", page = await garden.pageHistories.page(path);
+    if (!stops) return JSON.stringify(page);
+    const touched = (row) => Object.hasOwn(row.byPage ?? {}, path) || [row.pages, row.pagesBehind].some((list) => list?.includes(path));
+    const changes = (stops.list().list ?? []).filter(touched).reverse();
+    return JSON.stringify({ ...page, created: !!page?.created && !!changes.length && changes[0].id === page.changes?.[0]?.id, changes });
   };
   // The list of changes, as the stream sends it. A read that failed starts again
   function changesBody() {
