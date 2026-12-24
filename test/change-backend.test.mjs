@@ -2,7 +2,8 @@
 // docs/specs/2026-12-23-backend-changes-design.md
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { backendLines, functionOf, hunksOf, matched, matcherOf, mayBeBehind, routeOf } from "../src/change-backend.mjs";
+import { addressOf } from "../src/behind.mjs";
+import { backendLines, functionOf, hunksOf, matched, matcherOf, mayBeBehind } from "../src/change-backend.mjs";
 
 const lines = (file, before, after, more = {}) => backendLines({ files: [{ file, before, after }], ...more });
 const names = (...args) => lines(...args).map((l) => (l.before !== null || l.after !== null ? `${l.name}: ${l.before ?? "—"} → ${l.after ?? "—"}` : l.name ?? `(${l.about})`));
@@ -80,8 +81,8 @@ test("the check before pages open, with the pages its matcher names", () => {
 });
 
 test("which files are behind an app, and the address each answers", () => {
-  assert.equal(routeOf("src/app/(shop)/api/cart/[id]/route.ts"), "/api/cart/:id");
-  assert.equal(routeOf("pages/api/_lib/db.ts"), null);
+  assert.equal(addressOf("src/app/(shop)/api/cart/[id]/route.ts"), "/api/cart/:id");
+  assert.equal(addressOf("pages/api/_lib/db.ts"), null);
   assert.equal(functionOf("supabase/functions/send/index.ts"), "send");
   assert.equal(functionOf("supabase/functions/_shared/cors.ts"), null);
   assert.ok(mayBeBehind("api/main.py") && !mayBeBehind("scripts/seed.py") && !mayBeBehind("README.md"));
@@ -90,4 +91,65 @@ test("which files are behind an app, and the address each answers", () => {
 test("runs of lines that differ", () => {
   assert.deepEqual(hunksOf("a\nb\nc\nd\n", "a\nB\nc\nd\ne\n"), [{ a: [1, 2], b: [1, 2] }, { a: [4, 4], b: [4, 5] }]);
   assert.deepEqual(hunksOf("a\n", "a\n"), []);
+});
+
+test("a refusal is told by what answers with it, never by a number or a comment", () => {
+  const file = "app/api/plans/route.ts", said = (body) => names(file, ROUTE("  return NextResponse.json(all);"), ROUTE(body));
+  for (const body of ["  return NextResponse.json(all.slice(0, 400));", "  setTimeout(go, 404);\n  return NextResponse.json(all);", "  // status: 401 when signed out\n  return NextResponse.json(some);", "  log({ status: 404 });\n  return NextResponse.json(all);", "  return NextResponse.json({ status: 404 });"]) assert.deepEqual(said(body), ["/api/plans: changed"], body);
+  for (const body of ["  return new Response(null, { status: 403 });", "  return c.json(all, 403);", "  return res.status(403).json(all);", "  throw createError({ statusCode: 403 });", "  return { statusCode: 403 };"]) assert.deepEqual(said(body), ["/api/plans: changed, can now answer “not allowed” (403)"], body);
+});
+
+test("what code reads, saves, asks and stops with is said as a person would", () => {
+  const file = "app/api/plans/route.ts", said = (body, from = "  return NextResponse.json(all);") => names(file, ROUTE(from), ROUTE(body));
+  assert.deepEqual(said('  await supabase.from("projects").delete().eq("id", id);'), ["/api/plans: changed, can now delete from projects"]);
+  assert.deepEqual(said("  await db.insert(calendarShares).values(row);"), ["/api/plans: changed, can now add to calendar shares"]);
+  assert.deepEqual(said("  await prisma.project.update({ where, data });"), ["/api/plans: changed, can now change project"]);
+  assert.deepEqual(said("  await cache.project.delete(id);\n  await list.update(id);"), ["/api/plans: changed"], "not a database's");
+  assert.deepEqual(said('  await fetch("https://api.resend.com/emails", mail);'), ["/api/plans: changed, can now contact api.resend.com"]);
+  assert.deepEqual(said('  await fetch("http://127.0.0.1:3000/x");'), ["/api/plans: changed"]);
+  assert.deepEqual(names("app/actions/add.ts", '"use server";\nexport async function add(form) {\n  await save(form);\n}\n', '"use server";\nexport async function add(form) {\n  if (count >= 3) throw new Error("Upgrade to add more");\n  await save(form);\n}\n'), ["Action add: changed, can now stop with “Upgrade to add more”"]);
+  assert.deepEqual(names(file, null, ROUTE('  if (!user) return NextResponse.json({}, { status: 401 });\n  await supabase.from("projects").insert(row);')), ["/api/plans: new, can add to projects"], "of something new, what it does");
+});
+
+test("one value written otherwise is said, before and after", () => {
+  const file = "lib/billing.ts", plans = (n) => `export const PLANS = [{ id: "team", name: "Team", cents: ${n} }];\n`;
+  const [line] = lines(file, plans(1200), plans(1500));
+  assert.deepEqual([line.value.of, line.value.called, line.value.before, line.value.after], ["Team", "cents", "1200", "1500"]);
+  assert.deepEqual(names("app/api/plans/route.ts", ROUTE('  return db.from("plans").select().limit(20);'), ROUTE('  return db.from("plans").select().limit(50);')), ["/api/plans, “limit”: 20 → 50"]);
+  assert.equal(lines(file, plans(1200), plans(1500).replace("Team", "Teams"))[0].value, null, "two of them");
+  const key = (v) => `export const mail = { apiKey: "${v}" };\n`;
+  const [secret] = lines(file, key("abc-old-1"), key("abc-new-2"));
+  assert.equal(secret.value, null);
+  assert.doesNotMatch(JSON.stringify(secret.code), /abc-/);
+});
+
+test("no code shown carries a key", () => {
+  const shown = (file, before, after) => JSON.stringify(lines(file, before, after));
+  assert.doesNotMatch(shown("app/api/pay/route.ts", ROUTE("  return pay();"), ROUTE('  const s = new Stripe("sk_live_51Habcdefghijklmnop");\n  return pay(s);')), /51Habc/);
+  assert.doesNotMatch(shown("wrangler.toml", "name = 'a'\n", "name = 'a'\n[vars]\nMODE = 'quiet-value'\n"), /quiet-value/);
+  assert.doesNotMatch(shown("vercel.json", "{}", '{ "env": { "MODE": "quiet-value" } }'), /quiet-value/);
+  assert.doesNotMatch(shown("next.config.ts", "export default {};\n", 'export default { env: { MODE: "quiet-value" }, output: "standalone" };\n'), /quiet-value/);
+  assert.doesNotMatch(shown("api/app.py", "a = 1\n", "a = 1\nSECRET_KEY = 'quiet-value'\n"), /quiet-value/);
+  // The lines of a private key are no names of settings
+  const pem = (body) => `A=1\nKEY="-----BEGIN PRIVATE KEY-----\n${body}==\nmore\n-----END PRIVATE KEY-----"\n`;
+  assert.deepEqual(names(".env", pem("oldBase64"), pem("newBase64")), ["Setting KEY changed"]);
+  assert.deepEqual(names(".env", 'A=1\nNOTE="one\ntwo=2"\n', 'A=1\nNOTE="one\nthree=3"\n'), ["Setting NOTE changed"]);
+});
+
+test("a settings file with one value changed says it", () => {
+  const vercel = (more) => JSON.stringify({ functions: { "app/api/**": { runtime: "nodejs22.x", ...more } } });
+  assert.deepEqual(names("vercel.json", vercel({ memory: 3008 }), vercel({ memory: 2048 })), ["App settings, “memory”: 3008 → 2048"]);
+  assert.deepEqual(names("vercel.json", vercel({}), vercel({ maxDuration: 60, memory: 1 })), ["App settings: changed"]);
+});
+
+test("tables written in code say what an edit does to them", () => {
+  const prisma = (body) => `model Project {\n  id Int @id\n${body}  owner User @relation(fields: [ownerId], references: [id])\n  @@map("projects")\n}\nmodel User {\n  id Int @id\n  model String\n}\n`;
+  assert.deepEqual(names("prisma/schema.prisma", prisma("  name String\n"), prisma('  name String?\n  dueDate DateTime @map("due_date")\n')), ["Projects: “name”: required → optional", "Projects: new column “due_date”"]);
+  assert.deepEqual(names("prisma/schema.prisma", prisma("  name String\n"), prisma("  name String @default(\"x\")\n")), ["Table definitions: changed"]);
+  assert.deepEqual(names("prisma/schema.prisma", prisma(""), `${prisma("")}model Use {\n  model String?\n}\n`), ["Use: new table"], "a column named model is no model");
+  const drizzle = (body) => `import { pgTable, text } from "drizzle-orm/pg-core";\nexport const projects = pgTable("projects", {\n  name: text("name"),\n${body}});\n`;
+  const [column] = lines("lib/schema.ts", drizzle(""), drizzle('  dueDate: text("due_date"),\n'));
+  assert.deepEqual([column.name, column.on], ["Projects: new column “due_date”", "table:projects"]);
+  assert.match(column.code.after.text, /dueDate/);
+  assert.deepEqual(names("prisma/schema.prisma", prisma("  name String\n"), prisma(""), { migrated: true }), []);
 });

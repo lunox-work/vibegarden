@@ -583,7 +583,8 @@ function changeTime(c) {
 
 const CHIPS = 3;
 // Of a page whose versions can't be opened, in the open card and on its name
-const noBothWords = (c, path) => { const why = noneWhy(c, path); return `No before and after for ${pageForChange(path)?.label ?? path}${why ? `: ${why}` : "."}`; };
+const noBothFor = (paths, why) => `No before and after for ${paths.length > 3 ? `${paths.length} pages` : paths.map((path) => pageForChange(path)?.label ?? path).join(", ").replace(/, ([^,]*)$/, " and $1")}${why ? `: ${why}` : "."}`;
+const noBothWords = (c, path) => noBothFor([path], noneWhy(c, path));
 // At rest on the card of a change with a page that has none: one line, with
 // why, where a hover's title alone would never be read. One reason for the
 // whole change, or for every such page, is said once
@@ -592,7 +593,7 @@ function noBothLine(c) {
   if (!paths.length) return null;
   const whys = new Set(paths.map((path) => noneWhy(c, path) ?? ""));
   const [why] = whys;
-  const words = wholeWhy(c) || (paths.length > 1 && whys.size === 1 && why) ? `No before and after: ${why}` : paths.length > 1 && whys.size > 1 ? `${noBothWords(c, paths[0])} ${paths.length - 1} more ${paths.length === 2 ? "page has" : "pages have"} none.` : paths.length > 1 ? `No before and after for ${paths.length} pages.` : noBothWords(c, paths[0]);
+  const words = wholeWhy(c) || (paths.length > 1 && whys.size === 1 && why && paths.length === shownPages(c).length) ? `No before and after: ${why || wholeWhy(c)}` : paths.length > 1 && whys.size === 1 && why ? noBothFor(paths, why) : paths.length > 1 && whys.size > 1 ? `${noBothWords(c, paths[0])} ${paths.length - 1} more ${paths.length === 2 ? "page has" : "pages have"} none.` : paths.length > 1 ? `No before and after for ${paths.length} pages.` : noBothWords(c, paths[0]);
   return el("p", "change-alike change-no-both", words);
 }
 const UNSURE = "Some of it couldn’t be seen, so a change there may be missing here.";
@@ -815,10 +816,16 @@ function changeBody(c) {
   if (alike) body.append(el("p", "change-alike", `${alike} ${alike === 1 ? "page uses" : "pages use"} this code and ${alike === 1 ? "shows" : "show"} no visible change.${unsurePages(c) ? ` ${UNSURE}` : ""}`));
   // One reason for the whole change is said once, not for each of its pages
   if (wholeWhy(c) && nonePages(c).length > 1) body.append(el("p", "change-alike", `No before and after: ${wholeWhy(c)}`));
-  else for (const path of nonePages(c)) body.append(el("p", "change-alike", noBothWords(c, path)));
-  // Each part once, however many of the pages use it
+  // and one that several share, once for them
+  else {
+    const byWhy = new Map();
+    for (const path of nonePages(c)) { const why = noneWhy(c, path) ?? ""; byWhy.set(why, [...byWhy.get(why) ?? [], path]); }
+    for (const [why, paths] of byWhy) body.append(el("p", "change-alike", noBothFor(paths, why)));
+  }
+  // Each part once, however many of the pages use it; none where the lines
+  // above say what each did, with its pages
   const uses = new Set(shares.flatMap((s, i) => (s.parts ?? []).map((p) => behindUses({ through: p }).replace(/^This page/, shares.length > 1 ? pageForChange(changedPages(c)[i])?.label ?? changedPages(c)[i] : "This page"))));
-  if (uses.size) {
+  if (uses.size && !changedRules(c).some((rule) => isBehindLine(rule) || isSqlLine(rule))) {
     body.append(el("p", "eyebrow change-eyebrow", "Code behind it"));
     for (const words of uses) body.append(el("p", "when-file behind-uses", words));
   }

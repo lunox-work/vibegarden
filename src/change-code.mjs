@@ -13,8 +13,10 @@ import { execFile, spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { backendParts, everyPart, partsCalled } from "./behind.mjs";
-import { backendLines, guardFile, matched, mayBeBehind } from "./change-backend.mjs";
+import { backendLines, guardFile, matched, mayBeBehind, named, wordsOf } from "./change-backend.mjs";
+import { factsIn } from "./change-facts.mjs";
 import { constantsChanged, rulesReader } from "./change-rules.mjs";
+import { hidden, hiddenCode } from "./change-secrets.mjs";
 import { isMigration, sqlLines } from "./change-sql.mjs";
 import { blobsOf, isKept } from "./change-tree.mjs";
 import { codeReach } from "./code-reach.mjs";
@@ -29,8 +31,8 @@ const MAX_FILES = 400, MAX_USERS = 60;
 // How rules are read: up by one when what is kept of a rule changes, so
 // those kept before are read again (2: the code that holds each, and what it
 // is on the page; 3: what its migrations do; 4: the code behind the pages, and which part
-// of a file a rule is in)
-const READ = 4;
+// of a file a rule is in; 5: what that code means, and no key shown)
+const READ = 5;
 // What a change with migrations says where the SQL reader isn't installed
 export const SQL_MISSING = "The database setup changed. It couldn’t be read here.";
 
@@ -100,7 +102,10 @@ async function migrationsAt(repo, version, prefix) {
 // decides who gets in first
 const MAX_BEHIND = 30, ORDER = ["guard", "access", "api", "action", "function", "job", "redirect", "env", "schema", "data", "server", "other", "config"];
 const listed = (names) => (names.length > 2 ? `${names[0]} and ${names.length - 1} more` : names.join(" and "));
-const wordsOf = (name) => name.replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").toLowerCase();
+// A file by its name, and its folder's where the name is any folder's
+const fileSaid = (file) => file.split("/").slice(/(?:^|\/)(?:index|route|page|\+server|main|mod|__init__)\.\w+$/.test(file) ? -2 : -1).join("/");
+// Code behind more parts than this is named by its file
+const MANY = 4;
 // Tools and scripts beside the app: their data code is no page's
 const TOOLS = /^(?:scripts?|tools?|bin|bots?|docs?|examples?)\//;
 
@@ -204,7 +209,56 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
     // Each file of each version read once, for the rules and what is behind
     const load = (paths) => Promise.all(versions.map(async (version, i) => { for (const [path, text] of await textsOf(version, paths.filter((path) => !texts[i].has(path)))) texts[i].set(path, text); }));
     const [rules, lines] = await Promise.all([readRules(entry, versions, now, { texts, load }), readSql(entry, versions)]);
-    return [...rules, ...lines, ...await readBehind(entry, rules, lines, { texts, load })];
+    const behind = await readBehind(entry, rules, lines, { texts, load });
+    return [...rules, ...lines, ...await sure(entry, behind, versions, { texts, load })].map(keyless);
+  }
+  // What is kept of a line, with no key in it
+  const keyless = (line) => ({
+    ...line,
+    ...Object.fromEntries(["before", "after"].filter((side) => typeof line[side] === "string").map((side) => [side, hidden(line[side])])),
+    ...(line.code ? { code: Object.fromEntries(Object.entries(line.code).map(([side, at]) => [side, hiddenCode(at)])) } : {}),
+  });
+  // What code can newly do, or no longer, held against all that it calls in
+  // the other version: a check moved into a helper is no check that is gone.
+  // Where what it calls can't be read, or a package's own call came or went
+  // with it, the line says only that it changed
+  async function sure(entry, lines, versions, { texts, load }) {
+    const has = (line) => line.state === "changed" && (line.gains?.length || line.losses?.length);
+    if (!lines.some(has)) return lines;
+    // Gained in one file and lost in another: moved
+    const [gained, lost] = ["gains", "losses"].map((k) => new Set(lines.filter(has).flatMap((l) => l[k] ?? [])));
+    const today = scan().ctx, changed = new Set((entry.files ?? []).map((f) => f.path).filter((path) => path.startsWith(prefix)).map(rel));
+    const reachNow = codeReach(today), near = new Set();
+    for (const line of lines.filter(has)) for (const file of (await reachNow.from([{ file: line.file }])).units.keys()) near.add(file);
+    if (near.size <= MAX_FILES) await load([...near]);
+    const sides = texts.map((of, i) => {
+      const files = new Set([...today.files].filter((f) => !changed.has(f) || of.get(f) !== null));
+      for (const f of changed) if (of.get(f) !== undefined && of.get(f) !== null) files.add(f);
+      const ctx = { files, has: (f) => files.has(f), aliases: today.aliases, read: async (f) => { if (!of.has(f)) for (const [path, text] of await textsOf(versions[i], [f])) of.set(path, text); return of.get(f); } };
+      return { ctx, reach: codeReach(ctx, { names: false }) };
+    });
+    const known = async ({ reach, ctx }, { file, unit }) => {
+      const out = new Set(), calls = new Set(), { units } = ctx.has(file) ? await reach.from([{ file, ...(unit ? { unit } : {}) }]) : { units: new Map() };
+      let whole = true;
+      for (const [path, names] of units) {
+        const here = await reach.at(path);
+        if (!here) { whole = false; continue; }
+        for (const one of here.units) if (one.side || one.names.some((name) => names.has(name))) factsIn(one.node, one.skip, out);
+        for (const name of here.lost) whole &&= !name;
+        if (path === file) for (const name of here.outside) calls.add(name);
+      }
+      return { out, calls, whole };
+    };
+    const done = [];
+    for (const line of lines) {
+      if (!has(line)) { done.push(line); continue; }
+      const [was, is] = await Promise.all(sides.map((side) => known(side, line).catch(() => ({ out: new Set(), calls: new Set(), whole: false }))));
+      const less = (a, b) => [...a.calls].every((name) => b.calls.has(name));
+      const gains = was.whole && less(was, is) ? line.gains.filter((f) => !was.out.has(f) && !lost.has(f)) : [], losses = is.whole && less(is, was) ? line.losses.filter((f) => !is.out.has(f) && !gained.has(f)) : [];
+      done.push(named({ ...line, gains, losses }));
+      await new Promise((go) => { setImmediate(go); });
+    }
+    return done;
   }
   const rel = (path) => path.slice(prefix.length);
   // Some files of a version, as text: from git, or from the blobs kept
@@ -280,23 +334,42 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
   // A line on the code behind the pages, named by the parts it is behind and
   // the tables it uses, or null for code of the pages alone
   function placedBehind(line, now) {
-    const { about, file, in: units = [], state } = line, on = (pages, more = {}) => ({ ...line, ...more, pages: [...pages].sort(byText) });
-    if (about === "guard") return on(now.routes.filter((path) => matched(line.matcher, path)));
+    const { about, file, in: units = [] } = line, on = (pages, label = null) => ({ ...(label ? named({ ...line, label }) : line), pages: [...pages].sort(byText) });
+    if (about === "guard") {
+      const [was, is] = [line.was, line.matcher].map((matcher) => now.routes.filter((path) => matched(matcher, path))), more = is.filter((path) => !was.includes(path)), less = was.filter((path) => !is.includes(path));
+      const placed = on([...new Set([...is, ...was])]);
+      // Which pages it runs before, where both versions write them out
+      const moved = line.state === "changed" && line.was && line.matcher ? [...(more.length ? [`now runs before ${listed(more)}`] : []), ...(less.length ? [`no longer runs before ${listed(less)}`] : [])] : [];
+      if (!moved.length) return placed;
+      const rest = placed.name.slice(`${line.label}: changed`.length).replace(/^, /, "");
+      const means = [...moved, ...(rest ? [rest] : line.only ? [] : ["and its code changed"])].join(", ");
+      return { ...placed, name: `${line.label}: ${means}`, means, plain: true, before: null, after: null };
+    }
+    if (line.on) return on(now.uses.get(line.on) ?? []);
     if (about === "redirect") return on(now.routes.filter((path) => path === line.to));
     if (["env", "config", "job", "access", "other"].includes(about)) return on([]);
     const pages = pagesUsing(now, file, units);
-    if (line.name) return on(pages);
+    if (line.label || line.name) return on(pages);
     // Of the parts it is behind, those its pages call; with none, what a page
     // uses itself isn't told by an address nobody on it asks for
     const all = [...new Set(units.flatMap((name) => [...now.behind.get(`${file}\n${name}`) ?? []]))], called = all.filter((key) => !key.startsWith("api:") || now.callers.has(key)), behind = pages.size ? called : all, of = (kind) => behind.filter((key) => key.startsWith(`${kind}:`)).map((key) => key.slice(kind.length + 1)).sort(byText);
     const [apis, actions, functions] = [of("api"), of("action"), of("function")];
-    if (behind.includes("guard:")) return on(pages, { name: `Code behind the check before pages open: ${state}` });
+    // Behind so many that the first of them says nothing: told by its file
+    if (behind.length > MANY) return on(pages, `Shared code in ${fileSaid(file)}`);
+    if (behind.includes("guard:")) return on(pages, "Code behind the check before pages open");
     const names = [...apis, ...actions.map((name) => `action ${name}`), ...functions.map((name) => `function ${name}`)];
-    if (names.length && about === "server") return on(pages, { name: `Code behind ${listed(names)}: ${state}` });
+    if (names.length && about === "server") return on(pages, `Code behind ${listed(names)}`);
     const keys = [...new Set([...line.keys ?? [], ...units.flatMap((name) => [...now.unitKeys.get(`${file}\n${name}`) ?? []])])], tables = keys.filter((key) => key.startsWith("table:")).map((key) => key.slice(6)).sort(byText);
     const others = keys.filter((key) => !key.startsWith("table:")).map((key) => key.slice(key.indexOf(":") + 1)).sort(byText);
-    if (keys.length && !(TOOLS.test(file) && !pages.size)) return on(pages, { name: tables.length ? `Code for the ${listed(tables)} ${tables.length === 1 ? "table" : "tables"}: ${state}` : `Code that uses ${listed(others)}: ${state}` });
-    return line.sure || all.length ? on(pages, { name: `Server code: ${state}` }) : null;
+    // Code for a table reads it: no news of new code
+    if (tables.length && line.state === "new" && line.gains) line = { ...line, gains: line.gains.filter((f) => !f.startsWith("read ")) };
+    if (keys.length && !(TOOLS.test(file) && !pages.size)) return on(pages, tables.length ? `Code for the ${listed(tables)} ${tables.length === 1 ? "table" : "tables"}` : `Code that uses ${listed(others)}`);
+    return line.sure || all.length ? on(pages, "Server code") : null;
+  }
+  // "Code behind /api/plans, in billing.ts: changed"
+  function apart({ name, label, file }) {
+    const head = label && name.startsWith(label) ? label : name.split(": ")[0];
+    return `${head}, in ${fileSaid(file)}${name.slice(head.length)}`;
   }
   // Each with the pages it is on: a migration's line, those that use what it changed
   function placed(rules, now) {
@@ -305,7 +378,13 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
       if (rule.kind === "backend") { const line = placedBehind(rule, now); if (line) behind.push(line); }
       else said.push({ ...rule, pages: [...(String(rule.kind).startsWith("sql") ? now.uses.get(rule.on?.toLowerCase()) : pagesUsing(now, rule.file, rule.in)) ?? []].sort(byText) });
     }
-    behind.sort((a, b) => ORDER.indexOf(a.about) - ORDER.indexOf(b.about));
+    // Two that read alike are told apart by their files
+    const times = new Map();
+    for (const { name } of behind) times.set(name, (times.get(name) ?? 0) + 1);
+    for (const [i, line] of behind.entries()) if (times.get(line.name) > 1 && line.before === null && line.after === null) behind[i] = { ...line, name: apart(line) };
+    // Those that say what the change does before those that say only that it did
+    const vague = (line) => Number(!line.means && line.before === null && line.after === null && /: (?:changed|new|removed)$/.test(line.name));
+    behind.sort((a, b) => vague(a) - vague(b) || ORDER.indexOf(a.about) - ORDER.indexOf(b.about));
     const left = behind.length - MAX_BEHIND;
     return [...said, ...(left > 1 ? [...behind.slice(0, MAX_BEHIND), { kind: "backend", file: behind[MAX_BEHIND].file, name: `${left} more parts of the code behind the pages: changed`, before: null, after: null, pages: [] }] : behind)];
   }

@@ -18,6 +18,8 @@ import { SOURCE } from "./source-files.mjs";
 const K = ts.SyntaxKind;
 // A template's ${...}, in what a file spells out
 export const HOLE = "\u0000";
+// Packages whose calls answer as they are written to, and refuse nobody by themselves
+const REPLIES = /^(?:next\/(?:server|headers|cache)|react|hono|zod|stripe|resend)$/;
 const NAMED = "\u0001";
 const bare = (node) => { while (node && (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isNonNullExpression(node) || ts.isSatisfiesExpression?.(node) || ts.isAwaitExpression(node))) node = node.expression; return node; };
 const stringIn = (node) => { node = bare(node); return node && (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) ? node.text : null; };
@@ -180,11 +182,12 @@ export function prismaModels(text) {
 // What a file imports that holds no code: a stylesheet, a picture, a font, data
 const NO_CODE = /\.(?:css|scss|sass|less|styl(?:us)?|pcss|postcss|svg|png|jpe?g|gif|webp|avif|ico|bmp|json|txt|csv|woff2?|ttf|otf|eot|mp[34]|webm|ogg|wav|pdf|wasm)$/i;
 const readers = new WeakMap();
-export function codeReach(ctx) {
-  if (!readers.has(ctx)) readers.set(ctx, makeReach(ctx));
+// names: false where the tables' names aren't asked for, which every file is read for
+export function codeReach(ctx, { names = true } = {}) {
+  if (!readers.has(ctx)) readers.set(ctx, makeReach(ctx, names));
   return readers.get(ctx);
 }
-function makeReach(ctx) {
+function makeReach(ctx, names) {
   const { has } = importsReader(ctx), files = new Map();
   const resolve = (from, name) => resolveImport(from, name, has, ctx.aliases ?? []);
   async function readFile(file) {
@@ -193,11 +196,14 @@ function makeReach(ctx) {
     // A stylesheet a file imports is never read as code: `var(--ink)` at the
     // start of a line would be a statement of it
     const plain = SOURCE.test(file), source = (plain ? await ctx.parse?.(file) : null) ?? ts.createSourceFile(plain ? file : `${file}.tsx`, plain ? text : (NO_CODE.test(file) ? null : scriptOf(file, text)) ?? "", ts.ScriptTarget.Latest, true);
-    const imports = new Map(), shown = new Map(), passed = [], sides = [], local = new Map();
+    const imports = new Map(), shown = new Map(), passed = [], sides = [], local = new Map(), lost = [], outside = new Set();
+    // An import of the app's own that isn't there, and the names a package gives
+    const own = (asked) => /^\.|^[@~]\/|^\$lib\b/.test(asked) && !NO_CODE.test(asked);
     for (const one of source.statements) {
       const asked = (ts.isImportDeclaration(one) || ts.isExportDeclaration(one)) && one.moduleSpecifier && stringIn(one.moduleSpecifier), from = asked ? resolve(file, asked) : null;
       if (ts.isImportDeclaration(one)) {
         const clause = one.importClause;
+        if (!from && asked && clause && !clause.isTypeOnly) { if (own(asked)) lost.push(asked); else if (!REPLIES.test(asked)) { if (clause.name) outside.add(clause.name.text); if (clause.namedBindings) for (const e of clause.namedBindings.elements ?? [clause.namedBindings]) if (!e.isTypeOnly) outside.add(e.name.text); } }
         if (!from || clause?.isTypeOnly) continue;
         if (!clause) { sides.push(from); continue; }
         if (clause.name) imports.set(clause.name.text, { from, name: "default" });
@@ -214,7 +220,7 @@ function makeReach(ctx) {
     const units = unitsIn(source).map((unit) => ({ ...unit, file, table: tableOf(unit, source), joins: isRelations(unit, source), get read() { return (this.made ??= readUnit(unit, source)); } }));
     for (const unit of units) for (const name of unit.names) if (!local.has(name)) local.set(name, unit);
     // Its template may use any of what a component file imports
-    return { file, source, units, local, imports, shown, passed, sides, loose: !plain };
+    return { file, source, units, local, imports, shown, passed, sides, lost, outside, loose: !plain };
   }
   const at = (file) => { if (!files.has(file)) files.set(file, readFile(file)); return files.get(file); };
 
@@ -291,7 +297,7 @@ function makeReach(ctx) {
       if (unit && here?.local.has(unit)) { await enter(null); if (!units.has(file)) units.set(file, new Set()); add(here.local.get(unit)); }
       else await enter(here, true);
     }
-    const known = await tables();
+    const known = names ? await tables() : new Map();
     while (queue.length) {
       const unit = queue.shift(), here = await at(unit.file);
       if (!units.has(unit.file)) units.set(unit.file, new Set());

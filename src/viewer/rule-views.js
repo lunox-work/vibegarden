@@ -14,6 +14,8 @@
 const RULES_FROM = "Behind the scenes", RULE_LINES = 5, RULE_PINS_AT_ONCE = 3;
 const SQL_FROM = "From the migrations";
 const BEHIND_FROM = "Backend";
+// With more lines than this their code is folded, so the lines are read first
+const BEHIND_OPEN = 3;
 const isBehindLine = (rule) => rule.kind === "backend";
 const isSqlLine = (rule) => String(rule.kind).startsWith("sql");
 
@@ -96,15 +98,25 @@ function ruleCode(rule, open) {
     const where = el("span", "rule-code-at", `${at.file}, line ${at.line}`);
     where.title = `${at.file}:${at.line}`;
     caption.append(where);
-    const pre = el("pre"), lines = el("span", "rule-code-n"), code = el("code"), [from, to] = at.mark ?? [0, 0];
-    lines.setAttribute("aria-hidden", "true");
-    lines.textContent = at.text.split("\n").map((_, n) => at.line + n).join("\n");
-    code.append(at.text.slice(0, from), el("mark", null, at.text.slice(from, to)), at.text.slice(to));
-    pre.append(lines, code);
+    // A row for each line, so a long one folds under itself with its number
+    // beside its start. A line that is another whole is lit whole
+    const pre = el("pre"), [from, to] = at.mark ?? [0, 0];
+    let start = 0;
+    for (const [n, text] of at.text.split("\n").entries()) {
+      const number = el("span", "rule-code-n", String(at.line + n)), code = el("code"), a = Math.max(0, from - start), b = Math.min(text.length, to - start);
+      number.setAttribute("aria-hidden", "true");
+      if (b > a && text.slice(a, b).trim()) code.append(text.slice(0, a), el("mark", a === 0 && b === text.length ? "whole" : null, text.slice(a, b)), text.slice(b));
+      else code.append(text);
+      code.append("\n");
+      pre.append(number, code);
+      start += text.length + 1;
+    }
     side.append(pre);
     pair.append(side);
   }
   fold.append(pair);
+  // One run of lines is shown, the first: that there are more is said
+  if (rule.places) fold.append(el("p", "rule-code-none", `${rule.places} more ${rule.places === 1 ? "place" : "places"} changed in this file.`));
   return fold;
 }
 
@@ -114,7 +126,10 @@ function ruleCode(rule, open) {
 function sqlLineOf(rule) {
   const { name, before, after } = rule;
   if (before !== null && after !== null) return ruleLine(rule);
-  const line = el("p", "rule-line", after !== null ? `${name}: ` : before !== null ? `${name}: removed` : name);
+  // What it means stands out from the name of the part it is of
+  const means = rule.means && name.endsWith(rule.means) ? rule.means : "";
+  const line = el("p", "rule-line", after !== null ? `${name}: ` : before !== null ? `${name}: removed` : name.slice(0, name.length - means.length));
+  if (means) line.append(el("b", null, means));
   if (after !== null) line.append(el("b", null, after));
   return line;
 }
@@ -127,13 +142,14 @@ function sqlCards(rule) {
   return box;
 }
 // pages: the label of the pages it is on, in the card
-function sqlItem(rule, pages = "") {
+// open: whether its code is open where the line alone doesn't say what changed
+function sqlItem(rule, pages = "", open = true) {
   const item = el("div", "rule-item"), line = sqlLineOf(rule);
   if (pages) line.append(pages);
   item.append(line);
   const cards = sqlCards(rule);
   if (cards) item.append(cards);
-  if (rule.code) item.append(ruleCode(rule, rule.plain === false));
+  if (rule.code) item.append(ruleCode(rule, open && rule.plain === false));
   return item;
 }
 // The statements not read, folded into one: each with its file and line
@@ -211,7 +227,7 @@ function rulesPanel(all, frame) {
   if (behind.length) {
     const box = el("section", "changed-group changed-rules");
     box.append(el("h3", null, BEHIND_FROM));
-    out.append(withMore(box, behind.map((rule) => sqlItem(rule)), "more"));
+    out.append(withMore(box, behind.map((rule) => sqlItem(rule, "", behind.length <= BEHIND_OPEN)), "more"));
   }
   return out;
 }
@@ -272,7 +288,7 @@ function rulesInCard(c, open) {
       : [el("p", "rule-line", unread ? `${unread} ${unread === 1 ? "statement" : "statements"} not read, ${SQL_FROM.toLowerCase()}` : lines[0].name), null];
     first.classList.add("change-said");
     if (!from) { if (behind.length) first.append(` and ${behind.length} more`); return first; }
-    first.append(`, ${from.toLowerCase()}`, ...(count > 1 ? [` and ${count - 1} more`] : []));
+    first.append(el("span", "rule-from", `, ${from.toLowerCase()}`), ...(count > 1 ? [` and ${count - 1} more`] : []));
     return first;
   }
   const box = el("div", "change-said-all");
@@ -289,6 +305,6 @@ function rulesInCard(c, open) {
     return item;
   }));
   if (lines.length) group(`Database, ${SQL_FROM.toLowerCase()}`, asSaid(sqlItems(lines, onPages)));
-  if (behind.length) group(`${BEHIND_FROM}, ${RULES_FROM.toLowerCase()}`, asSaid(behind.map((rule) => sqlItem(rule, onPages(rule)))));
+  if (behind.length) group(`${BEHIND_FROM}, ${RULES_FROM.toLowerCase()}`, asSaid(behind.map((rule) => sqlItem(rule, onPages(rule), behind.length <= BEHIND_OPEN))));
   return box;
 }

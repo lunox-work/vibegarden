@@ -61,14 +61,24 @@ test("each kind of change behind an app says a line, on the pages that use it", 
   await change("app/api/webhooks/pay/route.ts", null, "export async function POST() { return new Response(null); }\n");
   await change("lib/billing.ts", "export", "// What Team costs\nexport");
 
+  // The refusal moved into a helper, and one the helper had already
+  await change("lib/guard.ts", null, "export function need(user) { if (!user) throw new Response(null, { status: 401 }); }\n");
+  await change("app/api/profile/route.ts", 'export async function GET() { if (!user) return new Response(null, { status: 401 });', 'import { need } from "@/lib/guard";\nexport async function GET() { need(user);');
+  await change("app/api/profile/route.ts", "need(user);", "need(user); if (gone) return new Response(null, { status: 401 }); if (off) return new Response(null, { status: 403 });");
+  await change("proxy.ts", '["/projects/:path*"]', '["/projects/:path*", "/settings"]');
+  const both = { "lib/api.ts": now["lib/api.ts"], "lib/one/index.ts": "export const one = () => 1;\n", "lib/two/index.ts": "export const two = () => 2;\n" };
+  last = await commit({ ...both, "app/api/plans/route.ts": 'import { one } from "@/lib/one";\nimport { two } from "@/lib/two";\nimport { prices } from "@/lib/billing";\nexport async function GET() { return Response.json([one(), two(), prices()]); }\n' });
+  const twice = await commit({ "lib/one/index.ts": "export const one = () => 1 + 1;\n", "lib/two/index.ts": "export const two = () => 2 + 2;\n" });
+  made.push([twice, last.id]);
+
   const scan = await scanRepository(root), kept = new Map();
   const rules = createRules({ repo: root, out: root, store: { key: (...p) => JSON.stringify(p), rules: (k) => kept.get(k), setRules: async (k, list) => { kept.set(k, list); } }, scan: () => scan });
   const said = [];
-  for (const [entry, before] of made) said.push((await rules.between(entry, [{ rev: before, key: before }, { rev: entry.id, key: entry.id }])).map((l) => `${l.name} [${l.pages.join(", ")}]`));
+  for (const [entry, before] of made) said.push((await rules.between(entry, [{ rev: before, key: before }, { rev: entry.id, key: entry.id }])).map((l) => `${l.name}${l.after === null ? "" : `: ${l.before} → ${l.after}`} [${l.pages.join(", ")}]`));
   assert.deepEqual(said, [
     // Through a client's own wrapper and base address: api.getProfile
     ["/api/profile: changed, can now answer “sign in first” (401) [/settings]"],
-    ["Code behind /api/plans: changed [/pricing]"],
+    ["Code behind /api/plans, Team “price”: 12 → 15 [/pricing]"],
     ["Action create project: changed [/projects/new]"],
     // countProjects alone, not every page that imports its file
     ["Code for the projects table: changed [/projects/new]"],
@@ -78,5 +88,12 @@ test("each kind of change behind an app says a line, on the pages that use it", 
     ["/api/webhooks/pay: new []"],
     // A comment
     [],
+    ["Code behind /api/profile: new [/settings]"],
+    // Moved into a helper: never "no longer"; nor "now", where it did already
+    ["/api/profile: changed [/settings]"],
+    ["/api/profile: changed, can now answer “not allowed” (403) [/settings]"],
+    ["Check before pages open: now runs before /settings [/projects, /projects/new, /settings]"],
+    // Two that read alike, told apart
+    ["Code behind /api/plans, in one/index.ts: changed [/pricing]", "Code behind /api/plans, in two/index.ts: changed [/pricing]"],
   ]);
 });

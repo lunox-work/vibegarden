@@ -30,6 +30,14 @@ test("a limit something is compared with, by its constant's name, its sums worke
   assert.deepEqual(said(limits(4), limits(12)), ["Photos: 4 → 12"]);
 });
 
+test("a first limit on a field of a schema has none before it", () => {
+  const schema = (notes) => `const project = z.object({ name: z.string().max(80), notes: ${notes} });`;
+  assert.deepEqual(said(schema("z.string().optional()"), schema("z.string().max(500).optional()")), ["Notes max length: none → 500"]);
+  assert.deepEqual(said(schema("z.number()"), schema("z.number().max(9)")), ["Notes max: none → 9"]);
+  assert.deepEqual(said(schema("text.optional()"), schema("z.string().max(500)")), [], "one written elsewhere may have had its own");
+  assert.deepEqual(said("const other = 1;", schema("z.string()")), [], "a new field has no before");
+});
+
 test("a constant from another file counts where it is used", () => {
   const use = { "upload.tsx": 'import { MAX_FILES } from "./limits"; export function Upload({ files }) { if (files.length > MAX_FILES) return null; }' };
   const [before, after] = [{ ...use, "limits.ts": "export const MAX_FILES = 3;" }, { ...use, "limits.ts": "export const MAX_FILES = 10;" }];

@@ -166,14 +166,7 @@ function rebuiltTables(statements) {
     out[made] = out[gone] = null;
     for (let i = made; i < r; i++) if (out[i]?.node === "InsertStmt" && relOf(out[i].stmt) === from) out[i] = null;
   }
-  // Rows moved in many steps are said once: the same words, with no values
-  const told = new Set();
-  return out.filter((l) => {
-    if (!l || l.kind !== "sql" || l.before !== null || l.after !== null || !/: rows (?:added|changed|deleted)$/.test(l.name)) return !!l;
-    const key = `${l.file}\n${l.name}`, first = !told.has(key);
-    told.add(key);
-    return first;
-  });
+  return out.filter(Boolean);
 }
 
 const functionAt = (history, end, name) => lookBack(history, end, (item) => {

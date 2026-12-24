@@ -23,43 +23,28 @@
 // through shared code alone (who is signed in, asked by a menu) dates none
 import ts from "typescript";
 import { codeReach, HOLE, routeCall, routeUnit, SERVER_LIB } from "./code-reach.mjs";
-import { resolveImport } from "./routes/imports.mjs";
+import { importsReader } from "./last-change.mjs";
 import { bracketSegment, isGroup, paramIn, segmentPattern } from "./routes/paths.mjs";
-import { isSource, SOURCE } from "./source-files.mjs";
+import { isSource } from "./source-files.mjs";
 
 const segs = (path) => path.split("/").filter(Boolean);
 
 // ---------- Parts ---------------------------------------------------------------------------------
 
-// app/**/route.* and pages/api/** (Next.js), api/** (Vercel)
-function fileRoutes(files) {
-  const out = [];
-  for (const f of files) {
-    if (!isSource(f)) continue;
-    let m = /^(?:src\/)?app\/(.*?)\/?route\.[cm]?[jt]sx?$/.exec(f);
-    if (m) {
-      const parts = m[1].split("/").filter((p) => p && !isGroup(p) && !p.startsWith("@") && !p.startsWith("_"));
-      out.push({ path: "/" + parts.map(bracketSegment).join("/"), file: f });
-      continue;
-    }
-    m = /^(?:(?:src\/)?pages\/)?api\/(.+)\.[cm]?[jt]sx?$/.exec(f);
-    if (m && !m[1].split("/").some((p) => p.startsWith("_"))) {
-      const parts = m[1].split("/");
-      if (parts.at(-1) === "index") parts.pop();
-      out.push({ path: "/" + ["api", ...parts].map(bracketSegment).join("/"), file: f });
-      continue;
-    }
-    // SvelteKit's +server files, and Nuxt's server/api
-    m = /^src\/routes\/(.*?)\/?\+server\.[jt]s$/.exec(f);
-    if (m) { out.push({ path: "/" + m[1].split("/").filter((p) => p && !isGroup(p)).map(bracketSegment).join("/"), file: f }); continue; }
-    m = /^(?:src\/)?server\/(api|routes)\/(.+?)(?:\.(?:get|post|put|patch|delete|head|options))?\.[cm]?[jt]s$/.exec(f);
-    if (m && files.has?.("nuxt.config.ts")) {
-      const parts = m[2].split("/");
-      if (parts.at(-1) === "index") parts.pop();
-      out.push({ path: "/" + [...(m[1] === "api" ? ["api"] : []), ...parts].map(bracketSegment).join("/"), file: f });
-    }
-  }
-  return out;
+// The address a file answers by its place, or null: app/**/route.* and
+// pages/api/** (Next.js), api/** (Vercel), SvelteKit's +server files and,
+// where nuxt says the app is one, server/api
+export function addressOf(file, nuxt = false) {
+  if (!isSource(file)) return null;
+  const at = (parts) => `/${parts.map(bracketSegment).join("/")}`, named = (path) => { const parts = path.split("/").filter(Boolean); if (parts.at(-1) === "index") parts.pop(); return parts; };
+  let m = /^(?:src\/)?app\/(.*?)\/?route\.[cm]?[jt]sx?$/.exec(file);
+  if (m) return at(m[1].split("/").filter((p) => p && !isGroup(p) && !p.startsWith("@") && !p.startsWith("_")));
+  m = /^(?:(?:src\/)?pages\/)?api\/(.+)\.[cm]?[jt]sx?$/.exec(file);
+  if (m) return m[1].split("/").some((p) => p.startsWith("_")) ? null : at(["api", ...named(m[1])]);
+  m = /^src\/routes\/(.*?)\/?\+server\.[jt]s$/.exec(file);
+  if (m) return at(m[1].split("/").filter((p) => p && !isGroup(p)));
+  m = nuxt ? /^(?:src\/)?server\/(api|routes)\/(.+?)(?:\.(?:get|post|put|patch|delete|head|options))?\.[cm]?[jt]s$/.exec(file) : null;
+  return m && at([...(m[1] === "api" ? ["api"] : []), ...named(m[2])]);
 }
 
 // Routes declared on a server's app or router (routeCall, src/code-reach.mjs)
@@ -117,7 +102,8 @@ async function migrations(ctx, files) {
 // unit?: the one route of its file that it is, mounted?, rpc? }
 export async function everyPart(ctx) {
   const files = ctx.files, parts = [];
-  for (const r of fileRoutes(files)) parts.push({ kind: "api", name: r.path, own: [r.file] });
+  const nuxt = !!files.has?.("nuxt.config.ts");
+  for (const file of files) { const name = addressOf(file, nuxt); if (name) parts.push({ kind: "api", name, own: [file] }); }
   for (const r of await serverRoutes(ctx, files)) parts.push({ kind: "api", name: r.path, own: [r.file], unit: r.unit, mounted: true });
   for (const [name, own] of edgeFunctions(files)) parts.push({ kind: "function", name, own });
   const { tables, functions } = await migrations(ctx, files);
@@ -128,23 +114,9 @@ export async function everyPart(ctx) {
 // Every part, each with its own files: what is only its own, never what
 // another part or a page also reaches
 export async function backendParts(ctx, pageReach = new Set()) {
-  const has = (f) => ctx.has(f), parts = await everyPart(ctx);
+  const { importsOf } = importsReader(ctx), parts = await everyPart(ctx);
   if (!parts.length) return [];
 
-  // What each part's script files import, followed through the app
-  const imports = new Map();
-  async function importsOf(file) {
-    if (!imports.has(file)) {
-      const text = SOURCE.test(file) ? await ctx.read(file) : null;
-      const targets = [];
-      if (text) for (const { fileName } of ts.preProcessFile(text, true, true).importedFiles) {
-        const target = resolveImport(file, fileName, has, ctx.aliases ?? []);
-        if (target && !targets.includes(target)) targets.push(target);
-      }
-      imports.set(file, targets);
-    }
-    return imports.get(file);
-  }
   // The walk stops at another part's own file: a server's main file that
   // mounts every router doesn't make the routers' files its own too
   const declaring = new Set(parts.flatMap((p) => p.own));

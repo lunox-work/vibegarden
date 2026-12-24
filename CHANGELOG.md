@@ -23,6 +23,8 @@ What changed in each release of the [`vibegarden`](https://www.npmjs.com/package
 - A past day clicked while the garden was already fetching it ahead now gets its pictures first, like any other day picked.
 - A migration with nothing to do (`SELECT 1`) no longer says a statement was not read.
 - A change to the code behind the pages is always in Changes: an API route, a server action, the check before pages open, an edge function, a scheduled job, a redirect or a new setting has a line of its own with its code before and after, on the pages that use it. Before, one that no page looked different for was left out.
+- Such a line says what the change does where the code settles it: "can now answer “sign in first” (401)", "can now delete from projects", "can now contact api.resend.com", "Team “cents”: 1200 → 1500", "now runs before /settings". The Claude Code line says the same. A new column in Prisma's schema or Drizzle's tables is named, and so is a first limit on a form's field ("Notes max length: none → 500").
+- The code shown beside a change never carries a key or a setting's value: they are dots.
 - Migrations written for SQLite (Drizzle, Prisma) are read, and are on the pages that use their tables; triggers, grants, renames, allowed values and changed rows have words. A statement that can't be read no longer hides the rest of its file.
 - A list that was still loading is no longer named as a change: what a page asks for as its code starts is waited for before it is compared.
 - A rule or an API route is on the pages that use it by name, through the app's own shared code too, not on every page that imports the file.

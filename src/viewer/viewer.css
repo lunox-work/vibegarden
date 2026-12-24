@@ -394,6 +394,9 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 .change-said{margin:0 0 8px;font-size:12.5px;line-height:1.45;color:var(--ink-2);overflow-wrap:anywhere}
 .change-card > .change-said{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .change-said.rule-line{font-size:12.5px;line-height:1.45}
+/* A line from the code or the migrations is the change itself: three lines, and off the buttons under it */
+.change-card > .change-said.rule-line{margin:0 0 8px;-webkit-line-clamp:3}
+.rule-from{color:var(--muted)}
 .change-said b{font-weight:600;color:var(--ink)}
 .change-said-all .change-said{margin:0 0 4px}
 .change-said-all .changed-more{font-size:12.5px}
@@ -1464,10 +1467,17 @@ button.dev-user-head{cursor:pointer}
 .rule-code-pair{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;margin-top:4px}
 .rule-code-side{min-width:0;margin:0}
 .rule-code-at{min-width:0;overflow:hidden;font-weight:400;letter-spacing:0;text-overflow:ellipsis;white-space:nowrap;direction:rtl;text-align:left}
-.rule-code-side pre{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px;margin:3px 0 0;padding:6px 8px;border:1px solid var(--line);border-radius:7px;background:var(--field);font:11px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;overflow-x:auto}
+.rule-code-side pre{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:8px;margin:3px 0 0;padding:6px 8px;border:1px solid var(--line);border-radius:7px;background:var(--field);font:11px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}
 .rule-code-n{color:var(--tick);text-align:right;user-select:none}
-.rule-code-side code{color:var(--ink-2);white-space:pre}
+.rule-code-side code{min-width:0;color:var(--ink-2);white-space:pre-wrap;overflow-wrap:anywhere}
 .rule-code-side mark{background:var(--mark);color:var(--ink);border-radius:3px;box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 45%,transparent)}
+.rule-code-side code:has(> .whole){margin:0 -4px;padding:0 4px;border-radius:3px;background:var(--mark)}
+.rule-code-side mark.whole{background:none;box-shadow:none}
+/* Over the two pages: code before and after stand side by side, as the pages under them do */
+.changed-rules .rule-item:has(> .rule-code[open]){grid-column:1/-1}
+.changed-rules .rule-code-pair{grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:6px 12px}
+.changed-rules .rule-code-side:only-child{max-width:640px}
+.changed-rules .rule-item:has(> .rule-code[open]) .rule-cards{max-width:420px}
 .rule-code-none{margin:3px 0 0;color:var(--muted);font-size:11.5px}
 .change-said-all .rule-cards,.change-said-all .rule-code{margin-bottom:6px}
 .change-said-all .rule-value{font-size:14px}

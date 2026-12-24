@@ -28,6 +28,20 @@ A third kind of line, under **Behind this page** over a page's Before and After,
 - **Not said twice.** A part whose every changed line is already a rule's gives no line.
 - **An environment file gives names only**, never a value and no code.
 
+## What it means
+
+Added 24 December 2026. "/api/plans: changed" says where to look, not what happened. Where the code settles that, the line says it first, in bold, and the code stays under it:
+
+- **What it can now do, or no longer**: refuse (“sign in first”), stop with a message, send people to a page, delete from, change, add to or read a table, contact another service. Only what is spelled out in a call: a status in an answer, never a number or a comment.
+- **Held against what it calls.** A check moved into a helper is not gone, and one the helper made already is not new, so each is looked for in everything the code reaches in the other version. Where that can't be read, or a package's call came or went with it, the line says only "changed".
+- **One value written otherwise**: "Code behind /api/plans, Team “cents”: 1200 → 1500", where nothing else in the code differs.
+- **The pages the check before pages open now runs before**, where both matchers are written out.
+- **Tables written in code** (Prisma's schema, Drizzle's tables) with no migration in the change: the column or table, as a migration's line says it.
+- Of something new, what it does; that it can refuse is no news.
+- Lines that say what a change does come before those that say only that something changed.
+
+**No key is shown.** The code beside a line has a key's value as dots: by its form, by the name it is given to, and in settings files every value handed to the app (`src/change-secrets.mjs`).
+
 ## Which pages
 
 `src/code-reach.mjs` follows names, not files: from a page's files into each function, constant or method it imports, and on from there. A page that imports `listProjects` doesn't reach `countProjects` beside it. This decides the pages of every line, rules included, and which addresses, tables and functions a page uses through a layer of the app's own (`lib/api.ts`, a hook).
