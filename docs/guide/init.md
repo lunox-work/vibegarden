@@ -33,6 +33,10 @@ Last, it gives the garden's address on your running dev server (else the port yo
 
 For Next.js App Router, start `next dev --hostname localhost` and open `http://localhost:3000/vibegarden`, using the port that Next prints.
 
+## Sending from the garden
+
+The same file gets a second hook, which waits beside each Claude Code session open in the repository for what you send from the garden ([how it works for you](../../README.md#send-to-your-agent)). It hands over your words when you press **Send** and does nothing otherwise. It is one small process for each open session, and ends with it. `claude -p`, scripts and CI are left alone. `--no-hook` and `VIBEGARDEN_HOOK=0` turn it off with the line above.
+
 ## The bubble
 
 A small Vibegarden bubble then sits in the bottom right corner of every page while the dev server runs: click it for the page count and **Open the garden**. It shows only to you, on your dev server: never in a build, and not in automated browsers. A framework that renders its pages through Vite (SvelteKit, React Router's framework mode) gets it too. Nuxt, and a Next.js app with only a pages folder, run beside a bare `vibegarden`, which puts it on every page it passes on, as it does for any app.

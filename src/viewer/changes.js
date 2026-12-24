@@ -850,8 +850,7 @@ function openChangedPage(n, change) {
   choose(n.id, LIVE?.visual ? { change: { id: change.id, path: n.path, role: n.role }, ...(n.removed ? { page: n } : {}) } : {});
 }
 
-// The box for the next prompt, at the foot of the list. Sending is not
-// built yet: Send stays blocked and says so
+// The list over the box for the next prompt (send.js)
 function setupCompose() {
   changesFoot = keepFoot($("changesList"));
   changesToFoot();
@@ -862,16 +861,5 @@ function setupCompose() {
   // opens or changes size
   new ResizeObserver(() => wantOlder()).observe(scroller);
   wantOlder();
-  const form = $("changesCompose"), box = $("changesPrompt"), soon = $("changesSoon");
-  const fit = () => { box.style.height = "auto"; box.style.height = `${Math.min(box.scrollHeight, 140)}px`; };
-  box.addEventListener("input", fit);
-  box.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); }
-  });
-  form.addEventListener("submit", (e) => {
-    e.preventDefault();
-    soon.classList.remove("said");
-    void soon.offsetWidth;
-    soon.classList.add("said");
-  });
+  setupSend();
 }
