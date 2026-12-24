@@ -13,7 +13,16 @@ npx -y vibegarden@latest init
 | `--preview` | Set it up for an app builder's preview ([In an app builder](../../README.md#in-an-app-builder)) |
 | `--no-open` | Don't open the app or the garden at the end |
 | `--no-hook` | Don't add the [Claude Code hook](#the-line-in-claude-code), or take it out |
+| `--once` | Do nothing where `init` has run before on this computer. The skill's agent runs it so |
 | `--yes`, `-y` | Accepted, and changes nothing: running it is the go-ahead |
+
+## On the first run
+
+The first `npx vibegarden` you run at a terminal in a Vite or Next.js app runs `init` by itself, asking nothing, then opens the garden. It says so first, and ends with the files it changed. If it fails, it says why, and the garden opens beside your app instead; the next run tries again.
+
+- `npx vibegarden --no-init` leaves the app as it is, for that run.
+- It happens once for each app folder. An app that has Vibegarden already is left alone, and one you took it out of stays without it until you run `vibegarden init`. That `init` ran is remembered in `~/.vibegarden/.sessions/.set-up/`, never in your app.
+- A script, a pipe, CI, `--json` and `--config` never do it, nor does Replit's or Bolt's shell.
 
 ## What it changes
 
@@ -25,7 +34,7 @@ It says what it will do, then does it, asking nothing, at a terminal or from a s
 - On both, it adds a hook to `.claude/settings.json` at the root of your repository, for [the line in Claude Code](#the-line-in-claude-code). Never with `--preview`.
 - On Nuxt it changes nothing, and points at a bare `npx vibegarden`.
 
-It changes `package.json`, the dev config and, on Next.js, the route, the root layout and a pages folder's `_document`, and `.claude/settings.json`, and nothing else. An app set up with Vibegarden 0.5.0 also has its old note for coding agents and its four old Claude Code hooks taken out (your own words and hooks stay): they recorded each edit as it was made, which is set aside for now. It never edits a config it can't read safely: it prints the lines to add instead.
+It changes `package.json`, the lockfile, the dev config and, on Next.js, the route, the root layout and a pages folder's `_document`, and `.claude/settings.json`, and nothing else. An app set up with Vibegarden 0.5.0 also has its old note for coding agents and its four old Claude Code hooks taken out (your own words and hooks stay): they recorded each edit as it was made, which is set aside for now. It never edits a config it can't read safely: it prints the lines to add instead. It ends with the list: "Files changed: package.json, package-lock.json, vite.config.ts, .claude/settings.json".
 
 While vibegarden installs, it gets the browser that takes the pictures ready (Playwright, and Chromium when you have no Chrome: about a minute, once per computer), before it changes your dev config, so a dev server that restarts for the change takes pictures at once; if that fails it says why, and the garden has no pictures until `init` is run again. For an app with database migrations it also installs the SQL reader ([settings](settings.md#what-it-installs-and-where)).
 

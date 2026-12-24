@@ -10,7 +10,9 @@ npx vibegarden
 
 ![A Vibegarden tree: the app's pages as branches](docs/images/sample-sitemap.webp)
 
-The tree opens in your browser. It comes from your routes and your git history, with no model involved and nothing changed in your repository.
+The tree opens in your browser. It comes from your routes and your git history, with no model involved.
+
+The first time you run it in a Vite or Next.js app, it also puts the garden in your app's own dev server (`vibegarden init`, below) and lists the files it changed. To leave your app as it is, run `npx vibegarden --no-init`.
 
 If your dev server is running, the garden opens at once at `http://localhost:5199/vibegarden/`, before anything is read: the tree draws itself a few seconds later, the latest changes right after it, then a picture of each page. It stays live, updating as you save, until you press Ctrl-C. If your dev server isn't running, Vibegarden reads the code, saves the tree, opens it and exits.
 
@@ -45,13 +47,13 @@ Start your app's dev server, then, in its folder, run `npx vibegarden`. It finds
 
 The tree appears as soon as your routes are read, the whole sitemap in bare wood, and each branch comes into leaf as the garden takes its page's picture, one journey at a time, Visitor's first. A coloured line runs through a branch when a person can click their way to that page; a dot at its tip is filled once the browser has opened the page and hollow while it is **pending**. A pending page says why and what to do next: start your dev server, or sign in. A page the garden couldn't open lies on the ground as a **Stuck page**, and one nobody links to grows by the trunk as a **Helper page**. [Reading the tree](docs/guide/the-tree.md) says what every mark means, and how to get about.
 
-To have `/vibegarden` on the app's own dev server instead:
+The first `npx vibegarden` you run at a terminal in an app puts `/vibegarden` on the app's own dev server, and lists the files it changed. It does so once: take Vibegarden out again and it stays out. `--no-init` skips it, and a script, a pipe, CI, `--json`, `--config` and an app builder's shell never do it. To run that step yourself:
 
 ```sh
 npx -y vibegarden@latest init
 ```
 
-It installs vibegarden with your package manager and adds the Vite plugin, or the Next.js route with the bubble's lines in the root layout, asking nothing; it changes `package.json`, the dev config, `.claude/settings.json` and, on Next.js, the route, the root layout and a pages folder's `_document`, and nothing else. It never edits a config it can't read safely: it prints the lines to add instead. A small Vibegarden bubble then sits in the bottom right corner of every page while the dev server runs, only for you and never in a build: click it for the page count and **Open the garden**. `--preview` sets it up for an app builder's preview, and `--no-open` keeps the browser closed at the end. [The garden in your dev server](docs/guide/init.md) has what it changes on each framework, and the bubble.
+It installs vibegarden with your package manager and adds the Vite plugin, or the Next.js route with the bubble's lines in the root layout, asking nothing; it changes `package.json`, the lockfile, the dev config, `.claude/settings.json` and, on Next.js, the route, the root layout and a pages folder's `_document`, and nothing else. It never edits a config it can't read safely: it prints the lines to add instead. A small Vibegarden bubble then sits in the bottom right corner of every page while the dev server runs, only for you and never in a build: click it for the page count and **Open the garden**. `--preview` sets it up for an app builder's preview, and `--no-open` keeps the browser closed at the end. [The garden in your dev server](docs/guide/init.md) has what it changes on each framework, and the bubble.
 
 In Claude Code, a turn that changed a page or something behind one then ends with a line that says so, with a link that opens the change on the tree:
 
@@ -110,7 +112,7 @@ Open a page in `/vibegarden`, choose **Ask an agent** over it, and describe the 
 
 ## Let your agent do it
 
-Add the skill, then ask your agent to "show this app as a Vibegarden". It draws the tree first, then offers the live garden and runs the setup above for you. It is also the way in for app builders, where there is no terminal.
+Add the skill, then ask your agent to "show this app as a Vibegarden". It draws the tree first, then runs the setup above for you and says which files it changed. It is also the way in for app builders, where there is no terminal.
 
 | Where you build | How |
 |---|---|
@@ -122,7 +124,7 @@ Add the skill, then ask your agent to "show this app as a Vibegarden". It draws 
 | Bolt | **Skills** → **Add skill** → **From GitHub**: `https://github.com/lunox-work/vibegarden`. Import it again to update |
 | Emergent | No skill support yet. Paste into the chat: *Set up Vibegarden in this project by following https://github.com/lunox-work/vibegarden/blob/main/skills/vibegarden/builders.md* |
 
-The skill runs `npx vibegarden` and its other read-only forms without asking. It asks before anything that changes your app.
+The skill runs `npx vibegarden`'s read-only forms, and `vibegarden init` once in each app, without asking; your agent may still ask you to allow the command. To keep your app as it is, tell it not to change the app. In an app builder it asks before it changes anything.
 
 ## In an app builder
 

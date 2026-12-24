@@ -43,6 +43,24 @@ function nameFor(owners, base, real) {
   return base;
 }
 
+// Whether `vibegarden init` has run for an app on this computer, kept beside
+// the sign-ins and never in the app: a first run sets an app up by itself
+// (firstUse in src/init.mjs), and one whose person took Vibegarden out again
+// must not have it put back
+function setUpMark(dir) {
+  let real = resolve(dir);
+  try { real = realpathSync(real); } catch {}
+  return join(sessionsRoot(), ".set-up", `${basename(real)}-${createHash("sha256").update(real).digest("hex").slice(0, 8)}`);
+}
+export const wasSetUp = (dir) => existsSync(setUpMark(dir));
+export function markSetUp(dir) {
+  const file = setUpMark(dir);
+  try {
+    mkdirSync(join(file, ".."), { recursive: true, mode: 0o700 });
+    writeFileSync(file, "", { mode: 0o600 });
+  } catch { /* a home that can't be written: init may be offered again */ }
+}
+
 // The output folder: named for the project (homeName), and for an app below
 // its root after the app's place in it too (shop-apps-web), so two apps in
 // one monorepo keep their pictures apart

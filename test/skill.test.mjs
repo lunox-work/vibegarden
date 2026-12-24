@@ -50,14 +50,16 @@ test("the plugin manifests are the version this package is", async () => {
 });
 
 // Only commands that change nothing in the repository or the app's data run
-// without asking: init (package.json, dev config) and signin (a sign-in)
-// always ask. The stashed commands (test, before, after) and their flags
+// without asking, and one init: --once, which does nothing where init has run
+// before. Any other init and signin (a sign-in) always ask. The stashed commands (test, before, after) and their flags
 // stay out, so a skill from before the stash can't pre-approve them
-test("the skill pre-approves read-only commands only", async () => {
+test("the skill pre-approves read-only commands and init --once only", async () => {
   const front = /^---\n([\s\S]*?)\n---\n/.exec(await read("skills/vibegarden/SKILL.md"))[1];
   const allowed = [...front.matchAll(/^ {2}- (Bash\(.+\))$/gm)].map(([, rule]) => rule);
   for (const rule of ["Bash(npx vibegarden --open)", "Bash(npx vibegarden --live --open)", "Bash(npx vibegarden --json)"]) assert.ok(allowed.includes(rule), rule);
-  for (const rule of allowed) {
+  const once = "Bash(npx -y vibegarden@latest init --once)";
+  assert.ok(allowed.includes(once), once);
+  for (const rule of allowed.filter((r) => r !== once)) {
     assert.match(rule, /^Bash\(npx vibegarden( |\))/, rule);
     assert.doesNotMatch(rule, /init|signin|test|before|after|traffic|--allow-writes|--reset/, rule);
     // A wildcard would let --allow-writes or --reset ride along

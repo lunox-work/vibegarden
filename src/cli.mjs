@@ -1,6 +1,7 @@
 // The vibegarden command: read the app's pages from its code, write
 // flow.json and the viewer, then keep the garden live beside the app's dev
-// server. Never writes into the scanned repository
+// server. Never writes into the scanned repository, but for the first run a
+// person makes in an app, which runs init (firstUse in init.mjs; --no-init)
 import { readFile, mkdir, realpath, stat } from "node:fs/promises";
 import { basename, resolve, join, relative, isAbsolute, sep } from "node:path";
 import { spawn } from "node:child_process";
@@ -14,7 +15,7 @@ import { everyView, pageNodes } from "./pages.mjs";
 import { journeyRoles } from "./signin.mjs";
 import { ROOM, packagesSize } from "./change-packages.mjs";
 
-export const USAGE = "vibegarden [<folder>] [--live] [--port N] [--json] [--config roles.json] [--out DIR] [--app DIR] [--open | --no-open]";
+export const USAGE = "vibegarden [<folder>] [--live] [--port N] [--json] [--config roles.json] [--out DIR] [--app DIR] [--open | --no-open] [--no-init]";
 
 // `vibegarden --help`: every command, then the options
 export const HELP = `Vibegarden draws a web app's pages as the branches of a tree, with a picture of each and when it last changed.
@@ -22,11 +23,12 @@ export const HELP = `Vibegarden draws a web app's pages as the branches of a tre
 Usage, in your app's folder:
   vibegarden                  Draw the tree. At a terminal it stays live at /vibegarden while your dev server runs
   vibegarden signin [who]     Sign in once; the garden then pictures that journey's pages too
-  vibegarden init             Put /vibegarden in the app's own dev server
+  vibegarden init             Put /vibegarden in the app's own dev server. The first run at a terminal does this by itself
   vibegarden traffic <file>   Show measured traffic on the garden
 
 Options:
   --open, --no-open        Open the tree in your browser, or don't (from a terminal it opens)
+  --no-init                Leave the app as it is: don't run init on the first run
   --json                   Print the run as JSON instead of the summary
   --live                   Keep the live garden running even when no dev server answers
   --port N                 The live garden's port (5199)
@@ -40,12 +42,13 @@ const VALUES = { "--config": "config", "--out": "out", "--app": "app", "--port":
 
 // `vibegarden [<folder>]`
 export function parseArgs(argv) {
-  const options = { repo: null, config: null, out: null, app: null, open: true, json: false, live: false, port: 5199, help: false, version: false };
+  const options = { repo: null, config: null, out: null, app: null, open: true, init: true, json: false, live: false, port: 5199, help: false, version: false };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--help" || arg === "-h") options.help = true;
     else if (arg === "--version" || arg === "-v") options.version = true;
     else if (arg === "--no-open") options.open = false;
+    else if (arg === "--no-init") options.init = false;
     else if (arg === "--open") options.open = "always";
     else if (arg === "--json") options.json = true;
     else if (arg === "--live") options.live = true;
@@ -311,6 +314,10 @@ async function tree(argv) {
     if (shouldOpen(opt)) openFile(join(result.out, "index.html"));
     return;
   }
+  // The first time a person runs it in an app, the app is set up
+  let fresh = false;
+  const { firstUse, setsUp } = await import("./init.mjs");
+  if (setsUp(opt)) fresh = await firstUse(dir);
   // A live run: nothing waits for the garden to read the code. The proxy
   // and the browser open at once, on the garden's shell, and the garden
   // starts reading as the proxy begins to listen (its host starts it); the
@@ -375,7 +382,8 @@ async function tree(argv) {
     await summary({ lanes: false });
     await garden.close();
     if (elsewhere || opt.live || app) return;
-    console.log("Start your dev server and run vibegarden again to keep this tree live at /vibegarden.");
+    // init has just said to start the dev server, and where the garden is
+    if (!fresh) console.log("Start your dev server and run vibegarden again to keep this tree live at /vibegarden.");
     if (shouldOpen(opt)) openFile(join(out, "index.html"));
   } catch (error) {
     garden.close();

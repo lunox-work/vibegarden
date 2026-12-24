@@ -10,6 +10,11 @@
 // .claude/settings.json; --no-hook leaves it out, or takes it out.
 // Run again, it changes nothing.
 //
+// A bare `vibegarden` a person runs at a terminal runs it by itself the
+// first time in an app (firstUse), and the skill's agent runs `init --once`,
+// which does nothing where init has run before.
+// Spec: docs/specs/2026-12-24-init-on-first-use-design.md
+//
 // --preview sets it up for an app builder's preview (Replit, Emergent): the
 // plugin's read-only preview mode, or the vibegarden/next/preview route.
 //
@@ -29,10 +34,10 @@ import { delimiter, dirname, join, relative, resolve, sep } from "node:path";
 import { lastLines, runQuietly, stillInstalling, whyStopped, wontStart } from "./optional.mjs";
 import ts from "typescript";
 import { findApp } from "./routes/detect.mjs";
-import { LOCKFILES, VITE_CONFIGS, appLocation } from "./suite-paths.mjs";
+import { LOCKFILES, VITE_CONFIGS, appLocation, markSetUp, wasSetUp } from "./suite-paths.mjs";
 import { exists, firstLine } from "./util.mjs";
 
-const INIT_USAGE = "vibegarden init [<app folder>] [--preview] [--no-open] [--no-hook]";
+const INIT_USAGE = "vibegarden init [<app folder>] [--preview] [--no-open] [--no-hook] [--once]";
 const IMPORT_LINE = 'import vibegarden from "vibegarden/vite";';
 function nextRoute(ext, { agent = true, preview = false } = {}) {
   const param = ext === "ts" ? "request: Request" : "request";
@@ -677,9 +682,65 @@ async function gardenAnswers(origin, { ms = 10000 } = {}) {
 
 // browser: gets the picture browser ready; sql: the SQL reader; open: opens an address, true
 // when it did; running: the app's dev server when one answers; serves:
-// waits for that server to serve the garden
-export async function init(argv, { say = console.log, cwd = process.cwd(), run = runQuietly, browser = readyBrowser, sql = readySql, open = openApp, running = null, serves = gardenAnswers } = {}) {
+// waits for that server to serve the garden; outside: says why an app has no
+// dev server to put the garden in
+export async function init(argv, options = {}) {
+  const { say = console.log, cwd = process.cwd() } = options;
   if (argv.includes("--help") || argv.includes("-h")) { say(INIT_USAGE); return { changed: [] }; }
+  const { dir } = await findApp(resolve(cwd, argv.find((a) => !a.startsWith("-")) ?? "."));
+  if (argv.includes("--once")) {
+    const { setUpInside } = await import("./host/app-ports.mjs");
+    const inside = await setUpInside(dir);
+    if (inside) markSetUp(dir);
+    if (inside || wasSetUp(dir)) {
+      say(inside ? "Vibegarden is already set up here. Changed nothing." : "vibegarden init has run here before. Changed nothing. To run it again: vibegarden init");
+      return { changed: [] };
+    }
+  }
+  const result = await setUp(argv.filter((a) => a !== "--once"), options);
+  // Only a run that ended: one that threw changed nothing, and is tried again
+  markSetUp(dir);
+  return result;
+}
+
+// Whether a bare run may set the app up: a person at a terminal, as
+// wantsLive has it, but never with --live from an agent's shell. An app
+// builder's shell is left out (Replit's, Bolt's): its preview is open to
+// others, so the person is asked there (skills/vibegarden/builders.md). So is
+// a run with --config, whose journeys the app's own dev server doesn't take
+export function setsUp(opt, { stdout = process.stdout, env = process.env, versions = process.versions } = {}) {
+  return !!(opt.init && !opt.json && !opt.config && stdout.isTTY && !env.CI && !env.REPL_ID && !versions.webcontainer);
+}
+// The first bare run in an app: init, once, saying so first. Never stops the
+// run: a failure is said, and the garden opens beside the app instead. True
+// when it changed the app
+export async function firstUse(folder, { say = console.log, running = null, serves = gardenAnswers, ...options } = {}) {
+  const { dir } = await findApp(folder).catch(() => ({ dir: folder }));
+  const { setUpInside } = await import("./host/app-ports.mjs");
+  if (await setUpInside(dir)) { markSetUp(dir); return false; }
+  if (wasSetUp(dir) || !(await exists(join(dir, "package.json")))) return false;
+  let first = true;
+  const tell = (line) => {
+    if (first) { first = false; say("First run in this app: putting /vibegarden in its dev server. To leave the app as it is: vibegarden --no-init"); }
+    say(line);
+  };
+  try {
+    running ??= (await import("./host/proxy.mjs")).runningApp;
+    // Looked for before anything changes: Next answers nothing while it
+    // restarts for its changed config, and would be taken for not running
+    const served = await running(dir);
+    const { changed } = await init(["--no-open"], { ...options, cwd: dir, say: tell, running: async () => served, outside: () => {} });
+    if (!changed.length) return false;
+    // The run opens the garden itself, once the restarted dev server has it
+    if (served) await serves(served.origin);
+    return true;
+  } catch (error) {
+    tell(`Couldn't set Vibegarden up in this app: ${error.message}`);
+    return false;
+  }
+}
+
+async function setUp(argv, { say = console.log, cwd = process.cwd(), run = runQuietly, browser = readyBrowser, sql = readySql, open = openApp, running = null, serves = gardenAnswers, outside = say } = {}) {
   const preview = argv.includes("--preview");
   const noOpen = argv.includes("--no-open"), hook = !argv.includes("--no-hook");
   // --yes and -y were the go-ahead when init asked for one: still accepted
@@ -699,7 +760,7 @@ export async function init(argv, { say = console.log, cwd = process.cwd(), run =
   if (deps.next) {
     const appDir = (await exists(join(dir, "app"))) ? "app" : (await exists(join(dir, "src", "app"))) ? "src/app" : null;
     if (!appDir) {
-      say(`${shown(dir)} uses Next.js's pages folder only, which has no route for /vibegarden. Run \`vibegarden\` beside your dev server instead: it keeps the garden live.`);
+      outside(`${shown(dir)} uses Next.js's pages folder only, which has no route for /vibegarden. Run \`vibegarden\` beside your dev server instead: it keeps the garden live.`);
       return { changed: [] };
     }
     const ext = (await exists(join(dir, "tsconfig.json"))) ? "ts" : "js";
@@ -761,7 +822,7 @@ export async function init(argv, { say = console.log, cwd = process.cwd(), run =
       }
     }
   } else if (deps.nuxt) {
-    say(`Nuxt serves ${shown(dir)}'s pages itself, so /vibegarden can't go in its dev server. Run \`vibegarden\` beside your dev server instead: it keeps the garden live, with the bubble on your app's pages.`);
+    outside(`Nuxt serves ${shown(dir)}'s pages itself, so /vibegarden can't go in its dev server. Run \`vibegarden\` beside your dev server instead: it keeps the garden live, with the bubble on your app's pages.`);
     return { changed: [] };
   } else if (deps.vite || await configName(dir, VITE_CONFIGS)) {
     const name = await configName(dir, VITE_CONFIGS);
@@ -783,7 +844,7 @@ export async function init(argv, { say = console.log, cwd = process.cwd(), run =
       if (edit.text) writes.push({ path, text: edit.text, said: edit.switched ? `Set the Vibegarden plugin in ${shown(path)} for ${preview ? "your builder's preview" : "this machine only"}` : `Added the Vibegarden plugin to ${shown(path)}` });
     }
   } else {
-    say(`No Vite or Next.js in ${shown(dir)}, so there is no dev server to add /vibegarden to. Run \`vibegarden\` beside your dev server instead: it keeps the garden live.`);
+    outside(`No Vite or Next.js in ${shown(dir)}, so there is no dev server to add /vibegarden to. Run \`vibegarden\` beside your dev server instead: it keeps the garden live.`);
     return { changed: [] };
   }
 
@@ -863,6 +924,8 @@ export async function init(argv, { say = console.log, cwd = process.cwd(), run =
     const held = command[0] === "pnpm" ? heldBuilds(tail) : null;
     if (held) say(`pnpm didn't run the build scripts of ${held.names.join(", ")}, as it doesn't until the app allows them (${held.approve}). Vibegarden needs none.`);
     done.push(pkgPath);
+    // The lockfile the install wrote is a changed file like the rest
+    for (const [path, text] of before.files) if (path !== pkgPath && await optionalText(path) !== text) done.push(path);
     say(outdated ? `Updated vibegarden in ${shown(dir)} to ${now ?? own}` : `Installed vibegarden in ${shown(dir)}`);
   }
   readyBrowserNow();
@@ -884,6 +947,7 @@ export async function init(argv, { say = console.log, cwd = process.cwd(), run =
     say(w.said);
   }
   if (!done.length) say("Vibegarden is already set up here. Changed nothing.");
+  else say(`Files changed: ${done.map(shown).join(", ")}`);
   if (preview) {
     say("Restart the dev server, then open /vibegarden in your builder's preview. Anyone with the preview link can see it.");
     return { changed: done, address: null };

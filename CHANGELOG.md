@@ -2,8 +2,9 @@
 
 What changed in each release of the [`vibegarden`](https://www.npmjs.com/package/vibegarden) package, newest first. Dates are when the version reached npm. A release is a version bump merged to `main` ([how](docs/development.md#release)).
 
-## Unreleased
+## 0.6.13 (2026-12-24)
 
+- The first `npx vibegarden` you run at a terminal in a Vite or Next.js app sets it up by itself: it runs `vibegarden init` without asking, lists the files it changed and opens the garden. `--no-init` leaves the app as it is. It happens once, so an app you take Vibegarden out of stays without it, and never from a script, a pipe, CI or an app builder's shell. The skill does the same with `vibegarden init --once`.
 - The first changes show sooner on a busy computer. Which pages each change added or removed is read straight from git, with no copy of the app's files made for it, and the newest changes are picked together. Before, this step could hold everything up for two minutes when the computer was busy.
 - Changes no longer comes up empty in an app where a page imports a stylesheet with a line starting `var(`, or holds a statement that is still being typed.
 - A garden that was stopped without tidying no longer keeps the next one from comparing the newest changes ahead of time. Before, this happened when the computer gave the stopped garden's process number to another program.
