@@ -17,7 +17,7 @@ import { writeWhole } from "./util.mjs";
 
 export const LAST_WAYS = join("signin", "ways.json");
 const NAME = /^[a-z][a-z -]{0,30}$/;
-export const NO_LAST_WAYS = Object.freeze({ first: async () => null, learn() {}, forget() {}, clear: async () => {}, settled: Promise.resolve() });
+export const NO_LAST_WAYS = Object.freeze({ first: async () => null, known: () => null, learn() {}, forget() {}, clear: async () => {}, settled: Promise.resolve() });
 
 // Which ways open a user's pages: each tried in turn until one opens every
 // page it is asked about. try(way) gives { good, full }, or null once
@@ -52,8 +52,9 @@ export async function probeWays(all, remembered, tryWay) {
 // changes, each in its turn and none waited for: a file that can't be
 // written loses the change, and the garden goes on
 export function lastWays(file) {
-  let queue = Promise.resolve();
-  const read = () => readFile(file, "utf8").then((text) => {
+  let queue = Promise.resolve(), latest = {};
+  const read = async () => (latest = await kept());
+  const kept = () => readFile(file, "utf8").then((text) => {
     const kept = JSON.parse(text), ok = {};
     if (kept && typeof kept === "object" && !Array.isArray(kept)) for (const [who, way] of Object.entries(kept)) if (typeof way === "string" && NAME.test(way)) ok[who] = way;
     return ok;
@@ -64,13 +65,16 @@ export function lastWays(file) {
     await mkdir(dirname(file), { recursive: true, mode: 0o700 });
     await chmod(dirname(file), 0o700).catch(() => {});
     await writeWhole(file, JSON.stringify(next), { mode: 0o600 });
+    latest = next;
   }).catch(() => {}));
   return {
     first: async (who) => { await queue; return (await read())[who] ?? null; },
     learn: (who, way) => { if (NAME.test(way ?? "")) change((all) => ({ ...all, [who]: way })); },
     forget: (who) => change((all) => { delete all[who]; return all; }),
+    // As last read, for what can't wait
+    known: (who) => latest[who] ?? null,
     // Every one forgotten, with the sign-ins (the Dev panel's auth)
-    clear: () => (queue = queue.then(() => rm(file, { force: true })).catch(() => {})),
+    clear: () => (queue = queue.then(() => rm(file, { force: true })).then(() => { latest = {}; }).catch(() => {})),
     get settled() { return queue; },
   };
 }

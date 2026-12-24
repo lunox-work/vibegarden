@@ -60,7 +60,8 @@ function stepPeople(now) {
     // They wave when pointed at, and from their own view while the trunk is
     // in hand (turf.js)
     p.wave = ease(p.wave, !p.locked && (lifts || (trunkHot && p === front)) ? 1 : 0, 200);
-    const aGoal = p === front ? 1 : hot ? 0.62 : 0.32;
+    // Dressed for Christmas they are worth a look from across the lawn
+    const aGoal = p === front ? 1 : dressedUp() && !p.locked ? (hot ? 0.85 : 0.7) : hot ? 0.62 : 0.32;
     p.alpha = ease(p.alpha, aGoal, 180);
     // Greying over a quarter second; an unlock fills in its own way
     if (!p.unlockT0) p.grey = ease(p.grey, p.locked ? 1 : 0, 250);
@@ -94,7 +95,7 @@ function drawPerson(p, now, { lock = true, lockOnly = false } = {}) {
   // A small hop when colour has come in
   const u = p.unlockT0 ? (now - p.unlockT0) / UNLOCK_MS : 1, hop = u > 0.62 && u < 1 ? Math.sin(((u - 0.62) / 0.38) * Math.PI) * 0.16 * h : 0;
   // The shadow stays on the lawn and shrinks a little as they leave it
-  const up = lift + bob + hop;
+  const up = lift + bob + hop + costumeHop(h);
   const u2 = p.unlockT0 ? clamp(u / 0.75, 0, 1) : 0, locking = p.locked || (p.unlockT0 && u < 0.75);
   if (lockOnly) {
     if (locking) { ctx.translate(0, up); ctx.scale(s, s); padlock(p, h, now, u2); }
@@ -110,10 +111,12 @@ function drawPerson(p, now, { lock = true, lockOnly = false } = {}) {
   ctx.scale(s, s);
   const pose = { h, back, side, breathe, stride: p.stride, walk: p.walk, wave: p.wave, t, seed };
   const colours = personColours(p), greys = greyColours();
+  // Dressed for Christmas (festive.js)
+  if (dressedUp()) { dress(colours, p, false); dress(greys, p, true); }
   const fill = p.unlockT0 ? easeInOutCubic(clamp(u / 0.7, 0, 1)) : null;
   // Drawn whole and then faded as one, so a see-through person never shows
   // their legs through the coat or the neck through the face
-  inLayer({ x0: -h * 0.62, y0: -h * 0.06, x1: h * 0.62, y1: h * 1.12 }, () => {
+  inLayer({ x0: -h * 0.62, y0: -h * 0.06, x1: h * 0.62, y1: h * 1.3 }, () => {
   if (fill != null) {
     // Colour fills them from the feet up
     figure(greys, pose, true);
@@ -159,8 +162,14 @@ function inLayer(box, draw) {
   ctx.restore();
 }
 function personColours(p) {
-  const coat = rgbOf(COATS[p.slot % COATS.length]);
+  const coat = rgbOf(coatOf(p));
   return { coat, coatLit: toneOf(coat, 0.2), coatShade: toneOf(coat, -0.22), trousers: rgbOf("trousers"), shoe: rgbOf("shoe"), skin: rgbOf("skin"), skinShade: toneOf(rgbOf("skin"), -0.14), hair: rgbOf(HAIRS[(p.seed >>> 3) % HAIRS.length]) };
+}
+// What a person wears at Christmas (festive.js), over their own colours
+function dress(c, p, grey) {
+  const w = (c.wear = costumeColours(p, grey));
+  c.hand = w.kind === "santa" ? w.boot : w.knit;
+  if (w.kind === "santa") { c.hair = w.fur; if (!grey) c.trousers = toneOf(c.coat, -0.2); }
 }
 function greyColours() {
   const c = rgbOf("silhouette");
@@ -183,6 +192,7 @@ function figure(c, { h, back, side, breathe, stride, walk, wave, t, seed }, flat
   for (const [x, sw] of [[-0.058, swing], [0.058, -swing]]) {
     ctx.beginPath(); ctx.ellipse(X(x) + Y(sw) - side * h * 0.02, Y(0.03), h * 0.062, h * 0.034, 0, 0, TAU); ctx.fill();
   }
+  if (c.wear) drawBoots(c.wear, h, [[X(-0.058) + Y(swing), -1], [X(0.058) - Y(swing), 1]]);
   const by = breathe;
   // The coat: shoulders, a waist and a hem that flares a little
   const coat = new Path2D();
@@ -207,8 +217,9 @@ function figure(c, { h, back, side, breathe, stride, walk, wave, t, seed }, flat
     ctx.strokeStyle = rgbCss(lit ? c.coatLit : c.coatShade); ctx.lineWidth = h * 0.074;
     ctx.beginPath(); ctx.moveTo(sx0, shoulderY); ctx.lineTo(ex, ey); ctx.lineTo(hx, hy); ctx.stroke();
     // The hand, a little longer along the forearm, open when raised
-    ctx.fillStyle = rgbCss(c.skin);
+    ctx.fillStyle = rgbCss(c.hand ?? c.skin);
     ctx.save(); ctx.translate(hx, hy); ctx.rotate(-dx * a2);
+    if (c.wear) { ctx.scale(1.2, 1.2); if (c.wear.kind === "santa") { ctx.strokeStyle = rgbCss(c.wear.fur); ctx.lineWidth = h * 0.034; ctx.beginPath(); ctx.moveTo(-h * 0.026, h * 0.032); ctx.lineTo(h * 0.026, h * 0.032); ctx.stroke(); } }
     ctx.beginPath(); ctx.ellipse(0, -h * 0.012 * raise, h * (0.034 + 0.006 * raise), h * (0.036 + 0.014 * raise), 0, 0, TAU); ctx.fill();
     ctx.restore();
   };
@@ -226,6 +237,7 @@ function figure(c, { h, back, side, breathe, stride, walk, wave, t, seed }, flat
   } else {
     ctx.strokeStyle = col("silhouetteEdge"); ctx.lineWidth = h * 0.014; ctx.stroke(coat);
   }
+  if (c.wear) drawTrim(c.wear, { h, X, Y, by, side, front: Math.max(0, -back) });
   // The arm in the light, in front of the coat: the one that waves
   arm(0.165, !flat, wave);
   // Neck and head; the head turns a touch now and then
@@ -273,6 +285,7 @@ function figure(c, { h, back, side, breathe, stride, walk, wave, t, seed }, flat
   }
   ctx.restore();
   if (flat) { ctx.strokeStyle = col("silhouetteEdge"); ctx.lineWidth = h * 0.014; ctx.beginPath(); ctx.arc(hx, hy, hr, 0, TAU); ctx.stroke(); }
+  if (c.wear) drawHeadwear(c.wear, { main: c.coat, skin: c.skin }, { h, hx, hy, hr, by, side, front, rear, t, seed });
 }
 // The padlock: an ochre body, a metal shackle, an ink keyhole. It shakes
 // when clicked; at k above 0 it springs open and floats off, fading
@@ -282,7 +295,7 @@ function padlock(p, h, now, k) {
   const float = reduceMotion ? 0 : Math.sin(now / 900 + p.seed) * h * 0.012;
   // Coming to need a sign-in, it drops onto them from above and bounces
   const fall = p.lockT0 && now - p.lockT0 < LOCK_MS ? (now - p.lockT0) / LOCK_MS : 1, drop = (1 - easeOutBounce(fall)) * h * 0.7;
-  const w = h * 0.17, bh = h * 0.135, y0 = h * 1.12 + float + k * h * 0.45 + drop;
+  const w = h * 0.17, bh = h * 0.135, y0 = h * (dressedUp() ? 1.25 : 1.12) + float + k * h * 0.45 + drop;
   ctx.save();
   ctx.translate(0, y0);
   ctx.rotate(shake + k * 0.5);

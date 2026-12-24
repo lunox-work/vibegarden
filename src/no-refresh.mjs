@@ -223,6 +223,17 @@ export function sameSession(a, b) {
   const mine = holders(a), theirs = holders(b);
   return mine.some((x) => theirs.some((y) => x.sub === y.sub && (!x.sid || !y.sid || x.sid === y.sid)));
 }
+// The users a state's access tokens were given to, or null where none says
+export function peopleIn(state) {
+  const subs = [...new Set(holders(state).map((h) => h.sub))].sort();
+  return subs.length ? subs.join(" ") : null;
+}
+// Whose sign-in a state is, as far as it says: those users, else Better Auth's session cookie, the same for as long as the
+// session lasts. Null where it can't be told (Auth.js writes its cookie anew
+// each time it is read). To compare two, never to show or keep
+export function accountIn(state) {
+  return peopleIn(state) ?? (state?.cookies ?? []).find((c) => /better-auth\.session_token$/.test(c.name))?.value ?? null;
+}
 // Auth.js's (v4 and v5, chunked, __Secure- and __Host- prefixed) and Better Auth's
 const SERVER_SESSION = /^(?:__(?:Secure|Host)-)?(?:authjs|next-auth)\.session-token(?:\.\d+)?$|^(?:__(?:Secure|Host)-)?better-auth\.session_token$/;
 const CLERK_SESSION = /^__session(?:_[\w-]+)?$/;

@@ -5,12 +5,13 @@
 // dependency is installed
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmod, readFile, readdir, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { whyNot } from "../src/change-capture.mjs";
-import { NEVER_BUILT, NEVER_STARTED, NOT_WARM, NO_APP_FOLDER, NO_FILES, NO_VERSIONS, STOPPED, buildAhead, comparisonVersions, createWarmCopies, firstError, withChangeCopy } from "../src/change-copy.mjs";
+import { NEVER_BUILT, NEVER_STARTED, NOT_WARM, NO_APP_FOLDER, NO_FILES, NO_VERSIONS, STOPPED, buildAhead, comparisonVersions, copyDatabases, createWarmCopies, firstError, ownAddress, withChangeCopy } from "../src/change-copy.mjs";
 import { NO_DEV, OTHER_PACKAGES } from "../src/change-fit.mjs";
 import { putFiles, tempFolder } from "./fixtures/folder.mjs";
 
@@ -111,6 +112,54 @@ const { spawnSync } = require("node:child_process"), [, , , script, ...args] = p
 if (process.env.pnpm_config_verify_deps_before_run !== "false") { console.error("Error: The modules directory has to be recreated"); process.exit(1); }
 process.exit(spawnSync("node_modules/.bin/next", [script, ...args], { stdio: "inherit" }).status ?? 1);
 `;
+test("a setting that names the running app's own address names the version's, and no other setting changes", async (t) => {
+  const dir = await tempFolder(t, "own-address", {
+    ".env": "BETTER_AUTH_URL=http://localhost:3000\nAPI_URL=http://localhost:3001 # another server\nLONG=http://localhost:30001\nBETTER_AUTH_SECRET=keep\nSITE=https://example.test",
+    ".env.local": 'export NEXT_PUBLIC_APP_URL="http://127.0.0.1:3000/app"\nORIGINS=http://localhost:3000,https://example.test\n#OLD_URL=http://localhost:3000\n',
+  });
+  const at = "http://127.0.0.1:5999/";
+  assert.deepEqual(await ownAddress([dir], "http://localhost:3000/", at, {}), { BETTER_AUTH_URL: "http://127.0.0.1:5999", NEXT_PUBLIC_APP_URL: "http://127.0.0.1:5999/app", ORIGINS: "http://127.0.0.1:5999,https://example.test" });
+  // The terminal's own comes first, as for the app
+  assert.deepEqual(Object.keys(await ownAddress([dir], "http://localhost:3000/", at, { BETTER_AUTH_URL: "https://example.test" })), ["NEXT_PUBLIC_APP_URL", "ORIGINS"]);
+  assert.deepEqual([await ownAddress([dir], null, at, {}), await ownAddress([dir], "https://example.test/", at, {})], [{}, {}]);
+  // And the version's dev server is given it
+  const repo = await tempFolder(t, "own-address-run", {
+    "package.json": { scripts: { dev: "vite" }, devDependencies: { vite: "5" } }, ".gitignore": "node_modules\n.env\n", ".env": "APP_URL=http://localhost:3000\n",
+    "node_modules/.bin/vite": '#!/usr/bin/env node\nconst http = require("http"), port = process.argv[process.argv.indexOf("--port") + 1];\nhttp.createServer((q, r) => r.end(process.env.APP_URL ?? "none")).listen(+port, "127.0.0.1");\n',
+  });
+  await chmod(join(repo, "node_modules/.bin/vite"), 0o755);
+  const git = (...args) => execFileSync("git", ["-C", repo, "-c", "user.name=T", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8" }).trim();
+  git("init", "-q"); git("add", "."); git("commit", "-qm", "One");
+  const said = await withChangeCopy({ repo, app: null, out: await tempFolder(t, "own-address-out", {}), appAt: "http://localhost:3000/", version: { rev: git("rev-parse", "HEAD") }, signal: AbortSignal.timeout(30000) }, async (url) => [await (await fetch(url)).text(), url.origin]);
+  assert.equal(said[0], said[1]);
+});
+
+test("a version has a copy of its own of the SQLite files git doesn't track, never the app's", async (t) => {
+  const repo = await tempFolder(t, "db-app", { "src/notes.db": "not a database at all", "readme.md": "x" });
+  const copy = await tempFolder(t, "db-version", { "src/a.js": "" });
+  const make = async (path, says) => {
+    await mkdir(dirname(join(repo, path)), { recursive: true });
+    const db = new DatabaseSync(join(repo, path));
+    db.exec(`create table t (says text); insert into t values ('${says}')`);
+    db.close();
+  };
+  const read = (folder, path) => { const db = new DatabaseSync(join(folder, path)); try { return db.prepare("select says from t").all().map((r) => r.says); } finally { db.close(); } };
+  for (const path of ["dev.db", "data/app.sqlite", "tracked.db", ".next/cache/x.db", "node_modules/p/x.db"]) await make(path, "here");
+  await writeFile(join(copy, "tracked.db"), "the version's own");
+  await copyDatabases(repo, copy);
+  assert.deepEqual([read(copy, "dev.db"), read(copy, "data/app.sqlite")], [["here"], ["here"]]);
+  assert.equal(await readFile(join(copy, "tracked.db"), "utf8"), "the version's own");
+  assert.deepEqual((await readdir(copy, { recursive: true })).filter((f) => /\.(?:db|sqlite)$/.test(f)).sort(), ["data/app.sqlite", "dev.db", "tracked.db"], "nothing a build or a package made, nor a file only named like one");
+  // What the version writes stays in its own
+  const db = new DatabaseSync(join(copy, "dev.db"));
+  db.exec("delete from t");
+  db.close();
+  assert.deepEqual(read(repo, "dev.db"), ["here"]);
+  // Asked again as its dev server starts again: its own stays
+  await copyDatabases(repo, copy);
+  assert.deepEqual(read(copy, "dev.db"), []);
+});
+
 test("a version of a pnpm app starts on the packages placed in its copy, with no install before its dev server", async (t) => {
   const bin = await tempFolder(t, "fake-pnpm", { pnpm: PNPM });
   await chmod(join(bin, "pnpm"), 0o755);
@@ -167,6 +216,8 @@ test("npx is left alone where nothing is pinned, and where pnpm starts and the a
 
 test("the first error line of what a dev server said", () => {
   assert.equal(firstError("> app@1 dev\n> next dev\n\n ready\n"), null, "nothing that names an error is nothing to say");
+  assert.equal(firstError("▲ Next.js 16.5.0\n- Environments: .env\n"), null, "nor the settings file Next names");
+  assert.equal(firstError("- Environments: .env\nlisten EADDRINUSE :::3000"), "listen EADDRINUSE :::3000");
   assert.equal(firstError("npm error code ELIFECYCLE\nnpm error Missing script\n"), "npm error code ELIFECYCLE", "the package manager's own, where nothing else was said");
   assert.equal(firstError("npm error code 1\n[vite] Internal server error: Failed to resolve import \"./gone\"\nnpm error again"), "[vite] Internal server error: Failed to resolve import \"./gone\"");
   assert.equal(firstError(`Error: EADDRINUSE ${"x".repeat(300)}`).length, 160);

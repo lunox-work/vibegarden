@@ -26,7 +26,6 @@
 import { createReadStream, watch } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { extname, join, relative, resolve, sep } from "node:path";
-import { createHash } from "node:crypto";
 import { unheard } from "../source-files.mjs";
 import { Readable, pipeline } from "node:stream";
 import { createGarden } from "../garden.mjs";
@@ -102,17 +101,10 @@ async function openMedia(out, decision, range) {
   };
 }
 
-// appLocation lives with the other paths
-export { appLocation } from "../suite-paths.mjs";
+// appLocation and gardenId live with the other paths
+import { gardenId } from "../suite-paths.mjs";
+export { appLocation, gardenId } from "../suite-paths.mjs";
 
-// Which app a garden is of, in status.json as `garden`: a fingerprint of the
-// repository's folder and the app's place in it, never the path itself. A
-// command that finds a garden on its port tells its own app's from another's
-// by it (src/cli.mjs)
-export async function gardenId(repo, app = null) {
-  const at = resolve(repo), real = await realpath(at).catch(() => at);
-  return createHash("sha256").update(`${real}\0${app ?? ""}`).digest("hex").slice(0, 16);
-}
 
 
 export function createHost({
@@ -162,7 +154,8 @@ export function createHost({
       return cookies.length || storage.length || session.length ? { cookies, storage, ...(session.length ? { session } : {}) } : null;
     },
     // And, before that one, the ways its demo login opens pages
-    ways: (who, path) => garden.demoWaysFor?.(who, path) ?? DEMO_WAYS,
+    appAt: async () => (await garden.appAddress?.().catch(() => null)) ?? null,
+    ways: (who, path, more) => garden.demoWaysFor?.(who, path, more) ?? DEMO_WAYS,
     apart: () => garden.demosApart ?? preview,
     // A copy of the app for the pages compared beforehand: only for a user
     // the person asked a copy for

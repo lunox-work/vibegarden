@@ -85,6 +85,20 @@ function oneOf(table, who, shapes, given) {
   return all[Math.max(0, own.findIndex((id) => String(id) === String(given.id)))];
 }
 
+// A table that keeps one kind of person each (nutris and pacientes, asked in
+// turn for this person's id to learn which they are) has no row for someone
+// of another kind: one there would open that kind's pages as this one's. By
+// its name, only where this journey has such a table of its own, and an
+// admins' for whoever doesn't run things
+const KIND_OF = /_(?:users?|profiles?|accounts?)$/, ADMINS = /^(?:super_?)?admin(?:istrator)?$/;
+const kindOf = (table) => { const t = snake(table).replace(KIND_OF, ""); return /ies$/.test(t) ? t.replace(/ies$/, "y") : t.replace(/s$/, ""); };
+function someoneElses(table, who, shapes) {
+  const kind = kindOf(table), names = (j) => snake(j).replaceAll("-", "_").replace(/s$/, "") === kind;
+  if (ADMINS.test(kind)) return !who.admin;
+  if (names(who.journey) || !who.journeys?.some((j) => j !== "guest" && names(j))) return false;
+  return [...shapes.tables.keys()].some((t) => kindOf(t) === snake(who.journey).replaceAll("-", "_").replace(/s$/, ""));
+}
+
 // The rows a read is answered with: an array, or null to ask the backend
 function rowsFor(table, params, who, shapes, { single = false } = {}) {
   const given = {};
@@ -95,6 +109,7 @@ function rowsFor(table, params, who, shapes, { single = false } = {}) {
     if (v !== null) given[key.split(".").at(-1)] = v;
     if (isDemo(value)) mine = true;
   }
+  if (mine && someoneElses(table, who, shapes)) return [];
   const own = mine || (PERSON.test(table) && Object.keys(given).some((k) => ROLE_KEY.test(snake(k))) && /role/i.test(table));
   if (!own) return null;
   // Asked for someone with a role or a flag this person hasn't: no such row

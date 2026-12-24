@@ -8,9 +8,13 @@
 // where it comes from. Beside them, what a change's migrations do
 // (docs/specs/2026-12-18-sql-changes-design.md), read from the SQL and never
 // seen by a browser either: their own group, "From the migrations", with no
-// tags on the pages; a line with only one side has one card
+// tags on the pages; a line with only one side has one card. Last, what else
+// changed of the code behind the pages (src/change-backend.mjs): which part,
+// opening on its code
 const RULES_FROM = "From the code", RULE_LINES = 5, RULE_PINS_AT_ONCE = 3;
 const SQL_FROM = "From the migrations";
+const BEHIND_FROM = "Behind this page";
+const isBehindLine = (rule) => rule.kind === "backend";
 const isSqlLine = (rule) => String(rule.kind).startsWith("sql");
 
 function ruleLine({ name, before, after }) {
@@ -76,12 +80,12 @@ function ruleCards(rule) {
 function ruleCode(rule, open) {
   const fold = el("details", "rule-code");
   fold.open = open;
-  const sql = isSqlLine(rule);
+  const sql = isSqlLine(rule), sided = sql || isBehindLine(rule);
   fold.append(el("summary", null, sql ? "The SQL" : "The code"));
   const pair = el("div", "rule-code-pair");
   for (const [label, at] of [["Before", rule.code?.before], ["After", rule.code?.after]]) {
-    // A migration's line has the sides it has: none before a new thing
-    if (!at && sql) continue;
+    // A line with the sides it has: none before a new thing
+    if (!at && sided) continue;
     const side = el("figure", "rule-code-side"), caption = el("figcaption", null, label);
     side.append(caption);
     if (!at) {
@@ -191,15 +195,23 @@ function drawRulePins(rules, windows) {
   }
 }
 
+// Those from the code, from the migrations, and from the code behind
+const ruleKinds = (all) => ({ rules: all.filter((rule) => !isSqlLine(rule) && !isBehindLine(rule)), lines: all.filter(isSqlLine), behind: all.filter(isBehindLine) });
+
 // ---- Over the two pages of one it is on ----
 // frame: the open page, whose windows hold the tags
 function rulesPanel(all, frame) {
-  const out = document.createDocumentFragment(), rules = all.filter((rule) => !isSqlLine(rule)), lines = all.filter(isSqlLine);
+  const out = document.createDocumentFragment(), { rules, lines, behind } = ruleKinds(all);
   if (rules.length) out.append(codeRulesPanel(rules, frame));
   if (lines.length) {
     const box = el("section", "changed-group changed-rules");
     box.append(el("h3", null, SQL_FROM));
     out.append(withMore(box, sqlItems(lines), "more"));
+  }
+  if (behind.length) {
+    const box = el("section", "changed-group changed-rules");
+    box.append(el("h3", null, BEHIND_FROM));
+    out.append(withMore(box, behind.map((rule) => sqlItem(rule)), "more"));
   }
   return out;
 }
@@ -244,7 +256,7 @@ function codeRulesPanel(rules, frame) {
 // The first at rest, all of them opened, with their pages, their cards and
 // their code: the card has no pages to pin them on
 function rulesInCard(c, open) {
-  const all = changedRules(c), rules = all.filter((rule) => !isSqlLine(rule)), lines = all.filter(isSqlLine);
+  const all = changedRules(c), { rules, lines, behind } = ruleKinds(all);
   if (!all.length) return null;
   // ", on Upload", ", on 12 pages", where the change is on more than one
   const onPages = (rule) => {
@@ -252,17 +264,21 @@ function rulesInCard(c, open) {
     return on.length && shownPages(c).length > 1 ? `, on ${on.length > 2 ? `${on.length} pages` : on.map((path) => pageForChange(path)?.label ?? path).join(" and ")}` : "";
   };
   if (!open) {
-    // The first rule from the code, else the first line from the migrations
-    const said = lines.find((r) => r.kind === "sql"), unread = lines.filter((r) => r.kind === "sql-unread").length;
-    const [first, from, count] = rules.length ? [ruleLine(rules[0]), RULES_FROM, rules.length] : said ? [sqlLineOf(said), SQL_FROM, lines.length]
-      : [el("p", "rule-line", unread ? `${unread} ${unread === 1 ? "statement" : "statements"} not read, ${SQL_FROM.toLowerCase()}` : lines[0].name), null, 1];
+    // The first rule from the code, else the first line from the migrations,
+    // else of the code behind the pages; and how many more of any
+    const said = lines.find((r) => r.kind === "sql"), unread = lines.filter((r) => r.kind === "sql-unread").length, count = all.length;
+    const [first, from] = rules.length ? [ruleLine(rules[0]), RULES_FROM] : said ? [sqlLineOf(said), SQL_FROM] : behind.length && !lines.length ? [sqlLineOf(behind[0]), RULES_FROM]
+      : [el("p", "rule-line", unread ? `${unread} ${unread === 1 ? "statement" : "statements"} not read, ${SQL_FROM.toLowerCase()}` : lines[0].name), null];
     first.classList.add("change-said");
-    if (!from) return first;
+    if (!from) { if (behind.length) first.append(` and ${behind.length} more`); return first; }
     first.append(`, ${from.toLowerCase()}`, ...(count > 1 ? [` and ${count - 1} more`] : []));
     return first;
   }
   const box = el("div", "change-said-all");
-  if (rules.length) box.append(el("p", "eyebrow change-eyebrow", `Rules, ${RULES_FROM.toLowerCase()}`), ...rules.map((rule) => {
+  // A few of each, and the rest when asked for: a first commit has dozens
+  const group = (words, items) => { const part = el("div"); part.append(el("p", "eyebrow change-eyebrow", words)); box.append(withMore(part, items, "more")); };
+  const asSaid = (items) => { for (const item of items) item.querySelector?.(".rule-line")?.classList.add("change-said"); return items; };
+  if (rules.length) group(`Rules, ${RULES_FROM.toLowerCase()}`, rules.map((rule) => {
     const item = el("div", "rule-item"), line = ruleLine(rule);
     line.classList.add("change-said");
     line.append(onPages(rule));
@@ -271,10 +287,7 @@ function rulesInCard(c, open) {
     if (rule.code) item.append(ruleCode(rule, rule.plain === false));
     return item;
   }));
-  if (lines.length) {
-    const items = sqlItems(lines, onPages);
-    for (const item of items) item.querySelector?.(".rule-line")?.classList.add("change-said");
-    box.append(el("p", "eyebrow change-eyebrow", `Database, ${SQL_FROM.toLowerCase()}`), ...items);
-  }
+  if (lines.length) group(`Database, ${SQL_FROM.toLowerCase()}`, asSaid(sqlItems(lines, onPages)));
+  if (behind.length) group(`Behind the pages, ${RULES_FROM.toLowerCase()}`, asSaid(behind.map((rule) => sqlItem(rule, onPages(rule)))));
   return box;
 }

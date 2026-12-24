@@ -170,7 +170,8 @@ function clearChanges() {
 // A change is listed once it has something to show, and as a grey shape
 // while it still may (changeState, ready.js): a question always, a dependency
 // bump or a change that looks the same never, once the host has looked
-const changedPages = (c) => [...new Set([...(c.pages ?? []), ...(c.pagesBehind ?? []), ...Object.values(compared?.pages[c.id] ?? {}).flatMap((at) => Object.keys(at))])];
+// Its pages: by git, those one of its rules or lines is on, and those compared
+const changedPages = (c) => [...new Set([...(c.pages ?? []), ...(c.pagesBehind ?? []), ...changedRules(c).flatMap((rule) => rule.pages ?? []), ...Object.values(compared?.pages[c.id] ?? {}).flatMap((at) => Object.keys(at))])];
 // None while a reset waits for its first graph: the ones here went with it
 const listedChanges = () => (devWantsGraph() ? [] : allChanges().filter(changeState));
 // Those that are there to read, none of them on its way
@@ -403,6 +404,8 @@ function renderChanges({ fly = true, place = true } = {}) {
   markTime();
   renderLastPicture();
   showChanges({ fly, place });
+  // The change the address names may be in now (address.js)
+  if (hashTarget?.kind === "change") retryHashOpen();
 }
 let rowsDrawn = new Map();
 // The rows in their order, moving none that is in its place

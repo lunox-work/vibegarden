@@ -12,7 +12,7 @@ import { mkdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { pickStops, stopCommit } from "../change-stops.mjs";
 import { writeWhole } from "../util.mjs";
-import { addressed, journeysAhead, journeysIn } from "../visual-history.mjs";
+import { addressesIn, journeysAhead, journeysIn } from "../visual-history.mjs";
 
 // What was picked, in the output folder: { version, of, base, alike, weights }
 export const STOPS_FILE = "stops.json";
@@ -99,7 +99,7 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
     // again. The list alone: those that aren't made yet, or read differently now
     const who = JSON.stringify([!!garden.historySoFar?.()?.full, !!garden.firstLeafed, !!garden.picturesOff, journeysIn(garden.graph), garden.comparedAhead?.() ?? []]);
     // A page at a pattern can be compared once the browser has an address for it
-    const found = addressed(garden.graph);
+    const found = addressesIn(garden.graph);
     const key = JSON.stringify([garden.changes?.key ?? null, who, found]);
     if (key !== seen) {
       const first = seen === null;

@@ -34,6 +34,11 @@ const PALETTE = {
   // Leaves: a page the browser opened, in seven greens from the shade to the sun
   leaf0: ["#2f4a31", "#365a3f"], leaf1: ["#3a5937", "#426a47"], leaf2: ["#47683e", "#4f7a4f"], leaf3: ["#557846", "#5d8a57"],
   leaf4: ["#66884d", "#6e9b60"], leaf5: ["#7a9b57", "#84ae6b"], leaf6: ["#93ae65", "#9fc27c"],
+  // A fir's needles (fir.js), bluer and deeper than leaves, so the same
+  // seven steps read as another tree
+  fir0: ["#1d3a30", "#1c3a30"], fir1: ["#25473a", "#244739"], fir2: ["#2f5644", "#2d5543"], fir3: ["#3a664f", "#38654d"],
+  fir4: ["#48785c", "#46775a"], fir5: ["#5b8c6c", "#598b6a"], fir6: ["#74a381", "#74a582"],
+  firLine: ["#3a664f", "#86b696"],
   // The outline of a leaf still to come, and the wash inside it
   leafLine: ["#4f7442", "#b4d494"], leafWash: ["#6e9152", "#8fb877"],
   pendingFill: ["rgba(225,230,208,.78)", "rgba(120,138,122,.3)"],
@@ -57,6 +62,15 @@ const PALETTE = {
   // and the ring round the page in hand, in ink
   nodeMuted: ["#5a645b", "#95a197"],
   nodeHeld: ["rgba(31,42,35,.9)", "rgba(232,238,226,.9)"],
+  // Christmas (festive.js): flakes a cool grey on the day's pale paper, warm
+  // lights, and a gold star with its shaded side
+  snow: ["rgba(140,162,188,.8)", "rgba(226,234,244,.85)"],
+  // What the people wear (festive.js): Santa's coat, the one red here, a deep
+  // berry clear of a broken page's terracotta; fur, boots, and warm wool
+  santa: ["#a92f3c", "#bb4450"], fur: ["#faf6ec", "#e4e4dc"], boot: ["#2c2524", "#1a1615"], antler: ["#7a5b3c", "#9a7a56"],
+  knit0: ["#d9a441", "#d9ab55"], knit1: ["#e7dcc4", "#d3c9b2"], knit2: ["#8fb0d4", "#8aa9cc"],
+  lightCore: ["#fff6d8", "#fff3cf"], lightGlow: ["rgba(255,214,110,.75)", "rgba(255,200,96,.7)"],
+  star: ["#f0bf45", "#f6cf6a"], starShade: ["#cf9527", "#d59f3a"],
   // The earth a sapling comes up out of (ground.js), the side facing the
   // sun a little lit: brown earth, never terracotta, which would read as red
   soil: ["#5a4a39", "#2e2620"], soilLit: ["#7d6649", "#3f3427"],

@@ -8,7 +8,8 @@ import { existsSync } from "node:fs";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { FIRST_PAGES, LATE, LATE_ONE, LATE_RUN, createVisualHistory, journeysAhead } from "../src/visual-history.mjs";
+import { FIRST_PAGES, LATE, LATE_ONE, LATE_RUN, addressesIn, createVisualHistory, journeysAhead, journeysIn } from "../src/visual-history.mjs";
+import { PERSON_ALONE } from "../src/change-demo.mjs";
 import { main, site, VITE } from "./fixtures/change-site.mjs";
 import { tempFolder } from "./fixtures/folder.mjs";
 import { createWorkLog } from "../src/work-log.mjs";
@@ -105,6 +106,26 @@ test("the newest changes are compared before they are opened, the same each time
   assert.deepEqual(later.comparisons.pages, { c: { guest: { "/orders": "ready" } } });
 });
 
+test("a prompt listed before its first edit is compared once it has one, and again when it has more", async (t) => {
+  const { repo, entry } = await site(t, { "src/main.js": main("Old", false) }, { "src/main.js": main("New", false) });
+  const out = await tempFolder(t, "ahead-typed", {}), graph = { roles: [{ name: "guest" }], nodes: pagesFor("guest", "/", "/orders") };
+  let changes = [{ ...entry, id: "p", kind: "prompt", recipe: null, files: [], byPage: {} }];
+  const api = createVisualHistory({ repo, out, history: async () => ({ changes }) });
+  t.after(() => api.close());
+  const look = async (more) => { changes = [{ ...changes[0], ...more }]; await api.prefetch({ graph, changes, role: "guest", full: true }); };
+  // Typed, and nothing edited yet
+  await look({});
+  assert.deepEqual([api.comparisons.pages.p, api.comparisons.planned], [undefined, undefined]);
+  await look({ recipe: entry.recipe, files: entry.files, byPage: { "/": [] } });
+  assert.deepEqual(Object.keys(api.comparisons.pages.p.guest), ["/"]);
+  const first = api.comparisons.pages.p.guest["/"];
+  // Nothing new in it: not looked at again. With no edit left, what was said of it goes
+  await look({});
+  assert.equal(api.comparisons.pages.p.guest["/"], first);
+  await look({ recipe: { base: entry.recipe.commit, before: {}, files: {} }, byPage: { "/": [], "/orders": [] } });
+  assert.deepEqual(api.comparisons.pages.p.guest, { "/": "same", "/orders": "same" });
+});
+
 test("what is asked for is compared: those with a version to open, a prompt's only from the whole history, in every journey asked for, each change looked at once", async (t) => {
   const { repo, entry } = await site(t, { "src/main.js": main("Old", false) }, { "src/main.js": main("New", false) });
   const out = await tempFolder(t, "ahead-picked", {}), said = [];
@@ -182,12 +203,12 @@ test("a page no way in opened is no page that looks the same: the change keeps i
   const app = (word) => `if (location.pathname !== "/login") location.replace("/login"); else document.body.innerHTML = "<form><h1>Sign in</h1><input type=password></form>"; const v = "${word}";`;
   const { repo, entry } = await site(t, { "src/main.js": app("Old") }, { "src/main.js": app("New") });
   const change = { ...entry, byPage: { "/account": { files: [] } } }, graph = { roles: [{ name: "member", kind: "account" }], nodes: pagesFor("member", "/account") };
-  // More ways than the walk has rounds
+  // Every way is tried on the version while it runs, however many there are
   const api = createVisualHistory({ repo, out: await tempFolder(t, "ahead-shut", {}), ways: () => ["samples", "answers", "samples inside", "inside"], history: async () => ({ changes: [change] }) });
   t.after(() => api.close());
   await api.prefetch({ graph, changes: [change], ids: ["c"], role: "member", full: true });
   assert.equal(api.alike(change), false);
-  assert.deepEqual(api.comparisons.later, { c: { member: ["/account"] } });
+  assert.deepEqual(api.comparisons.pages, { c: { member: { "/account": "signin" } } }, "a button still, which says a sign-in may open it");
 });
 
 test("before the journeys' pictures are in, a page with no address yet waits for them, and the change is looked at again then", async (t) => {
@@ -274,6 +295,76 @@ test("every journey is compared beforehand; a signed-in one runs in a copy of th
   await api.prefetch({ graph, changes: [mine], role: "guest", roles: journeysAhead(graph), full: true });
   assert.equal(asMember(), 2);
   assert.deepEqual(api.comparisons.prefetch, { mine: { state: "done", why: null } });
+  // Shown with a demo login so far, and now the person signed in: once more, with that
+  const signed = (signin) => ({ ...graph, roles: graph.roles.map((r) => (r.name === "member" ? { ...r, signin } : r)) });
+  assert.notDeepEqual(journeysIn(signed("ok")), journeysIn(signed("demo")), "the host asks again");
+  await api.prefetch({ graph: signed("demo"), changes: [mine], role: "guest", roles: journeysAhead(graph), full: true });
+  assert.equal(asMember(), 2);
+  for (let i = 0; i < 2; i++) await api.prefetch({ graph: signed("ok"), changes: [mine], role: "guest", roles: journeysAhead(graph), full: true });
+  assert.equal(asMember(), 3);
+});
+
+test("a page a demo login is stopped at is opened with the person's sign-in while its version runs: each version started once", async (t) => {
+  // Only a real sign-in opens it: the app reads its session itself
+  const app = (heading) => `const who = localStorage.getItem("k7");
+if (location.pathname !== "/login" && !who) location.replace("/login");
+else document.body.innerHTML = location.pathname === "/login" ? '<input type="password">' : "<h1>${heading}</h1><p>" + who + "</p>";
+`;
+  const { repo, entry } = await site(t, { "src/main.js": app("Old") }, { "src/main.js": app("New") });
+  const change = { ...entry, byPage: { "/account": ["src/main.js"] } };
+  const lines = [], error = console.error, was = process.env.VIBEGARDEN_DEBUG;
+  process.env.VIBEGARDEN_DEBUG = "1";
+  console.error = (...values) => lines.push(values.join(" "));
+  t.after(() => { console.error = error; if (was === undefined) delete process.env.VIBEGARDEN_DEBUG; else process.env.VIBEGARDEN_DEBUG = was; });
+  const graph = { roles: [{ name: "guest" }, { name: "member", signin: "ok" }], nodes: [{ type: "page", role: "member", path: "/account", status: "observed", reason: null, evidence: [] }] };
+  const api = createVisualHistory({ repo, out: await tempFolder(t, "ahead-held", {}), history: async () => ({ changes: [change] }), signin: async (who) => (who === "member" ? { cookies: [], storage: [{ name: "k7", value: "Sam" }] } : null) });
+  t.after(() => api.close());
+  await api.prefetch({ graph, changes: [change], role: "member", roles: ["member"], full: true });
+  assert.deepEqual(api.comparisons.pages.c, { member: { "/account": "ready" } });
+  assert.equal(lines.filter((line) => /compare: visited /.test(line)).length, 2, "before once and after once");
+  // Where no demo login can get in, none is tried: the sign-in's time is its own
+  const kept = await tempFolder(t, "ahead-alone", {});
+  const alone = createVisualHistory({ repo, out: kept, history: async () => ({ changes: [change] }), signin: async () => ({ cookies: [], storage: [{ name: "k7", value: "Sam" }] }), ways: (who, path, { held }) => (held ? [PERSON_ALONE] : ["answers"]) });
+  t.after(() => alone.close());
+  await alone.prefetch({ graph, changes: [change], role: "member", roles: ["member"], full: true });
+  assert.deepEqual(alone.comparisons.pages.c, { member: { "/account": "ready" } });
+  const captures = join(kept, "compare", "captures"), taken = await Promise.all((await readdir(captures)).map(async (name) => JSON.parse(await readFile(join(captures, name), "utf8")).as));
+  assert.deepEqual(taken, ["signin", "signin"]);
+});
+
+test("another person's sign-in has a before and after of its own, never one side seen as each", async (t) => {
+  const app = (heading) => `const s = localStorage.getItem("sb-x-auth-token"), who = s && JSON.parse(atob(JSON.parse(s).access_token.split(".")[1])).sub;
+if (location.pathname !== "/login" && !who) location.replace("/login");
+else document.body.innerHTML = location.pathname === "/login" ? '<input type="password">' : "<h1>${heading}</h1><p>Hello " + who + "</p>";
+`;
+  const { repo, entry } = await site(t, { "src/main.js": app("Old") }, { "src/main.js": app("New") });
+  const change = { ...entry, byPage: { "/account": ["src/main.js"] } }, graph = (turn) => ({ roles: [{ name: "guest" }, { name: "member", signin: "ok", ...(turn ? { turn } : {}) }], nodes: [{ type: "page", role: "member", path: "/account", status: "observed", reason: null, evidence: [] }] });
+  let who = "ana";
+  const signin = async () => ({ cookies: [], storage: [{ name: "sb-x-auth-token", value: JSON.stringify({ access_token: `e30.${Buffer.from(JSON.stringify({ sub: who })).toString("base64")}.x` }) }] });
+  assert.notDeepEqual(journeysIn(graph(0)), journeysIn(graph(1)), "the host asks again");
+  const out = await tempFolder(t, "ahead-people", {}), api = createVisualHistory({ repo, out, history: async () => ({ changes: [change] }), signin, ways: (_, path, { held }) => (held ? [PERSON_ALONE] : ["answers"]) });
+  t.after(() => api.close());
+  const seen = async () => { const { body } = await api.compare({ header: api.token, search: new URLSearchParams({ id: "c", path: "/account", role: "member" }), graph: graph(0) }); return [body.before.html, body.after.html].map((html) => /Hello (\w+)/.exec(html)?.[1]); };
+  await api.prefetch({ graph: graph(0), changes: [change], role: "member", roles: ["member"], full: true });
+  assert.deepEqual(await seen(), ["ana", "ana"]);
+  who = "ben";
+  await api.prefetch({ graph: graph(1), changes: [change], role: "member", roles: ["member"], full: true });
+  assert.deepEqual(await seen(), ["ben", "ben"]);
+});
+
+test("a page at a pattern has its change looked at again once some journey has an address for it", async (t) => {
+  const { repo, entry } = await site(t, { "src/main.js": main("Old", false) }, { "src/main.js": main("New", false) });
+  const change = { ...entry, byPage: { "/tools/:id": ["src/main.js"] } };
+  const page = (more) => ({ type: "page", role: "guest", path: "/tools/:id", status: "source-only", reason: null, evidence: [], ...more });
+  const before = { roles: [{ name: "guest" }], nodes: [...pagesFor("guest", "/"), page()] };
+  const after = { ...before, nodes: [...pagesFor("guest", "/"), page({ status: "observed", evidence: [{ kind: "browser", url: "http://localhost:5210/tools/1", screenshot: "shots/s.jpg" }] })] };
+  assert.deepEqual([addressesIn(before), addressesIn(after)], [[], ["/tools/:id"]], "the host asks again");
+  const api = createVisualHistory({ repo, out: await tempFolder(t, "ahead-address", {}), history: async () => ({ changes: [change] }) });
+  t.after(() => api.close());
+  await api.prefetch({ graph: before, changes: [change], role: "guest", full: true });
+  assert.deepEqual(api.comparisons.pages.c, { guest: { "/tools/:id": "none" } });
+  await api.prefetch({ graph: after, changes: [change], role: "guest", full: true });
+  assert.deepEqual(api.comparisons.pages.c, { guest: { "/tools/:id": "ready" } });
 });
 
 test("a change's pages are compared the likeliest first, and once one of the first few shows something the rest are compared when they are opened", async (t) => {

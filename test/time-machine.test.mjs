@@ -142,8 +142,8 @@ async function viewer(t, live, answer, { list = [0, 1, 2].map(commit), stops = l
   p.on("pageerror", (e) => errors.push(e.message));
   if (clock) await p.clock.install();
   // An answer of null: the garden has no such version
-  await p.route(`${TIME}*`, (route) => {
-    const asked = new URL(route.request().url()).searchParams, body = answer(asked.get("at"), asked);
+  await p.route(`${TIME}*`, async (route) => {
+    const asked = new URL(route.request().url()).searchParams, body = await answer(asked.get("at"), asked);
     return route.fulfill({ status: body ? 200 : 404, headers: { "access-control-allow-origin": "*" }, contentType: "application/json", body: JSON.stringify(body ?? {}) });
   });
   const changes = { key: "k0", list, stops, reading: false, failed: null };

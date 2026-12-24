@@ -6,7 +6,7 @@ import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { test } from "node:test";
 import { launchBrowser } from "../src/browser.mjs";
-import { capture, drawnAlike, versionAt } from "../src/change-capture.mjs";
+import { capture, drawnAlike, versionAt, waits } from "../src/change-capture.mjs";
 import { createStore } from "../src/change-store.mjs";
 import { tempFolder } from "./fixtures/folder.mjs";
 
@@ -93,6 +93,28 @@ test("a font whose rules stand in another site's stylesheet, linked or imported,
     assert.equal(JSON.parse(side.parts).nofonts, undefined);
     await page.close();
   }
+});
+
+test("a page its server builds as it is asked for is waited for: that isn't time the page took to load", async (t) => {
+  const server = createServer((req, res) => setTimeout(() => { res.writeHead(200, { "content-type": "text/html" }); res.end("<!doctype html><h1>Dashboard</h1>"); }, req.url === "/" ? 1500 : 0)).listen(0, "127.0.0.1");
+  await new Promise((done) => server.once("listening", done));
+  const browser = await launchBrowser({ installs: false }), was = waits.load;
+  waits.load = 700;
+  t.after(async () => { waits.load = was; await browser.close(); server.close(); });
+  const side = await capture(browser, versionAt(new URL(`http://127.0.0.1:${server.address().port}/`), "/nowhere"), { address: "/", at: "2026-01-01T00:00:00Z", role: "guest", journeys: [] });
+  assert.match(side.html ?? side.reason, /<h1[^>]*>Dashboard/);
+});
+
+test("a page that is empty until its first answer comes is waited for, one that shows something isn't", async (t) => {
+  const PAGES = { "/": "<!doctype html><div id=a></div><script>fetch('/api/session').then((r) => r.text()).then((x) => { document.getElementById('a').innerHTML = '<h1>Hello ' + x + '</h1>'; })</script>", "/shown": "<!doctype html><h1>Your calendars</h1><p id=a>All of them are listed here, with who may open each.</p><script>fetch('/api/session').then((r) => r.text()).then((x) => { document.getElementById('a').textContent = x; })</script>" };
+  const server = createServer((req, res) => setTimeout(() => { res.writeHead(200, { "content-type": "text/html" }); res.end(PAGES[req.url] ?? "Mia"); }, req.url === "/api/session" ? 7000 : 0)).listen(0, "127.0.0.1");
+  await new Promise((done) => server.once("listening", done));
+  const browser = await launchBrowser({ installs: false });
+  t.after(async () => { await browser.close(); server.closeAllConnections(); server.close(); });
+  const at = versionAt(new URL(`http://127.0.0.1:${server.address().port}/`), "/nowhere");
+  const [empty, shown] = await Promise.all(["/", "/shown"].map((address) => capture(browser, at, { address, at: "2026-01-01T00:00:00Z", role: "guest", journeys: [] })));
+  assert.match(empty.html ?? empty.reason, /<h1[^>]*>Hello Mia/);
+  assert.match(shown.html ?? shown.reason, /All of them are listed here/);
 });
 
 test("a page whose font didn't load says it was drawn without its fonts", async (t) => {
@@ -218,6 +240,14 @@ test("a page its server wrote is frozen with what its app asks for once it has b
   const app = 'setTimeout(async () => { document.body["__reactFiber$x"] = {}; await fetch("/api/one"); const more = await fetch("/api/two"); document.getElementById("bell").textContent = await more.text(); }, 900);';
   const said = await words(t, { "/": page, "/app.js": app, "/api/one": "ok", "/api/two": "2 new" }, { "/api/one": 5000, "/api/two": 700 });
   assert.match(said, /2 new/);
+});
+
+test("what the app asks for as it starts is waited for, though the network had gone quiet before: a list still empty isn't frozen", async (t) => {
+  // Its code begins well after the page is in, as on a busy computer, with no
+  // request out meanwhile, and only then asks for the page's list
+  const page = `<!doctype html><html><head><title>App</title></head><body><h1>Pricing</h1><ul id="l"></ul><script>self.$_TSR={};
+(function begin() { if (performance.now() < 1800) return requestAnimationFrame(begin); document.body["__reactFiber$x"] = {}; fetch("/api/plans").then((r) => r.text()).then((text) => { document.getElementById("l").textContent = text; }); })()</script></body></html>`;
+  assert.equal(await words(t, { "/": page, "/api/plans": "Team $15" }, { "/api/plans": 1500 }), "Pricing Team $15");
 });
 
 test("a window the page opens after a moment is on every side, and what a timer turns over and over isn't", async (t) => {

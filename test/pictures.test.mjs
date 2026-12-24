@@ -553,6 +553,20 @@ test("a visitor stopped at sign-in makes Member a journey that needs one; a save
   assert.deepEqual(calls.at(-1), ["member /pricing"]);
   assert.equal(journey("member").signin, "ok");
 
+  // Another person's sign-in in its place: every page is opened as them, those
+  // the first saw too. The same person's again asks for nothing more
+  const as = async (sub, exp) => {
+    const token = `e30.${Buffer.from(JSON.stringify({ sub, exp })).toString("base64url")}.x`;
+    await writeFile(join(out, "..", "sessions", "app", "member.json"), JSON.stringify({ cookies: [], origins: [{ origin: url, localStorage: [{ name: "sb-x-auth-token", value: JSON.stringify({ access_token: token }) }] }] }));
+    const n = calls.length;
+    await g.signedIn();
+    await settle(g);
+    return calls.slice(n).flat();
+  };
+  await as("ana", 1);
+  assert.deepEqual((await as("ben", 1)).sort(), ["member /", "member /pricing"]);
+  assert.deepEqual(await as("ben", 2), []);
+
   // Try again: the page alone, taken again
   assert.equal(g.retakePages([pictureKey("member", "/pricing"), "member /nowhere"]), 1);
   await settle(g);
@@ -1702,6 +1716,39 @@ test("lanes: a user no page asks a sign-in of is the same as Visitor once Visito
   assert.ok(await waitFor(() => g.graph.roles.find((r) => r.name === "member")?.signin === "none", 5000), "the ask comes back");
   await quiet(g);
   assert.equal(lane(g, "member").state, "needs-signin");
+});
+
+test("lanes: a signed-in user's page still loading when its time was up is tried again, and only the last try is held against the sign-in", async (t) => {
+  for (const [slow, end, state] of [[1, "ok", ["/ observed", "/pricing observed"]], [9, "out", ["/ source-only", "/pricing source-only"]]]) {
+    const { repo, out } = await fixture(t);
+    await signedInAs(t, out, "member");
+    const { take, calls, how } = laneBrowser(), said = [];
+    how.member = (opts, n) => (n > slow ? null : Promise.all(opts.targets.map((x) => opts.onPicture({ ...captured(x.path), role: "member", waiting: true, screenshot: `shots/live-member-${n}-desktop.png` }))));
+    const g = createGarden({ repo, out, appUrl: await appServer(t), pictures: true, sketches: false, takePictures: take, throttleMs: 0, pictureRetryMs: 30 });
+    t.after(() => g.close());
+    g.subscribe((s) => { const m = s.graph?.roles.find((r) => r.name === "member"); if (m && calls.some((c) => c.role === "member")) said.push(m.signin); });
+    await g.start();
+    const tries = Math.min(slow + 1, 3);
+    assert.ok(await waitFor(() => calls.filter((c) => c.role === "member").length === tries && !g.picturing), `taken ${tries} times`);
+    await quiet(g);
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal(calls.filter((c) => c.role === "member").length, tries, "and no more");
+    assert.equal(g.graph.roles.find((r) => r.name === "member").signin, end);
+    assert.deepEqual(seenOf(g, "member"), state);
+    if (end === "ok") assert.ok(!said.includes("out"), "never said to be out meanwhile");
+  }
+});
+
+test("lanes: a slow one that still brings pages in is not stopped", async (t) => {
+  const { repo, out } = await fixture(t);
+  await signedInAs(t, out, "member");
+  const { take, how } = laneBrowser();
+  how.member = async (opts) => { for (const x of opts.targets) { await new Promise((r) => setTimeout(r, 700)); if (opts.signal.aborted) return; opts.onPicture({ ...captured(x.path), role: "member" }); } };
+  const g = createGarden({ repo, out, appUrl: await appServer(t), pictures: true, sketches: false, takePictures: take, throttleMs: 0, laneMs: 1100 });
+  t.after(() => g.close());
+  await g.start();
+  assert.ok(await waitFor(() => g.leafed && !g.picturing));
+  assert.deepEqual([lane(g, "member").state, ...seenOf(g, "member")], ["done", "/ observed", "/pricing observed"], "1.4 s in all, never 1.1 s with nothing new");
 });
 
 test("lanes: one past its deadline is stopped and says why, the next still runs, and it runs again when asked", async (t) => {

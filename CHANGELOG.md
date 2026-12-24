@@ -5,7 +5,6 @@ What changed in each release of the [`vibegarden`](https://www.npmjs.com/package
 ## Unreleased
 
 - **Changes** has five changes: the latest, the first and three between. Click one to see the app as that change left it, or a page of it for its before and after. On a new install the tree and the latest change are made ready side by side, then the other four one after another, and nothing else until you open it: a page's own list still has every change to it, each compared when you click it. A change that shows nothing gives its place to one close by, whose code changed most of what a page shows. A scroll over the tree zooms again and never changes the day; the line under the tree has every date in view, to click. The list no longer reads back through older changes, and its days are no longer buttons.
-- The first before and after comes sooner, most of all on a busy computer: a page is compared as soon as both its sides are in, only the packages it needs are installed first, and a browser tab is ready for each page opened at once.
 - In **Changes**, one of the three between whose code changed next to nothing of what a page shows gives its place at once to a far bigger change close by, where both of its versions were started to find nothing.
 - A before and after no longer goes missing on a Tailwind 4 app where one version has an icon the other doesn't: the old version was said to show an error from the dev server.
 - An old version of a TypeScript app no longer waits up to 8 seconds, and starts its dev server again, where a change touched a file of types alone.
@@ -16,7 +15,6 @@ What changed in each release of the [`vibegarden`](https://www.npmjs.com/package
 - A before and after is drawn in the app's own font where that comes from Google Fonts or another site. Its text was measured in one font and drawn in another, so words ran on to a second line.
 - Before and after work on a Next.js app whose `postcss.config.js` says `export default`, where every page of an old version failed.
 - A page of an old Next.js version that its dev server is still building is waited for, in place of being given up after two short tries.
-- A before and after of a Next.js or TanStack Start page waits for the data its app asks for once it has started. A number or a list could be missing from one side and be named as a change.
 - A page of an old version whose server answers with an error says so, in place of "The browser couldn’t open this page."
 - Where none of a change's first few pages can be opened, the rest wait for a click, in place of minutes spent on each.
 - An old version of an app that uses Tabler's icons opens in a fraction of the time: each of its pages asked for thousands of icon files.
@@ -26,7 +24,26 @@ What changed in each release of the [`vibegarden`](https://www.npmjs.com/package
 - A change whose version couldn't be built is tried again when you click it. One you leave while it is being built and come back to is shown once it is ready.
 - A long maker's name in **Changes** no longer pushes out the change's day.
 - The garden stops the old versions it ran five minutes after their last use, in place of thirty.
-- In a monorepo, a garden started from the repository's root names the pages each change touched. Before, it named none.
+- In Claude Code, a turn that changed a page, or something behind one, ends with a line that says so and links to it on the tree. `vibegarden init` adds the hook for it to `.claude/settings.json` (run it again in an app already set up), and `--no-hook` takes it out. It asks no model, says nothing to the agent and never stops an edit or a turn.
+- A prompt sent while the garden is open is compared once its edits are in. Before, most were left at "No visible changes".
+- Changes names the pages of an app in a folder of its repository, and puts a layout, a header round the router and the global styles on the pages they are on.
+- `init` sets up a `next.config` with something spread into it, so the garden opens in a Next.js app whose middleware sends a strict Content-Security-Policy.
+- A migration with nothing to do (`SELECT 1`) no longer says a statement was not read.
+- A change to the code behind the pages is always in Changes: an API route, a server action, the check before pages open, an edge function, a scheduled job, a redirect or a new setting has a line of its own with its code before and after, on the pages that use it. Before, one that no page looked different for was left out.
+- Migrations written for SQLite (Drizzle, Prisma) are read, and are on the pages that use their tables; triggers, grants, renames, allowed values and changed rows have words. A statement that can't be read no longer hides the rest of its file.
+- A list that was still loading is no longer named as a change: what a page asks for as its code starts is waited for before it is compared.
+- A rule or an API route is on the pages that use it by name, through the app's own shared code too, not on every page that imports the file.
+- Pages behind a sign-in have their before and after in Next.js apps with a SQLite file, a compiled package (better-sqlite3) or a setting that names the app's own address (`BETTER_AUTH_URL`). An old version runs on a copy of the database, never on yours.
+- A sign-in made after a demo login was in use has its before and after made again as you, and a page like `/tools/:id` has one once the garden knows an address for it.
+- A sign-in is no longer turned down, nor a user's pictures stopped, because the app was slow to open its pages.
+- "1 page needs a sign-in" leads to a page with something to press where an old sign-in ran out, and leaves out pages no sign-in would open. A second user on a demo login can use this browser's sign-in.
+- Signing in to your app as someone else opens every page again as them, with a before and after of their own. Before, pages the first account was sent away from stayed shut.
+- An app that writes `signedIn` and `signedOut` in its code no longer has two users by those names.
+
+## 0.6.12 (2026-12-23)
+
+- The first before and after comes sooner, most of all on a busy computer: a page is compared as soon as both its sides are in, only the packages it needs are installed first, and a browser tab is ready for each page opened at once.
+- From 1 December to 6 January the tree is a Christmas fir, with a star on top, small warm lights and a little snow behind it. Every page keeps its place to click, its name and its line. The people round it dress up: Santa, an elf, and the rest in winter clothes. The glowing star switch beside the sun/moon brings the usual tree back, and the choice is remembered.
 
 ## 0.6.11 (2026-12-23)
 

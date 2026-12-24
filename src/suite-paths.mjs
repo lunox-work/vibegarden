@@ -1,7 +1,7 @@
 // Where an app's files are: its suite in the app, its output outside it
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { stat, statfs } from "node:fs/promises";
+import { realpath, stat, statfs } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { exists } from "./util.mjs";
@@ -114,4 +114,13 @@ export async function appLocation(dir) {
     if (await exists(join(at, ".git"))) return { repo: at, app: relative(at, app) || null };
     if (dirname(at) === at) return { repo: app, app: null };
   }
+}
+
+// Which app a garden is of, in status.json as `garden`: a fingerprint of the
+// repository's folder and the app's place in it, never the path itself. A
+// command that finds a garden on its port tells its own app's from another's
+// by it (src/cli.mjs)
+export async function gardenId(repo, app = null) {
+  const at = resolve(repo), real = await realpath(at).catch(() => at);
+  return createHash("sha256").update(`${real}\0${app ?? ""}`).digest("hex").slice(0, 16);
 }

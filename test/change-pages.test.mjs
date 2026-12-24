@@ -46,12 +46,12 @@ test("of the pages a change removed that no tree has today, a few are compared b
   entry.byPage = { "/": [] };
   await api.prefetch({ graph: { roles: [{ name: "guest" }], nodes: [{ type: "page", role: "guest", path: "/" }] }, changes: [entry], role: "guest", full: true });
   assert.equal(ASIDE, 4);
-  // Of the few it keeps, the change's first pages are compared beforehand
-  // ("/" among them, FIRST_PAGES), and once one shows something the rest of
-  // them wait to be opened; those past the few are compared when opened
+  // The few it keeps and "/" are one over the first pages (FIRST_PAGES), and a
+  // page or two over is compared with them; those past the few are compared
+  // when opened
   assert.equal(FIRST_PAGES, 4);
-  assert.deepEqual(api.comparisons.pages, { c: { guest: { "/": "same", ...Object.fromEntries(old.slice(0, FIRST_PAGES - 1).map((path) => [path, "gone"])) } } });
-  assert.deepEqual(api.comparisons.later, { c: { guest: old.slice(FIRST_PAGES - 1, ASIDE) } });
+  assert.deepEqual(api.comparisons.pages, { c: { guest: { "/": "same", ...Object.fromEntries(old.slice(0, ASIDE).map((path) => [path, "gone"])) } } });
+  assert.equal(api.comparisons.later, undefined);
   assert.deepEqual(api.comparisons.prefetch, { c: { state: "done", why: null } });
   const last = await open(old.at(-1), "guest");
   assert.equal(last.kind, "gone");

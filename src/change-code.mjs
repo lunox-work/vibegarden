@@ -1,17 +1,22 @@
 // The rules a change made another (change-rules.mjs), each with the pages it
 // is on: the changed files of both versions, read out of git with no folder
-// made, and which pages reach each, from today's imports. A rule in code that
-// many pages share, or behind a page, counts for every page that reaches it.
-// Beside them, what its database migrations do (change-sql.mjs), read the
-// same way, with the pages that use each table, function or file bucket.
+// made, and which pages reach each, from today's imports, followed by name
+// (code-reach.mjs): a rule in code many pages share counts for those that use
+// that part of it. Beside them, what its database migrations do
+// (change-sql.mjs), read the same way, with the pages that use each table,
+// function or file bucket, and what else it changed of the code behind the
+// pages (change-backend.mjs).
 // Spec: docs/specs/2026-12-16-named-changes-design.md,
-// docs/specs/2026-12-18-sql-changes-design.md
+// docs/specs/2026-12-18-sql-changes-design.md,
+// docs/specs/2026-12-23-backend-changes-design.md
 import { execFile, spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { backendParts, pageParts } from "./behind.mjs";
+import { backendParts, everyPart, partsCalled } from "./behind.mjs";
+import { backendLines, guardFile, matched, mayBeBehind } from "./change-backend.mjs";
 import { constantsChanged, rulesReader } from "./change-rules.mjs";
 import { isMigration, sqlLines } from "./change-sql.mjs";
+import { codeReach } from "./code-reach.mjs";
 import { importsReader, pageFiles, sharedFiles } from "./last-change.mjs";
 import { resolveImport } from "./routes/imports.mjs";
 import { isSource } from "./source-files.mjs";
@@ -22,8 +27,9 @@ import { byText } from "./util.mjs";
 const MAX_FILES = 400, MAX_USERS = 60;
 // How rules are read: up by one when what is kept of a rule changes, so
 // those kept before are read again (2: the code that holds each, and what it
-// is on the page; 3: what its migrations do)
-const READ = 3;
+// is on the page; 3: what its migrations do; 4: the code behind the pages, and which part
+// of a file a rule is in)
+const READ = 4;
 // What a change with migrations says where the SQL reader isn't installed
 export const SQL_MISSING = "The database setup changed. It couldn’t be read here.";
 
@@ -60,10 +66,9 @@ export async function objectsAt(repo, paths) {
 
 // The migrations of a version: path in the repository → its blob's name.
 // A version's own files are laid over its commit (null: removed)
-const MIGRATION_FOLDERS = ["supabase/migrations", "prisma/migrations", "drizzle"];
 async function migrationsAt(repo, version, prefix) {
   const listed = await new Promise((done) => {
-    execFile("git", ["-C", repo, "ls-tree", "-r", "-z", version.rev, "--", ...MIGRATION_FOLDERS.map((f) => prefix + f)], { maxBuffer: 64 * 1024 * 1024 }, (error, stdout) => done(error ? "" : stdout));
+    execFile("git", ["-C", repo, "ls-tree", "-r", "-z", version.rev, ...(prefix ? ["--", prefix] : [])], { maxBuffer: 64 * 1024 * 1024 }, (error, stdout) => done(error ? "" : stdout));
   });
   const blobs = new Map();
   for (const row of listed.split("\0")) {
@@ -78,15 +83,13 @@ async function migrationsAt(repo, version, prefix) {
   return blobs;
 }
 
-// The tables, database functions and file buckets a file's code uses, as
-// "table:x", "function:x", "bucket:x". The same calls src/behind.mjs ties
-// pages to parts by, with buckets beside them
-const USES = [
-  ["table", /(?<!storage\s*)\.\s*from\s*(?:<[^>]*>)?\s*\(\s*["'`]([\w-]+)["'`]/g],
-  ["function", /\.\s*rpc\s*(?:<[^>]*>)?\s*\(\s*["'`]([\w-]+)["'`]/g],
-  ["bucket", /\bstorage\s*\.\s*from\s*\(\s*["'`]([\w-]+)["'`]/g],
-];
-const usesIn = (text) => USES.flatMap(([kind, re]) => [...text.matchAll(re)].map((m) => `${kind}:${m[1]}`));
+// A change's lines on the code behind the pages: so many at most, what
+// decides who gets in first
+const MAX_BEHIND = 30, ORDER = ["guard", "access", "api", "action", "function", "job", "redirect", "env", "schema", "data", "server", "other", "config"];
+const listed = (names) => (names.length > 2 ? `${names[0]} and ${names.length - 1} more` : names.join(" and "));
+const wordsOf = (name) => name.replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").toLowerCase();
+// Tools and scripts beside the app: their data code is no page's
+const TOOLS = /^(?:scripts?|tools?|bin|bots?|docs?|examples?)\//;
 
 // scan(): the scan of the app as it is now, or null. store: what is kept.
 // sql: reads a migration into statements (src/sql-read.mjs)
@@ -103,20 +106,47 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
   }
   async function work(now) {
     const { ctx } = now, owned = await pageFiles(ctx, now.routes, now.app ? `${now.app}/` : "");
-    const parts = await backendParts(ctx, owned.reached), calls = await pageParts(ctx, owned, parts), round = await sharedFiles(ctx, owned, parts);
-    const pages = new Map(), add = (file, path) => (pages.get(file) ?? pages.set(file, new Set()).get(file)).add(path);
-    for (const [path, { seen }] of owned.reach) for (const file of seen) add(file, path);
-    for (const [path, used] of calls) for (const part of used) for (const file of parts.find((p) => p.kind === part.kind && p.name === part.name)?.files ?? []) add(file, path);
+    const parts = await backendParts(ctx, owned.reached), round = await sharedFiles(ctx, owned, parts), reach = codeReach(ctx);
+    const into = (map, key, value) => (map.get(key) ?? map.set(key, new Set()).get(key)).add(value);
+    const unitsOf = ({ units }) => [...units].flatMap(([file, names]) => [...names].map((name) => `${file}\n${name}`));
+    // What each part of the backend reaches: its files, or its one route of a
+    // server's file. The check before pages open, and each server action, too
+    const every = await everyPart(ctx), reached = new Map();
+    const starts = new Map();
+    const start = (key, at) => (starts.get(key) ?? starts.set(key, []).get(key)).push(at);
+    for (const part of every) for (const file of part.own) if (isSource(file)) start(`${part.kind}:${part.name}`, { file, ...(part.unit ? { unit: part.unit } : {}) });
+    for (const file of ctx.files) {
+      if (guardFile(file)) start("guard:", { file });
+      else if (isSource(file) && /^\s*(?:(?:\/\/[^\n]*|\/\*[\s\S]*?\*\/)\s*)*["']use server["']/.test((await ctx.read(file)) ?? "")) for (const unit of (await reach.at(file))?.units ?? []) if (!unit.member) for (const name of unit.names) start(`action:${wordsOf(name)}`, { file, unit: name });
+    }
+    for (const [key, at] of starts) reached.set(key, await reach.from(at));
+    // The pages that use each unit of a file and each file, and each table,
+    // function and bucket, themselves or through the parts they call; and the
+    // parts each unit is behind
+    const pages = new Map(), unitPages = new Map(), uses = new Map(), behind = new Map(), unitKeys = new Map(), callers = new Map();
+    const take = (path, of) => {
+      for (const unit of unitsOf(of)) into(unitPages, unit, path);
+      for (const key of of.keys) into(uses, key, path);
+    };
+    for (const [key, of] of reached) { for (const unit of unitsOf(of)) into(behind, unit, key); for (const [unit, keys] of of.unitKeys) unitKeys.set(unit, keys); }
+    for (const [path, { seen }] of owned.reach) for (const file of seen) into(pages, file, path);
+    const routes = new Map((now.routes ?? []).map((route) => [route.path, route])), strip = (f) => (now.app && f.startsWith(`${now.app}/`) ? f.slice(now.app.length + 1) : f);
+    for (const [path] of owned.reach) {
+      const route = routes.get(path), of = await reach.from([...(route?.files ?? []), ...(route?.layouts ?? [])].map((file) => ({ file: strip(file) })));
+      take(path, of);
+      for (const [unit, keys] of of.unitKeys) unitKeys.set(unit, keys);
+      const called = partsCalled(of, every);
+      for (const key of called) {
+        into(uses, key.toLowerCase(), path);
+        into(callers, key, path);
+        const its = reached.get(key);
+        if (its) { take(path, its); for (const file of its.units.keys()) into(pages, file, path); }
+      }
+    }
     const importers = new Map(), { importsOf } = importsReader(ctx);
     for (const file of [...ctx.files].filter(isSource)) for (const to of await importsOf(file)) (importers.get(to) ?? importers.set(to, []).get(to)).push(file);
-    const mine = new Set([...pages.keys(), ...parts.flatMap((p) => p.files ?? []), ...[...round.values()].flat()]);
-    // The pages that use each table, function and bucket, through any file they reach
-    const uses = new Map();
-    for (const [file, paths] of pages) {
-      if (!isSource(file)) continue;
-      for (const key of usesIn((await ctx.read(file)) ?? "")) for (const path of paths) (uses.get(key) ?? uses.set(key, new Set()).get(key)).add(path);
-    }
-    return { pages, importers, mine, uses, aliases: ctx.aliases ?? [] };
+    const mine = new Set([...pages.keys(), ...parts.flatMap((p) => p.files ?? []), ...[...round.values()].flat(), ...[...reached.values()].flatMap((of) => [...of.units.keys()])]);
+    return { pages, unitPages, callers, behind, unitKeys, importers, mine, uses, routes: [...owned.reach.keys()], aliases: ctx.aliases ?? [] };
   }
 
   // What the change's migrations do. Each blob is read once, from git or,
@@ -129,7 +159,6 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
     const blobs = [...new Set([...before.values(), ...after.values()])];
     const inGit = await objectsAt(repo, blobs.filter((blob) => !laid.has(blob)));
     const textOf = async (blob) => (laid.has(blob) ? readFile(join(out, "changes", "blobs", blob), "utf8").catch(() => null) : inGit.get(blob) ?? null);
-    const rel = (path) => path.slice(prefix.length);
     const statementsOf = async (blob) => {
       const read = await sql.read((await textOf(blob)) ?? "", blob);
       await new Promise((go) => { setImmediate(go); });
@@ -158,21 +187,39 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
   }
 
   async function read(entry, versions, now) {
-    const [rules, lines] = await Promise.all([readRules(entry, versions, now), readSql(entry, versions)]);
-    return [...rules, ...lines];
+    const texts = versions.map(() => new Map());
+    // Each file of each version read once, for the rules and what is behind
+    const load = (paths) => Promise.all(versions.map(async (version, i) => { for (const [path, text] of await textsOf(version, paths.filter((path) => !texts[i].has(path)))) texts[i].set(path, text); }));
+    const [rules, lines] = await Promise.all([readRules(entry, versions, now, { texts, load }), readSql(entry, versions)]);
+    return [...rules, ...lines, ...await readBehind(entry, rules, lines, { texts, load })];
   }
-  async function readRules(entry, versions, { importers, mine, aliases }) {
+  const rel = (path) => path.slice(prefix.length);
+  // Some files of a version, as text: from git, or from the blobs kept
+  // beside the changes for those laid over it. App-relative path → text or null
+  async function textsOf(version, paths) {
+    if (!paths.length) return new Map();
+    const laid = version.files ?? {}, at = await textsAt(repo, version.rev, paths.map((path) => prefix + path).filter((path) => !Object.hasOwn(laid, path)));
+    return new Map(await Promise.all(paths.map(async (path) => {
+      const blob = Object.hasOwn(laid, prefix + path) ? laid[prefix + path] : undefined;
+      return [path, blob === undefined ? at.get(prefix + path) ?? null : blob === null ? null : await readFile(join(out, "changes", "blobs", blob), "utf8").catch(() => null)];
+    })));
+  }
+  // What else it changed of the code behind the pages
+  async function readBehind(entry, rules, lines, { texts: [before, after], load }) {
+    const paths = (entry.files ?? []).map((f) => f.path).filter((path) => path.startsWith(prefix)).map(rel).filter(mayBeBehind).sort(byText);
+    if (!paths.length || paths.length > MAX_FILES) return [];
+    await load(paths);
+    const found = [], migrated = lines.length > 0;
+    for (const file of paths) {
+      // One that can't be parsed or lined up says nothing, and stops no other
+      try { found.push(...backendLines({ files: [{ file, before: before.get(file), after: after.get(file) }], rules, migrated })); } catch { /* the rest */ }
+      await new Promise((go) => { setImmediate(go); });
+    }
+    return found;
+  }
+  async function readRules(entry, versions, { importers, mine, aliases }, { texts, load }) {
     const files = (entry.files ?? []).map((f) => f.path).filter((path) => path.startsWith(prefix)).map((path) => path.slice(prefix.length)).filter((path) => isSource(path) && mine.has(path)).sort(byText);
     if (!files.length || files.length > MAX_FILES) return [];
-    const texts = versions.map(() => new Map());
-    const load = (paths) => Promise.all(versions.map(async (version, i) => {
-      const left = paths.filter((path) => !texts[i].has(path)), laid = version.files ?? {};
-      const at = await textsAt(repo, version.rev, left.map((path) => prefix + path).filter((path) => !Object.hasOwn(laid, path)));
-      for (const path of left) {
-        const blob = Object.hasOwn(laid, prefix + path) ? laid[prefix + path] : undefined;
-        texts[i].set(path, blob === undefined ? at.get(prefix + path) ?? null : blob === null ? null : await readFile(join(out, "changes", "blobs", blob), "utf8").catch(() => null));
-      }
-    }));
     const { importsOf, has } = importsReader(scan().ctx);
     const resolve = (from, name) => resolveImport(from, name, has, aliases);
     // With what they import, where their constants may be written
@@ -194,7 +241,7 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
     }
     const rulesOf = rulesReader(...sides), rules = [];
     for (const file of [...new Set([...files.filter((f) => !same(f)), ...users])].sort(byText)) {
-      rules.push(...rulesOf(file));
+      rules.push(...rulesOf(file).map((rule) => ({ ...rule, ...(rule.within ? { in: rule.within } : {}) })));
       // The garden may live in the app's own dev server: never held for long
       await new Promise((go) => { setImmediate(go); });
     }
@@ -211,8 +258,44 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
     asked.add(key);
     return { now, key };
   }
-  // A migration's line is on the pages that use what it changed
-  const placed = (rules, now) => rules.map((rule) => ({ ...rule, pages: [...(String(rule.kind).startsWith("sql") ? now.uses.get(rule.on) : now.pages.get(rule.file)) ?? []].sort(byText) }));
+  // The pages that use some units of a file: those of the units that are
+  // still there, else (renamed or gone since) every page that reaches the file
+  function pagesUsing(now, file, units) {
+    const known = (units ?? []).filter((name) => now.unitPages.has(`${file}\n${name}`) || now.behind.has(`${file}\n${name}`));
+    return known.length ? new Set(known.flatMap((name) => [...now.unitPages.get(`${file}\n${name}`) ?? []])) : now.pages.get(file) ?? new Set();
+  }
+  // A line on the code behind the pages, named by the parts it is behind and
+  // the tables it uses, or null for code of the pages alone
+  function placedBehind(line, now) {
+    const { about, file, in: units = [], state } = line, on = (pages, more = {}) => ({ ...line, ...more, pages: [...pages].sort(byText) });
+    if (about === "guard") return on(now.routes.filter((path) => matched(line.matcher, path)));
+    if (about === "redirect") return on(now.routes.filter((path) => path === line.to));
+    if (["env", "config", "job", "access", "other"].includes(about)) return on([]);
+    const pages = pagesUsing(now, file, units);
+    if (line.name) return on(pages);
+    // Of the parts it is behind, those its pages call; with none, what a page
+    // uses itself isn't told by an address nobody on it asks for
+    const all = [...new Set(units.flatMap((name) => [...now.behind.get(`${file}\n${name}`) ?? []]))], called = all.filter((key) => !key.startsWith("api:") || now.callers.has(key)), behind = pages.size ? called : all, of = (kind) => behind.filter((key) => key.startsWith(`${kind}:`)).map((key) => key.slice(kind.length + 1)).sort(byText);
+    const [apis, actions, functions] = [of("api"), of("action"), of("function")];
+    if (behind.includes("guard:")) return on(pages, { name: `Code behind the check before pages open: ${state}` });
+    const names = [...apis, ...actions.map((name) => `action ${name}`), ...functions.map((name) => `function ${name}`)];
+    if (names.length && about === "server") return on(pages, { name: `Code behind ${listed(names)}: ${state}` });
+    const keys = [...new Set([...line.keys ?? [], ...units.flatMap((name) => [...now.unitKeys.get(`${file}\n${name}`) ?? []])])], tables = keys.filter((key) => key.startsWith("table:")).map((key) => key.slice(6)).sort(byText);
+    const others = keys.filter((key) => !key.startsWith("table:")).map((key) => key.slice(key.indexOf(":") + 1)).sort(byText);
+    if (keys.length && !(TOOLS.test(file) && !pages.size)) return on(pages, { name: tables.length ? `Code for the ${listed(tables)} ${tables.length === 1 ? "table" : "tables"}: ${state}` : `Code that uses ${listed(others)}: ${state}` });
+    return line.sure || all.length ? on(pages, { name: `Server code: ${state}` }) : null;
+  }
+  // Each with the pages it is on: a migration's line, those that use what it changed
+  function placed(rules, now) {
+    const said = [], behind = [];
+    for (const rule of rules) {
+      if (rule.kind === "backend") { const line = placedBehind(rule, now); if (line) behind.push(line); }
+      else said.push({ ...rule, pages: [...(String(rule.kind).startsWith("sql") ? now.uses.get(rule.on?.toLowerCase()) : pagesUsing(now, rule.file, rule.in)) ?? []].sort(byText) });
+    }
+    behind.sort((a, b) => ORDER.indexOf(a.about) - ORDER.indexOf(b.about));
+    const left = behind.length - MAX_BEHIND;
+    return [...said, ...(left > 1 ? [...behind.slice(0, MAX_BEHIND), { kind: "backend", file: behind[MAX_BEHIND].file, name: `${left} more parts of the code behind the pages: changed`, before: null, after: null, pages: [] }] : behind)];
+  }
   // A missing SQL reader's answer is never kept: read again once it is there
   const keeps = (rules) => !rules.some((rule) => rule.kind === "sql-missing");
   // Without reading any: undefined where they are still to be read

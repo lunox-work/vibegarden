@@ -14,6 +14,7 @@ const CHANGED_WORDS = {
   kind: { new: "New page", gone: "Page removed" },
   said: (lines) => (lines ? "Click a change to go to it." : "Outlines show the visible changes."),
   rule: (alike) => (alike === "unsure" ? "No visible changes seen. The change is in a rule this page follows." : "This page looks the same. The change is in a rule it follows."),
+  behind: (alike) => (alike === "unsure" ? "No visible changes seen. The change is in the code behind this page." : "This page looks the same. The change is in the code behind it."),
   same: "No visible changes: this page looks the same before and after.",
   unsure: "No visible changes seen. Some of this page couldn’t be seen, so a change there may be missing here.",
   opening: "Opening both versions…",
@@ -78,7 +79,7 @@ function changedActions(change, sides) {
     change.asks = who;
     box.append(el("p", "changed-message", again ? CHANGED_WORDS.again(user) : CHANGED_WORDS.signin(user)), button(again ? "Sign in again" : "Sign in", async (b) => {
       // In the garden where that journey still needs one, else the window
-      if (taped(who) && sheetFor(who)) { openSheet(who); return; }
+      if (sheetFor(who) && sheetWants(who)) { openSheet(who); return; }
       b.disabled = true;
       mendTell(say, MEND_WORDS.waiting, true);
       const [path, ...paths] = tapeAims(who), answer = await mendCall("signin", { who, path, paths });
@@ -188,7 +189,7 @@ function renderChangedPage() {
       const failed = ["before", "after"].filter((name) => !there(sides[name]) && !sides[name].absent);
       const whys = failed.filter((name) => sides[name].reason).map((name) => [name === "before" ? "Before" : "After", sides[name].reason]);
       const whyNot = !whys.length ? CHANGED_WORDS.both(failed.length === 2) : whys.length === 2 && whys[0][1] === whys[1][1] ? whys[0][1] : whys.map(([side, why]) => `${side}: ${why}`).join(" ");
-      message.textContent = CHANGED_WORDS.kind[kind] ?? (kind === "rule" ? CHANGED_WORDS.rule(alike) : there(before) && there(after)
+      message.textContent = CHANGED_WORDS.kind[kind] ?? (kind === "rule" ? CHANGED_WORDS[rules?.length && rules.every(isBehindLine) ? "behind" : "rule"](alike) : there(before) && there(after)
         ? boxes === null ? "The visible changes couldn’t be highlighted."
           : boxes.length ? CHANGED_WORDS.said(!!groups) : "No visible changes in this view."
         : whyNot);

@@ -13,7 +13,7 @@ import { keyKind, readDemo } from "../src/demo/read.mjs";
 import { answerAppwrite, answerPocketBase, createConvex } from "../src/demo/services.mjs";
 import { answerSupabase } from "../src/demo/supabase.mjs";
 import { refusalOf, refusalsTo, waysOf, withServer, orderOf, rememberedOf } from "../src/demo/open.mjs";
-import { COPY, COPY_INSIDE } from "../src/change-demo.mjs";
+import { COPY, COPY_INSIDE, PERSON_ALONE } from "../src/change-demo.mjs";
 import { createGarden } from "../src/garden.mjs";
 import { applyPictures, borrowAim, bossWanted, keptFrom, pictureKey, sketchKey, wantedCopies, wantedSketches } from "../src/pictures.mjs";
 import { demoRoles, demoStopped, setDemo, stopDemo } from "../src/signin.mjs";
@@ -106,6 +106,18 @@ test("a member gets no role that runs things; whoever does is named as the app n
   assert.equal(bossOf((await roles('export const ok = (me) => me.role === "owner" || me.role === "viewer";\n')).shapes), "admin");
   assert.equal(bossOf((await roles("export const ok = (me) => me.isAdmin;\n")).shapes), "admin");
   assert.equal(bossOf((await roles("export const name = (me) => me.name;\n")).shapes), null, "an app that tells nobody apart");
+});
+
+// Seen on a real app: it asks for the person's row in nutris, then in
+// pacientes, and a row in the first made every patient a nutritionist
+test("a table for each kind of person: a demo login has a row in its own kind's, and none in another's or the admins'", async (t) => {
+  const demo = await demoOf(t, { "supabase/migrations/1.sql": "create table public.nutris (id uuid primary key references auth.users(id), nome text);\ncreate table public.pacientes (id uuid primary key references auth.users(id), nutri_id uuid references public.nutris(id), nome text);\ncreate table public.admins (id uuid primary key);\n" }, { "@supabase/supabase-js": "2" });
+  const journeys = ["guest", "member", "nutri", "paciente"];
+  const has = (table, journey, among = journeys) => answerSupabase({ method: "GET", url: new URL(`https://a.supabase.co/rest/v1/${table}?select=*&id=eq.${DEMO_ID}`), headers: {} }, demoWho(journey, among, demo.shapes), demo.shapes).body.length;
+  assert.deepEqual([has("nutris", "paciente"), has("pacientes", "paciente")], [0, 1]);
+  assert.deepEqual([has("nutris", "nutri"), has("pacientes", "nutri")], [1, 0]);
+  assert.deepEqual([has("nutris", "member"), has("admins", "member")], [1, 0], "a member with no table of its own is somebody, never an admin");
+  assert.equal(has("admins", "admin", ["guest", "member", "admin"]), 1);
 });
 
 const ORDERS = `${SQL}
@@ -483,6 +495,17 @@ test("a page the dev server let the demo login into has its versions run with ma
   assert.deepEqual([member().demo.state, member().demo.appData], ["ready", true]);
   assert.ok(!garden.demoWaysFor("member", "/dashboard").includes("server"), "a version runs on a server of its own");
   assert.ok(!garden.demoWaysFor("member", "/dashboard").includes(COPY), "nothing is run before the person uses it");
+  // With the person's own sign-in saved, no try is spent on one no version lets in
+  const { lastWays } = await import("../src/signin-ways.mjs"), known = lastWays(join(root, "out", "signin", "ways.json"));
+  known.learn("member", "server");
+  await known.settled;
+  const again = createGarden({ repo: join(root, "app"), out: join(root, "out"), appUrl: `http://127.0.0.1:${server.address().port}`, takePictures, history: false, throttleMs: 0 });
+  t.after(() => again.close());
+  await again.start();
+  for (let i = 0; i < 400 && again.graph.roles.find((r) => r.name === "member")?.demo?.state !== "ready"; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(again.demoWaysFor("member", "/dashboard", { held: true }), [PERSON_ALONE]);
+  assert.ok(!again.demoWaysFor("member", "/dashboard").includes(PERSON_ALONE), "nobody's saved: a demo login is all there is");
+  assert.ok(!again.demoWaysFor("member", "/login", { held: true }).includes(PERSON_ALONE), "a page a visitor opens needs nobody's data");
   assert.equal(await garden.useDemo("member", true), true);
   assert.deepEqual(garden.demoWaysFor("member", "/dashboard"), [COPY, COPY_INSIDE]);
 });

@@ -31,9 +31,15 @@ const draws = (path) => !UNDRAWN.some((pattern) => pattern.test(path));
 export const undrawn = (entry) => !!entry?.files?.length && !entry.files.some((f) => draws(f.path));
 export const drawnFrom = (entry) => (entry?.files ?? []).map((f) => f.path).filter(draws);
 
-// A change that touched a page, by its own code or the code behind it, or the
-// code of a behaviour example, which may be on no page's own list
-export const counts = (entry) => [entry?.pages, entry?.pagesBehind, entry?.logic].some((list) => list?.length > 0) && !undrawn(entry);
+// The code behind an app that no page's or part's list names: the check before
+// pages open, the app's settings, the environment it needs, its access rules
+const BEHIND = /(^|\/)((middleware|proxy|(next|nuxt)\.config)\.[cm]?[jt]s|vercel\.json|netlify\.toml|firebase\.json|(firestore|storage|database)\.rules(\.json)?|\.env(\.[\w.-]+)?|[^/]+\.prisma)$|(^|\/)(migrations|drizzle)\/.*\.sql$/;
+
+// A change that touched a page, by its own code, code it shares or the code
+// behind it, or that code where no page is known to use it (a webhook, a
+// setting), which has a line of its own (change-backend.mjs), or the code of a
+// behaviour example. One that comes to nothing gives its place away
+export const counts = (entry) => ([entry?.pages, entry?.pagesBehind, entry?.shared, entry?.parts, entry?.logic].some((list) => list?.length > 0) || !!entry?.files?.some((f) => BEHIND.test(f.path))) && !undrawn(entry);
 
 // Where the stops stand among n changes, the newest at 0
 export const placesOf = (n) => (n <= STOPS ? Array.from({ length: n }, (_, i) => i) : Array.from({ length: STOPS }, (_, i) => Math.round((i * (n - 1)) / (STOPS - 1))));

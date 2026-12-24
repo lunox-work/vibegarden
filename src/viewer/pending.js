@@ -30,6 +30,8 @@ function nextStep(node) {
   if (node.status !== "observed" && needsSignin(r)) return SIGNIN_NEXT(signinName(r));
   // No page asks a sign-in of this user yet: Visitor's page is the one to see
   if (node.status !== "observed" && r.signin === "visitor") return FILL_WORDS.likeVisitorNext;
+  // Sent on to a page below it: the app's own way in, which no sign-in opens
+  if (sentOnDown(node)) return null;
   if (node.status !== "observed" && r.signin === "demo") return node.path.includes(":") && !node.reason ? "No page the demo login opened links here yet." : LIVE?.preview ? WALL_WORDS.previewDemo : `Sign in as ${journeyUser(r)} to see it: the demo login couldn’t open it.`;
   // Sent to another page: the Note says where
   if (node.status === "blocked" && node.reason && node.reason !== "Sign-in gate") return null;
@@ -76,18 +78,28 @@ function noteLine(node) {
 // a sign-in, a demo login shown for it didn't open it, its sign-in doesn't
 // get in there, or the app sent the browser to sign in. Never one a demo
 // login opened (its sketch is its picture for now), nor a page with no
-// address a demo login has nothing to open by, nor a page a visitor opens.
+// address a demo login has nothing to open by, nor a page a visitor opens,
+// nor one that sent the demo login on to a page below it, nor a way in
+// itself (/auth/callback: door, brokenOf in src/pictures.mjs).
 // Its frame wears the padlock
 // (wallMark, tape.js) and the footer counts its journey's (renderHeadline)
 const SIGNIN_STOP = /^Went to \/(?:.*\/)?(?:log-?in|sign-?in|auth)\b/i;
+// A page that sends whoever is signed in on to one below it (/ to
+// /dashboard, /settings to /settings/profile) was got into: nobody is
+// shown it, so no sign-in is asked for on its account
+function sentOnDown(n) {
+  const to = /^Went to (\/\S*) instead$/.exec(n.reason ?? "")?.[1];
+  if (!to || to === n.path || SIGNIN_STOP.test(n.reason)) return false;
+  return to.startsWith(n.path === "/" ? "/" : `${n.path}/`);
+}
 // A signed-in user's page a visitor opens isn't behind a sign-in, however
 // its journey stands
 const visitorOpens = (path) => pagesOf(graph, "guest").some((g) => g.path === path && g.status === "observed");
 function walledOff(n) {
-  if (!n || n.status === "observed" || n.removed || sketchOf(n)) return false;
+  if (!n || n.status === "observed" || n.removed || n.door || sketchOf(n)) return false;
   if (n.role !== "guest" && visitorOpens(n.path)) return false;
   if (taped(n.role) || n.broken?.why === "signin" || n.reason === "Sign-in gate" || SIGNIN_STOP.test(n.reason ?? "")) return true;
-  return graph.roles.find((r) => r.name === n.role)?.signin === "demo" && (!n.path.includes(":") || !!n.reason);
+  return graph.roles.find((r) => r.name === n.role)?.signin === "demo" && !sentOnDown(n) && (!n.path.includes(":") || !!n.reason);
 }
 // What was tried and didn't get in, said once in the frame: a demo login
 // that opened none of the journey's pages (the tape says the same)

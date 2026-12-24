@@ -882,6 +882,49 @@ test("a reload during a before and after comes back to it: the address names the
   assert.deepEqual(errors, []);
 });
 
+test("#change=<8 characters> opens the change the end of a Claude Code turn names: its card while it is on its way, then its page before and after", async (t) => {
+  const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
+  const { changes, ...graph } = withChanges(sampleGraph());
+  const id = "4f1c2d3e-0000-4000-8000-000000000000", turn = { ...changes.find((c) => c.kind === "prompt" && c.pages?.length), id: `prompt:${id}` };
+  const [path] = turn.pages, role = graph.nodes.find((n) => n.type === "page" && n.path === path).role;
+  let list = changes.filter((c) => !c.pages?.includes(path) || c.kind !== "prompt");
+  const states = (state) => ({ pages: state ? { [turn.id]: { [role]: { [path]: state } } } : {}, planned: state ? [] : [turn.id], rules: {} });
+  await page.route("http://garden.test/vibegarden/visual?*", (route) => {
+    const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" };
+    if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+    return route.fulfill({ status: 200, headers, contentType: "application/json", body: JSON.stringify({ before: { html: "<p>b" }, after: { html: "<p>a" }, viewport: { width: 1280, height: 800 }, boxes: [] }) });
+  });
+  await page.route("http://garden.test/vibegarden/", (route) => route.fulfill({ status: 200, contentType: "text/html", body: renderHtml(graph, { testHooks: true, live: { changes: said("k0", list), visual: { ...VISUAL, comparisons: states(null) } } }) }));
+  await page.goto("http://garden.test/vibegarden/#change=4f1c2d3e");
+  await grown(page);
+  // The garden hasn't read the turn yet: the tree, and the address kept
+  await modeIs(page, "tree");
+  assert.equal(new URL(page.url()).hash, "#change=4f1c2d3e");
+  const come = (more) => page.evaluate((next) => vibegardenTest.receive({ stage: null, notice: null, ...next }), more);
+  await come({ changes: said("k1", [turn, ...list]), comparisons: states(null) });
+  await page.locator(`#changesList .change.open[data-id="${turn.id}"]`).waitFor({ timeout: 5000 });
+  await modeIs(page, "tree");
+  await come({ comparisons: states("ready") });
+  await modeIs(page, "replay");
+  await page.locator(".changed-page").waitFor({ timeout: 5000 });
+  await until(async () => new URL(page.url()).hash.endsWith(`&change=${encodeURIComponent(turn.id)}`), "the address of the page it opened");
+  // One the garden has already opens at once; one by the commit it landed in too
+  list = [{ ...turn, landed: ["abcdef0123456789"] }, ...list];
+  await page.route("http://garden.test/vibegarden/", (route) => route.fulfill({ status: 200, contentType: "text/html", body: renderHtml(graph, { testHooks: true, live: { changes: said("k2", list), visual: { ...VISUAL, comparisons: states("ready") } } }) }));
+  for (const hash of ["#change=4f1c2d3e", "#change=abcdef01"]) {
+    await page.goto("about:blank");
+    await page.goto(`http://garden.test/vibegarden/${hash}`);
+    await modeIs(page, "replay");
+    await page.locator(".changed-page").waitFor({ timeout: 5000 });
+  }
+  // A page by its address, as it is now
+  await page.goto("about:blank");
+  await page.goto("http://garden.test/vibegarden/#open=/pricing");
+  await modeIs(page, "replay");
+  assert.equal(await page.locator(".changed-page").count(), 0);
+  assert.deepEqual(errors, []);
+});
+
 test("a reload on a change older than the list's newest gets who, when and its words once the page's own history knows it", async (t) => {
   const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
   const { changes, ...graph } = withChanges(sampleGraph());

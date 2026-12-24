@@ -17,6 +17,9 @@ test("the newest, the first and three between, by place; all of them where there
 
 test("only a change that touched a page or a behaviour example counts: not one with neither, nor one of files nothing is drawn from", () => {
   assert.deepEqual([change(1), change(1, { pages: [], pagesBehind: ["/a"] }), change(1, { pages: [] }), change(1, { pages: [], logic: [{ key: "fee" }] }), change(1, { files: [{ path: "docs/a.md" }, { path: "src/a.test.ts" }] })].map(counts), [true, true, false, true, false]);
+  // The code behind the pages counts, on a page or on none; a script nothing reaches doesn't
+  const behind = (path, more) => counts(change(1, { pages: [], files: [{ path }], ...more }));
+  assert.deepEqual([behind("api/webhooks/pay.ts", { parts: [{ kind: "api", name: "/api/webhooks/pay" }] }), behind("src/lib/price.ts", { shared: ["src/lib/price.ts"] }), ...["middleware.ts", "apps/web/proxy.ts", ".env.example", "vercel.json", "drizzle/0001_due.sql", "scripts/seed.ts"].map((path) => behind(path))], [true, true, true, true, true, true, true, false]);
   const list = history(7);
   list[0] = change(7, { pages: [] });
   list[6] = change(1, { files: [{ path: "README.md" }] });

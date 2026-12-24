@@ -231,6 +231,31 @@ async function readSession(file, extra, roots, owns) {
   return prompts;
 }
 
+// What a session did since a moment, for the hook that ends its turn
+// (src/turn-end.mjs): the names of the tools it ran, its subagents' too, the
+// files its edits went through on (as roots spell them), and the id of the
+// person's last prompt, which its edits belong to in Changes
+export async function sessionSince(file, since, roots) {
+  const tools = new Set(), edited = new Set();
+  let prompt = null;
+  const took = (entry) => {
+    if (!(Date.parse(entry.timestamp) >= since)) return;
+    const edit = editOf(entry), path = edit && within(roots, resolve(entry.cwd ?? roots[0], edit.file));
+    if (path) edited.add(path);
+    if (entry.type === "assistant" && Array.isArray(entry.message?.content)) for (const part of entry.message.content) if (part?.type === "tool_use" && part.name) tools.add(part.name);
+  };
+  for await (const line of lines(file)) {
+    const entry = parse(line);
+    if (!entry) continue;
+    if (promptOf(entry)) prompt = entry.uuid;
+    took(entry);
+  }
+  for (const sub of await jsonlFiles(join(file.replace(/\.jsonl$/, ""), "subagents"))) {
+    for await (const line of lines(sub)) { const entry = parse(line); if (entry) took(entry); }
+  }
+  return { prompt, tools, edited };
+}
+
 // app: the app's folder. Returns { sessions, prompts }: prompts oldest
 // first, each { id, session, at, branch, cwd, text, images, edits, shell,
 // changes, commands, snapshot, deltas }. Paths are in the app folder, with

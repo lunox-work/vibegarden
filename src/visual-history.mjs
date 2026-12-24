@@ -37,9 +37,10 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { launchBrowser } from "./browser.mjs";
 import { NO_DATA, areasOf, capture, drawnAlike, pixelsBoth, shotOf, versionAt, viewport, whyNot } from "./change-capture.mjs";
-import { furnishWith, wayNamed } from "./change-demo.mjs";
+import { PERSON_ALONE, furnishWith, wayNamed } from "./change-demo.mjs";
 import { changesBetween, inOneLine } from "./change-match.mjs";
-import { createPackages } from "./change-packages.mjs";
+import { createPackages, nearestModules } from "./change-packages.mjs";
+import { peopleIn } from "./no-refresh.mjs";
 import { createRules } from "./change-code.mjs";
 import { drawnBy, formattingOnly } from "./change-formatting.mjs";
 import { pinsOf } from "./change-pins.mjs";
@@ -151,7 +152,11 @@ function likeVisitor(graph, role) {
 // The journeys that open pages as their own user now, not as a visitor does:
 // one that joins them has pages compared only as Visitor so far, so the host
 // asks for the comparisons again (due in src/host/stops.mjs)
-export const journeysIn = (graph) => journeysAhead(graph).filter((role) => role !== "guest" && !likeVisitor(graph, role));
+export const journeysIn = (graph) => journeysAhead(graph).filter((role) => role !== "guest" && !likeVisitor(graph, role)).map((role) => `${role}${signedFor(graph, role)}`);
+// Whether a journey's user has a real sign-in that gets in, not a demo login:
+// pages the demo couldn't open, or took too long over, are looked at once
+// more with it. What the demo did compare is in hand and isn't opened again
+const signedFor = (graph, role) => { const who = userOf(graph, role); const r = who ? (graph?.roles ?? []).find((x) => x.name === who) : null; return r?.signin === "ok" ? ` signed in${r.turn ? ` ${r.turn}` : ""}` : ""; };
 // The side of a page that isn't in that version, by what the change did to it
 const ABSENT = { new: { reason: "Didn’t exist yet", absent: true }, gone: { reason: "No longer a page", absent: true } };
 // The clock a change's pages are opened with: the first of its month. One for
@@ -181,12 +186,15 @@ export function addressOf(graph, path, role) {
   const url = of((n) => n.evidence?.find((e) => e.kind === "browser" && e.url)?.url) ?? of((n) => n.sketch?.url);
   return url ? new URL(url).pathname : path;
 }
-// The patterns' pages an address is known for, which could be compared now
-export const addressed = (graph) => pageNodes(graph).map((n) => n.path).filter((path) => /[:*[\]]/.test(path) && addressOf(graph, path) !== path).sort();
+
+// The pattern pages (/tools/:id) some journey has an address for now. One it
+// learns later, once a signed-in user's pages are pictured, has its changes
+// looked at again: until then they have nowhere to be opened
+export const addressesIn = (graph) => [...new Set(everyView(graph).filter((n) => /[:*[\]]/.test(n.path ?? "") && (n.sketch?.url || n.evidence?.some((e) => e.kind === "browser" && e.url))).map((n) => n.path))].sort();
 
 // signin(who): the sign-in saved for an account, { cookies, storage, session }, or
-// null. ways(who, path): the ways a demo login is tried in there, best first
-// (change-demo.mjs). reads(): the requests that read through POST
+// null. ways(who, path, { held }): the ways a demo login is tried in there, best
+// first, or PERSON_ALONE (change-demo.mjs). reads(): the requests that read through POST
 // (settings.reads). push(): `state` or `comparisons` changed, for every open
 // page. ready(): whether there is a tree to compare the pages of: until
 // then nothing is. busy(): whether any journey's pictures are being
@@ -198,14 +206,14 @@ export const addressed = (graph) => pageNodes(graph).map((n) => n.path).filter((
 // or null, never waited for; not full, it is the newest changes alone, and of
 // those only a commit's recipe is to be trusted. find(id): a change the
 // history doesn't list, a commit inside a merge. compareMs: a comparison's
-// deadline. log: where the Dev panel hears of each version, page and outline
+// deadline. appAt(): the running app's address. log: where the Dev panel hears of each version, page and outline
 // (src/work-log.mjs). The journeys compared beforehand are the
 // host's to pick (journeysAhead). copiesAhead(): the users a page compared
 // beforehand may be opened for in a copy of the app, each side its own (the
 // garden's comparedAhead), or null for any; a copy for each side of each
 // change is the cost, so never unasked. apart(): whether a version's own
 // server is told nothing made up (src/demo/apart.mjs). One opened by the person may always
-export function createVisualHistory({ copiesAhead = () => null, history, soFar = () => null, find = async () => null, repo, app, out, compareMs = COMPARE_MS, signin = async () => null, ways = () => DEMO_WAYS, apart = () => false, reads = () => [], push = () => {}, ready = () => true, busy = () => false, away = () => false, lanesMs = LANES_MS, lanes = LANES, scan = () => null, log = NO_LOG, launch = () => launchBrowser({ installs: false }), packages = process.env.VIBEGARDEN_OLD_PACKAGES === "0" ? null : createPackages(out) }) {
+export function createVisualHistory({ copiesAhead = () => null, history, soFar = () => null, find = async () => null, repo, app, out, appAt = async () => null, compareMs = COMPARE_MS, signin = async () => null, ways = () => DEMO_WAYS, apart = () => false, reads = () => [], push = () => {}, ready = () => true, busy = () => false, away = () => false, lanesMs = LANES_MS, lanes = LANES, scan = () => null, log = NO_LOG, launch = () => launchBrowser({ installs: false }), packages = process.env.VIBEGARDEN_OLD_PACKAGES === "0" ? null : createPackages(out, { installed: () => nearestModules(join(repo, app ?? "")) }) }) {
   // compare/: the folder's name since 0.6.1, with every page taken so far
   const token = randomUUID(), dir = join(out, "compare"), store = createStore(dir), versionFiles = createVersionFiles(repo, app);
   const pagesOf = createRoutes({ repo, app, out, store }), rulesOf = createRules({ repo, app, out, store, scan });
@@ -224,7 +232,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   const places = new Set();
   // Copies of the app kept running and switched from version to version: a
   // version starts in one where it can, else in a folder of its own
-  let warm = createWarmCopies({ repo, app, out, packages, lanes });
+  let warm = createWarmCopies({ repo, app, out, packages, appAt, lanes });
   const placeOf = () => { let n = 0; while (places.has(n)) n++; places.add(n); return n; };
   // Comparisons the person opened that stopped at a sign-in
   const asked = new Map();
@@ -270,9 +278,12 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   // The journeys compared as Visitor on the pages Visitor has (likeVisitor)
   let asVisitor = [];
 
+  // Whose it is, where it says: a page seen as one person never stands beside
+  // the other side of its change seen as another. Hashed, for the store's keys
+  const whoseOf = ({ cookies, storage, session = [] }) => { const people = peopleIn({ cookies, origins: [{ localStorage: storage, sessionStorage: session }] }); return people && digest([people]).slice(0, 12); };
   const signinOf = async (who) => {
     const held = who && await signin(who).catch(() => null);
-    return held ? { ...held, print: digest([held.cookies, held.storage, ...(held.session?.length ? [held.session] : [])]) } : null;
+    return held ? { ...held, print: digest([held.cookies, held.storage, ...(held.session?.length ? [held.session] : [])]), whose: whoseOf(held) } : null;
   };
   let prepared = null;
   // Whether each version looked at can be opened here, and with what (change-fit.mjs)
@@ -336,10 +347,12 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   function attempts(job, held) {
     if (!job.who) return [NOBODY];
     // Compared beforehand for a user no copy was asked for: no copy
-    const named = sketching ? ways(job.who, job.path).filter((way) => !(job.noCopy && wayNamed(way)?.copy)).slice(0, held ? 1 : undefined) : [];
+    const named = sketching ? ways(job.who, job.path, { held: !!held }).filter((way) => !(job.noCopy && wayNamed(way)?.copy)).slice(0, held ? 1 : undefined) : [];
+    // No demo login gets in there: straight to the person's own
+    if (held && named[0] === PERSON_ALONE) return [{ way: null, held }];
     return [...(named.length ? named.map((way) => ({ way, held: null })) : [NOBODY]), ...(held ? [{ way: null, held }] : [])];
   }
-  const openedAs = (job, { way, held }) => [job.address, job.at, job.who, job.who ? job.journeys : null, held ? "signin" : way ? `demo ${way}` : sketching && !job.who ? "open" : "visitor", ...(reads().length ? [[...reads()].sort()] : [])];
+  const openedAs = (job, { way, held }) => [job.address, job.at, job.who, job.who ? job.journeys : null, held ? `signin${held.whose ? ` ${held.whose}` : ""}` : way ? `demo ${way}` : sketching && !job.who ? "open" : "visitor", ...(reads().length ? [[...reads()].sort()] : [])];
   // Worked out once for a comparison, however often it is looked at
   function keysOf(job, version, how) {
     const known = (job.keys ??= new Map()), as = openedAs(job, how), name = `${JSON.stringify(as.slice(4))} ${version.key}`;
@@ -400,7 +413,8 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   }
   // Every wanted page of one version, in one start of it, or none where other
   // versions have shown them all. kept(): a page has come in, this run's or
-  // one it waited for. under: the Dev panel row it is told under. stop: ends
+  // one it waited for; what it gives are pages wanted since, taken in the
+  // same start where they are this version's. under: the Dev panel row it is told under. stop: ends
   // it, its version with it
   async function takeVersion(browser, wanted, { kept = () => {}, under = log, stop = signal } = {}) {
     const mine = [], others = [];
@@ -409,7 +423,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
       if (under) { others.push(under.then(() => kept(want))); continue; }
       mine.push(want);
     }
-    const queue = [...mine];
+    const queue = [...mine], asked = new Set(wanted.map((want) => want.key));
     // The next to open
     async function draw() {
       for (;;) {
@@ -428,7 +442,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
       const row = under.row(`version ${versionName(start.version)}`, { detail: start.job.title });
       let next = start, came = 0, missed = 0, database = null;
       try {
-        const cold = (run) => withChangeCopy({ repo, app, out, signal: stop, version: start.version, packages, lane: `opened${place}`, furnish: copied(start) ? furnishWith(start.job.journeys) : null, row, first: start.job.address }, run);
+        const at = await appAt(), cold = (run) => withChangeCopy({ repo, app, out, appAt: at, signal: stop, version: start.version, packages, lane: `opened${place}`, furnish: copied(start) ? furnishWith(start.job.journeys) : null, row, first: start.job.address }, run);
         const inWarm = (run) => (copied(start) ? cold(run) : warm.with({ version: start.version, signal: stop, row, first: start.job.address }, run)
           .catch((error) => { if (error !== NOT_WARM) throw error; return cold(run); }));
         await inWarm(async (url, folder, framework, furnished, { loose = false, doubt = () => false } = {}) => {
@@ -468,7 +482,13 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
                 });
               taking.set(want.key, work);
               try { await work; } finally { page.done(); taking.delete(want.key); }
-              kept(want);
+              // Stopped at a sign-in: the next way in is tried on this
+              // version while it runs, not in a start of its own later
+              for (const more of kept(want) ?? []) {
+                if (more.version.key !== start.version.key || startOf(more) !== startOf(start) || asked.has(more.key)) continue;
+                asked.add(more.key);
+                queue.push(more);
+              }
             }
           }));
         });
@@ -578,7 +598,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
           for (let round = 0; need().length && round < 3; round++) {
             browser ??= await launch().catch(() => null);
             if (!browser) return;
-            await allEnded(byVersion(need()).map((wanted) => takeVersion(browser, wanted, { kept: tell, under: row, stop })));
+            await allEnded(byVersion(need()).map((wanted) => takeVersion(browser, wanted, { kept: () => { tell(); return looked().flatMap((at) => at.need); }, under: row, stop })));
             now = looked();
           }
         });
@@ -740,7 +760,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
     const who = userOf(graph, role), copies = copiesAhead();
     return !who || !copies || copies.includes(who);
   }
-  const triedKey = (job) => `${job.key}${job.who && !job.noCopy ? " copy" : ""}`;
+  const triedKey = (job) => `${job.key}${job.who && !job.noCopy ? " copy" : ""}${job.signed ?? ""}`;
   // ---- The walk: comparisons ahead by version, not by change ----
   // A block's changes in every journey are planned (itemOf), then the
   // versions they want are opened the likeliest change's first, then in the
@@ -772,6 +792,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
         // Its pictures may yet find it an address: looked at again once they are in
         if (early && job.lost) { item.waits = true; continue; }
         job.noCopy = !copyAhead(graph, role);
+        job.signed = signedFor(graph, role);
         if (!tried.has(triedKey(job))) jobs.push(job);
       }
       noteRules(entry.id, ruled);
@@ -802,11 +823,12 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
     const { entry, role } = item, outcome = item.outcome ?? (item.pages ? { state: "done", why: null } : null);
     if (outcome && !signal.aborted) ahead[entry.id] = outcome;
     debug(`prefetch: ${entry.id} “${changeName(entry) || entry.id}” as ${role}: ${item.pages} page${item.pages === 1 ? "" : "s"}, ${secs(item.began)}, ${outcome ? `${outcome.state}${outcome.why ? ` (${outcome.why})` : ""}` : "nothing left to compare"}${outcome?.state === "done" ? ` ${JSON.stringify(settled[entry.id]?.[role] ?? {})}` : ""}`);
+    // One that has changed since is looked at again as it is now
     if (item.waits) run.waits.add(entry.id);
-    else done.add(run.doneKey(entry.id, role));
+    else if (isNow(entry)) { done.add(run.doneKey(entry.id, role)); seen.add(entry.id); }
     const left = (run.unended.get(entry.id) ?? 1) - 1;
     run.unended.set(entry.id, left);
-    if (!left && !run.waits.has(entry.id)) finish(entry.id);
+    if (!left && !run.waits.has(entry.id) && isNow(entry)) finish(entry.id);
     say();
   }
   // A page of the item said, or given up for this run. Once none of its part
@@ -992,7 +1014,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
             up: () => { up.add(visit.start); if (visit.installs) { run.copyUp = true; install(); } },
             // A page with both its sides is said now, not once the version's
             // last page is in
-            kept: (want) => { for (const job of want.jobs) if (live(job)) needOf(job); },
+            kept: (want) => want.jobs.filter(live).flatMap(needOf).map((need) => ({ ...need, jobs: [need.job] })),
           });
           debug(`visited ${versionName(visit.version)}: ${these.length} pages, ${secs(began)}${visit.installs ? ", its own packages" : ""}`);
           const under = starts;
@@ -1083,7 +1105,8 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   // done: "<change> <journey>" looked at in this folder's life.
   // byHand: the garden takes no pictures, so it compares nothing beforehand
   let planned = new Set(), elsewhere = false, byHand = false;
-  const done = new Set();
+  // seen: the changes some journey has looked at, however it was then
+  const done = new Set(), seen = new Set();
   // A commit that only reformats code, read once: id → whether it does
   const reformatted = new Map();
   function formattingOf(entry) {
@@ -1174,6 +1197,23 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
     if (!fetching) return Promise.resolve(finished.has(id));
     return new Promise((go) => looking.set(id, [...(looking.get(id) ?? []), go]));
   }
+  // What each change held when it was last asked for. A prompt is listed as
+  // soon as it is typed, with nothing to compare, and gains its edits while
+  // the turn runs: what was said of it as it stood is taken back, and it is
+  // looked at again
+  const heldAs = new Map(), holds = (entry) => digest(entry.recipe ?? null);
+  const isNow = (entry) => !heldAs.has(entry.id) || heldAs.get(entry.id) === holds(entry);
+  function lookAgain(changes) {
+    for (const entry of changes ?? []) {
+      if (entry.kind !== "prompt") continue;
+      const was = heldAs.get(entry.id), now = holds(entry);
+      heldAs.set(entry.id, now);
+      if (was === undefined || was === now) continue;
+      finished.delete(entry.id);
+      for (const keys of [done, unopened]) for (const key of keys) if (key.startsWith(`${entry.id} `)) keys.delete(key);
+      for (const said of [settled, why, whole, ahead, words, rules, later]) delete said[entry.id];
+    }
+  }
   // The changes asked for (ids), a block at a time: each block's changes planned in every journey, then walked by version
   // (walkPass), each change's first few pages and then the rest of those where
   // none showed something. A version that
@@ -1201,13 +1241,15 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
     const usable = (entry) => !!entry?.recipe && (full || !!entry.recipe.commit);
     const listed = new Map((changes ?? []).map((entry) => [entry.id, entry]));
     // What a journey has looked at, and how: a signed-in one looks again once
-    // a copy is asked for it, or a journey joins the tree
-    const doneKey = (id, role) => `${id} ${role}${userOf(graph, role) && copyAhead(graph, role) ? " copy" : ""}${alike.has(role) ? " as visitor" : ""}`;
+    // a copy is asked for it, a real sign-in is saved, a page of the change
+    // gets an address, or a journey joins the tree
+    const known = new Set(addressesIn(graph)), addressed = (id) => { const at = Object.keys(listed.get(id)?.byPage ?? {}).filter((path) => known.has(path)); return at.length ? ` at ${at.sort().join(" ")}` : ""; };
+    const doneKey = (id, role) => `${id} ${role}${userOf(graph, role) && copyAhead(graph, role) ? " copy" : ""}${alike.has(role) ? " as visitor" : ""}${signedFor(graph, role)}${addressed(id)}`;
     // A change the others have looked at is looked at again for a journey
     // that hasn't yet, or not with a copy it now has
     const asks = [...new Set(ids)];
     for (const id of asks) {
-      if (!finished.has(id) || !roles.some((role) => done.has(doneKey(id, role))) || roles.every((role) => done.has(doneKey(id, role)))) continue;
+      if (!finished.has(id) || !seen.has(id) || roles.every((role) => done.has(doneKey(id, role)))) continue;
       finished.delete(id);
       planned.add(id);
     }
@@ -1215,6 +1257,8 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
     for (const id of asks) {
       if (finished.has(id)) continue;
       const entry = listed.get(id) ?? await find(id).catch(() => null);
+      // It has changed since this list: the next run has it as it is
+      if (entry && !isNow(entry)) continue;
       // Nothing it changed is drawn, or it only reformats code: no version started
       if (entry && undrawn(entry)) finish(id);
       else if (usable(entry) && await formattingOf(entry)) { debug(`prefetch: ${id} “${changeName(entry) || id}” only reformats code: nothing compared`); finish(id); }
@@ -1300,6 +1344,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   function prefetch({ graph, changes, ids = null, role = "guest", roles = null, full = false, early = false } = {}) {
     ids ??= (changes ?? []).map((entry) => entry.id);
     if (closed || clearing || !graph || !ready()) return fetching ?? Promise.resolve();
+    lookAgain(changes);
     if (!byHand) for (const id of ids) if (!finished.has(id)) planned.add(id);
     wanted = { graph, changes, ids, role, roles, full, early };
     fetching ??= (async () => {
@@ -1388,7 +1433,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
       wanted = null;
       await Promise.all([installing, ruling]);
       await warm.close();
-      warm = createWarmCopies({ repo, app, out, packages, lanes });
+      warm = createWarmCopies({ repo, app, out, packages, appAt, lanes });
       warming = null;
       return await clear();
     } finally {
@@ -1397,7 +1442,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
       pagesOf.clear();
       outside = createOutside();
       [settled, why, whole, ahead, words, rules, later] = [{}, {}, {}, {}, {}, {}, {}];
-      for (const kept of [done, finished, planned, unopened]) kept.clear();
+      for (const kept of [done, seen, finished, planned, unopened]) kept.clear();
       await store.load({ again: true });
       if (!closed) ({ signal } = controller = new AbortController());
       clearing = null;

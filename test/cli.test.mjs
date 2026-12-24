@@ -465,6 +465,10 @@ test("init sets up a next.config whose export is wrapped: withX(config), withX(o
   assert.equal(withNextExternal('module.exports = withA(withB({ images: {} }), { silent: true });\n', "next.config.js"), 'module.exports = withA(withB({\n  serverExternalPackages: ["vibegarden"], images: {} }), { silent: true });\n');
   assert.equal(withNextExternal('const c = { experimental: { ppr: true } };\nmodule.exports = withA(c);\n', "next.config.js", { legacy: true }), 'const c = { experimental: { serverComponentsExternalPackages: ["vibegarden"], ppr: true } };\nmodule.exports = withA(c);\n');
   // A wrapper's own options are never taken for the config
+  // Something spread in is read through where it is written there, and only then
+  assert.equal(withNextExternal('export default withA({ ...(process.env.HOSTS ? { allowedDevOrigins: [] } : {}), images: {} });\n', "next.config.ts"), 'export default withA({\n  serverExternalPackages: ["vibegarden"], ...(process.env.HOSTS ? { allowedDevOrigins: [] } : {}), images: {} });\n');
+  assert.equal(withNextExternal('export default { ...(process.env.X && { serverExternalPackages: ["sharp"] }) };\n', "next.config.ts"), null);
+  assert.equal(withNextExternal('import base from "./base";\nexport default { ...base };\n', "next.config.ts"), null);
   assert.equal(withNextExternal('import config from "./config";\nexport default withA(config, { silent: true });\n', "next.config.ts"), null);
   assert.equal(withNextExternal('import config from "./config";\nexport default withA({ enabled: true })(config);\n', "next.config.ts"), null);
   assert.equal(withNextExternal('const a = b;\nconst b = a;\nexport default withA(a);\n', "next.config.ts"), null);

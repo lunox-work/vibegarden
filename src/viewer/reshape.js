@@ -103,6 +103,78 @@ function blendSeedling(shape, id, a, b, beds, e) {
   return true;
 }
 
+// Where a page not in tree m sits there: at the nearest page above it that
+// is, looking up through tree t
+function anchorIn(m, t, id) {
+  let n = t.info.get(id);
+  while (n && !m.info.has(n.page.id)) n = n.parent ? t.info.get(n.parent.id) : null;
+  return (n ? m.info.get(n.page.id) : m.root).pos;
+}
+// How a fir stands between two trees: the one it leaves until halfway, then
+// the one it is becoming, blended when both are firs. Null for no fir
+function blendFir(a, b, e) {
+  if (!a || !b) return (e < 0.5 ? a : b) ?? null;
+  return { foot: lerp(a.foot, b.foot, e), apex: lerp(a.apex, b.apex, e), wide: lerp(a.wide, b.wide, e) };
+}
+// One frame of a move that starts or ends as a fir (fir.js), e of the way.
+// Its boughs leave a pole, which no limb of the other tree becomes, so the
+// wood forks as in the old tree until halfway, then as in the new
+function firFrame(fx, e) {
+  const early = e < 0.5;
+  // A piece on the ground (ground.js): its foot goes down from where it
+  // joined, or rises back there
+  // A sapling (ground.js) keeps the young tree it is drawn from
+  const beds = blendBeds(fx.from.bed, fx.to.bed, e);
+  const shape = { mix: { from: fx.from.salt, to: fx.to.salt, e }, pos: new Map(), weight: new Map(), theta: new Map(), split: new Map(), foot: new Map(), off: new Map(), rest: new Map(), saplings: new Map(), beds: new Map(), bed: beds.bed, extra: [], color: new Map(), fade: new Map(), fir: blendFir(fx.from.fir, fx.to.fir, e), attach: new Map(), pole: new Set() };
+  for (const id of fx.to.info.keys()) {
+    const a = fx.from.info.get(id), b = fx.to.info.get(id);
+    const pa = a ? a.pos : anchorIn(fx.from, fx.to, id), pb = b.pos;
+    shape.pos.set(id, { x: lerp(pa.x, pb.x, e), y: lerp(pa.y, pb.y, e) });
+    shape.weight.set(id, lerp(a?.weight ?? 0, b.weight, e));
+    // On a fir, where its bough leaves the pole (fir.js)
+    const ya = a?.attach ?? b.attach, yb = b.attach ?? a?.attach;
+    if (ya != null) shape.attach.set(id, lerp(ya, yb, e));
+    if ((early ? a ?? b : b).pole) shape.pole.add(id);
+    // A new page's node comes in as it grows out
+    if (!a) shape.fade.set(id, e);
+    shape.theta.set(id, (early ? a ?? b : b).theta);
+    shape.split.set(id, (early ? a : b)?.weight ?? 0);
+    if (!blendSeedling(shape, id, a, b, beds, e) && (a?.lie || b.lie)) {
+      const fa = a ? (a.lie ? a.lie.foot : a.from) : anchorIn(fx.from, fx.to, id), fb = b.lie ? b.lie.foot : b.from;
+      shape.foot.set(id, { x: lerp(fa.x, fb.x, e), y: lerp(fa.y, fb.y, e) });
+      shape.off.set(id, (b.lie ?? a.lie).kind);
+      shape.rest.set(id, (b.lie ?? a.lie).rest);
+    }
+  }
+  // A page gone from the tree draws back into the page it hung from, thinning
+  // as it goes, its leaves falling (leafTarget), in its own colour to the end
+  for (const [id, a] of fx.from.info) {
+    if (fx.to.info.has(id) || !a.parent) continue;
+    const pb = anchorIn(fx.to, fx.from, id);
+    shape.extra.push(copyOf(a.page, { ghost: true }));
+    shape.pos.set(id, { x: lerp(a.pos.x, pb.x, e), y: lerp(a.pos.y, pb.y, e) });
+    shape.weight.set(id, lerp(a.weight, 0, e));
+    shape.theta.set(id, a.theta);
+    shape.split.set(id, early ? a.weight : 0);
+    shape.color.set(id, a.routeColor ?? null);
+    shape.fade.set(id, 1 - e);
+    if (!blendSeedling(shape, id, a, null, beds, e) && a.lie) {
+      shape.foot.set(id, { x: lerp(a.lie.foot.x, pb.x, e), y: lerp(a.lie.foot.y, pb.y, e) });
+      shape.off.set(id, a.lie.kind);
+      shape.rest.set(id, a.lie.rest);
+    }
+  }
+  const m = buildModel(fx.name, shape);
+  m.frame = true;
+  // Its pages' twigs, leaves and needles are laid out as in the old tree
+  // until halfway, then as in the new, so they move with the wood
+  const sides = early ? [fx.from, fx.to] : [fx.to, fx.from], stood = (n) => { for (const t of sides) { const x = t.info.get(n.page.id); if (x) return [t, x]; } return null; };
+  m.crownPieces = (n) => { const at = stood(n), pieces = at ? crownPieces(...at) : []; return pieces.length ? pieces.map((q) => ({ ...q, wood: undefined })) : null; };
+  m.firPlan = (n) => { const at = stood(n); if (!at) return null; crownPieces(...at); return at[1].crown.plan?.fir ? at[1].crown.plan : null; };
+  fx.last = m;
+  return m;
+}
+
 // What move fx is made of, worked out once: every page in it, as in the old
 // tree (a) and the new (b), what it hangs from, both sides' shapes, and the
 // limbs between. A page gone from the new tree is a ghost
@@ -381,6 +453,8 @@ function giveBack(plan, e) {
 function blendFrame(fx, now) {
   const t = clamp((now - fx.t0) / fx.dur, 0, 1);
   if (t >= 1) return null;
+  // A fir's boughs are no limbs: such a move is of its own
+  if (fx.from.fir || fx.to.fir) return firFrame(fx, fx.ease(t));
   // The tree it is going to may be a newer one of the same shape (live.js)
   if (fx.plan?.to !== fx.to) fx.plan = movePlan(fx);
   const e = fx.ease(t), shape = shapeAt(fx.plan, e);
