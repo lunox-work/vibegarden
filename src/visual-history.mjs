@@ -131,6 +131,8 @@ const drawnFrom = (entry) => (entry?.files ?? []).map((f) => f.path).filter((pat
 // So many of a window's changes planned at once: git and the module graph
 // read, no version started
 const PLANNING = 4;
+// So many of a window's changes read at once to pick those worth comparing
+const PICKING = 8;
 // Each of list through work, so many at a time, the results in its order
 async function inTurns(list, most, work) {
   const results = new Array(list.length);
@@ -1224,14 +1226,21 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
       planned.add(id);
     }
     const picked = [], place = new Map(windowOf(changes).map((id, i) => [id, i]));
-    for (const id of windowOf(changes)) {
-      if (finished.has(id)) continue;
+    // Each one's entry, and whether it only reformats code, read a few at a
+    // time: one after another, each waits for every git process before it
+    const open = windowOf(changes).filter((id) => !finished.has(id));
+    const read = new Map(await inTurns(open, PICKING, async (id) => {
       const entry = listed.get(id) ?? await find(id).catch(() => null);
+      return [id, { entry, reformats: !!entry && isNow(entry) && !undrawn(entry) && usable(entry) && await formattingOf(entry) }];
+    }));
+    for (const id of open) {
+      if (finished.has(id)) continue;
+      const { entry, reformats } = read.get(id);
       // It has changed since this list: the next run has it as it is
       if (entry && !isNow(entry)) continue;
       // Nothing it changed is drawn, or it only reformats code: no version started
       if (entry && undrawn(entry)) finish(id);
-      else if (usable(entry) && await formattingOf(entry)) { debug(`prefetch: ${id} “${changeName(entry) || id}” only reformats code: nothing compared`); finish(id); }
+      else if (usable(entry) && reformats) { debug(`prefetch: ${id} “${changeName(entry) || id}” only reformats code: nothing compared`); finish(id); }
       else if (usable(entry)) picked.push(entry);
       // A prompt's waits for the whole history; one with no version, or
       // gone from the history, has nothing to compare
