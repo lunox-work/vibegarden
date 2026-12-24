@@ -90,6 +90,7 @@ function draw(now) {
   if (showGarden) drawGardenFront(now);
   positionAppTag(drawn, now);
   renderStones();
+  welcomeTick(now);
   showTurfNote();
   // Labels come in once the view has landed
   if (!reshapeFx && !bedFx && front(now) >= model.maxArc && !pointsShown) showPoints();

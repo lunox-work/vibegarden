@@ -84,12 +84,9 @@ async function pickJourney(page, name) {
   // changes shape (0.8 s); a busy machine's slow frames come on top
   await page.waitForFunction((n) => vibegardenTest.role === n && !vibegardenTest.reshaping, name, { timeout: 10000 });
 }
-// Back to the sitemap from an open page: the house in the trail on a phone,
-// past one the tree button in the bar (viewer.css hides the house there)
-async function toSitemap(page) {
-  const home = page.locator("#home");
-  await (await home.isVisible() ? home : page.locator("#back")).click();
-}
+// Back to the sitemap from an open page or group of pages: the arrow at the
+// far left, on every size
+const toSitemap = (page) => page.getByRole("button", { name: "Back to the sitemap" }).click();
 async function fillSearch(page, value) {
   const trigger = page.locator("#searchTrigger");
   if (await trigger.isVisible()) await trigger.click();
@@ -185,7 +182,7 @@ test("the tree draws; a page opens from the tree and search; journeys switch", a
   await heading(page, "Billing");
   assert.equal(await page.locator("#replayPending").textContent(), "Pending, couldn’t get in");
   assert.equal(await page.locator("#view .noshot .next").textContent(), "Next: Ask your agent which account can open it, or sign in again with vibegarden signin member.");
-  // Back to the sitemap: the house button, then the tree button
+  // Back to the sitemap: the arrow, then the tree button
   await toSitemap(page);
   await modeIs(page, "tree");
   await page.waitForFunction(() => !document.getElementById("stage").inert, null, { timeout: 3000 });
@@ -454,7 +451,7 @@ test("person and state switching work on the sitemap and open pages", async (t) 
   await grown(page);
   assert.equal(await trail.isVisible(), false);
   await openPage(page, "Pricing");
-  assert.equal(await page.locator("#home").getAttribute("aria-label"), "Back to the sitemap");
+  assert.equal(await page.locator("#backArrow").getAttribute("aria-label"), "Back to the sitemap");
   await toSitemap(page);
   await modeIs(page, "tree");
   assert.deepEqual(errors, []);
@@ -583,7 +580,7 @@ test("a phone keeps search above the tree and the summary above the dock", async
   assert.equal(await point.getAttribute("aria-label"), "Edit page");
 
   await modeIs(page, "replay");
-  await page.locator(".timeline").getByRole("button", { name: "Back to the sitemap" }).tap();
+  await page.getByRole("button", { name: "Back to the sitemap" }).tap();
   await modeIs(page, "tree");
   assert.deepEqual(errors, []);
 });
@@ -1185,7 +1182,7 @@ test("saplings are grouped by kind: sign-in pages together, legal ones together,
   assert.deepEqual(errors, []);
 });
 
-test("saplings stand on a paved bed round the trunk, a stone for each kind; a click on one turns it to the front, grows its saplings in a fenced grid and labels them; Esc, f, a wheel and the trail go back", async (t) => {
+test("saplings stand on a paved bed round the trunk, a stone for each kind; a click on one turns it to the front, grows its saplings in a fenced grid and labels them; Esc, f, a wheel and the arrow go back", async (t) => {
   const { page, errors } = await newPage(t);
   await page.setContent(renderHtml(withNursery(sampleGraph({ roles: ["member", "owner"] })), { testHooks: true }));
   await grown(page);
@@ -1311,11 +1308,21 @@ test("saplings stand on a paved bed round the trunk, a stone for each kind; a cl
   await page.mouse.move(720, 450);
   await page.mouse.wheel(0, 300);
   await bedIs(page, null);
-  // The trail's home button returns to the journey's tree.
+  // The arrow goes back a step at a time: from a page to its open stone, from there to the tree
   await stone.dispatchEvent("click");
   await bedIs(page, "kind:Legal");
-  await page.locator("#trail .crumb.up").first().click();
+  const spot = () => page.locator("#backArrow").evaluate((b) => { const r = b.getBoundingClientRect(); return [r.x, r.y, r.width]; });
+  const inGroup = await spot();
+  await page.locator('.pt[aria-label^="Privacy,"]').dispatchEvent("click");
+  await modeIs(page, "replay");
+  assert.deepEqual(await spot(), inGroup, "in the same place over a page and in a group of pages");
+  await toSitemap(page);
+  await modeIs(page, "tree");
+  assert.equal(await page.evaluate(() => vibegardenTest.bedOpen?.key), "kind:Legal");
+  await page.waitForFunction(() => !document.getElementById("stage").inert);
+  await toSitemap(page);
   await bedIs(page, null);
+  await page.locator("#backArrow").waitFor({ state: "hidden" });
   // Another journey ends it at once
   await page.evaluate(() => vibegardenTest.enterTree("member"));
   await page.waitForFunction(() => vibegardenTest.role === "member", null, { timeout: 4000 });
@@ -1380,6 +1387,43 @@ test("things say what they are only while in hand: a plot names the helper pages
     }
     assert.deepEqual(errors, []);
   }
+});
+
+test("the first visit says what the garden is, then shows where to find it again", async (t) => {
+  const { context, page, errors } = await newPage(t);
+  const dir = await mkdtemp(join(tmpdir(), "vibegarden-welcome-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const url = pathToFileURL(join(dir, "garden.html")).href;
+  await writeFile(join(dir, "garden.html"), renderHtml(sampleGraph({ roles: ["member"] }), { testHooks: true }));
+  const card = page.locator(".turf-note"), kept = () => page.evaluate(() => localStorage.getItem("vibegarden:sample-app:welcomed"));
+  // A browser driven by a program is told nothing
+  await page.goto(url);
+  await grown(page);
+  await page.waitForTimeout(1500);
+  assert.equal(await page.locator(".turf-note.on").count(), 0);
+  // A person's: the card opens to the middle of the view, larger than at rest
+  await context.addInitScript(() => Object.defineProperty(navigator, "webdriver", { get: () => false }));
+  await page.reload();
+  await page.waitForFunction(() => { const n = document.querySelector(".turf-note.on.welcome"); return n && n.getBoundingClientRect().width > n.offsetWidth * 1.5; }, null, { timeout: 8000 });
+  assert.equal(await card.textContent(), "Your whole appsample-appThis tree is your whole app, seen through the eyes of Member · Signed in. Every branch leads to pages they can visit.You’ll find this again on the trunk.");
+  assert.equal(await page.evaluate(() => vibegardenTest.sap.a), 1, "light climbs the tree with it");
+  assert.equal(await kept(), null);
+  // A key sends it home to the tag on the trunk, which glints
+  await page.keyboard.press("a");
+  await page.waitForSelector(".app-tag.found", { timeout: 3000 });
+  const [at, tag] = await page.evaluate(() => [".turf-note", ".app-tag"].map((s) => { const b = document.querySelector(s).getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; }));
+  assert.ok(Math.hypot(at.x - tag.x, at.y - tag.y) < 12, `home at the tag: ${JSON.stringify([at, tag])}`);
+  assert.equal(await kept(), "1");
+  await page.waitForFunction(() => !document.querySelector(".turf-note.on, .app-tag.found"), null, { timeout: 4000 });
+  // Pointing there has it again; the next visit doesn't say it by itself
+  await page.mouse.move(tag.x, tag.y);
+  assert.equal((await turfNote(page))[0], "Your whole app");
+  await page.mouse.move(6, 130);
+  await page.reload();
+  await grown(page);
+  await page.waitForTimeout(1500);
+  assert.equal(await page.locator(".turf-note.on").count(), 0);
+  assert.deepEqual(errors, []);
 });
 
 test("the camera and seedling move together on the way in and out", async (t) => {
@@ -1507,8 +1551,8 @@ test("with one journey the bed lies round the trunk too, no furrows; a sapling w
   const at = await stoneAt(page, "path:changelog");
   await page.mouse.click(at.x, at.y);
   await bedIs(page, "path:changelog");
-  const near = await page.evaluate(() => ({ labels: [...document.querySelectorAll(".pt")].filter((b) => !b.hidden).length, trail: document.getElementById("trail").classList.contains("on"), house: document.querySelector("#trail .crumb.up")?.getAttribute("aria-label"), here: document.querySelector("#trail .crumb.here")?.textContent }));
-  assert.deepEqual(near, { labels: 4, trail: true, house: "Back to the sitemap", here: "Changelog" });
+  const near = await page.evaluate(() => ({ labels: [...document.querySelectorAll(".pt")].filter((b) => !b.hidden).length, trail: document.getElementById("trail").classList.contains("on"), back: !document.getElementById("backArrow").inert, here: document.querySelector("#trail .crumb.here")?.textContent }));
+  assert.deepEqual(near, { labels: 4, trail: true, back: true, here: "Changelog" });
   // A click off the isolated plot goes back to the garden.
   const off = await page.evaluate(() => { for (let x = 20; x < innerWidth; x += 16) for (let y = 80; y < innerHeight - 80; y += 16) if (!vibegardenTest.onGrown(x, y) && !vibegardenTest.bedHit(x, y) && document.elementFromPoint(x, y)?.id === "tree") return { x, y }; return null; });
   await page.mouse.move(off.x, off.y);

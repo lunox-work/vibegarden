@@ -103,9 +103,6 @@ stage.addEventListener("wheel", (e) => {
     pointsFollow();
     return;
   }
-  // With a history, a scroll goes through its days (time.js) and a pinch or a ⌘ or Ctrl scroll
-  // zooms; an open bed is left first
-  if (!e.ctrlKey && !e.metaKey && !(bedOpen && e.deltaY > 0) && timeScroll(e.deltaY * unit)) return;
   if (e.deltaY > 0 && cam.k <= treeView().k * 1.001) { if (bedOpen) closeBed(); return; }
   camAnim = null; userMovedCamera = true;
   const r = stage.getBoundingClientRect();
@@ -229,9 +226,10 @@ stage.addEventListener("pointerup", (e) => {
   if (t && t !== frontPerson()) choosePerson(t);
 });
 stage.addEventListener("pointercancel", () => { press = null; });
-// The docked tree beside an open page goes back to it, as the trail does
+// The arrow at the far left goes back, and so does the docked tree beside an
+// open page
 $("back").onclick = toTree;
-$("backArrow").onclick = toTree;
+$("backArrow").onclick = goBack;
 
 const togglePanel = (id, on) => (id === "changesPanel" ? openChanges(on) : id === "historyPanel" ? openHistory(on) : openPanel(id, on));
 for (const b of document.querySelectorAll("[data-panel]")) b.onclick = () => togglePanel(b.dataset.panel, !isOpen(b.dataset.panel));

@@ -81,7 +81,7 @@ function fallenHit(sx, sy) {
 // Whether the tree is at rest with its labels in, so something can be in hand
 const inHand = () => mode === "tree" && !!model && !model.empty && pointsShown && !bedOpen && !bedFx && !reshapeFx && !lensTw && !treeMotionEnd && !taped(role);
 const helperInHand = () => inHand() && !!model.bed && (!!bedHot || !!saplingOf(hotSec ?? focusSec));
-const appInHand = () => inHand() && !hotSec && !focusSec && (trunkHot || appTagInfo.matches(":popover-open"));
+const appInHand = () => inHand() && !hotSec && !focusSec && (trunkHot || welcome.on || appTagInfo.matches(":popover-open"));
 
 // ---------- The helper pages' name on the grass ---------------------------------------------------
 // a is how far it has come, 0 to 1, at an even pace; at is where it lies,
@@ -230,15 +230,18 @@ const turfNote = el("div", "turf-note");
 turfNote.setAttribute("role", "note");
 stage.append(turfNote);
 let turfSays = null;
+const appSaying = () => ({ over: "Your whole app", title: String(graph.title ?? graph.name ?? "").trim(), why: appWhy() });
 // What it says now: the plot in hand, the trunk, or the open plot. A page in
 // hand has its own card (mend.js)
 function turfSaying() {
   if (mode !== "tree" || !model) return null;
   if (bedOpen) return bedFx ? null : { title: plural(bedOpen.pages, "helper page"), why: helperWhy(bedOpen.key, bedOpen.pages === 1) };
-  if (drag?.moved) return null;
+  // The first visit's says where it goes (welcome.js)
+  if (welcomeCard()) return { ...appSaying(), found: "You’ll find this again on the trunk." };
+  if (welcome.on || drag?.moved) return null;
   if (appInHand()) {
     if (appTagInfo.matches(":popover-open")) return null;
-    return { over: "Your whole app", title: String(graph.title ?? graph.name ?? "").trim(), why: appWhy() };
+    return appSaying();
   }
   const g = inHand() && bedHot && !hotSec && !focusSec && model.bed.groups.find((x) => x.key === bedHot), pages = g && bedPages(model, g);
   return g ? { over: pages === 1 ? "Helper page" : "Helper pages", title: bedWords({ ...g, pages }), why: helperWhy(bedHot, pages === 1) } : null;
@@ -256,7 +259,9 @@ function showTurfNote() {
   if (key !== turfSays) {
     turfSays = key;
     turfNote.classList.toggle("open", !!bedOpen);
-    turfNote.replaceChildren(...[say.over && el("p", "turf-over", say.over), say.title && el("strong", null, say.title), fillWhy(el("p", "turf-why"), say.why)].filter(Boolean));
+    turfNote.replaceChildren(...[say.over && el("p", "turf-over", say.over), say.title && el("strong", null, say.title), fillWhy(el("p", "turf-why"), say.why), say.found && el("p", "turf-found", say.found)].filter(Boolean));
+    turfNote.classList.toggle("welcome", !!say.found);
+    if (say.found && !reduceMotion) welcomeWords(turfNote);
   }
   const w = turfNote.offsetWidth, h = turfNote.offsetHeight, O = toScreen(0, 0);
   let x, y;
@@ -268,13 +273,14 @@ function showTurfNote() {
   } else {
     // Beside the bed and the name round it, level with what it speaks of:
     // just past the ring where the ring comes nearest the card
+    const whole = trunkHot || welcome.on;
     let q = toScreen(0, model.root.pos.y * 0.4), ends = [];
-    if (!trunkHot) for (const ring of model.bed.rings) for (const st of ring.stones) if (st.key === bedHot) {
+    if (!whole) for (const ring of model.bed.rings) for (const st of ring.stones) if (st.key === bedHot) {
       const at = bedAt((st.a0 + st.a1) / 2, (ring.r0 + ring.r1) / 2);
       q = toScreen(at.x, at.y);
       ends = [st.a0, (st.a0 + st.a1) / 2, st.a1].map((a) => { const p = bedAt(a, ring.r1); return toScreen(p.x, p.y).x; });
     }
-    const R = Math.max(model.rMax * 5, trunkHot ? model.bed?.outer ?? 0 : turf.at?.r ?? 0) * cam.k;
+    const R = Math.max(model.rMax * 5, whole ? model.bed?.outer ?? 0 : turf.at?.r ?? 0) * cam.k;
     const x0 = free.x0 + 8, x1 = free.x1 - 8 - w;
     y = clamp(q.y > O.y ? q.y - 22 : q.y - h / 2, free.y0 + 8, free.y1 - 8 - h);
     const round = (d) => Math.sqrt(Math.max(0, 1 - d * d)), reach = round((clamp(O.y, y, y + h) - O.y) / (R * ISO)) * R + 14;
@@ -291,5 +297,6 @@ function showTurfNote() {
       else { x = clamp(q.x - w / 2, x0, x1); y = Math.min(O.y + R * ISO + 10, free.y1 - 8 - h); }
     }
   }
+  if (welcome.on && !reduceMotion) { welcomePlace(turfNote, x, y, w, h); return; }
   turfNote.style.transform = `translate(${Math.round(x)}px,${Math.round(y)}px)`;
 }

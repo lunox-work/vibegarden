@@ -4,6 +4,8 @@ Status: designed 21 December 2026; phases 1 and 2 built (the day is a button; th
 
 Since then: which version a day opens, the order versions are made in and how many are kept changed on 23 December 2026 ([below](#the-right-version-and-limits-23-december-2026)).
 
+Since then: a scroll over the tree zooms it again and no longer scrolls Changes; one over the reel still does (24 December 2026).
+
 ## What a person sees
 
 In the Changes list each day's header already names its maker and the day ("Oct 10"). Every date is a button. The newest change carries **Live**, highlighted.
@@ -71,9 +73,9 @@ Checked by retaking six versions whole and borrowing them again: 89 borrowed pic
 
 ## Since then (2026-12-22): the slider
 
-Under the tree, on a screen wider than a phone and where there are two or more days, a reel runs over the days that changed the app, the newest being Live: the node stays in the middle under the tree and the days slide past it, fading towards the sides. A day can be dragged, clicked or stepped to with the arrows. A scroll over the tree scrolls Changes, up into the past; a pinch (or a scroll with Ctrl) zooms, and a sideways scroll still pans. It goes to a day once everything has stopped, by the same path as the day's button, so a day being built says so and offers **Show** when it is ready. At the oldest day in hand, older history is asked for.
+Under the tree, on a screen wider than a phone and where there are two or more days, a reel runs over the days that changed the app, the newest being Live: the node stays in the middle under the tree and the days slide past it, fading towards the sides. A day can be dragged, clicked or stepped to with the arrows. A scroll over the reel scrolls Changes, up into the past; over the tree a scroll or a pinch zooms, and a sideways scroll pans. It goes to a day once everything has stopped, by the same path as the day's button, so a day being built says so and offers **Show** when it is ready. At the oldest day in hand, older history is asked for.
 
-Changes leads. A scroll over the tree or the reel scrolls the list itself, by the same distance. The day at the middle of the list is the day picked (over the last half screen the line slides to the foot, so the newest days and Live can be reached): the reel snaps to it, one green line runs beside all its cards, with light streaming down it while the day loads (the node and the day’s button say loading for as long), and the tree goes to it a moment after (40 ms where the version is in hand, else 120 ms), so days passed in a fast scroll aren't each drawn. The days each side of it are asked for ahead, which also starts the pictures of one that has none, and up to 40 whole versions are kept in the page. A click, a drag or an arrow key picks a day and brings the list to it. A day left before the tree got to it is never gone to.
+Changes leads. A scroll over the reel scrolls the list itself, by the same distance. The day at the middle of the list is the day picked (over the last half screen the line slides to the foot, so the newest days and Live can be reached): the reel snaps to it, one green line runs beside all its cards, with light streaming down it while the day loads (the node and the day’s button say loading for as long), and the tree goes to it a moment after (40 ms where the version is in hand, else 120 ms), so days passed in a fast scroll aren't each drawn. The days each side of it are asked for ahead, which also starts the pictures of one that has none, and up to 40 whole versions are kept in the page. A click, a drag or an arrow key picks a day and brings the list to it. A day left before the tree got to it is never gone to.
 
 ## The right version, and limits (23 December 2026)
 

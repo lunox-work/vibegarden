@@ -1,6 +1,6 @@
 # Send to your agent
 
-Status: built 24 December 2026, unreleased, in beta.
+Status: built 24 December 2026, released in 0.6.13, in beta.
 
 What a person types in the garden goes to the coding agent they are already using: the box at the foot of **Changes**, and the edits pinned with **Edit page**, through one Send.
 
