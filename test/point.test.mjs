@@ -222,6 +222,7 @@ test("Point and ask: hover names a part, a click pins a note, Wider part moves i
   await point.click();
   assert.equal(await point.getAttribute("aria-pressed"), "true");
   assert.equal(await page.locator("#notesStrip").textContent(), "Click a part of the page to edit it");
+  await laidOut(page);
   const picture = await page.locator(".parts").boundingBox();
 
   // Hover outlines the smallest part under the pointer and names it
