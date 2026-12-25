@@ -88,7 +88,7 @@ function drawPocket(p, up, R, px, { colour, opened, solid, ring }) {
 // stands at Christmas (giftsOf, festive.js), all of one size however many
 // there are. As its plot opens it tumbles off to one side, for the young
 // trees to grow where it lay
-const INGOT_TALL = 0.62, INGOT_WIDE = 2.8;
+const INGOT_TALL = 0.62, INGOT_WIDE = 2.6;
 const ingotWide = (gift) => gift.unit * INGOT_WIDE;
 // Stands the ingots of tree m where each can be seen and pressed: one behind
 // the trunk out to its nearer side, since it is lower than a present
@@ -100,11 +100,12 @@ function ingotClear(gift, m) {
 const ingotOutline = (gift) => { const w = ingotWide(gift); return ingotShape().outline.map(([x, y]) => [gift.at.x + x * w, gift.at.y + y * w]); };
 // An ingot is a solid seen as a present is, from its corner and a little
 // above (GIFT_CX, GIFT_CY, festive.js), its length along a present's right
-// side but turned a little to the front (INGOT_TURN), so both ends show: a boat of gold on a small foot, both ends swept up, hollow under its
-// lip, a round of gold standing in the hollow. In shares of its length: small
-// flat faces, the farthest first, { p: corners on the page, light, shine },
-// lit from above on the right. Worked out once
-const INGOT_TURN = (21 * Math.PI) / 180;
+// side but turned a little to the front (INGOT_TURN), so both ends show: a
+// deep boat of gold on a long flat foot, its broad ends swept up, a rolled
+// lip, and a low oval round of gold that all but fills its hollow. In shares
+// of its length: small flat faces, the farthest first, { p: corners on the
+// page, light, shine }, lit from above on the right. Worked out once
+const INGOT_TURN = (26 * Math.PI) / 180;
 let ingotSolid = null;
 function ingotShape() {
   if (ingotSolid) return ingotSolid;
@@ -112,9 +113,9 @@ function ingotShape() {
   const turned = ([a, b, z]) => [a * Math.cos(INGOT_TURN) + b * Math.sin(INGOT_TURN), b * Math.cos(INGOT_TURN) - a * Math.sin(INGOT_TURN), z];
   const page = ([a, b, z]) => [GIFT_CX * (a - b), GIFT_CY * (a + b) + z];
   const eye = norm([-0.59, -0.59, 0.55]), sun = norm([-0.05, -0.62, 0.78]), half = norm(eye.map((x, i) => x + sun[i]));
-  // The rim at turn t, its ends high and drawn in to a tip
-  const rim = (t, k = 0) => { const c = Math.cos(t), s = Math.sin(t); return [(0.5 - k) * c, (0.25 - k) * s * (1 - 0.22 * c * c), 0.19 + 0.2 * Math.abs(c) ** 3]; };
-  const foot = (t) => [0.2 * Math.cos(t), 0.15 * Math.sin(t), 0];
+  // The rim at turn t, less k all round: a long oval, its broad ends swept up
+  const rim = (t, k = 0) => { const c = Math.cos(t), s = Math.sin(t); return [(0.5 - k) * Math.sign(c) * Math.abs(c) ** 0.92, (0.25 - k) * Math.sign(s) * Math.abs(s) ** 0.92, 0.28 + 0.18 * Math.abs(c) ** 2.3]; };
+  const foot = (t) => [0.29 * Math.cos(t), 0.145 * Math.sin(t), 0];
   const lathe = (rows, at, dim = () => 1) => {
     for (let j = 0; j < rows; j++) for (let i = 0; i < AROUND; i++) {
       const [t0, t1] = [i, i + 1].map((x) => (x / AROUND) * Math.PI * 2), q = [at(t0, j / rows), at(t1, j / rows), at(t1, (j + 1) / rows), at(t0, (j + 1) / rows)].map(turned);
@@ -123,15 +124,16 @@ function ingotShape() {
       faces.push({ p: q.map(page), far: -dot(mix(mix(q[0], q[1], 0.5), mix(q[2], q[3], 0.5), 0.5), eye), light: Math.max(0, dot(n, sun)) * dim((j + 0.5) / rows), shine: Math.max(0, dot(n, half)) ** 26 * dim((j + 0.5) / rows) });
     }
   };
-  // Its side, bellied, from the foot to the rim
-  // at its middle, flaring out to its ends
-  lathe(18, (t, v) => { const f = foot(t), r = rim(t), end = Math.abs(Math.cos(t)) ** 2, out = lerp(Math.sin((v * Math.PI) / 2) ** 0.8, v ** 0.8, end); return [lerp(f[0], r[0], out), lerp(f[1], r[1], out), r[2] * v ** lerp(1.1, 1.35, end)]; }, (v) => 0.7 + 0.3 * v);
-  // Its lip, and the hollow down to its floor, darker the deeper
-  const inner = (t) => { const r = rim(t, 0.034); return [r[0], r[1], r[2] + 0.004]; };
-  lathe(2, (t, v) => mix(rim(t), inner(t), v), () => 1.12);
-  lathe(10, (t, v) => { const r = inner(t), k = 1 - v; return [r[0] * k, r[1] * k, lerp(r[2], 0.14, Math.sin((v * Math.PI) / 2))]; }, (v) => 0.66 - 0.3 * Math.min(1, v * 1.8));
-  // The round
-  lathe(20, (t, v) => { const e = (v * Math.PI) / 2; return [0.2 * Math.cos(t) * Math.cos(e), 0.185 * Math.sin(t) * Math.cos(e), 0.14 + 0.24 * Math.sin(e)]; });
+  // Its side, deep and nearly straight from a long flat foot, in shade where
+  // it turns under the lip
+  lathe(20, (t, v) => { const f = foot(t), r = rim(t, 0.008), out = lerp(v, Math.sin((v * Math.PI) / 2), 0.55); return [lerp(f[0], r[0], out), lerp(f[1], r[1], out), r[2] * v ** 1.08]; }, (v) => (0.98 + 0.3 * v) * (1 - 0.4 * smooth(0.88, 1, v)));
+  // Its lip, rolled over
+  lathe(6, (t, v) => { const r = rim(t, 0.013 - 0.013 * Math.cos((v - 0.5) * Math.PI) + 0.03 * v); return [r[0], r[1], r[2] - 0.012 + 0.018 * Math.sin(v * Math.PI)]; }, () => 1.12);
+  // The hollow, sloping in from the lip to the round
+  const HEAP = [0.33, 0.178, 0.265];
+  lathe(8, (t, v) => { const r = rim(t, 0.043), k = Math.sin((v * Math.PI) / 2) ** 0.9; return [lerp(r[0], HEAP[0] * Math.cos(t), v), lerp(r[1], HEAP[1] * Math.sin(t), v), lerp(r[2] - 0.012, HEAP[2], k)]; }, (v) => 0.86 - 0.36 * v);
+  // The round: a low oval that all but fills it
+  lathe(20, (t, v) => { const e = (v * Math.PI) / 2; return [HEAP[0] * Math.cos(t) * Math.cos(e), HEAP[1] * Math.sin(t) * Math.cos(e), HEAP[2] + 0.2 * Math.sin(e)]; }, (v) => 0.55 + 0.5 * smooth(0, 0.5, v));
   faces.sort((a, b) => b.far - a.far);
   // Its outline: the farthest out it goes each way from its middle
   const mid = [0, 0.2], reach = Array.from({ length: 48 }, () => null);
