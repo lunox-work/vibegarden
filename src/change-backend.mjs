@@ -39,10 +39,51 @@ export const functionOf = (file) => { const m = /^supabase\/functions\/([^/]+)\/
 // gets the values written out in it, by their place in the line's pieces
 const SETS = ts.NodeFlags.Const | ts.NodeFlags.Let;
 function shapeOf(node, taken = null) { return piecesOf(node, taken).join(""); }
-function piecesOf(node, taken = null, values = null) {
-  const out = [];
+// The names a piece of code gives by itself, by their order: one called
+// something else is the same. One the file has at its top is no local
+function localsOf(node) {
+  const names = new Map(), add = (name) => { if (!name) return; if (ts.isIdentifier(name)) { if (!names.has(name.text)) names.set(name.text, `$${names.size} `); } else if (name.elements) for (const e of name.elements) add(e.name); };
   (function walk(n) {
+    if (ts.isParameter(n) || (ts.isVariableDeclaration(n) && !(ts.isVariableDeclarationList(n.parent) && n.parent.parent?.parent && ts.isSourceFile(n.parent.parent.parent)))) add(n.name);
+    ts.forEachChild(n, walk);
+  })(node);
+  return names;
+}
+const isLoop = (n) => ts.isForStatement(n) || ts.isForOfStatement(n) || ts.isForInStatement(n) || ts.isWhileStatement(n);
+const isMade = (n) => !!n && (ts.isArrowFunction(n) || ts.isFunctionExpression(n));
+// fixed: the file's own constants, each by the value it has: 20 and
+// PAGE_SIZE are one, wherever the 20 is written
+function piecesOf(node, taken = null, values = null, fixed = null) {
+  const out = [], locals = localsOf(node);
+  const named = (n) => { const up = n.parent; return !(ts.isPropertyAccessExpression(up) && up.name === n) && !((ts.isPropertyAssignment(up) || ts.isMethodDeclaration(up) || ts.isPropertyDeclaration(up) || ts.isJsxAttribute(up)) && up.name === n) && !(ts.isBindingElement(up) && up.propertyName === n); };
+  // export async function GET() {} and export const GET = async () => {}
+  const made = (name, holder, fn) => {
+    out.push(`made(${(holder.modifiers ?? []).filter((m) => [ts.SyntaxKind.ExportKeyword, ts.SyntaxKind.DefaultKeyword].includes(m.kind)).map((m) => m.kind).join()} ${name} `);
+    body(fn);
+    out.push(")");
+  };
+  const body = (fn) => {
+    out.push(`fn${fn.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) ? "a" : ""}${fn.asteriskToken ? "*" : ""}(`);
+    for (const p of fn.parameters) walk(p);
+    out.push("{");
+    if (ts.isBlock(fn.body)) for (const s of fn.body.statements) walk(s); else { out.push(`${ts.SyntaxKind.ReturnStatement}(`); walk(fn.body); out.push(")"); }
+    out.push("})");
+  };
+  function walk(n) {
     if (taken?.has(n)) { out.push("#"); return; }
+    // What is only written to the log
+    if (ts.isExpressionStatement(n) && ts.isCallExpression(n.expression) && ts.isPropertyAccessExpression(n.expression.expression) && ts.isIdentifier(n.expression.expression.expression) && n.expression.expression.expression.text === "console") return;
+    if (ts.isBlock(n) && n.statements.length === 1 && (ts.isIfStatement(n.parent) || isLoop(n.parent))) { walk(n.statements[0]); return; }
+    if (ts.isFunctionDeclaration(n) && n.name && n.body) { made(locals.get(n.name.text)?.trim() ?? n.name.text, n, n); return; }
+    if (ts.isVariableStatement(n) && n.declarationList.declarations.length === 1 && ts.isIdentifier(n.declarationList.declarations[0].name) && isMade(n.declarationList.declarations[0].initializer) && !taken?.has(n.declarationList.declarations[0].initializer)) { const { name, initializer } = n.declarationList.declarations[0]; made(locals.get(name.text)?.trim() ?? name.text, n, initializer); return; }
+    if (isMade(n)) { body(n); return; }
+    if (ts.isShorthandPropertyAssignment(n)) { out.push(`${ts.SyntaxKind.PropertyAssignment}(`, `${n.name.text} `, locals.get(n.name.text) ?? `${n.name.text} `, ")"); return; }
+    if (ts.isBindingElement(n) && !n.propertyName && !n.dotDotDotToken && ts.isObjectBindingPattern(n.parent) && ts.isIdentifier(n.name)) { out.push(`${n.kind}(`, `${n.name.text} `, locals.get(n.name.text) ?? `${n.name.text} `); if (n.initializer) walk(n.initializer); out.push(")"); return; }
+    if (ts.isIdentifier(n) && named(n)) {
+      if (locals.has(n.text)) { out.push(locals.get(n.text)); return; }
+      const held = fixed?.get(n.text);
+      if (held && n.parent !== held.parent) { walk(held); return; }
+    }
     if (ts.isTypeNode(n) && !ts.isExpressionWithTypeArguments(n)) return;
     if (ts.isTypeParameterDeclaration(n) || ts.isInterfaceDeclaration(n) || ts.isTypeAliasDeclaration(n)) return;
     if (ts.isParenthesizedExpression(n) || ts.isAsExpression(n) || ts.isNonNullExpression(n) || ts.isSatisfiesExpression(n)) { walk(n.expression); return; }
@@ -55,24 +96,40 @@ function piecesOf(node, taken = null, values = null) {
     out.push(`${n.kind}${ts.isVariableDeclarationList(n) ? `.${n.flags & SETS}` : n.operator ? `.${n.operator}` : ""}(`);
     ts.forEachChild(n, walk);
     out.push(")");
-  })(node);
+  }
+  walk(node);
   return out;
+}
+// const PAGE_SIZE = 20, for this file alone: name → the 20
+function fixedIn(source) {
+  const all = new Map();
+  for (const s of source.statements) if (ts.isVariableStatement(s) && !s.modifiers?.length && s.declarationList.flags & ts.NodeFlags.Const && s.declarationList.declarations.length === 1) {
+    const { name, initializer: of } = s.declarationList.declarations[0];
+    if (ts.isIdentifier(name) && of && (ts.isNumericLiteral(of) || ts.isStringLiteral(of) || ts.isNoSubstitutionTemplateLiteral(of)) && source.text.split(new RegExp(`(?<![\\w$.])${name.text.replace(/\$/g, "\\$")}(?![\\w$])`)).length > 2) all.set(name.text, of);
+  }
+  return all;
 }
 // A script's units (code-reach.mjs) by name: name → { said: its tokens, from,
 // to: its place in the text }. "(imports)" and "(loaded)": what it imports, and what runs as it is loaded
 function partsOf(file, text) {
   const out = new Map(), kind = JSX.test(file) || /\.[cm]?js$/.test(file) ? ts.ScriptKind.TSX : ts.ScriptKind.TS, source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, kind);
   // pieces, values: what it is said in, for the one value that is another
+  const fixed = fixedIn(source);
   const add = (name, node, skip = null) => {
-    const values = new Map(), pieces = piecesOf(node, skip, values), said = pieces.join(""), old = out.get(name);
+    const values = new Map(), pieces = piecesOf(node, skip, values, fixed), said = pieces.join(""), old = out.get(name);
     if (old) { old.said += ` ${said}`; for (const [at, of] of values) old.values.set(old.pieces.length + at, of); old.pieces.push(...pieces); }
     else out.set(name, { said, pieces, values, from: node.getStart(source), to: node.getEnd(), facts: () => factsIn(node, skip) });
   };
   for (const unit of unitsIn(source)) {
+    // Told where it is used
+    if (unit.names.length === 1 && fixed.has(unit.names[0])) continue;
     add(unit.names[0] ?? "(loaded)", unit.node, unit.skip);
     for (const name of unit.names.slice(1)) out.set(name, out.get(unit.names[0]));
   }
-  for (const one of source.statements) if ((ts.isImportDeclaration(one) && !one.importClause?.isTypeOnly) || (ts.isExportDeclaration(one) && !one.isTypeOnly)) add("(imports)", one);
+  // In any order, and by the file's name: where it is kept is no news
+  const brings = source.statements.filter((one) => (ts.isImportDeclaration(one) && !one.importClause?.isTypeOnly) || (ts.isExportDeclaration(one) && !one.isTypeOnly));
+  for (const one of brings) add("(imports)", one);
+  if (brings.length) { const of = out.get("(imports)"); of.said = brings.map((one) => { const from = one.moduleSpecifier?.text ?? "", names = one.importClause ? [one.importClause.name?.text ?? "", ...(one.importClause.namedBindings?.elements ?? []).filter((e) => !e.isTypeOnly).map((e) => squash(e.getText(source))).sort()].join() || shapeOf(one.importClause) : squash(one.exportClause?.getText(source) ?? "*"); return `${names} ${/^(?:[.~]|@\/|#)/.test(from) ? from.split("/").at(-1).replace(/\.\w+$/, "") : from}`; }).sort().join("\n"); }
   // "use server": the whole file's functions, or those that say so inside
   const says = (body) => body?.statements?.some((s, i) => i < 3 && ts.isExpressionStatement(s) && ts.isStringLiteral(s.expression) && s.expression.text === "use server");
   const actions = new Map();
@@ -97,7 +154,7 @@ function calledOf(node) {
   if (ts.isVariableDeclaration(up) && ts.isIdentifier(up.name)) return { called: wordsOf(up.name.text) };
   if (ts.isCallExpression(up) && ts.isPropertyAccessExpression(up.expression) && up.arguments[0] === node && CAPS.test(up.expression.name.text)) return { called: up.expression.name.text };
   // openai("gpt-4o"), Ratelimit.slidingWindow(10, "1 h"), revalidatePath("/")
-  if ((ts.isCallExpression(up) || ts.isNewExpression(up)) && up.arguments?.includes(node)) { const by = ts.isPropertyAccessExpression(up.expression) ? up.expression.name.text : ts.isIdentifier(up.expression) ? up.expression.text : null; return by && !/^(?:push|get|set|has|log|error|warn|info|eq|neq|json|text|require|fetch|test|match|split|join|replace|includes|startsWith|endsWith|parseInt|Number|String|Error)$/.test(by) && !/Error$/.test(by) ? { called: wordsOf(by) } : null; }
+  if ((ts.isCallExpression(up) || ts.isNewExpression(up)) && up.arguments?.includes(node)) { const by = ts.isPropertyAccessExpression(up.expression) ? up.expression.name.text : ts.isIdentifier(up.expression) ? up.expression.text : null; return by && !/^(?:URL|push|get|set|has|log|error|warn|info|eq|neq|json|text|require|fetch|test|match|split|join|replace|includes|startsWith|endsWith|parseInt|Number|String|Error)$/.test(by) && !/Error$/.test(by) ? { called: wordsOf(by) } : null; }
   if (!ts.isPropertyAssignment(up) || up.initializer !== node || !keyIn(up)) return null;
   const beside = up.parent.properties.filter((p) => p !== up && ts.isPropertyAssignment(p) && ts.isStringLiteral(p.initializer)), title = TITLES.map((t) => beside.find((p) => keyIn(p) === t)).find(Boolean);
   return { called: wordsOf(keyIn(up)), ...(title && title.initializer.text.length <= 40 ? { of: title.initializer.text } : {}) };
@@ -108,25 +165,48 @@ function oneValue(names, a, b) {
   const all = [], seen = new Set();
   for (const name of names) {
     const x = a?.get(name), y = b?.get(name);
-    if (!x || !y || x.pieces.length !== y.pieces.length) return null;
+    // export const maxDuration = 60, which only one side sets
+    if ((!x || !y) && ROUTE_SET.test(name) && (x ?? y).values.size === 1) { const [of] = (x ?? y).values.values(); all.push(x ? [of, null] : [null, of]); continue; }
+    if (!x || !y) return null;
+    if (x.pieces.length !== y.pieces.length) { const of = y.pieces.length > x.pieces.length ? optionIn(y, x) : optionIn(x, y); if (!of || all.length >= MOST_VALUES) return null; all.push(y.pieces.length > x.pieces.length ? [null, of] : [of, null]); continue; }
     // One statement of many names is one unit
     if (seen.has(x)) continue;
     seen.add(x);
     for (const [i, piece] of x.pieces.entries()) if (piece !== y.pieces[i]) {
       if (all.length >= MOST_VALUES || !x.values.has(i) || !y.values.has(i)) return null;
-      all.push([x.values.get(i), y.values.get(i)]);
+      const pair = [x.values.get(i), y.values.get(i)];
+      // One constant in many places is one
+      if (!all.some((one) => one[0] === pair[0] && one[1] === pair[1])) all.push(pair);
     }
   }
   const said = all.map(sayValue);
   return said.length && said.every(Boolean) ? { ...said[0], ...(said.length > 1 ? { rest: said.slice(1) } : {}) } : null;
 }
-const MOST_VALUES = 4;
+const MOST_VALUES = 4, ROUTE_SET = /^(?:maxDuration|revalidate|dynamic|runtime|preferredRegion|fetchCache)$/;
+// { temperature: 0.2 }: the one setting written out that more has and less
+// hasn't, all else the same; else null
+function optionIn(more, less) {
+  const n = more.pieces.length - less.pieces.length;
+  let same = 0;
+  while (same < less.pieces.length && more.pieces[same] === less.pieces[same]) same++;
+  for (let from = same; from >= Math.max(0, same - n); from--) {
+    if (!more.pieces[from].startsWith(`${ts.SyntaxKind.PropertyAssignment}(`)) continue;
+    if (more.pieces.slice(from + n).join("") !== less.pieces.slice(from).join("") || more.pieces.slice(0, from).join("") !== less.pieces.slice(0, from).join("")) continue;
+    const its = [...more.values].filter(([at]) => at >= from && at < from + n);
+    if (its.length === 1) return its[0][1];
+  }
+  return null;
+}
 function sayValue(found) {
-  const [was, now] = found.map(calledOf);
+  const sides = found.map((node) => (node ? calledOf(node) : undefined)), was = sides[0] ?? sides[1], now = sides[1] ?? sides[0];
   // A status is said by what it answers (change-facts.mjs)
   if (!was || was.called !== now?.called || was.of !== now.of || /^status(?: code)?$/.test(was.called)) return null;
-  const said = found.map((node) => (ts.isLiteralExpression(node) ? `${ts.isPrefixUnaryExpression(node.parent) && node.parent.operator === ts.SyntaxKind.MinusToken ? "-" : ""}${node.text}` : node.kind === ts.SyntaxKind.TrueKeyword ? "yes" : "no"));
-  if (said.some((v) => !v.trim() || v.length > 60 || /\n/.test(v)) || said.some((v) => { const at = `${keyIn(found[0].parent) ?? was.called.replace(/ /g, "_")}: "${v}"`; return hidden(at) !== at; })) return null;
+  if (sides.includes(null)) return null;
+  const words = found.filter(Boolean), clean = (v) => { const at = `${keyIn(words[0].parent) ?? was.called.replace(/ /g, "_")}: "${v}"`; return hidden(at) === at; };
+  // A prompt, too long to show in a line
+  if (words.length === 2 && words.every((node) => ts.isStringLiteralLike(node) && node.text.trim().split(/\s+/).length > 3) && words.some((node) => node.text.length > 60 || /\n/.test(node.text)) && words.every((node) => clean(node.text.replace(/\s+/g, " ")))) return { ...was, before: null, after: null, reworded: true };
+  const said = found.map((node) => (!node ? "none" : ts.isLiteralExpression(node) ? `${ts.isPrefixUnaryExpression(node.parent) && node.parent.operator === ts.SyntaxKind.MinusToken ? "-" : ""}${node.text}` : node.kind === ts.SyntaxKind.TrueKeyword ? "yes" : "no"));
+  if (said.some((v) => !v.trim() || v.length > 60 || /\n/.test(v)) || !said.every(clean)) return null;
   return { ...was, before: said[0], after: said[1] };
 }
 const scriptShape = (file, text) => shapeOf(ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true));
@@ -256,7 +336,7 @@ export function matched(matcher, path) {
 export function named(line) {
   const { label, state, value } = line;
   if (!label) return line;
-  if (value) return { ...line, name: `${label}, ${value.of ? `${value.of} ` : ""}“${value.called}”`, before: value.before, after: value.after, plain: true };
+  if (value) return { ...line, name: `${label}, ${value.of ? `${value.of} ` : ""}“${value.called}”${value.reworded ? ": reworded" : ""}`, before: value.before, after: value.after, plain: true };
   const means = factsSaid(line);
   return { ...line, name: `${label}: ${state}${means ? `, ${means}` : ""}`, means, plain: !!means };
 }

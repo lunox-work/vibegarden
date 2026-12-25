@@ -234,6 +234,66 @@ function rebuiltTables(statements) {
   return out.filter(Boolean);
 }
 
+// A list of values made again to lose one: the new one under another name,
+// each column given it, the old one dropped. And a column's own value taken
+// off on the way and put back
+function remadeTypes(statements) {
+  const nameOf = (list) => last(list?.List?.items ?? list), moves = statements.filter((s) => s.node === "RenameStmt" && s.stmt.renameType === "OBJECT_TYPE").map((s) => ({ s, from: nameOf(s.stmt.object), to: s.stmt.newname }));
+  const made = new Map(statements.filter((s) => s.node === "CreateEnumStmt").map((s) => [last(s.stmt.typeName), s])), temps = new Map(), out = [];
+  for (const [name] of made) {
+    const on = moves.find((m) => m.from === name), off = moves.find((m) => m.to !== name && m.from === (on?.to ?? name) && m.s !== on);
+    if (on && off) { temps.set(name, on.to); temps.set(off.to, on.to); temps.set(on.to, on.to); }
+    else if (on && statements.indexOf(on.s) < statements.indexOf(made.get(name))) { temps.set(on.to, name); temps.set(name, name); }
+  }
+  const given = new Set(statements.flatMap((s, i) => (s.node === "AlterTableStmt" ? cmdsOf(s.stmt).filter((c) => c.subtype === "AT_ColumnDefault" && c.def).map((c) => `${relOf(s.stmt)}\n${c.name}\n${i}`) : [])).map((key) => key));
+  const later = (table, column, i) => [...given].some((key) => { const [t, c, at] = key.split("\n"); return t === table && c === column && Number(at) > i; });
+  for (const [i, s] of statements.entries()) {
+    if (moves.some((m) => m.s === s && temps.has(m.from))) continue;
+    if (s.node === "DropStmt" && s.stmt.removeType === "OBJECT_TYPE" && (s.stmt.objects ?? []).every((o) => temps.has(last(o.TypeName?.names)))) continue;
+    if (s.node === "CreateEnumStmt" && temps.has(last(s.stmt.typeName))) { out.push({ ...s, stmt: { ...s.stmt, typeName: [{ String: { sval: temps.get(last(s.stmt.typeName)) } }] } }); continue; }
+    if (s.node === "AlterTableStmt" && s.stmt.cmds?.length) {
+      const cmds = s.stmt.cmds.filter(({ AlterTableCmd: c }) => !(c.subtype === "AT_AlterColumnType" && temps.has(typeOf(c.def?.ColumnDef))) && !(c.subtype === "AT_ColumnDefault" && !c.def && later(relOf(s.stmt), c.name, i)));
+      if (!cmds.length) continue;
+      if (cmds.length < s.stmt.cmds.length) { out.push({ ...s, stmt: { ...s.stmt, cmds } }); continue; }
+    }
+    out.push(s);
+  }
+  return out;
+}
+// The values a type allows before a statement, or null
+function enumAt(history, end, name) {
+  let values = null;
+  for (const { s, tool } of history.slice(0, end)) {
+    if (tool !== history.tool || last(s.stmt.typeName) !== name) continue;
+    if (s.node === "CreateEnumStmt") values = svals(s.stmt.vals);
+    if (s.node === "AlterEnumStmt" && values) values = s.stmt.oldVal ? values.map((v) => (v === s.stmt.oldVal ? s.stmt.newVal : v)) : [...values, s.stmt.newVal];
+  }
+  return values;
+}
+// Whether a table's access rules are on: "AT_EnableRowSecurity" where they are
+const rulesAt = (history, end, table) => lookBack(history, end, ({ s }) => {
+  if (tableDropped(s, table)) return true;
+  if (s.node !== "AlterTableStmt" || relOf(s.stmt) !== table) return undefined;
+  const set = cmdsOf(s.stmt).filter((c) => /^AT_(?:Enable|Disable)RowSecurity$/.test(c.subtype)).at(-1)?.subtype;
+  return set ? { set } : undefined;
+});
+const jobAt = (history, end, name) => lookBack(history, end, (item) => {
+  if (item.s.node !== "SelectStmt") return undefined;
+  if (unscheduled(item.s.stmt) === name) return true;
+  const job = scheduled(item.s.stmt);
+  return job?.name === name ? { when: job.when, item } : undefined;
+});
+// A function's own code, without notes, layout and how it looks things up;
+// and whose permissions it runs with
+function functionCode(st) {
+  const options = (st.options ?? []).map((o) => o.DefElem), body = svals(options.find((o) => o.defname === "as")?.arg?.List?.items).join("\n");
+  const plain = (x) => JSON.stringify(x, (key, value) => (/location$/.test(key) ? undefined : value));
+  return { said: `${squash(body.replace(/^\s*--.*$/gm, ""))}\n${plain([st.parameters, st.returnType])}\n${options.filter((o) => !["as", "set", "security"].includes(o.defname)).map((o) => plain([o.defname, o.arg])).sort().join()}`, definer: !!options.find((o) => o.defname === "security")?.arg?.Boolean?.boolval };
+}
+// 5242880, or 5 * 1024 * 1024
+const numberOf = (node) => { const e = node?.A_Expr, v = valueOf(constOf(node)); if (e && last(e.name) === "*") { const [a, b] = [numberOf(e.lexpr), numberOf(e.rexpr)]; return a && b ? a * b : null; } return typeof v === "number" ? v : null; };
+const sizeOf = (n) => { for (const [unit, of] of [["GB", 2 ** 30], ["MB", 2 ** 20], ["KB", 2 ** 10]]) if (n >= of) return `${Number((n / of).toFixed(1))} ${unit}`; return `${n} bytes`; };
+
 const functionAt = (history, end, name) => lookBack(history, end, (item) => {
   const { node, stmt: st } = item.s;
   if (node === "DropStmt" && droppedHere(st, "OBJECT_FUNCTION", name)) return true;
@@ -254,6 +314,10 @@ function triggerWords(st) {
   return `${tableName(relOf(st))}: runs ${last(st.funcname)}${when.length ? ` when a row is ${when.join(" or ")}` : ""}`;
 }
 // select cron.schedule('name', '0 9 * * *', …), pg_cron's own call
+function unscheduled(st) {
+  const ends = st.targetList?.length === 1 ? st.targetList[0].ResTarget?.val?.FuncCall : null;
+  return ends && svals(ends.funcname).join(".") === "cron.unschedule" ? valueOf(constOf(ends.args?.[0])) ?? null : undefined;
+}
 function scheduled(st) {
   const call = st.targetList?.length === 1 ? st.targetList[0].ResTarget?.val?.FuncCall : null;
   if (!call || svals(call.funcname).join(".") !== "cron.schedule") return null;
@@ -265,7 +329,7 @@ function scheduled(st) {
 // change's new statements in file order. older: [{ file, statements }], the
 // migrations of the version before it, in file order
 export function sqlLines({ added, older }) {
-  const history = older.flatMap(({ file, statements = [] }) => rebuiltTables(statements).map((s) => ({ file, s, tool: toolOf(file) })));
+  const history = older.flatMap(({ file, statements = [] }) => remadeTypes(rebuiltTables(statements)).map((s) => ({ file, s, tool: toolOf(file) })));
   const out = [], drops = [];
   const mine = added.flatMap((entry) => entry.statements ?? []), madeHere = new Set(mine.filter((s) => s.node === "CreateStmt").map((s) => relOf(s.stmt)));
   // Policies the change drops, wherever in it: several made one are one line
@@ -295,14 +359,14 @@ export function sqlLines({ added, older }) {
 
   // A policy before and after, either side possibly missing
   function policyLine(item, table, was, now, wasItem) {
-    const T = tableName(table), on = `table:${table}`;
-    const [b, a] = [was && policyWords(was), now && policyWords(now)];
+    const [b, a] = [was && policyWords(was), now && policyWords(now)], bucket = b && a && b.bucket !== a.bucket ? null : (a ?? b)?.bucket;
+    const T = bucket ? `Files in “${bucket}”` : (now ?? was)?.table?.schemaname === "storage" && table === "objects" ? "Files" : tableName(table), on = bucket ? `bucket:${bucket}` : `table:${table}`;
     const what = (a ?? b)?.what, named = (now ?? was)?.policy_name;
     // One made or taken away whole is told by the name it was given
     const unsure = (verb = was && now ? `${what} changed` : now ? `new rule for ${what}, “${named}”` : `rule for ${what} removed, “${named}”`) => line(item, `${T}: ${verb}`, { was: wasItem, plain: false, on });
     if (!what) return unsure("access rule changed");
     if (b && a) {
-      if (b.what !== a.what) return unsure("access rule changed");
+      if (b.what !== a.what || b.bucket !== a.bucket) return unsure("access rule changed");
       if (!b.value || !a.value) return unsure();
       if (b.value === a.value) return null;
       return line(item, `${T}: ${what}`, { before: b.value, after: a.value, was: wasItem, on });
@@ -380,10 +444,22 @@ export function sqlLines({ added, older }) {
       }
       case "AlterTableStmt": {
         const table = relOf(st), on = `table:${table}`;
+        // A view asked as whoever opens it, not as who made it
+        const asks = st.objtype === "OBJECT_VIEW" && cmdsOf(st).length === 1 && ["AT_SetRelOptions", "AT_ResetRelOptions"].includes(cmdsOf(st)[0].subtype) ? cmdsOf(st)[0].def?.List?.items?.map((o) => o.DefElem) : null;
+        if (asks?.length === 1 && asks[0].defname === "security_invoker") {
+          const holds = cmdsOf(st)[0].subtype === "AT_SetRelOptions" && !/^(?:off|false|0|no)$/i.test(asks[0].arg?.String?.sval ?? String(asks[0].arg?.Boolean?.boolval ?? "on"));
+          out.push(line(item, `View ${table}: ${holds ? "shows each person only what the access rules let them read" : "shows everything, whatever the access rules say"}`, { on }));
+          return;
+        }
         let unread = st.objtype !== "OBJECT_TABLE";
         for (const c of unread ? [] : cmdsOf(st)) {
           const column = c.name ?? c.def?.ColumnDef?.colname;
-          if (c.subtype === "AT_EnableRowSecurity" || c.subtype === "AT_DisableRowSecurity") out.push(line(item, `${T(table)}: access rules turned ${c.subtype === "AT_EnableRowSecurity" ? "on" : "off"}`, { on }));
+          if (/^AT_(?:Enable|Disable)RowSecurity$/.test(c.subtype) && rulesAt(history, at, table)?.set === c.subtype) continue;
+          if (c.subtype === "AT_AddColumn" && c.missing_ok && columnAt(history, at, table, column)) continue;
+          if (c.subtype === "AT_SetNotNull" && columnsAt(history, at, table)?.get(column)?.required) continue;
+          if (c.subtype === "AT_ReplicaIdentity") continue;
+          if (c.subtype === "AT_ForceRowSecurity" || c.subtype === "AT_NoForceRowSecurity") out.push(line(item, `${T(table)}: access rules ${c.subtype === "AT_ForceRowSecurity" ? "hold for its owner too" : "no longer hold for its owner"}`, { on }));
+          else if (c.subtype === "AT_EnableRowSecurity" || c.subtype === "AT_DisableRowSecurity") out.push(line(item, `${T(table)}: access rules turned ${c.subtype === "AT_EnableRowSecurity" ? "on" : "off"}`, { on }));
           else if (c.subtype === "AT_AddColumn") out.push(line(item, `${T(table)}: new column “${column}”${mustFill(c.def?.ColumnDef) ? ", required" : ""}`, { on }));
           else if (c.subtype === "AT_DropColumn") out.push(line(item, `${T(table)}: column “${column}” removed`, { was: columnAt(history, at, table, column)?.item, on }));
           else if (c.subtype === "AT_SetNotNull" || c.subtype === "AT_DropNotNull") {
@@ -441,17 +517,23 @@ export function sqlLines({ added, older }) {
         }
         if (st.removeType === "OBJECT_POLICY") {
           for (const parts of named) {
-            const [table, name] = parts.slice(-2);
-            dropped({ kind: "policy", table, name, def: policyAt(history, at, table, name), item });
+            const [table, name] = parts.slice(-2), def = policyAt(history, at, table, name);
+            // "if exists", of one no migration made
+            if (!def && st.missing_ok && tableAt(history, at, table)) continue;
+            dropped({ kind: "policy", table, name, def, item });
           }
           return;
         }
         if (st.removeType === "OBJECT_FUNCTION") {
-          for (const parts of named) dropped({ kind: "function", name: parts.at(-1), def: functionAt(history, at, parts.at(-1)), item });
+          for (const parts of named) { const def = functionAt(history, at, parts.at(-1)); if (def || !st.missing_ok) dropped({ kind: "function", name: parts.at(-1), def, item }); }
           return;
         }
         if (st.removeType === "OBJECT_TABLE") {
-          for (const parts of named) out.push(line(item, `${T(parts.at(-1))}: table removed`, { was: tableAt(history, at, parts.at(-1))?.item, on: `table:${parts.at(-1)}` }));
+          for (const parts of named) {
+            const was = tableAt(history, at, parts.at(-1));
+            if (!was && st.missing_ok && history.some((h) => h.s.node === "CreateStmt")) continue;
+            out.push(line(item, `${T(parts.at(-1))}: table removed`, { was: was?.item, on: `table:${parts.at(-1)}` }));
+          }
           return;
         }
         if (st.removeType === "OBJECT_TRIGGER") {
@@ -462,7 +544,7 @@ export function sqlLines({ added, older }) {
           return;
         }
         if (st.removeType === "OBJECT_VIEW") {
-          for (const parts of named) dropped({ kind: "view", name: parts.at(-1), def: viewAt(history, at, parts.at(-1)), item });
+          for (const parts of named) { const def = viewAt(history, at, parts.at(-1)); if (def || !st.missing_ok) dropped({ kind: "view", name: parts.at(-1), def, item }); }
           return;
         }
         out.push(notRead(item));
@@ -476,7 +558,8 @@ export function sqlLines({ added, older }) {
       }
       case "ViewStmt": {
         const name = st.view.relname, was = takeDrop("view", (d) => d.name === name)?.def ?? viewAt(history, at, name);
-        if (was && squash(was.item.s.text) === squash(item.s.text)) return;
+        const shows = (s) => plainly([s.view.schemaname, s.aliases, s.query, s.options]).replace(/"(?:arg|list)_\w+":-?\d+,?/g, "");
+        if (was && shows(was.item.s.stmt) === shows(st)) return;
         out.push(line(item, `View ${name}: ${was ? "changed" : "new"}`, { was: was?.item, plain: false, on: `table:${name}` }));
         return;
       }
@@ -497,7 +580,9 @@ export function sqlLines({ added, older }) {
         return;
       }
       case "CreateEnumStmt": {
-        out.push(line(item, `${T(last(st.typeName))}, allowed values`, { after: svals(st.vals).join(", ") }));
+        const had = enumAt(history, at, last(st.typeName)), has = svals(st.vals);
+        if (had && String(had) === String(has)) return;
+        out.push(line(item, `${T(last(st.typeName))}, allowed values`, { before: had?.join(", ") ?? null, after: has.join(", ") }));
         return;
       }
       case "UpdateStmt":
@@ -510,16 +595,28 @@ export function sqlLines({ added, older }) {
           out.push(line(item, `${typeof id === "string" ? `File bucket “${id}”` : "File buckets"}: now ${open ? "public" : "private"}`, { on: typeof id === "string" ? `bucket:${id}` : `table:${table}` }));
           return;
         }
+        if (table === "buckets" && st.relation.schemaname === "storage" && node === "UpdateStmt") {
+          const where = st.whereClause?.A_Expr, id = where?.lexpr?.ColumnRef ? valueOf(constOf(where.rexpr)) : null, called = typeof id === "string" ? `File bucket “${id}”` : "File buckets", on = typeof id === "string" ? `bucket:${id}` : `table:${table}`;
+          const said = (st.targetList ?? []).map(({ ResTarget: t }) => {
+            const none = !!constOf(t.val)?.isnull, kinds = (t.val?.A_ArrayExpr ?? t.val?.TypeCast?.arg?.A_ArrayExpr)?.elements?.map((e) => valueOf(constOf(e)));
+            if (t.name === "file_size_limit") { const n = none ? null : numberOf(t.val); return none || n ? line(item, `${called}: largest file`, { after: none ? "no limit" : sizeOf(n), on }) : null; }
+            if (t.name === "allowed_mime_types") return none || kinds?.every((k) => typeof k === "string") ? line(item, `${called}: kinds of file allowed`, { after: none ? "any" : kinds.join(", "), on }) : null;
+            return null;
+          });
+          if (said.length && said.every(Boolean)) { out.push(...said); return; }
+        }
         out.push(line(item, `${T(table)}: rows ${node === "UpdateStmt" ? "changed" : "deleted"}`, { on: `table:${table}` }));
         return;
       }
       case "SelectStmt": {
         // SELECT 1, a migration with nothing to do, changes nothing
         if (!st.fromClause && !st.intoClause && st.targetList?.length && st.targetList.every((t) => t.ResTarget?.val?.A_Const)) return;
-        const ends = st.targetList?.length === 1 ? st.targetList[0].ResTarget?.val?.FuncCall : null;
-        if (ends && svals(ends.funcname).join(".") === "cron.unschedule") { const name = valueOf(constOf(ends.args?.[0])); out.push(line(item, `Scheduled job ${typeof name === "string" ? `“${name}” ` : ""}removed`)); return; }
+        const ends = unscheduled(st);
+        if (ends !== undefined) { if (typeof ends === "string") dropped({ kind: "job", name: ends, def: jobAt(history, at, ends), item }); else out.push(line(item, "Scheduled job removed")); return; }
         const job = scheduled(st), runs = st.targetList?.length === 1 && !st.fromClause ? last(st.targetList[0].ResTarget?.val?.FuncCall?.funcname) : null;
-        out.push(job ? line(item, `Scheduled job “${job.name}”`, { after: job.when }) : runs ? line(item, `Runs ${runs} once`) : notRead(item));
+        const had = job ? takeDrop("job", (d) => d.name === job.name)?.def ?? jobAt(history, at, job.name) : null;
+        if (had && squash(had.item.s.text) === squash(item.s.text)) return;
+        out.push(job ? had?.when === job.when ? line(item, `Scheduled job “${job.name}”: does something else`, { was: had.item, plain: false }) : line(item, `Scheduled job “${job.name}”`, { before: had?.when ?? null, after: job.when, was: had?.item }) : runs ? line(item, `Runs ${runs} once`) : notRead(item));
         return;
       }
       case "AlterPublicationStmt": {
@@ -531,7 +628,9 @@ export function sqlLines({ added, older }) {
       case "CreateFunctionStmt": {
         const name = last(st.funcname), on = `function:${name}`;
         const was = takeDrop("function", (d) => d.name === name)?.def ?? functionAt(history, at, name);
-        if (was && squash(was.item.s.text) === squash(item.s.text)) return;
+        const [b, a] = [was && functionCode(was.item.s.stmt), functionCode(st)];
+        if (b && b.definer !== a.definer) out.push(line(item, `Function ${name}: runs with ${a.definer ? "its maker’s permissions" : "the permissions of whoever calls it"}`, { was: was.item, on }));
+        if (b?.said === a.said) return;
         out.push(line(item, `Function ${name}: ${was ? "changed" : "new"}`, { was: was?.item, plain: false, on }));
         return;
       }
@@ -544,7 +643,9 @@ export function sqlLines({ added, older }) {
         return;
       }
       case "AlterEnumStmt": {
-        out.push(st.newVal && !st.oldVal ? line(item, `${T(last(st.typeName))}: new value “${st.newVal}”`) : notRead(item));
+        if (st.newVal && st.oldVal) { out.push(line(item, `${T(last(st.typeName))}: value “${st.oldVal}” renamed “${st.newVal}”`)); return; }
+        if (enumAt(history, at, last(st.typeName))?.includes(st.newVal)) return;
+        out.push(st.newVal ? line(item, `${T(last(st.typeName))}: new value “${st.newVal}”`) : notRead(item));
         return;
       }
       case "InsertStmt": {
@@ -569,7 +670,7 @@ export function sqlLines({ added, older }) {
 
   for (const entry of added) {
     if (entry.unread) { out.push({ kind: "sql-unread", file: entry.file, name: NOT_READ, code: { after: { file: entry.file, ...entry.unread } } }); continue; }
-    for (const s of rebuiltTables(entry.statements ?? [])) {
+    for (const s of remadeTypes(rebuiltTables(entry.statements ?? []))) {
       const item = { file: entry.file, s, tool: toolOf(entry.file) };
       history.tool = item.tool;
       say(item, history.length);
@@ -583,6 +684,7 @@ export function sqlLines({ added, older }) {
     if (d.kind === "policy" && joined.has(`${d.table}\n${d.name}`)) continue;
     if (d.kind === "unique") { if (d.keys.length) out[d.slot] = line(d.item, `${tableName(d.table)}: ${quoted(d.keys)}: two rows may be the same now`, { was: d.wasItem, on: `table:${d.table}` }); continue; }
     if (d.kind === "link") { out[d.slot] = line(d.item, `${tableName(d.table)}: ${quoted(d.keys)} no longer has to be in another table`, { was: d.wasItem, on: `table:${d.table}` }); continue; }
+    if (d.kind === "job") { out[d.slot] = line(d.item, `Scheduled job “${d.name}” removed`, { was: d.def?.item }); continue; }
     if (d.kind === "policy") out[d.slot] = d.def ? policyLine(d.item, d.table, d.def.st, null, d.def.item) : line(d.item, `${tableName(d.table)}: access rule “${d.name}” removed`, { on: `table:${d.table}` });
     else if (d.kind === "check") out[d.slot] = d.known ? checkLine(d.item, d.table, d.check, null, d.wasItem, d.name) : line(d.item, `${tableName(d.table)}: constraint “${d.name}” removed`, { on: `table:${d.table}` });
     else if (d.kind === "trigger") { if (d.def) out[d.slot] = line(d.item, `${tableName(d.table)}: automatic step “${d.name}” removed`, { was: d.def.item, on: `table:${d.table}` }); }

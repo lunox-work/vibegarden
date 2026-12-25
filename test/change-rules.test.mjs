@@ -231,3 +231,15 @@ test("where a button and a saved form lead, and nothing where only the names in 
   const add = (name, item) => `export function Tags() { const [${name}, setAll] = useState([]); const add = (${item}) => { if (${name}.length >= 5) return; setAll([...${name}, ${item}]); }; return <button onClick={add}>Add</button>; }`;
   assert.deepEqual(said(add("tags", "tag"), add("labels", "label")), []);
 });
+
+test("who sees a button, who is asked for, and what holds one back, in the words of the code", () => {
+  const page = (gate) => `export function Bar({ user, name }) { return <div>${gate('<button onClick={remove}>Delete</button>')}</div>; }`;
+  const role = (test) => page((b) => `{${test} && ${b}}`);
+  assert.deepEqual(said(role('user.role === "admin"'), role('user.role === "owner"')), ["“Delete” shown to: admin → owner"]);
+  assert.deepEqual(said(role('user.role === "admin"'), role('user.role !== "guest"')), ["“Delete” shown to: admin → any but guest"]);
+  assert.deepEqual(said(page((b) => b), role('user.role === "admin"')), ["“Delete” shown to: everyone → admin"]);
+  // Held back in a way that can't be read is never "everyone"
+  assert.deepEqual(said(role("canDelete(user)"), role('user.role === "admin"')).filter((line) => /everyone/.test(line)), []);
+  const save = (off) => `export function Form() { const [name, setName] = useState(""); return <button${off} onClick={send}>Save</button>; }`;
+  assert.deepEqual(said(save(""), save(" disabled={!name}")), ["Button “Save” is off until: never → name"]);
+});

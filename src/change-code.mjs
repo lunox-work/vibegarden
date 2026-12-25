@@ -24,7 +24,7 @@ import { importsReader, pageFiles, sharedFiles } from "./last-change.mjs";
 import { resolveImport } from "./routes/imports.mjs";
 import { isSource } from "./source-files.mjs";
 import { sqlReader } from "./sql-read.mjs";
-import { byText } from "./util.mjs";
+import { byText, squash } from "./util.mjs";
 
 // A change of more files than this is a rewrite, and its rules no news
 const MAX_FILES = 400, MAX_USERS = 60;
@@ -211,8 +211,15 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
     const load = (paths) => Promise.all(versions.map(async (version, i) => { for (const [path, text] of await textsOf(version, paths.filter((path) => !texts[i].has(path)))) texts[i].set(path, text); }));
     const [rules, lines] = await Promise.all([readRules(entry, versions, now, { texts, load }), readSql(entry, versions)]);
     const behind = await readBehind(entry, rules, lines, { texts, load });
-    return [...rules, ...lines, ...await sure(entry, behind, versions, { texts, load, rules })].map(keyless);
+    return [...rules.map(addressed), ...lines, ...await sure(entry, behind, versions, { texts, load, rules })].map(keyless);
   }
+  // "Get sign-in" of a route's own file: said by its address
+  const addressed = (rule) => {
+    const at = addressOf(rule.file) ?? (guardFile(rule.file) ? "Check before pages open" : null);
+    if (!at || rule.name.startsWith(at) || !/ (?:sign-in|role checked|permission checked|lets in)$/.test(rule.name)) return rule;
+    const name = rule.name.replace(/^(?:Get|Post|Put|Patch|Delete|Handler|Middleware|Proxy) (?=sign-in$|lets in$)/, "");
+    return { ...rule, name: `${at}, ${name[0].toLowerCase()}${name.slice(1)}` };
+  };
   // What is kept of a line, with no key in it
   const keyless = (line) => ({
     ...line,
@@ -312,7 +319,23 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
       try { found.push(...backendLines({ files: [{ file, before: before.get(from ?? file), after: after.get(file) }], rules, migrated })); } catch { /* the rest */ }
       await new Promise((go) => { setImmediate(go); });
     }
-    return found;
+    return settled(found);
+  }
+  // An action or a table that went from one file and came in another moved:
+  // what differs in it is said, and that it is new or gone is not
+  function settled(found) {
+    const keyOf = (l, sign) => { const table = l.about === "schema" ? /^(.+): (new table|table removed)$/.exec(l.name) : null; return table ? ((table[2] === "new table") === (sign === "new") ? `schema\n${table[1]}` : null) : l.label && l.state === sign && ["action", "api", "server", "function"].includes(l.about) ? `${l.about}\n${l.label}` : null; };
+    const gone = new Map(found.filter((l) => keyOf(l, "removed")).map((l) => [keyOf(l, "removed"), l])), dropped = new Set(), text = (of) => squash((of?.text ?? "").replace(/\bexport\b/g, ""));
+    const out = found.map((l) => {
+      const key = keyOf(l, "new"), was = key && gone.get(key);
+      if (!was || was.file === l.file || dropped.has(was)) return l;
+      dropped.add(was);
+      const gains = (l.gains ?? []).filter((f) => !(was.losses ?? []).includes(f)), losses = (was.losses ?? []).filter((f) => !(l.gains ?? []).includes(f));
+      if (!gains.length && !losses.length && text(was.code?.before) === text(l.code?.after)) return null;
+      const code = { before: was.code?.before, after: l.code?.after };
+      return l.about === "schema" ? { ...l, name: l.name.replace(/new table$/, "changed"), plain: false, code } : named({ ...l, state: "changed", gains, losses, code });
+    });
+    return out.filter((l) => l && !dropped.has(l));
   }
   async function readRules(entry, versions, { importers, mine, aliases }, { texts, load }) {
     const files = (entry.files ?? []).map((f) => f.path).filter((path) => path.startsWith(prefix)).map((path) => path.slice(prefix.length)).filter((path) => isSource(path) && mine.has(path)).sort(byText);
@@ -422,6 +445,13 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
       if (rule.kind === "backend") { const line = placedBehind(rule, now); if (line) behind.push(line); }
       else said.push({ ...rule, pages: [...(String(rule.kind).startsWith("sql") ? now.uses.get(rule.on?.toLowerCase()) : pagesUsing(now, rule.file, rule.in)) ?? []].sort(byText) });
     }
+    // One value many files share is one change, on all their pages
+    const same = new Map();
+    for (const line of said) {
+      const key = !String(line.kind).startsWith("sql") && (line.before !== null || line.after !== null) ? JSON.stringify([line.name, line.before, line.after]) : line;
+      const had = same.get(key);
+      same.set(key, had ? { ...had, pages: [...new Set([...had.pages, ...line.pages])].sort(byText) } : line);
+    }
     // Two that read alike are told apart by their files
     const times = new Map();
     for (const { name } of behind) times.set(name, (times.get(name) ?? 0) + 1);
@@ -430,7 +460,7 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
     const vague = (line) => Number(!line.means && line.before === null && line.after === null && /: (?:changed|new|removed)$/.test(line.name));
     behind.sort((a, b) => vague(a) - vague(b) || ORDER.indexOf(a.about) - ORDER.indexOf(b.about));
     const left = behind.length - MAX_BEHIND;
-    return [...said, ...(left > 1 ? [...behind.slice(0, MAX_BEHIND), { kind: "backend", file: behind[MAX_BEHIND].file, name: `${left} more parts of the code behind the pages: changed`, before: null, after: null, pages: [] }] : behind)];
+    return [...same.values(), ...(left > 1 ? [...behind.slice(0, MAX_BEHIND), { kind: "backend", file: behind[MAX_BEHIND].file, name: `${left} more parts of the code behind the pages: changed`, before: null, after: null, pages: [] }] : behind)];
   }
   // A missing SQL reader's answer is never kept: read again once it is there
   const keeps = (rules) => !rules.some((rule) => rule.kind === "sql-missing");

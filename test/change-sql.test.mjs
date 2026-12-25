@@ -253,3 +253,60 @@ select cron.unschedule('digest');
   ]);
   assert.deepEqual(said(await linesOf(older, { [NEW]: "alter table posts drop constraint posts_slug_key;\ncreate unique index posts_slug on posts (slug);" })), [], "kept by an index now");
 });
+
+test("nothing is said of what was so already", async () => {
+  assert.deepEqual(said(await linesOf(BASE, { [NEW]: `
+alter table public.projects enable row level security;
+alter table public.projects add column if not exists note text;
+alter table public.projects alter column owner_id set not null;
+drop policy if exists "Never made" on public.projects;
+drop table if exists public.old_things;
+drop function if exists public.old_function();
+alter table public.projects replica identity full;
+` })), []);
+});
+
+test("files are said by their bucket, and whom a row of another table lets in", async () => {
+  assert.deepEqual(said(await linesOf(BASE, { [NEW]: `
+create policy "a" on storage.objects for insert to authenticated with check (bucket_id = 'photos' and (storage.foldername(name))[1] = auth.uid()::text);
+create policy "b" on storage.objects for select using (bucket_id = 'photos');
+update storage.buckets set file_size_limit = 5 * 1024 * 1024, allowed_mime_types = array['image/png'] where id = 'photos';
+create policy "c" on public.projects for delete to authenticated using (exists (select 1 from public.profiles where profiles.id = auth.uid() and profiles.role = 'admin'));
+create policy "d" on public.projects for update to authenticated using (exists (select 1 from public.members m where m.project_id = projects.id and m.user_id = auth.uid()));
+create policy "e" on public.projects for insert to authenticated with check (owner_id = auth.uid() and note = 'new');
+` })), [
+    "Files in “photos”: who can add: Now signed-in people: their own folder",
+    "Files in “photos”: who can read: Now everyone: all of them",
+    "File bucket “photos”: largest file: Now 5 MB",
+    "File bucket “photos”: kinds of file allowed: Now image/png",
+    "Projects: who can delete: Now signed-in people: admins",
+    "Projects: who can change: Now signed-in people: those linked to them in Members",
+    "Projects: who can add: Now signed-in people: their own, only with note “new”",
+  ]);
+  // More asked of a row than its words can hold stays the SQL's to say
+  assert.deepEqual(said(await linesOf(BASE, { [NEW]: `create policy "f" on public.projects for select using (exists (select 1 from members m where m.user_id = auth.uid() and m.project_id = projects.id and m.seen > 3));` })), ["Projects: new rule for who can read, “f” [SQL]"]);
+});
+
+test("a list of values made again to lose one is one line, and so is a job put at another time", async () => {
+  const older = { "supabase/migrations/20260101_a.sql": "create type \"Role\" as enum ('ADMIN', 'USER', 'GUEST');\ncreate table users (id uuid primary key, role \"Role\" not null default 'USER');\nselect cron.schedule('digest', '0 3 * * *', 'select 1');\ncreate view totals as select count(*) from users;\ncreate function f() returns int language sql as $$ select 1 $$;" };
+  assert.deepEqual(said(await linesOf(older, { [NEW]: `
+create type "Role_new" as enum ('ADMIN', 'USER');
+alter table users alter column role drop default;
+alter table users alter column role type "Role_new" using (role::text::"Role_new");
+alter type "Role" rename to "Role_old";
+alter type "Role_new" rename to "Role";
+drop type "Role_old";
+alter table users alter column role set default 'USER';
+select cron.unschedule('digest');
+select cron.schedule('digest', '0 */6 * * *', 'select 1');
+alter view totals set (security_invoker = on);
+create or replace function f() returns int language sql security definer set search_path = '' as $$
+  -- one
+  select 1 $$;
+` })), [
+    "Role, allowed values: ADMIN, USER, GUEST → ADMIN, USER",
+    "Scheduled job “digest”: every day at 03:00 UTC → every 6 hours",
+    "View totals: shows each person only what the access rules let them read",
+    "Function f: runs with its maker’s permissions",
+  ]);
+});

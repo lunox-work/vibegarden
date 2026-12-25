@@ -175,3 +175,26 @@ test("the pages a check lets anyone open, and what a webhook acts on", () => {
   assert.deepEqual(names("app/api/webhooks/route.ts", hook('    case "customer.subscription.deleted": await ended(event); break;\n'), hook("")), ["/api/webhooks: changed, can no longer act on “customer.subscription.deleted”"]);
   assert.deepEqual(names("app/actions/a.ts", '"use server";\nexport async function invite(to) { await save(to); }\n', '"use server";\nexport async function invite(to) { await save(to); await resend.emails.send({ to }); }\n'), ["Action invite: changed, can now send an email"]);
 });
+
+test("the same code put otherwise says nothing, and one option more says its value", () => {
+  const file = "app/api/plans/route.ts", before = `import { a } from "@/lib/a";\nimport { b } from "./b";\nexport async function GET(req) {\n  const rows = await a(20);\n  if (!rows) { return b(rows); }\n  return Response.json({ rows });\n}\n`;
+  assert.deepEqual(names(file, before, `import { b } from "../b";\nimport { a } from "@/lib/a";\nconst PAGE_SIZE = 20;\nexport const GET = async (request) => {\n  const list = await a(PAGE_SIZE);\n  console.log("listed", list);\n  if (!list) return b(list);\n  return Response.json({ rows: list });\n};\n`), []);
+  // A name people outside the function read is no local name
+  assert.equal(names(file, before, before.replace("{ rows })", "{ items: rows })")).length, 1);
+  assert.equal(names(file, before, before.replace("b(rows)", "a(rows)")).length, 1);
+  const ask = (more) => ROUTE(`  const out = await generate({ model: "small"${more} });\n  return NextResponse.json(out);`);
+  assert.deepEqual(names("app/api/chat/route.ts", ask(""), ask(", temperature: 0.2")), ["/api/chat, “temperature”: none → 0.2"]);
+  assert.deepEqual(names("app/api/chat/route.ts", ask(""), `export const maxDuration = 60;\n${ask("")}`), ["/api/chat, “max duration”: none → 60"]);
+  const long = (words) => ask(`, system: "You are a helpful assistant who answers ${words} and never makes anything up."`);
+  assert.deepEqual(names("app/api/chat/route.ts", long("in one sentence"), long("at length")), ["/api/chat, “system”: reworded"]);
+});
+
+test("a schema in code says allowed values, kinds of value and what is kept apart", () => {
+  const table = (columns, more = "") => `import { pgEnum, pgTable } from "drizzle-orm/pg-core";\nexport const status = pgEnum("status", ["live"]);\nexport const projects = pgTable("projects", {\n  id: uuid("id").primaryKey(),\n${columns}}${more});\n`;
+  assert.deepEqual(names("lib/schema.ts", table('  size: integer("size"),\n  plan: text("plan", { enum: ["free", "pro"] }),\n'), table('  size: numeric("size"),\n  plan: text("plan", { enum: ["free", "pro", "team"] }),\n', ', (t) => [uniqueIndex("one").on(t.size, t.plan), index("two").on(t.plan)]')), [
+    "Projects: “size”, kind of value: whole number → number",
+    "Projects: “plan”, allowed values: free, pro → free, pro, team",
+    "Projects: “plan” and “size”: no two rows the same",
+  ]);
+  assert.deepEqual(names("lib/schema.ts", table(""), table("").replace('["live"]', '["live", "archived"]')), ["Status: new value “archived”"]);
+});
