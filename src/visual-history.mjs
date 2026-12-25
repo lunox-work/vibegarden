@@ -333,7 +333,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
     if (job.lost) {
       // Sent elsewhere in this journey, as its browser saw: that is why
       const to = sentFrom(graph, path, role), reason = to ? sentWords(r ?? { name: role }, to) : NO_ADDRESS;
-      job.versions = [{ reason }, { reason }];
+      job.versions = [job.kind === "new" ? ABSENT.new : { reason }, job.kind === "gone" ? ABSENT.gone : { reason }];
     }
     else {
       const [before, after] = await versionsOf(entry.recipe);
@@ -694,7 +694,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   }
 
   // ---- What was found, for every open page ----
-  const standing = (job, sides) => (job.kind && sides.some((s) => s.html) ? job.kind : opened(sides) === 2 ? (alike(sides) ? (job.rules.length ? "rule" : alike(sides)) : "ready") : job.who && sides.every((s) => s.html || s.signin || s.absent) ? "signin" : "none");
+  const standing = (job, sides) => (job.kind && (job.lost || sides.some((s) => s.html)) ? job.kind : opened(sides) === 2 ? (alike(sides) ? (job.rules.length ? "rule" : alike(sides)) : "ready") : job.who && sides.every((s) => s.html || s.signin || s.absent) ? "signin" : "none");
   // Which of a change's lines a page has: one that several say the same is one
   function linesFor(said, { id }, [a, b]) {
     const groups = store.groups(a.html, b.html) ?? [];

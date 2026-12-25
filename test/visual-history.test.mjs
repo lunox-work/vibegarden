@@ -759,11 +759,11 @@ test("a rule that changed is said as behind the scenes, over both pages with not
   assert.equal(await frame.locator(".rule-pin.lit").count(), 2);
   assert.match(await pinned.locator("button").getAttribute("class"), /\bplaced lit\b/, "its line is lit with them");
   assert.equal(await frame.evaluate((f) => f.classList.contains("pinning")), true);
-  // A pattern: its code open, the side not read saying so
+  // A pattern: its code open, only the version that has it
   const code = rules.locator(".rule-item").nth(2);
   assert.equal(await code.locator(".rule-card").count(), 0);
   assert.equal(await code.locator(".rule-code").evaluate((d) => d.open), true);
-  assert.equal(await code.locator(".rule-code-none").innerText(), "This version’s code couldn’t be read.");
+  assert.deepEqual([await code.locator(".rule-code-side figcaption").allTextContents(), await code.locator(".rule-code-none").count()], [["Beforesrc/limits.ts, line 3"], 0]);
 });
 
 test("each side of a comparison shows as it comes in, stays as it is, and the outlines come last, with nothing moved", async (t) => {

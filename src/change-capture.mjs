@@ -142,6 +142,9 @@ const drawnOf = (page) => page.evaluate(async () => {
   window.__vibegardenDrawn = new Map(all.map((canvas, i) => [canvas, first[i] === second[i] ? first[i] : ""]));
 }).catch(() => {});
 
+// Without the names made up afresh each time a page is opened
+const steady = (text) => text.replace(/\b[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}\b|\b(?=[a-f]*\d)[\da-f]{16,}\b/gi, "#");
+
 // Runs in the page: what it shows, as HTML and rules, and its parts
 // (partsIn), all in one turn, with nothing of the page's between them
 function copyOf(partsOf) {
@@ -201,26 +204,34 @@ function copyOf(partsOf) {
     }
   }
   // What is on the page and in no picture of it: what is further on in a box
-  // that scrolls, and what a frame, a video or an element's own shadow shows
-  const past = [];
+  // that scrolls or cuts it off, what is hidden or folded away (a closed menu,
+  // a question's answer, a list's choices), and what a frame, a video or an
+  // element's own shadow shows
+  const past = [], silent = "script,style,template,noscript,link,meta,title,next-route-announcer,nextjs-portal,vite-error-overlay,[aria-live]";
+  const ownWords = (e) => (e.tagName === "IMG" ? e.currentSrc : [...e.childNodes].map((n) => (n.nodeType === 3 ? n.data.trim() : "")).filter(Boolean).join(" "));
+  const inShadow = (root) => { const inside = [...root.querySelectorAll("*")].filter((e) => !e.closest(silent)).map(ownWords); return [ownWords(root), ...inside].filter(Boolean).join(" "); };
   const painted = (copy, i, url, size) => { copy.setAttribute("data-vg-drawn", String(i)); rules.push(`[data-vg-drawn="${i}"]{background-image:url("${url}")!important;background-size:${size}!important;background-position:center!important;background-repeat:no-repeat!important;background-origin:content-box!important}`); };
   for (let i = 0; i < originals.length; i++) {
     const source = originals[i], copy = copies[i];
-    if (source.tagName === "IFRAME") past.push(`frame ${source.src} ${source.srcdoc}`);
-    if (source.shadowRoot) past.push(`shadow ${source.shadowRoot.textContent.replace(/\s+/g, " ")}`);
+    if (source.tagName === "IFRAME") past.push(`frame ${/^(?:blob|data):/.test(source.src) ? "" : source.src} ${source.srcdoc}`);
+    if (source.shadowRoot) past.push(`shadow ${inShadow(source.shadowRoot).replace(/\s+/g, " ")}`);
     if (source instanceof HTMLVideoElement) {
       if (!/^blob:/.test(source.currentSrc)) past.push(`video ${source.currentSrc}`);
       if (source.poster) painted(copy, i, source.poster.replace(/["\\\n]/g, encodeURIComponent), "contain");
     }
     if (source instanceof HTMLCanvasElement && window.__vibegardenDrawn?.get(source)) painted(copy, i, window.__vibegardenDrawn.get(source), "100% 100%");
-    if (source.closest("body") && (source.scrollHeight > source.clientHeight + 8 || source.scrollWidth > source.clientWidth + 8) && source.clientHeight && /auto|scroll/.test(`${getComputedStyle(source).overflowY} ${getComputedStyle(source).overflowX}`)) {
+    if (source.closest("body") && (source.scrollHeight > source.clientHeight + 8 || source.scrollWidth > source.clientWidth + 8) && source.clientHeight && /auto|scroll|hidden|clip/.test(`${getComputedStyle(source).overflowY} ${getComputedStyle(source).overflowX}`)) {
       const box = source.getBoundingClientRect();
       for (const e of source.querySelectorAll("*")) {
-        const words = e.tagName === "IMG" ? e.currentSrc : [...e.childNodes].map((n) => (n.nodeType === 3 ? n.data.trim() : "")).filter(Boolean).join(" ");
+        const words = e.closest(silent) ? "" : ownWords(e);
         if (!words) continue;
         const r = e.getBoundingClientRect();
         if (r.width && r.height && (r.top >= box.bottom || r.left >= box.right || r.bottom <= box.top || r.right <= box.left)) past.push(words.slice(0, 500));
       }
+    }
+    if (source.closest("body") && !source.closest(silent) && !source.closest(skip)) {
+      const words = ownWords(source);
+      if (words && (!source.getClientRects().length || source.matches("details:not([open]) > :not(summary), details:not([open]) > :not(summary) *"))) past.push(`hidden ${words.slice(0, 500)}`);
     }
     // In one order, whichever a script set first
     const said = [...copy.attributes].sort((a, b) => (a.name < b.name ? -1 : 1));
@@ -332,11 +343,16 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
     // The date alone stands still. Playwright's own fixed clock makes the
     // page's timer coarse too, and an animation library then leaves out a
     // frame it takes for one it has drawn
+    // But for what a frame is drawn by: a chart that grows from nothing goes
+    // by the time that has passed, and never grew where none did
+    let inFrame = 0;
+    const { requestAnimationFrame: frame } = window;
+    window.requestAnimationFrame = (fn) => frame.call(window, (at) => { inFrame = Math.round(at); try { return fn(at); } finally { inFrame = 0; } });
     const Real = Date, format = Object.getOwnPropertyDescriptor(Intl.DateTimeFormat.prototype, "format"), { formatToParts } = Intl.DateTimeFormat.prototype;
     window.Date = new Proxy(Real, {
       construct: (target, args, self) => Reflect.construct(target, args.length ? args : [fixed], self),
       apply: () => new Real(fixed).toString(),
-      get: (target, key) => (key === "now" ? () => fixed : Reflect.get(target, key)),
+      get: (target, key) => (key === "now" ? () => fixed + inFrame : Reflect.get(target, key)),
     });
     Real.prototype.constructor = window.Date;
     Object.defineProperty(Intl.DateTimeFormat.prototype, "format", { ...format, get() { const own = format.get.call(this); return (date = fixed) => own(date); } });
@@ -562,7 +578,7 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
   // A picture by its content here too. nofonts: not drawn in its own fonts,
   // so nothing is said of them (change-match.mjs)
   const parts = replaced(JSON.stringify({ ...drawn.parts, ...(fontless ? { nofonts: true } : {}) }));
-  return { html, parts, assets: kept, asked: [...asked], height: Math.max(viewport.height, Math.min(tall, TALLEST)), ...(inner || tall > TALLEST ? { cut: true } : {}), ...(drawn.past ? { past: createHash("sha256").update(replaced(drawn.past)).digest("hex").slice(0, 16) } : {}) };
+  return { html, parts, assets: kept, asked: [...asked], height: Math.max(viewport.height, Math.min(tall, TALLEST)), ...(inner || tall > TALLEST ? { cut: true } : {}), ...(drawn.past ? { past: createHash("sha256").update(steady(replaced(drawn.past).replaceAll(encodeURIComponent(origin), ""))).digest("hex").slice(0, 16) } : {}) };
 }
 
 // The font rules of a stylesheet, one to a line, as the page's own are read:

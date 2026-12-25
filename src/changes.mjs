@@ -45,15 +45,17 @@ export function labelOf({ subject = "", pages = [], parts = [], files = [] }) {
 // pages import (a date format, a data query) changes no page's look by
 // being edited, so it counts only for a page that owns it, or where it only
 // holds words (owned.words)
-export const DRAWS = /\.(?:[cm]?[jt]sx|vue|svelte|astro|mdx|css|scss|sass|less|styl|html|json|png|jpe?g|gif|webp|avif|svg|mp4|webm|woff2?)$/;
+export const DRAWS = /\.(?:[cm]?[jt]sx|vue|svelte|astro|mdx|css|scss|sass|less|styl|html|json|md|png|jpe?g|gif|webp|avif|svg|mp4|webm|woff2?)$/;
 
+// A page's own file, by its framework's folders
+const PAGE_FILE = /(?:^|\/)app\/(?:.*\/)?page\.[jt]sx?$|(?:^|\/)(?:pages|routes|views|screens)\/(?!api\/)(?:.*\/)?(?!_)[^/]+\.(?:[jt]sx?|vue|svelte|astro)$/;
 // What a set of changed files means in pages and parts. owned: pageFiles'
 // map; parts: backendParts; calls: pageParts; round: what stands round every
 // page (roundPages); over: route path → what its layouts show, where the
 // framework goes by their files' names (layoutsOver). A page changed when what it shows did: its own files, or
 // a component or style it shares with others (a header in its layout, a
 // card), as each page reaches them by its imports
-export function whatChanged(files, { owned, parts, calls, round = new Set(), over = new Map() }) {
+export function whatChanged(files, { owned, parts, calls, round = new Set(), over = new Map(), has = null }) {
   const changed = files instanceof Set ? files : new Set(files);
   const reach = owned.reach ?? new Map([...owned].map(([path, own]) => [path, { own, seen: new Set(own) }]));
   const everywhere = [...round].filter((f) => changed.has(f));
@@ -73,7 +75,9 @@ export function whatChanged(files, { owned, parts, calls, round = new Set(), ove
     const used = calls.get(path).filter((p) => keys.has(`${p.kind}:${p.name}`)).map((p) => ({ kind: p.kind, name: p.name }));
     byPage[path] = { ...byPage[path], parts: [...new Map(used.map((p) => [`${p.kind}:${p.name}`, p])).values()].sort((a, b) => byText(`${a.kind}:${a.name}`, `${b.kind}:${b.name}`)) };
   }
-  return { pages, shared, parts: partsChanged, pagesBehind, byPage };
+  // A page's own file that is there no more: no page of today's says so
+  const gone = has ? [...changed].filter((f) => PAGE_FILE.test(f) && !has(f)).sort(byText) : [];
+  return { pages, shared, parts: partsChanged, pagesBehind, byPage, ...(gone.length ? { gone } : {}) };
 }
 
 // What whatChanged goes by, from a scan: each page's files, the backend parts
@@ -97,8 +101,8 @@ async function readRules(scan) {
 }
 async function readParts(scan) {
   const owned = await pageFiles(scan.ctx, scan.routes, scan.app ? `${scan.app}/` : "");
-  const parts = await backendParts(scan.ctx, owned.reached);
-  return { owned, parts, calls: new Map(), ...(await roundPages(scan.ctx, owned, parts)), over: await layoutsOver(scan.ctx, owned) };
+  const parts = await backendParts(scan.ctx, owned.reached), files = new Set(scan.ctx.files);
+  return { owned, parts, calls: new Map(), ...(await roundPages(scan.ctx, owned, parts)), over: await layoutsOver(scan.ctx, owned), has: (file) => files.has(file) };
 }
 // What the layouts round each page draw, found by their names (Next.js's
 // app/layout.tsx, SvelteKit's +layout.svelte): their files, and the

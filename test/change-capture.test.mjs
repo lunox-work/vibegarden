@@ -365,3 +365,26 @@ test("what a canvas shows is in the copy, a frame keeps its place, and what no p
   assert.ok(first.past && last.past && first.past !== last.past, "a row further down a list");
   assert.equal(plain.past, undefined);
 });
+
+test("words no picture has are told apart, a chart that grows is drawn to its end, and a name made up afresh is no news", async (t) => {
+  const grows = `<canvas id="c" width="200" height="100"></canvas><script>const x=document.getElementById("c").getContext("2d"),from=Date.now();x.fillStyle="teal";(function draw(){const part=Math.min(1,(Date.now()-from)/200);x.clearRect(0,0,200,100);x.fillRect(20,0,60,90*part);if(part<1)requestAnimationFrame(draw)})()</script>`;
+  const pages = {
+    "/chart": grows, "/shut": "<div style='display:none'>Delete it?</div>", "/shut-2": "<div style='display:none'>Delete all of it for good?</div>",
+    "/faq": "<details><summary>Refunds</summary><p>Within a week</p></details>", "/faq-2": "<details><summary>Refunds</summary><p>Within a month</p></details>",
+    "/slides": "<div style='width:300px;overflow:hidden;white-space:nowrap'><p style='display:inline-block;width:300px'>One</p><p style='display:inline-block;width:300px'>Two</p></div>", "/slides-2": "<div style='width:300px;overflow:hidden;white-space:nowrap'><p style='display:inline-block;width:300px'>One</p><p style='display:inline-block;width:300px'>Three</p></div>",
+    "/id": "<p hidden>Ref 0b9f1c52-7a3e-4c1d-9a56-1f2e3d4c5b6a</p>", "/id-2": "<p hidden>Ref 7c1d2e3f-1a2b-4c3d-8e9f-a0b1c2d3e4f5</p>",
+    "/style": "<x-a></x-a><script>document.querySelector('x-a').attachShadow({mode:'open'}).innerHTML='<style>b{color:red}</style><b>Hi</b>'</script>", "/style-2": "<x-a></x-a><script>document.querySelector('x-a').attachShadow({mode:'open'}).innerHTML='<style>b{color:red;margin:0}</style><b>Hi</b>'</script>",
+  };
+  const server = createServer((req, res) => { res.writeHead(200, { "content-type": "text/html" }); res.end(`<!doctype html><body><h1>Plans</h1>${pages[req.url] ?? ""}</body>`); }).listen(0, "127.0.0.1");
+  await new Promise((done) => server.once("listening", done));
+  const browser = await launchBrowser({ installs: false });
+  t.after(async () => { await browser.close(); server.close(); });
+  const at = versionAt(new URL(`http://127.0.0.1:${server.address().port}/`), "/nowhere");
+  const all = Object.fromEntries(await Promise.all(Object.keys(pages).map(async (address) => [address, await capture(browser, at, { address, at: "2026-01-01T00:00:00Z", role: "guest", journeys: [] })])));
+  for (const one of ["/shut", "/faq", "/slides"]) assert.ok(all[one].past && all[one].past !== all[`${one}-2`].past, `${one}: other words`);
+  for (const one of ["/id", "/style"]) assert.equal(all[one].past, all[`${one}-2`].past, `${one}: nothing a person would read`);
+  // Its last frame, not the first: something is drawn in it
+  const drawn = /data-vg-drawn="\d+"\]\{background-image:url\("(data:image\/png[^"]+)"/.exec(all["/chart"].html)?.[1], page = await browser.newPage();
+  const filled = await page.evaluate(async (url) => { const image = new Image(); image.src = url; await image.decode(); const c = document.createElement("canvas"); c.width = 200; c.height = 100; const x = c.getContext("2d"); x.drawImage(image, 0, 0); return x.getImageData(50, 88, 1, 1).data[3]; }, drawn);
+  assert.equal(filled, 255);
+});

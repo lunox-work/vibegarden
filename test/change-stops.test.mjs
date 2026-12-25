@@ -105,3 +105,9 @@ test("once fixed the five stay and every counted change made since is listed bef
   assert.deepEqual(fixedStops(list.filter((c) => c.id !== "#9"), five, new Set(), dated(change(9)).at), ["#12", "#11", "#7", "#5", "#3", "#1"], "the newest of the five gone: #8, older than it was, isn't taken for made since");
   assert.equal(fixedStops(history(3), ["#x"]), null);
 });
+
+test("a change that only took pages away counts, and a page of the app's own called Tests is no test", () => {
+  assert.equal(counts(change(1, { pages: [], gone: ["app/old/page.tsx"], files: [{ path: "app/old/page.tsx" }] })), true);
+  assert.equal(counts(change(1, { pages: ["/tests"], files: [{ path: "app/tests/page.tsx" }] })), true);
+  assert.equal(counts(change(1, { pages: ["/tests"], files: [{ path: "app/tests/page.test.tsx" }] })), false);
+});
