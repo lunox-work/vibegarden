@@ -18,7 +18,7 @@ The skill is linked, not copied, so edits to `skills/vibegarden/` reach both age
 1. Bump the version (`npm version <x.y.z> --no-git-tag-version`), the `"vibegarden": "^x.y.z"` line in `skills/vibegarden/builders.md`, and `version` in `.claude-plugin/plugin.json` and `.codex-plugin/plugin.json`; `test/skill.test.mjs` checks they match.
 2. `npm run test:unit`, `npm test`, then review `npm pack --dry-run`.
 3. Merge it to `main`. That is the release: `.github/workflows/release.yml` runs CI on every push to `main`, then publishes to npm if `package.json` holds a version npm doesn't have yet. A merge that leaves the version alone publishes nothing. If CI fails, nothing is published, and the next push to `main` that passes publishes it. A published version can't be replaced: a mistake in one is fixed by the next. Lovable and Bolt import the skill from this repository on GitHub, `npx skills add lunox-work/vibegarden` reads it too, and the Claude Code and Codex plugins install from it (`.claude-plugin/`, `.codex-plugin/`, `.agents/plugins/`), so the published skill is whatever `main` holds.
-4. Try the release as a newcomer would: `npm run try -- --published` (see Trying it as a newcomer below), and tell the person what you tried, for the product page they keep (`LUNOX.md`).
+4. Try the release as a newcomer would: `npm run try -- --published` (see Trying it as a newcomer below), and tell the person what you tried.
 
 npm trusts that workflow by its file name in this repository ([trusted publishing](https://docs.npmjs.com/trusted-publishers)), so no token is stored and no security key is asked for at each release. A maintainer of the npm package with two-factor authentication sets this up once, and again if the file is renamed. npm drops a new setup that hasn't published within two days, so do it just before a release:
 
@@ -127,7 +127,6 @@ The tests in `stash/test/` belong to the work set aside on 2026-12-12 and don't 
 
 | Document | For |
 |---|---|
-| [Product](../LUNOX.md) | What Vibegarden is, the ideal user journey, what is built, what is missing and the technical limits. Kept by hand: agents read it, never edit it |
 | [Architecture](architecture.md) | The pipeline, the modules, `flow.json`, the viewer's parts, lasting decisions, testing and gotchas |
 | [Viewer rules](viewer-rules.md) | Tree marks, journeys, page states and the nursery |
 | [Sign-in rules](sign-in-rules.md) | Sign-in, session copying and demo logins |
