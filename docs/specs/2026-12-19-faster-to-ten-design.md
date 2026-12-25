@@ -1,6 +1,6 @@
 # Faster to ten changes worth opening
 
-Status: built 19 December 2026, unreleased.
+Status: built 19 December 2026, released in 0.6.10.
 
 Since then: 5 is replaced: installs no longer start inside a change's turn or in a second round, but one set at a time beside a walk of the versions, whose versions on those sets go last ([walk the history](2026-12-19-walk-history-design.md)).
 

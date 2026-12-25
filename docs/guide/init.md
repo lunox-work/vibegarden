@@ -29,7 +29,7 @@ The first `npx vibegarden` you run at a terminal in a Vite or Next.js app runs `
 It says what it will do, then does it, asking nothing, at a terminal or from a script or an agent alike:
 
 - It installs vibegarden with your package manager (npm, pnpm, yarn or bun). Where the pnpm or yarn on your computer won't start (corepack's shim can't start pnpm 12, for one), it runs the version your `packageManager` names through npx instead, and says so; where that won't start either, it changes nothing and says which command failed and the line to run yourself. If the install stops, it puts `package.json` and the lockfile back as they were and says whether `node_modules` changed. pnpm 10 and later hold back build scripts your app hasn't allowed (esbuild's, say); init lets that stay a note rather than stop the install, says which ones, and leaves allowing them to you (`pnpm approve-builds`). Vibegarden needs none. A copy linked from a checkout (`npm link vibegarden`) stays out of `package.json`.
-- On Vite, it adds the plugin to `vite.config.*` (also where the config is a function, or keeps its plugins in a list of its own first). A Vite app with no `vite.config` but its own `index.html` (Vite's vanilla template) gets a `vite.config.js` with just the plugin.
+- On Vite, it adds the plugin to `vite.config.*` (also where the config is a function, or keeps its plugins in a list of its own first). A Vite app with no `vite.config` but its own `index.html` (Vite's vanilla template) gets a `vite.config.mjs` (`vite.config.js` where its `package.json` has `"type": "module"`) with just the plugin.
 - On Next.js, it adds the route, and the bubble's two lines in the root layout (`app/layout.tsx`), loaded in development only, and in `pages/_document` when the app has a pages folder too. It also wraps what `next.config` exports, in development only, so a demo login can open pages your server checks; a build gets your own config as it was. Next 14 and older get `experimental.serverComponentsExternalPackages`, the name they know, in place of `serverExternalPackages`.
 - On a static Next.js site (`output: "export"`), it adds no route, since `next build` can't export one: the wrapped `next.config` alone serves `/vibegarden` in your dev server. Versions 0.6.14 and older wrote a route there that stopped the build; run `init` again and it is taken out, unless you changed it. `--preview` needs the route, so it sets nothing up on such a site.
 - On both, it adds a hook to `.claude/settings.json` at the root of your repository, for [the line in Claude Code](#the-line-in-claude-code). Never with `--preview`.
@@ -39,7 +39,7 @@ It changes `package.json`, the lockfile, the dev config and, on Next.js, the rou
 
 While vibegarden installs, it gets the browser that takes the pictures ready (Playwright, and Chromium when you have no Chrome: about a minute, once per computer), before it changes your dev config, so a dev server that restarts for the change takes pictures at once; if that fails it says why, and the garden has no pictures until `init` is run again. For an app with database migrations it also installs the SQL reader ([settings](settings.md#what-it-installs-and-where)).
 
-Last, it gives the garden's address on your running dev server (else the port your setup names), and at a terminal opens your app once its dev server serves the garden, or the garden itself where the app has no `index.html` of its own. `--no-open` keeps it closed.
+Last, it gives the garden's address on your running dev server (else the port your setup names), and on Vite, at a terminal, opens your app once its dev server serves the garden, or the garden itself where the app has no `index.html` of its own. On Next.js it only gives the address. `--no-open` keeps it closed.
 
 For Next.js App Router, start `next dev --hostname localhost` and open `http://localhost:3000/vibegarden`, using the port that Next prints.
 
@@ -63,7 +63,7 @@ When a Claude Code turn ends having changed a page, or something behind one, you
 Vibegarden: edited Checkout and Cart. See it on the tree: http://localhost:5173/vibegarden/#change=4f1c2d3e
 ```
 
-The link opens that change in the garden: its first page before and after once the garden has compared it, else its card in **Changes**. Where no garden of the app is running, the line gives the command that brings one up.
+The link opens that change in the garden: every page it changed before and after once the garden has compared one, else its card in **Changes**. Where no garden of the app is running, the line gives the command that brings one up.
 
 - It speaks for pages, components, styles, API routes, server actions, migrations, the database schema and rules in the code. A question says nothing, and neither do docs, tests, configs, formatting, comments and types.
 - It works from your files and your routes, asks no model, and says nothing to the agent. It never stops an edit or a turn, and any error is silence. It takes about a second at the end of a turn that changed code, and a few in a large app.

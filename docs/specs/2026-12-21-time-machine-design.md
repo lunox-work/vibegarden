@@ -1,6 +1,6 @@
 # Time machine: click a date in Changes to see the app as it was
 
-Status: designed 21 December 2026; phases 1 and 2 built (the day is a button; the tree, the pictures and the bar follow it; an old version's packages are installed as for a comparison). Phase 3's held live updates and paler later changes are in too. Merged 23 December 2026, with closing the garden or starting it again ending the versions under way, no day offered where the garden takes no pictures, and tests (`test/time-machine.test.mjs`).
+Status: designed 21 December 2026; phases 1 and 2 built (the day is a button; the tree, the pictures and the bar follow it; an old version's packages are installed as for a comparison). Phase 3's held live updates and paler later changes are in too. Merged 23 December 2026 and released in 0.6.11, with closing the garden or starting it again ending the versions under way, no day offered where the garden takes no pictures, and tests (`test/time-machine.test.mjs`).
 
 Since then: which version a day opens, the order versions are made in and how many are kept changed on 23 December 2026 ([below](#the-right-version-and-limits-23-december-2026)).
 Since then (23 December 2026, later): the reel and the list go by change in place of day, five of them, only those are made ready ahead of a click, a scroll zooms the tree again and no longer leads, and the reel stands still with every date in view ([five stops](2026-12-23-five-stops-design.md)).

@@ -2,6 +2,16 @@
 
 What changed in each release of the [`vibegarden`](https://www.npmjs.com/package/vibegarden) package, newest first. Dates are when the version reached npm. A release is a version bump merged to `main` ([how](docs/development.md#release)).
 
+## Unreleased
+
+- **A change's card counts what it changed:** "4 visual" for pages that look different, "2 logic" for rules, migrations and the code behind the pages. The count of logic turns the card over, in place of pointing at the time. A click anywhere else on the card opens its pages before and after, and its date puts the tree at that change.
+- Over a before and after, each page with a logic change has a button of its own, and **Behind the scenes** has what changed on no page. The heading **Backend** is now **Logic change**.
+- **Every place that looks different says why:** "Looks different here" is gone. A very small one is shown five times larger beside its place.
+- One cause is said once. What a wider sidebar or a new layout only moved along is no longer listed, and the same change on several cards is one line.
+- More rules are read: roles, sign-ins, required fields, limits by plan, what sorts or cuts a list, and who a button is shown to.
+- More is said of the code behind the pages (tRPC's procedures, a webhook's events, an email sent, a file renamed or moved) and of migrations (defaults, foreign keys, unique columns, scheduled jobs removed). Tidying the code says nothing.
+- A change inside a closed menu, a select's choices or a stylesheet another one takes in is no longer missed.
+
 ## 0.6.15 (2026-12-24)
 
 - `npx vibegarden init` no longer breaks `next build` on a static Next.js site (`output: "export"`). Such a site gets no route file: the dev server serves `/vibegarden` without one. If 0.6.13 or 0.6.14 set yours up, run `npx vibegarden@latest init` again: it takes the route out.

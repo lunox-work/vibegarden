@@ -1,6 +1,6 @@
 # Init on first use
 
-Status: built 24 December 2026.
+Status: built 24 December 2026, released in 0.6.14.
 
 ## Why
 

@@ -2,7 +2,7 @@
 
 What a named example did before and after a change, in a local garden. The [README](../../README.md#changes) has the short version; the design is in [behaviour history](../specs/2026-12-16-behavior-history-design.md).
 
-Filter **Changes** by a named behaviour to see the entries that match it. In a local garden, **Behaviour** under an entry shows what the same example did before and after a prompt or commit. **Replay example** runs it again. **Find when this changed** checks the same example on up to twelve Git revisions, with a reason for any version the runner couldn't compare. **Keep this outcome** lets you choose the result to check against on subsequent changes. These results live in the garden's output folder on your machine. Once the pages are ready before and after, the garden runs the examples you configured on every change they match, in the background, so a comparison opens at once.
+Filter **Changes** by a named behaviour to see the entries that match it. In a local garden, **Behaviour** under an entry shows what the same example did before and after a prompt or commit. **Replay example** runs it again. **Find when this changed** checks the same example on up to twelve Git revisions, with a reason for any version the runner couldn't compare. **Keep this outcome** lets you choose the result to check against on subsequent changes. These results live in the garden's output folder on your machine. Once the pages are ready before and after, the garden runs the examples you configured on every change in the list they match, in the background, so a comparison opens at once.
 
 ## Set it up
 

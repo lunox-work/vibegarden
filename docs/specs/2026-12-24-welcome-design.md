@@ -1,6 +1,6 @@
 # Welcome: the first visit
 
-Status: built 24 December 2026, unreleased.
+Status: built 24 December 2026, released in 0.6.13.
 
 The card that says what the tree is ("Your whole app") showed only to someone who pointed at the trunk. A person who has just opened their first garden doesn't know to do that. So the first time, the garden says it unasked, and shows where the words live.
 

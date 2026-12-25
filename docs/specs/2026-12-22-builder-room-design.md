@@ -1,6 +1,6 @@
 # Room in a builder's preview: one left panel at a time
 
-Status: built 22 December 2026 on the `lovable-ui` branch, not released. Seen in a browser on the sample garden at 390, 900, 1200 and 1440 px; three look problems found there were fixed after (a squeezed app name, a copy icon on Got it, empty space in the tip).
+Status: built 22 December 2026, released in 0.6.11. Seen in a browser on the sample garden at 390, 900, 1200 and 1440 px; three look problems found there were fixed after (a squeezed app name, a copy icon on Got it, empty space in the tip).
 
 ## Why
 

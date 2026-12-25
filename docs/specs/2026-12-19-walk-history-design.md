@@ -1,6 +1,6 @@
 # Walk the history: comparisons ahead by version, not by change
 
-Status: built 20 December 2026, unreleased, on top of [warm copies](2026-12-19-warm-copies-design.md), [faster history](2026-12-19-faster-history-design.md) and [faster to ten](2026-12-19-faster-to-ten-design.md). Measured in [the run note](../runs/2026-12-20-walk-history.md). On the lab's app from zero, ten changes worth opening came in 772 s, where they had taken 1,468 s, and none came in late. That is short of the 8 minutes aimed at, because the walk waits on installs. Where the build differs from the design below, and what "Measure, then decide" came to, is under [Built](#built).
+Status: built 20 December 2026, released in 0.6.10, on top of [warm copies](2026-12-19-warm-copies-design.md), [faster history](2026-12-19-faster-history-design.md) and [faster to ten](2026-12-19-faster-to-ten-design.md). Measured in [the run note](../runs/2026-12-20-walk-history.md). On the lab's app from zero, ten changes worth opening came in 772 s, where they had taken 1,468 s, and none came in late. That is short of the 8 minutes aimed at, because the walk waits on installs. Where the build differs from the design below, and what "Measure, then decide" came to, is under [Built](#built).
 
 Since then (23 December 2026, later): the changes compared beforehand are the five shown, one after another, so there is no window to fill and no `SHOWN` to reach ([five stops](2026-12-23-five-stops-design.md)). The walk by version stands.
 

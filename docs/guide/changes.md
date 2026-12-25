@@ -16,7 +16,7 @@ It starts with five changes from your app's history, the first at the top and th
 | 2 | halfway between 3 and 1 |
 | 1, **Live** | the latest one that touched a page (**Latest** in a saved file, or while your app is stopped) |
 
-Each is a prompt you typed to Claude Code, or a commit no prompt made (one built in Lovable, a hand edit) by its subject, under whoever made it, with how many pages look different after it (**4 visual**) and how many things changed behind them (**2 logic**). Halfway is counted in changes, not in days. An app with fewer than five changes has fewer rows.
+Each is a prompt you typed to Claude Code, a commit no prompt made (one built in Lovable, a hand edit) by its subject, or what you haven't committed yet (**Not committed yet**), under whoever made it, with how many pages look different after it (**4 visual**) and how many things changed behind them (**2 logic**). Halfway is counted in changes, not in days. An app with fewer than five changes has fewer rows.
 
 - **Click a change's date** to see the tree as that change left the app, from its pages before and after too.
 - **Click its card**, anywhere on it, to see every page it changed before and after, one under another, in the tree's place. The card is filled while they are shown. The arrow over the list goes back to the tree, which stays at the version it was at.
@@ -24,9 +24,9 @@ Each is a prompt you typed to Claude Code, or a commit no prompt made (one built
 - **Click its count of logic** and the card also turns over to the rules, migrations and code behind the pages it changed, each line opening on its code. Again turns it back.
 - **Point at a change's time** for its commit's number, which opens the commit, where the repository is on GitHub, GitLab or Bitbucket.
 - **One still on its way says Building.** Click it and it goes next.
-- **The five hold still, and what you make next is added.** Once all five are ready they are never picked again. Every prompt or commit made after that which touches a page is added at the foot as the new **Live**, and none leaves. One of those that looks the same before and after is left out; your own prompts stay. Changes to tests, docs or tooling alone are never listed. Until the five are ready, one that turns out to look the same gives its place to a change close by, the one whose code changed most of what a page shows.
+- **The five hold still, and what you make next is added.** Once all five are ready they are never picked again. Every prompt, commit or uncommitted edit made after that which touches a page is added at the foot as the new **Live**, and none leaves. One of those that looks the same before and after is left out; your own prompts stay. Changes to tests, docs or tooling alone are never listed. Until the five are ready, one that turns out to look the same gives its place to a change close by, the one whose code changed most of what a page shows.
 
-A box at the foot takes your next prompt; sending it from the garden is coming soon.
+A box at the foot takes your next prompt, and **Send** hands it to your coding agent, in beta ([where it goes](../../README.md#send-to-your-agent)).
 
 **Timeline**, in the bar over the list, opens the same prompts and changes as a timeline, a line or two each, in a panel of its own over the list.
 
@@ -65,7 +65,7 @@ The local garden opens each changed page at both revisions, works out where they
 - **By version.** It opens each revision it needs once, with every page any change wants of it, in a copy of the app that stays running.
 - **As Visitor where it is the same.** A user who sees what a visitor sees (no sign-in, no demo login that gets in) is compared only on their own pages.
 - **Signed-in pages** open with a demo login made from that version's code, showing none of your data. On Supabase their lists have the same few sample rows on both sides, so a change to a card or a table row shows. A version that still stops at a sign-in opens with the one the garden has saved, or offers **Sign in**; once you have signed in, every change that stopped there opens again.
-- **A deadline.** A comparison has a minute and a half: past that it says “Opening both versions took too long, so the garden stopped.”, with **Try again**. After three revisions in a row that take too long the garden stops comparing ahead. Where another garden on the same app already compares, a change says “4 pages”, each compared when you open it.
+- **A deadline.** A comparison has a minute and a half: past that it says “Opening both versions took too long, so the garden stopped.”, with **Try again**. After three changes in a row that take too long the garden stops comparing ahead. Where another garden on the same app already compares, a change says “4 pages”, each compared when you open it.
 - **Tried again.** One of the changes shown that took too long or failed is compared twice more, after the rest. Until then it says Building. Given up on, its pages aren't counted.
 - A history that couldn’t be read says so at the top of the list, with **Try again**.
 
