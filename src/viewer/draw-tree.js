@@ -58,6 +58,7 @@ function draw(now) {
   // A stage with no size (a page going away) has nothing to draw on
   if (!model || !canvas.width || !canvas.height) { hideAppTag(); return; }
   drawSnow(now);
+  drawPetals(now);
   // With more than one journey the one tree stands on its lawn, the people
   // behind the trunk drawn before it and those in front after (garden.js)
   const inGarden = gardenShown(), showGarden = inGarden && !bedOpenOn(model);

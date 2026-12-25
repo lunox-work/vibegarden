@@ -131,9 +131,10 @@ function refreshTree({ from, camFrom, moved, growing, grew, rolesChanged }, runn
   // Labels are laid out for where the move lands (draw-tree.js)
   positionPoints({ decide: !camAnim });
 }
-// Two trees with every page in the same place at the same girth
+// Two trees with every page in the same place at the same girth, on the same
+// kind of tree
 function sameShape(a, b) {
-  if (!a || !b || a.empty || b.empty || a.info.size !== b.info.size) return false;
+  if (!a || !b || a.empty || b.empty || a.info.size !== b.info.size || a.plum !== b.plum) return false;
   for (const [id, n] of b.info) {
     const m = a.info.get(id);
     if (!m || Math.abs(m.pos.x - n.pos.x) > 0.01 || Math.abs(m.pos.y - n.pos.y) > 0.01 || Math.abs(m.weight - n.weight) > 1e-6) return false;

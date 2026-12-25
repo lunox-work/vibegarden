@@ -21,7 +21,9 @@ const PARTS = [
   "routes.js", // veins down the wood of the pages a person can click to, with their stops
   "sway.js", // gravity's partner: the tree at rest sways a little and its leaves flutter
   "fir.js", // the tree as a fir while Christmas is on: where its pages stand, and its needles
-  "festive.js", // Christmas: a star, lights and snow in season, and their toggle
+  "plum.js", // the tree as a plum in flower while Chinese New Year is on: its blossom and its wood
+  "new-year.js", // Chinese New Year: its dates, red pockets, gold ingots and petals
+  "festive.js", // the seasons and their switches; Christmas: a star, lights and snow, what the people wear, presents
   "reshape.js", // moving one tree into another when a live garden changes
   "garden.js", // one tree with a person round it for each view: the ring, the lawn, the two views
   "people.js", // the people round the tree: drawn, walking, locked and unlocked, and their planks
@@ -91,7 +93,7 @@ const TEST_HOOKS = "window.vibegardenTest = { openChanged: (id, path) => { const
 // live: { events: "/vibegarden/events" } in a page served by a host; a
 // saved file has none
 function viewerScript(testHooks, live, traffic) {
-  const shared = `const LIVE = ${JSON.stringify(live ?? null)};\nconst TRAFFIC = ${JSON.stringify(traffic ?? null)};\nconst CHRISTMAS = ${JSON.stringify(process.env.VIBEGARDEN_CHRISTMAS ?? null)};\n${sharedScript()}\n`;
+  const shared = `const LIVE = ${JSON.stringify(live ?? null)};\nconst TRAFFIC = ${JSON.stringify(traffic ?? null)};\nconst CHRISTMAS = ${JSON.stringify(process.env.VIBEGARDEN_CHRISTMAS ?? null)}, NEW_YEAR = ${JSON.stringify(process.env.VIBEGARDEN_LUNAR_NEW_YEAR ?? null)};\n${sharedScript()}\n`;
   return `(() => {\n"use strict";\n${shared}\n${PARTS.map(asset).join("\n")}\n${testHooks ? TEST_HOOKS : ""}\n})();`;
 }
 

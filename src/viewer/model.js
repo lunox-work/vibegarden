@@ -287,7 +287,9 @@ function buildTree(roleName, shape = null, only = null, whole = false) {
   const O = R.pos;
   // At Christmas the tree is a fir (fir.js); a sapling's own tree never is.
   // In a move it is the one it is leaving, then the one it is becoming
-  const fir = shape ? shape.fir : festive && !only ? layFir(R, onTree) : null;
+  const fir = shape ? shape.fir : festive === "christmas" && !only ? layFir(R, onTree) : null;
+  // At Chinese New Year it is a plum (plum.js), all of it or, in a move, so far
+  const plum = shape ? shape.plum ?? 0 : festive === "newYear" && !only ? 1 : 0;
   if (shape && fir) for (const n of info.values()) { n.pole = n === R || shape.pole.has(n.page.id); n.attach = shape.attach.get(n.page.id) ?? null; }
   if (shape) (function place(n) { for (const k of n.kids) { k.depth = n.depth + 1; k.theta = shape.theta.get(k.page.id); k.pos = shape.pos.get(k.page.id); place(k); } })(R);
   const fan = (n, a0, a1, all = n.kids) => {
@@ -353,7 +355,7 @@ function buildTree(roleName, shape = null, only = null, whole = false) {
     const bend = droop * Math.abs(chord.x);
     const head = unit(dir.x + chord.x * follow, dir.y + chord.y * follow + bend * 0.6);
     const rise = unit(chord.x, chord.y + lift * (1 - Math.abs(chord.y) * 0.5) - bend);
-    const b1 = (r1 - 0.5) * 0.22, b2 = (r2 - 0.5) * 0.18, nx = -chord.y, ny = chord.x;
+    const k = lerp(1, PLUM_BEND, plum), b1 = (r1 - 0.5) * 0.22 * k, b2 = (r2 - 0.5) * 0.18 * k, nx = -chord.y, ny = chord.x;
     const c1 = { x: p.x + head.x * len * 0.4 + nx * len * b1, y: p.y + head.y * len * 0.4 + ny * len * b1 };
     const c2 = { x: q.x - rise.x * len * 0.3 + nx * len * b2, y: q.y - rise.y * len * 0.3 + ny * len * b2 };
     // What grows on from q carries on the way the stem arrives
@@ -573,7 +575,7 @@ function buildTree(roleName, shape = null, only = null, whole = false) {
 
   const roots = makeRoots(R, rMax, only ? root.path : "");
   let minX = Infinity, maxX = -Infinity, maxY = -Infinity;
-  const m = { empty: false, role: roleName, whole, salt, all, byId, pages, info, linksFrom, root: R, branches, segments, roots, maxArc, rMax, ground, bed: shape ? shape.bed ?? null : ground.bed ?? null, sapling: only ? { id: root.id } : null, fir };
+  const m = { empty: false, role: roleName, whole, salt, all, byId, pages, info, linksFrom, root: R, branches, segments, roots, maxArc, rMax, ground, bed: shape ? shape.bed ?? null : ground.bed ?? null, sapling: only ? { id: root.id } : null, fir, plum };
   // Room round the tips for the leaves (leaves.js), which reach further on a
   // bigger crown
   const pad = 40 * Math.max(1, crownScale(m));
@@ -599,8 +601,10 @@ const ABSENT_PALE = 0.74;
 function woodColour(girth, status, absent = false) {
   const g = clamp(girth, 0, 1);
   const [a, b, t] = g < 0.35 ? ["twig", "bark", g / 0.35] : ["bark", "old", (g - 0.35) / 0.65];
-  const A = mixRgb(WOOD[a], WOOD_NIGHT[a]), B = mixRgb(WOOD[b], WOOD_NIGHT[b]);
-  let c = A.map((v, i) => lerp(v, B[i], t));
+  const wood = (day, night) => { const A = mixRgb(day[a], night[a]), B = mixRgb(day[b], night[b]); return A.map((v, i) => lerp(v, B[i], t)); };
+  let c = wood(WOOD, WOOD_NIGHT);
+  // A plum's is darker (plum.js)
+  if (model?.plum) c = wood(PLUM_WOOD, PLUM_WOOD_NIGHT).map((v, i) => lerp(c[i], v, model.plum));
   if (absent) { const P = mixRgb(PAL.paper[0], PAL.paper[1]); c = c.map((v, i) => lerp(v, P[i], ABSENT_PALE)); }
   return `rgb(${c.map(Math.round).join(",")})`;
 }

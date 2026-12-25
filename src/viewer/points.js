@@ -241,7 +241,7 @@ function labelPass() {
   const sel = selectedPage();
   // Every node, which no label may cover: a label over another page's node
   // would read as that page's
-  const nodes = model.branches.filter((n) => !hushed(n)).map((n) => { const at = stopSpot(n); return { n, ...toScreen(at.x, at.y) }; }), nr = model.fir ? baubleR() + NODE_RIM + 2 : nodeR() + NODE_RIM + 2;
+  const nodes = model.branches.filter((n) => !hushed(n)).map((n) => { const at = stopSpot(n); return { n, ...toScreen(at.x, at.y) }; }), nr = hungNodes() ? baubleR() * (inPlum() ? POCKET_H : 1) + NODE_RIM + 2 : nodeR() + NODE_RIM + 2;
   // Every page's own stem, for counting the wood a label would cross
   const wood = model.branches.map((n) => {
     const pts = n.segment.samples.filter((_, i) => i % 2 === 0).map((s) => ({ ...toScreen(s.x, s.y), r: s.r * cam.k }));

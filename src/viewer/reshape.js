@@ -125,7 +125,7 @@ function firFrame(fx, e) {
   // joined, or rises back there
   // A sapling (ground.js) keeps the young tree it is drawn from
   const beds = blendBeds(fx.from.bed, fx.to.bed, e);
-  const shape = { mix: { from: fx.from.salt, to: fx.to.salt, e }, pos: new Map(), weight: new Map(), theta: new Map(), split: new Map(), foot: new Map(), off: new Map(), rest: new Map(), saplings: new Map(), beds: new Map(), bed: beds.bed, extra: [], color: new Map(), fade: new Map(), fir: blendFir(fx.from.fir, fx.to.fir, e), attach: new Map(), pole: new Set() };
+  const shape = { mix: { from: fx.from.salt, to: fx.to.salt, e }, pos: new Map(), weight: new Map(), theta: new Map(), split: new Map(), foot: new Map(), off: new Map(), rest: new Map(), saplings: new Map(), beds: new Map(), bed: beds.bed, extra: [], color: new Map(), fade: new Map(), fir: blendFir(fx.from.fir, fx.to.fir, e), attach: new Map(), pole: new Set(), plum: (early ? fx.from : fx.to).plum };
   for (const id of fx.to.info.keys()) {
     const a = fx.from.info.get(id), b = fx.to.info.get(id);
     const pa = a ? a.pos : anchorIn(fx.from, fx.to, id), pb = b.pos;
@@ -383,7 +383,7 @@ function shapeAt(plan, e) {
   const { from, to, pages, sides: [A, B] } = plan;
   const beds = blendBeds(from.bed, to.bed, e);
   // A sapling (ground.js) keeps the young tree it is drawn from
-  const shape = { mix: { from: from.salt, to: to.salt, e }, pos: new Map(), weight: new Map(), theta: new Map(), bough: new Map(), leads: new Map(), forks: new Map(), hangs: new Map(), foot: new Map(), off: new Map(), rest: new Map(), saplings: new Map(), beds: new Map(), bed: beds.bed, extra: plan.extra, color: new Map(), fade: new Map() };
+  const shape = { mix: { from: from.salt, to: to.salt, e }, pos: new Map(), weight: new Map(), theta: new Map(), bough: new Map(), leads: new Map(), forks: new Map(), hangs: new Map(), foot: new Map(), off: new Map(), rest: new Map(), saplings: new Map(), beds: new Map(), bed: beds.bed, extra: plan.extra, color: new Map(), fade: new Map(), plum: lerp(from.plum, to.plum, e) };
   for (const p of pages.values()) {
     const { id, a, b } = p, pa = A.pos.get(id), pb = B.pos.get(id), any = b ?? a;
     shape.pos.set(id, { x: lerp(pa.x, pb.x, e), y: lerp(pa.y, pb.y, e) });

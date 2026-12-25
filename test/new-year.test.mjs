@@ -1,0 +1,146 @@
+// Chinese New Year on the tree (src/viewer/new-year.js, plum.js): a plum in
+// flower with a red pocket for each page and gold ingots for each plot, on by
+// itself in its season, and to be had beside Christmas from December
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { launchBrowser } from "../src/browser.mjs";
+import { renderHtml } from "../src/render.mjs";
+import { sampleGraph, withNursery } from "./fixtures/sample-graph.mjs";
+import { picturedSampleGraph } from "./fixtures/sample-pictures.mjs";
+
+// The date alone decides here (test/fixtures/own-sessions.mjs)
+delete process.env.VIBEGARDEN_CHRISTMAS;
+delete process.env.VIBEGARDEN_LUNAR_NEW_YEAR;
+let browser, dir;
+before(async () => {
+  dir = await mkdtemp(join(tmpdir(), "vibegarden-new-year-"));
+  await writeFile(join(dir, "index.html"), renderHtml(sampleGraph(), { testHooks: true }));
+  await writeFile(join(dir, "plots.html"), renderHtml(withNursery(await picturedSampleGraph(dir, { roles: ["guest", "member"] })), { testHooks: true }));
+  browser = await launchBrowser();
+});
+after(async () => { await browser?.close(); await rm(dir, { recursive: true, force: true }); });
+
+async function gardenOn(t, day, { file = "index.html", ...options } = {}) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce", colorScheme: "light", timezoneId: "UTC", ...options });
+  t.after(() => context.close());
+  const page = await context.newPage(), errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.clock.setFixedTime(new Date(`${day}T12:00:00Z`));
+  await page.goto(pathToFileURL(join(dir, file)).href);
+  await page.waitForFunction(() => document.querySelectorAll(".pt").length);
+  return { page, errors, star: page.locator("#festive"), flower: page.locator("#festiveNewYear") };
+}
+const kind = (page) => page.evaluate(() => (vibegardenTest.model.fir ? "fir" : vibegardenTest.model.plum ? "plum" : "leafy"));
+// Where the pages standing on the tree are, not those on the ground
+const places = (page) => page.evaluate(() => {
+  const standing = (n) => { for (let k = n; k; k = k.parent ? vibegardenTest.model.info.get(k.parent.id) : null) if (k.lie) return false; return true; };
+  return vibegardenTest.model.branches.filter(standing).map((n) => ({ path: n.page.path, x: n.pos.x, y: n.pos.y }));
+});
+
+test("each season has its own tree by itself, and both switches stay from December to the Lantern Festival", async (t) => {
+  // New Year's Day: 6 February 2027 and 3 February 2030, where Intl's Chinese calendar is a day out; 23 January 2031, near the earliest it comes
+  const days = [["2026-11-30", "leafy", false], ["2026-12-25", "fir", true], ["2027-01-22", "leafy", true], ["2027-01-23", "plum", true], ["2027-02-20", "plum", true], ["2027-02-21", "leafy", false], ["2030-01-19", "leafy", true], ["2030-02-17", "plum", true], ["2031-01-06", "fir", true], ["2031-01-09", "plum", true]];
+  await Promise.all(days.map(async ([day, tree, there]) => {
+    const { page, errors, star, flower } = await gardenOn(t, day);
+    assert.equal(await kind(page), tree, day);
+    assert.deepEqual([await star.isVisible(), await flower.isVisible()], [there, there], day);
+    assert.deepEqual(errors, []);
+  }));
+});
+
+test("one is on at most, off goes back to the ordinary tree, and the choice is remembered", async (t) => {
+  const { page, errors, star, flower } = await gardenOn(t, "2026-12-25");
+  const on = async () => [await star.getAttribute("aria-checked"), await flower.getAttribute("aria-checked"), await kind(page)];
+  const again = async () => { await page.reload(); await page.waitForFunction(() => document.querySelectorAll(".pt").length); return on(); };
+  assert.equal(await flower.getAttribute("role"), "switch");
+  assert.equal(await flower.getAttribute("aria-label"), "Chinese New Year mode");
+  assert.equal(await flower.getAttribute("title"), "Turn Chinese New Year on");
+  assert.deepEqual(await on(), ["true", "false", "fir"]);
+  await flower.click();
+  assert.equal(await flower.getAttribute("title"), "Turn Chinese New Year off");
+  assert.deepEqual(await on(), ["false", "true", "plum"]);
+  assert.deepEqual(await again(), ["false", "true", "plum"], "remembered");
+  await flower.click();
+  assert.deepEqual(await on(), ["false", "false", "leafy"]);
+  assert.deepEqual(await again(), ["false", "false", "leafy"], "remembered");
+  await star.click();
+  assert.deepEqual(await on(), ["true", "false", "fir"]);
+  // Back to Christmas's own: the New Year still comes by itself
+  await page.clock.setFixedTime(new Date("2027-02-06T12:00:00Z"));
+  assert.deepEqual(await again(), ["false", "true", "plum"]);
+  assert.deepEqual(errors, []);
+});
+
+test("the plum has every page where the ordinary tree has it, and a page opens from its red pocket", async (t) => {
+  const { page, errors, flower } = await gardenOn(t, "2027-02-06");
+  const plum = await places(page);
+  await flower.click();
+  const leafy = await places(page);
+  assert.ok(plum.length > 5);
+  assert.deepEqual(plum, leafy);
+  await flower.click();
+  await page.waitForFunction(() => { const n = vibegardenTest.model.branches.find((b) => b.page.path === "/pricing"), p = vibegardenTest.nodeOnScreen(n); return vibegardenTest.nodeAt(p.x, p.y) === n; });
+  const at = await page.evaluate(() => { const n = vibegardenTest.model.branches.find((b) => b.page.path === "/pricing"), p = vibegardenTest.nodeOnScreen(n), end = vibegardenTest.toScreen(n.segment.to.x, n.segment.to.y), r = document.getElementById("tree").getBoundingClientRect(); return { x: p.x + r.x, y: p.y + r.y, hangs: p.y - end.y }; });
+  assert.ok(at.hangs > 10, `it hangs ${at.hangs} px under its branch`);
+  await page.mouse.click(at.x, at.y);
+  await page.waitForFunction(() => document.querySelector(".app").dataset.mode === "replay" && document.getElementById("replayTitle").textContent === "Pricing");
+  assert.equal(await flower.isVisible(), false);
+  assert.deepEqual(errors, []);
+});
+
+test("pockets are red, ingots gold and leaves blossom, with nothing of them on the ordinary tree", async (t) => {
+  const { page, errors, flower } = await gardenOn(t, "2027-02-06", { file: "plots.html" });
+  const worn = async () => {
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)))));
+    return page.evaluate(() => {
+      const c = document.getElementById("tree"), d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data, out = { red: 0, pink: 0, green: 0 };
+      for (let i = 0; i < d.length; i += 4) {
+        const [r, g, b] = [d[i], d[i + 1], d[i + 2]];
+        if (r > 195 && g < 70 && b < 80) out.red++;
+        // plum4 and leaf3 (theme.js)
+        if (r === 239 && g === 179 && b === 195) out.pink++;
+        if (r === 85 && g === 120 && b === 70) out.green++;
+      }
+      const standing = (n) => { for (let k = n; k; k = k.parent ? vibegardenTest.model.info.get(k.parent.id) : null) if (k.lie) return false; return true; };
+      return { ...out, shapes: [...new Set(vibegardenTest.model.branches.filter(standing).flatMap((n) => n.crown?.leaves.map((l) => l[10] ?? "leaf") ?? []))].sort(), gifts: vibegardenTest.model.gifts?.map((g) => [g.fs.length, g.pile?.spots.length]) ?? [] };
+    });
+  };
+  const on = await worn();
+  assert.ok(on.red > 100 && on.pink > 100, JSON.stringify(on));
+  assert.equal(on.green, 0);
+  assert.deepEqual(on.shapes, ["bloom", "bud"]);
+  assert.ok(on.gifts.length > 0 && on.gifts.every(([pages, ingots]) => ingots === Math.min(pages, 15)), JSON.stringify(on.gifts));
+  await flower.click();
+  const off = await worn();
+  assert.deepEqual([off.red, off.pink, off.shapes, off.gifts], [0, 0, ["leaf"], []]);
+  assert.ok(off.green > 100);
+  assert.deepEqual(errors, []);
+});
+
+test("a press on a pile of ingots opens its plot", async (t) => {
+  const { page, errors } = await gardenOn(t, "2027-02-06", { file: "plots.html" });
+  await page.waitForFunction(() => vibegardenTest.model.gifts?.length && vibegardenTest.model.gifts.every((g) => g.pile));
+  const at = await page.evaluate(() => { const g = vibegardenTest.model.gifts.at(-1), p = vibegardenTest.toScreen(g.at.x, g.at.y + g.pile.tall * 0.3), r = document.getElementById("tree").getBoundingClientRect(); return { x: p.x + r.x, y: p.y + r.y, key: g.key }; });
+  await page.mouse.click(at.x, at.y);
+  await page.waitForFunction((key) => vibegardenTest.bedOpen?.key === key, at.key);
+  assert.deepEqual(errors, []);
+});
+
+test("the tree moves between all three with every page on it, and the people keep their coats", async (t) => {
+  const { page, errors, star, flower } = await gardenOn(t, "2026-12-25", { reducedMotion: "no-preference", file: "plots.html" });
+  const sane = (at) => page.evaluate((at) => { const m = vibegardenTest.moveFrame(at); return !m || m.branches.every((n) => Number.isFinite(n.pos.x + n.pos.y + n.arc1)); }, at);
+  for (const [button, tree] of [[flower, "plum"], [flower, "leafy"], [flower, "plum"], [star, "fir"]]) {
+    await button.click();
+    for (const at of [0.1, 0.45, 0.55, 0.9]) assert.ok(await sane(at), `${tree} at ${at}`);
+    await page.waitForFunction(() => !vibegardenTest.reshaping);
+    assert.equal(await kind(page), tree);
+  }
+  await flower.click();
+  const coats = await page.evaluate(() => { document.getElementById("appMenu").showPopover(); return [...document.querySelectorAll(".app-menu-user .coat")].map((c) => c.style.getPropertyValue("--coat-day")); });
+  assert.ok(coats.length >= 2 && !coats.includes("#a92f3c"), JSON.stringify(coats));
+  assert.deepEqual(errors, []);
+});

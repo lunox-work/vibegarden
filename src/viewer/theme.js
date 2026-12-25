@@ -40,6 +40,15 @@ const PALETTE = {
   fir0: ["#1d3a30", "#1c3a30"], fir1: ["#25473a", "#244739"], fir2: ["#2f5644", "#2d5543"], fir3: ["#3a664f", "#38654d"],
   fir4: ["#48785c", "#46775a"], fir5: ["#5b8c6c", "#598b6a"], fir6: ["#74a381", "#74a582"],
   firLine: ["#3a664f", "#86b696"],
+  // A plum's blossom (plum.js): seven pinks from the shade to the sun, the
+  // gold hearts of its flowers, and the petals that fall behind it
+  plum0: ["#c0627f", "#a04f6b"], plum1: ["#cf7590", "#b2607c"], plum2: ["#dc8aa2", "#c4738d"], plum3: ["#e79fb3", "#d3889f"],
+  plum4: ["#efb3c3", "#df9db1"], plum5: ["#f5c6d2", "#e9b3c3"], plum6: ["#fad9e1", "#f2cad5"],
+  plumLine: ["#c0627f", "#e9b3c3"], plumHeart: ["#d79a2b", "#e6b955"], petal: ["#eba9bb", "#d58da3"], petalDeep: ["#d98299", "#b9708a"],
+  // Its red pockets, and gold: their edge and the ingots (new-year.js). The
+  // red is truer than a broken page's terracotta, and nothing else has it
+  pocket: ["#cf2230", "#d63340"], pocketLit: ["#e23c45", "#e54e57"], pocketShade: ["#a31523", "#a71f2d"],
+  ingot: ["#e4b035", "#dfae42"], ingotLit: ["#fbe08a", "#f5d984"], ingotShade: ["#b07a1c", "#99701f"], ingotEdge: ["#8a5c12", "#664710"],
   // The outline of a leaf still to come, and the wash inside it
   leafLine: ["#4f7442", "#b4d494"], leafWash: ["#6e9152", "#8fb877"],
   pendingFill: ["rgba(225,230,208,.78)", "rgba(120,138,122,.3)"],

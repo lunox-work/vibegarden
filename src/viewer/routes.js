@@ -329,9 +329,11 @@ const nodeR = () => NODE_R * (0.6 + 0.4 * routeZoom());
 // its bough by a thread, swinging a little in its own time: bigger than a
 // node, matt, under a small cap. It says what a node says: a ball in its
 // line's colour for a page the browser opened, a clear one, its rim alone,
-// for a pending page
+// for a pending page. On a plum (plum.js) it is a red pocket hung the same way
+// (drawPocket, new-year.js)
 const BAUBLE_R = 1.7, BAUBLE_THREAD = 12;
-const baubled = (n) => !!model?.fir && !n.lie && !groundRootOf(n);
+const hungNodes = () => !!model?.fir || inPlum();
+const baubled = (n) => hungNodes() && !n.lie && !groundRootOf(n);
 // A bauble is a thing on the tree, so it grows with the tree as the view
 // comes closer: how many times its size at the whole tree's view, and its
 // radius on the screen now
@@ -369,11 +371,18 @@ function drawStops(vf, px) {
     const held = n === hotSec || n === focusSec || n.page === selectedPage() || n === routeHover?.source;
     const R = (held ? 1.3 : 1) * (ball ? baubleR() : r) * px;
     ctx.globalAlpha = nodeAlpha(n) * come * (n.fade ?? 1);
+    const traced = routeHover?.pages.has(n), pocket = ball && inPlum();
     if (ball) {
       // Swung about the end of its bough, on its thread, under its cap
       const sw = baubleSwing(n), len = s.to.y - p.y;
       p = { x: s.to.x + Math.sin(sw) * len, y: s.to.y - Math.cos(sw) * len };
       const q = px * baubleZoom(), ux = (s.to.x - p.x) / len, uy = (s.to.y - p.y) / len, cap = { x: p.x + ux * (R + 1.2 * q), y: p.y + uy * (R + 1.2 * q) };
+      if (pocket) {
+        ctx.strokeStyle = col("ingotShade"); ctx.lineWidth = 0.8 * q; ctx.lineCap = "butt";
+        ctx.beginPath(); ctx.moveTo(s.to.x, s.to.y); ctx.lineTo(p.x + ux * R * POCKET_H, p.y + uy * R * POCKET_H); ctx.stroke();
+        drawPocket(p, { x: ux, y: uy }, R, px, { colour, opened: n.page.status === "observed", solid: come * (n.fade ?? 1), ring: held || traced ? col(traced ? "flowStrand" : "nodeHeld") : null });
+        return;
+      }
       ctx.strokeStyle = col("baubleCap", 0.9); ctx.lineWidth = 0.7 * q; ctx.lineCap = "butt";
       ctx.beginPath(); ctx.moveTo(s.to.x, s.to.y); ctx.lineTo(cap.x, cap.y); ctx.stroke();
       ctx.lineWidth = 2.6 * q; ctx.beginPath(); ctx.moveTo(p.x + ux * (R - 0.4 * q), p.y + uy * (R - 0.4 * q)); ctx.lineTo(cap.x, cap.y); ctx.stroke();
@@ -397,7 +406,6 @@ function drawStops(vf, px) {
       ctx.fillStyle = round; ctx.beginPath(); ctx.arc(p.x, p.y, R, 0, Math.PI * 2); ctx.fill();
       ctx.strokeStyle = col("baubleShade", 0.22); ctx.lineWidth = 0.6 * px; ctx.beginPath(); ctx.arc(p.x, p.y, R - 0.3 * px, 0, Math.PI * 2); ctx.stroke();
     }
-    const traced = routeHover?.pages.has(n);
     if (held || traced) {
       ctx.strokeStyle = col(traced ? "flowStrand" : "nodeHeld"); ctx.lineWidth = NODE_RING * px;
       ctx.beginPath(); ctx.arc(p.x, p.y, R + (NODE_RIM + NODE_RING / 2) * px, 0, Math.PI * 2); ctx.stroke();

@@ -1,51 +1,75 @@
-// ---------- Christmas: a star, lights and a little snow ----------------------------------------
-// Through the season (December to Twelfth Night, 6 January, by this
-// computer's clock) the tree is a fir (fir.js) and wears three things and no
-// more: a gold star on its point, small warm lights among the needles, and a
-// few flakes falling behind everything. Decoration only: never hit, no words,
-// and nothing that could be read as a mark. So no baubles (a page's node is
-// a circle), no garlands (a line is a route), and no red but Santa's coat. The lights lie
-// under the lines, nodes and labels and keep clear of the nodes.
-// The switch in the footer, whose knob is the star, takes it all off and puts it back; the choice is
-// kept for every garden in this browser. VIBEGARDEN_CHRISTMAS=0
-// keeps the season away and 1 has it all year (src/render.mjs), for tests and
-// previews. Out of season there is no switch and nothing here draws
-const FESTIVE_KEY = "vibegarden:christmas", FESTIVE_MS = 600;
+// ---------- Dressed for the season: Christmas and Chinese New Year ------------------------------
+// Christmas (December to Twelfth Night, 6 January, by this computer's clock)
+// makes the tree a fir (fir.js) that wears three things and no more: a gold
+// star on its point, small warm lights among the needles, and a few flakes
+// falling behind everything. Chinese New Year (two weeks either side of the
+// day) makes it a plum in flower, with red pockets, ingots and petals
+// (plum.js, new-year.js). Decoration only: never hit, no words, and nothing
+// that could be read as a mark. So no baubles but the pages' own, no garlands
+// (a line is a route), and at Christmas no red but Santa's coat. The lights
+// lie under the lines, nodes and labels and keep clear of the nodes.
+// Each has a switch in the footer, a star and a plum flower, and one at most is
+// on: turning one on turns the other off. Both are there from December until
+// the Lantern Festival, so either can be had through the whole of it; in its
+// own season each is on by itself until turned off. Only what differs from
+// that is kept, for every garden in this browser. VIBEGARDEN_CHRISTMAS=0 and
+// VIBEGARDEN_LUNAR_NEW_YEAR=0 take one away, and 1 has it on all year
+// (src/render.mjs), for tests and previews. The rest of the year there are no
+// switches and nothing here draws
+const FESTIVE_MS = 600;
 const inSeason = (d = new Date()) => d.getMonth() === 11 || (d.getMonth() === 0 && d.getDate() <= 6);
-const festiveButton = $("festive"), season = CHRISTMAS === "1" || (CHRISTMAS !== "0" && inSeason());
-let festive = season && (() => { try { return localStorage.getItem(FESTIVE_KEY) !== "off"; } catch { return true; } })();
+// From December to the Lantern Festival
+const inFestivities = (d = new Date()) => d.getMonth() === 11 || (newYearDays(d) != null && newYearDays(d) <= 14);
+const LOOKS = {
+  christmas: { button: $("festive"), key: "vibegarden:christmas", set: CHRISTMAS, name: "Christmas", now: inSeason() },
+  newYear: { button: $("festiveNewYear"), key: "vibegarden:new-year", set: NEW_YEAR, name: "Chinese New Year", now: inNewYear() },
+};
+const always = Object.keys(LOOKS).find((k) => LOOKS[k].set === "1") ?? null;
+const offered = Object.keys(LOOKS).filter((k) => LOOKS[k].set !== "0" && (always || inFestivities()));
+// The one this time of year has on by itself, if any
+const seasonal = always ?? offered.find((k) => LOOKS[k].now) ?? null;
+const keptLook = (k) => { try { return localStorage.getItem(LOOKS[k].key); } catch { return null; } };
+const keepLook = (k, v) => { try { if (v) localStorage.setItem(LOOKS[k].key, v); else localStorage.removeItem(LOOKS[k].key); } catch {} };
+// What the tree is dressed for: "christmas", "newYear" or null
+let festive = seasonal && keptLook(seasonal) !== "off" ? seasonal : offered.find((k) => k !== seasonal && keptLook(k) === "on") ?? null;
 // How far each has come in, 0 to 1: the snow, and with it what the people
-// wear (dressedUp); and the lights, which go while Traffic is on, whose marks
-// glow too
-let snowK = festive ? 1 : 0, lightsK = 0, festiveT = 0;
+// wear (dressedUp); the petals; and the lights, which go while Traffic is on,
+// whose marks glow too
+let snowK = festive === "christmas" ? 1 : 0, petalsK = festive === "newYear" ? 1 : 0, lightsK = 0, festiveT = 0;
 
 function syncFestive() {
-  festiveButton.hidden = !season;
-  app.toggleAttribute("data-season", season);
-  festiveButton.setAttribute("aria-checked", String(festive));
-  festiveButton.title = festive ? "Turn Christmas off" : "Turn Christmas on";
+  $("festiveLooks").hidden = !offered.length;
+  app.toggleAttribute("data-season", offered.length > 0);
+  for (const [k, { button, name }] of Object.entries(LOOKS)) {
+    button.hidden = !offered.includes(k);
+    button.setAttribute("aria-checked", String(festive === k));
+    button.title = festive === k ? `Turn ${name} off` : `Turn ${name} on`;
+  }
 }
-festiveButton.addEventListener("click", () => {
-  festive = !festive;
-  try { localStorage.setItem(FESTIVE_KEY, festive ? "on" : "off"); } catch {}
+function setFestive(next) {
+  // Kept as it differs from the season's own: that one off, another on
+  for (const k of offered) keepLook(k, k === seasonal ? (next === k ? null : "off") : next === k ? "on" : null);
+  festive = next;
   syncFestive();
   // The tree moves into its other shape, as it does into a new snapshot's
   const from = reshapeFx?.last ?? model;
   if (from && !from.empty) refreshRole({ from, camFrom: { ...cam }, moved: false, growing: false, grew: growStart, rolesChanged: false });
   markWho();
   treeNeedsPaint = true;
-});
+}
+for (const [k, { button }] of Object.entries(LOOKS)) button.addEventListener("click", () => setFestive(festive === k ? null : k));
 syncFestive();
 
 // Moves them on, once a frame; true while any is coming or going
 function festiveTick(now) {
-  if (!season) return false;
-  const dt = festiveT ? Math.min(now - festiveT, 100) : 16, was = snowK + lightsK;
+  if (!offered.length) return false;
+  const dt = festiveT ? Math.min(now - festiveT, 100) : 16, was = [snowK, petalsK, lightsK];
   festiveT = now;
   const ease = (v, on) => (reduceMotion ? +on : clamp(v + (on ? dt : -dt) / FESTIVE_MS, 0, 1));
-  snowK = ease(snowK, festive);
-  lightsK = ease(lightsK, festive && !trafficOn);
-  return snowK + lightsK !== was;
+  snowK = ease(snowK, festive === "christmas");
+  petalsK = ease(petalsK, festive === "newYear");
+  lightsK = ease(lightsK, festive === "christmas" && !trafficOn);
+  return snowK !== was[0] || petalsK !== was[1] || lightsK !== was[2];
 }
 
 // Snow, first of all, so the tree, the lawn and every label are in front of
@@ -285,14 +309,16 @@ function giftsOf(m) {
     const n = fs.length, rows = n < 4 ? 1 : n < 9 ? 2 : 3;
     return { key, fs, lead: fs.reduce((a, b) => (b.lie.foot.y < a.lie.foot.y ? b : a)), at: { x: fs.reduce((t, k) => t + k.lie.foot.x, 0) / n, y: fs.reduce((t, k) => t + k.lie.foot.y, 0) / n }, cols: Math.ceil(n / rows), rows, unit };
   }).sort((a, b) => b.at.y - a.at.y);
+  if (festive === "newYear") m.gifts.forEach((gift) => pileClear(gift, m));
   return m.gifts;
 }
 // How a step along either side of a present's floor lies on the page
 const GIFT_CX = 0.8, GIFT_CY = 0.44;
-const giftTall = (gift) => gift.unit * (0.92 + ((hash(`gift:${gift.key}`) >> 4) % 3) * 0.1);
+const giftTall = (gift) => festive === "newYear" ? pileOf(gift).tall : gift.unit * (0.92 + ((hash(`gift:${gift.key}`) >> 4) % 3) * 0.1);
 // A present's outline on the lawn, in the tree's own measures: its two near
 // sides and its top. The pointer takes the present there, and it glows there
 function giftOutline(gift) {
+  if (festive === "newYear") return pileOutline(gift);
   const la = gift.unit * gift.cols, lb = gift.unit * gift.rows, h = giftTall(gift);
   const x = gift.at.x - GIFT_CX * (la - lb) / 2, y = gift.at.y - GIFT_CY * (la + lb) / 2, ax = GIFT_CX * la, ay = GIFT_CY * la, bx = -GIFT_CX * lb, by = GIFT_CY * lb;
   return [[x, y], [x + ax, y + ay], [x + ax, y + ay + h], [x + ax + bx, y + ay + by + h], [x + bx, y + by + h], [x + bx, y + by]];
@@ -308,6 +334,7 @@ function giftAt(m, w) {
   return null;
 }
 function drawPresent(gift, g, px, now, open = 0) {
+  if (festive === "newYear") return drawIngots(gift, g, px, open);
   if (!g || !gift.unit) return;
   const up = smooth(0, 1, g), seed = hash(`gift:${gift.key}`), [wrap, band] = GIFT_WRAPS[seed % GIFT_WRAPS.length];
   // Its height and its lid's
@@ -364,13 +391,13 @@ function drawPresent(gift, g, px, now, open = 0) {
   }
   ctx.restore();
   // Under the pointer or the keyboard the present glows, not the ground
-  if (!open && up >= 1 && gift.key === bedHotKey()) {
-    const p = giftOutline(gift);
-    ctx.save();
-    ctx.globalAlpha = 1;
-    ctx.beginPath(); p.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath();
-    ctx.fillStyle = col("plotGlow", 0.3); ctx.fill();
-    ctx.lineJoin = "round"; ctx.strokeStyle = col("plotGlow", 0.95); ctx.lineWidth = px * 2; ctx.stroke();
-    ctx.restore();
-  }
+  if (!open && up >= 1 && gift.key === bedHotKey()) giftGlow(giftOutline(gift), px);
+}
+function giftGlow(p, px) {
+  ctx.save();
+  ctx.globalAlpha = 1;
+  ctx.beginPath(); p.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath();
+  ctx.fillStyle = col("plotGlow", 0.3); ctx.fill();
+  ctx.lineJoin = "round"; ctx.strokeStyle = col("plotGlow", 0.95); ctx.lineWidth = px * 2; ctx.stroke();
+  ctx.restore();
 }

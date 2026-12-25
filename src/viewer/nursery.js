@@ -353,7 +353,7 @@ function bedHit(sx, sy) {
     ctx.restore();
     return hit ? bedOpen.key : null;
   }
-  // At Christmas a plot is its present (festive.js), also where it stands before the trunk
+  // In season a plot is its present, or its ingots (festive.js), also where it stands before the trunk
   if (festive) return giftAt(model, w);
   if (trunkHit(sx, sy)) return null;
   const r = Math.hypot(w.x, w.y / ISO), a = Math.atan2(w.x, -w.y / ISO) + bedA;
@@ -422,7 +422,7 @@ function positionStones() {
     b.classList.toggle("hot", b.dataset.key === hot);
     let at = null;
     for (const ring of m.bed.rings) for (const st of ring.stones) if (st.key === b.dataset.key) at = bedAt((st.a0 + st.a1) / 2, (ring.r0 + ring.r1) / 2);
-    // At Christmas on its present
+    // In season on its present
     const gift = festive ? giftsOf(m).find((o) => o.key === b.dataset.key) : null;
     if (gift) at = { x: gift.at.x, y: gift.at.y + giftTall(gift) / 2 };
     if (!at) continue;
@@ -593,9 +593,9 @@ function treeLayers(m) {
   try { for (const n of m.branches) crownOf(n); } finally { model = was; }
   const part = (keep) => ({ ...m, branches: m.branches.filter(keep), segments: m.segments.filter((s) => keep(s.node ?? s.owner)), ground: m.ground.filter(keep), crownMerge: null, layers: null });
   const wooded = (t) => { t.allWood = new Path2D(); for (const n of t.branches) if (n.secPath) t.allWood.addPath(n.secPath); return t; };
-  const opened = up.size ? wooded({ ...part((n) => up.has(n)), fir: null }) : null;
+  const opened = up.size ? wooded({ ...part((n) => up.has(n)), fir: null, plum: 0 }) : null;
   // Each young tree alone too, to push up out of the ground at its own foot
-  const each = new Map(growing.map((f) => { const own = new Set(offUnder(f)); return [f, wooded({ ...part((n) => own.has(n)), fir: null })]; }));
+  const each = new Map(growing.map((f) => { const own = new Set(offUnder(f)); return [f, wooded({ ...part((n) => own.has(n)), fir: null, plum: 0 })]; }));
   return (m.layers = { key, main: part((n) => !rest.has(n) && !up.has(n)), up: opened, each, back, front, growing });
 }
 // The tree without what lies on the ground or stands by the trunk: its
@@ -628,7 +628,7 @@ function drawSprouts(fs, now, a = 1) {
   const growth = GROW_MS ? clamp((now - growStart - SPROUT_DELAY_MS) / SPROUT_GROW_MS, 0, 1) : 1;
   for (const f of fs) {
     ctx.globalAlpha = was * a * (f.fade ?? 1);
-    // At Christmas it is a present (festive.js), which stands on no mound
+    // In season it is a present (festive.js), which stands on no mound
     if (!festive) drawSaplingFoot(f, growth, px);
   }
   for (const f of fs) {
@@ -639,7 +639,7 @@ function drawSprouts(fs, now, a = 1) {
     ctx.globalAlpha = was * a * (f.fade ?? 1);
     if (!festive) drawSprout(f, growth, px, now);
   }
-  // At Christmas each plot's seedlings are one present (festive.js), drawn
+  // In season each plot's seedlings are one present (festive.js), drawn
   // with the one of them nearest the front
   if (festive) for (const gift of giftsOf(model)) if (fs.includes(gift.lead)) {
     ctx.globalAlpha = was * a * (gift.lead.fade ?? 1);
@@ -731,7 +731,7 @@ function drawTreeLayers(now, m, inGarden) {
   // Back to front, so the nearer stand over the farther
   const plants = [...L.growing].sort((a, b) => b.lie.foot.y - a.lie.foot.y);
   const rises = plants.map((f, i) => ({ f, w: riseWindow(i, plants.length) })).map((o) => ({ ...o, ...burrowAt(p, o.w, true) }));
-  // At Christmas their present, unwrapped where it stands (festive.js)
+  // In season their present, unwrapped where it stands (festive.js)
   const gift = festive ? giftsOf(m).find((o) => plants.includes(o.lead)) : null;
   if (gift) drawPresent(gift, 1, px, now, seed.down);
   else if (seed.down < 1) for (const f of plants) {

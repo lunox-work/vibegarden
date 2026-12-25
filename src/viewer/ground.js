@@ -614,7 +614,7 @@ function drawBed(m, now, px, { only = null, omit = null } = {}) {
     // An open stone's earth gives way to its plot's cells as its trees
     // grow (fence.js); its outline still takes the pointer
     ctx.globalAlpha *= (st.alpha ?? 1) * (only ? 1 - plotShown(grow) : 1);
-    // At Christmas the presents stand on the grass (festive.js): no earth
+    // In season the presents, or ingots, stand on the grass (festive.js): no earth
     // until a plot opens, and the present glows under the pointer, not the ground
     const whole = ctx.globalAlpha;
     ctx.globalAlpha = whole * (festive ? smooth(0, 0.45, grow) : 1);

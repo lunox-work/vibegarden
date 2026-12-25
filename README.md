@@ -12,7 +12,7 @@ npx vibegarden
 
 ![Your web app, as a Christmas tree: a sample app with a bauble for each page, and the dates of its changes in a line under the tree](docs/images/sample-sitemap.webp)
 
-The tree opens in your browser. It comes from your routes and your git history, with no model involved. From 1 December to 6 January it is a Christmas tree; the star switch beside the sun/moon turns that off.
+The tree opens in your browser. It comes from your routes and your git history, with no model involved. From 1 December to 6 January it is a Christmas tree, and for two weeks either side of Chinese New Year a plum tree in flower, hung with red pockets. The star and flower switches beside the sun/moon turn either on or off, from December until the Lantern Festival.
 
 Click a change to see every page it touched before and after:
 

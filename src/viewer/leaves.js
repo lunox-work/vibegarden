@@ -270,8 +270,10 @@ function crownOf(n) {
     }
     for (const g of groups) { g.dx *= g.vis; g.dy *= g.vis; }
   }
+  // On a plum they are blossom (plum.js), all but a young tree's
+  const worn = model.plum && groundRootOf(n)?.lie.kind !== "sapling" ? blossomed(leaves, n.page.path, model.plum) : leaves;
   const twigsGrown = Math.max(0, ...twigs.map((tw) => tw.at + tw.len * 1.5), ...sprigs.map((sp) => sp.at + sp.len * 1.5));
-  return (n.crown = { twigs, sprigs, leaves, groups, twigsGrown, full: null, twigPath: null, plan });
+  return (n.crown = { twigs, sprigs, leaves: worn, groups, twigsGrown, full: null, twigPath: null, plan });
 }
 // The pieces of a page's crown at rest, counted on its own wood
 function restPieces(n, F) {
@@ -495,18 +497,27 @@ function leafPath(P, x, y, ux, uy, L) {
   P.bezierCurveTo(x + ux * L * 0.22 + vx * w, y + uy * L * 0.22 + vy * w, x + ux * L * 0.68 + vx * w * 0.75, y + uy * L * 0.68 + vy * w * 0.75, x + ux * L, y + uy * L);
   P.bezierCurveTo(x + ux * L * 0.68 - vx * w * 0.75, y + uy * L * 0.68 - vy * w * 0.75, x + ux * L * 0.22 - vx * w, y + uy * L * 0.22 - vy * w, x, y);
 }
+// A leaf's shape: a blade, a fir's frond, or a plum's flower or bud
+const leafShape = (l) => (!l[10] ? leafPath : l[10] === "bloom" ? bloomPath : l[10] === "bud" ? budPath : frondPath);
+// Which path of leafPaths a leaf goes in: its green, or past the greens the
+// blossom's pinks, and then the hearts of its flowers, a pink at a time, so a
+// flower covers the hearts of those behind it
+const isBlossom = (l) => l[10] === "bloom" || l[10] === "bud";
+const LEAF_PATHS = LEAF_TONES * 3;
 // A page's leaves as one path per green, for one layer, opened to g, added
 // to paths when given. pose, when the tree sways, says where each leaf is
 // this frame and which way it points (leafPose, sway.js). A plot opening
 // can hold a leaf back until its sprig reaches it.
-function leafPaths(leaves, back, g, pose = null, paths = Array.from({ length: LEAF_TONES }, () => null), reveal = null) {
+function leafPaths(leaves, back, g, pose = null, paths = Array.from({ length: LEAF_PATHS }, () => null), reveal = null) {
   for (let i = 0; i < leaves.length; i++) {
     const l = leaves[i];
     if (l[6] !== back) continue;
     const gi = Math.min(g >= 1 ? 1 : clamp((g - l[7] * 0.45) / 0.55, 0, 1), reveal?.(l) ?? 1);
     if (gi <= 0) continue;
     const at = pose ? pose(l, i) : l;
-    (l[10] ? frondPath : leafPath)((paths[l[5]] ??= new Path2D()), at[0], at[1], at[2], at[3], Math.max(l[4] * leafOpen(gi), 0.01));
+    const len = Math.max(l[4] * leafOpen(gi), 0.01), flower = isBlossom(l);
+    leafShape(l)((paths[l[5] + (flower ? LEAF_TONES : 0)] ??= new Path2D()), at[0], at[1], at[2], at[3], len);
+    if (l[10] === "bloom") heartPath((paths[l[5] + LEAF_TONES * 2] ??= new Path2D()), at[0], at[1], at[2], at[3], len);
   }
   return paths;
 }
@@ -534,7 +545,7 @@ function leafLines(leaves, back, g, o, phase, pose = null, lead = true) {
     const k = Math.ceil(a * LINE_STEPS) - 1;
     if (k < 0) continue;
     const at = pose ? pose(l, i) : l;
-    (l[10] ? frondPath : leafPath)((steps[k] ??= new Path2D()), at[0], at[1], at[2], at[3], len * Math.max(size, ahead));
+    leafShape(l)((steps[k] ??= new Path2D()), at[0], at[1], at[2], at[3], len * Math.max(size, ahead));
   }
   return steps;
 }
@@ -674,7 +685,7 @@ function drawLeafLayer(back, growth) {
   ctx.globalAlpha = 1;
   fillTones(merged(back ? "back" : "front", still, (ps) => mergePaths(ps.map((n) => fullLeaves(crownOf(n), back)))));
   if (moving.length) {
-    const paths = Array.from({ length: LEAF_TONES }, () => null);
+    const paths = Array.from({ length: LEAF_PATHS }, () => null);
     for (const n of moving) leafPaths(crownOf(n).leaves, back, 1, leafPose(n), paths);
     fillTones(paths);
   }
@@ -683,8 +694,8 @@ function drawLeafLayer(back, growth) {
 function strokeLines(steps, a) {
   ctx.lineWidth = 0.9 / cam.k;
   ctx.lineJoin = "round";
-  ctx.strokeStyle = col(model.fir ? "firLine" : "leafLine");
-  ctx.fillStyle = col(model.fir ? "fir4" : "leafWash");
+  ctx.strokeStyle = col(model.fir ? "firLine" : inPlum() ? "plumLine" : "leafLine");
+  ctx.fillStyle = col(model.fir ? "fir4" : inPlum() ? "plum4" : "leafWash");
   steps.forEach((p, k) => {
     if (!p) return;
     const s = (k + 1) / LINE_STEPS;
@@ -698,5 +709,7 @@ function strokeLines(steps, a) {
 const fullLeaves = (c, back) => (c.full ??= [leafPaths(c.leaves, true, 1), leafPaths(c.leaves, false, 1)])[back ? 0 : 1];
 // Dark first, so the lit leaves lie over the shaded ones
 function fillTones(paths) {
-  paths.forEach((p, tone) => { if (p) { ctx.fillStyle = col(`${model.fir ? "fir" : "leaf"}${tone}`); ctx.fill(p); } });
+  const fill = (p, name) => { if (p) { ctx.fillStyle = col(name); ctx.fill(p); } };
+  for (let i = 0; i < LEAF_TONES; i++) fill(paths[i], `${model.fir ? "fir" : "leaf"}${i}`);
+  for (let i = 0; i < LEAF_TONES; i++) { fill(paths[i + LEAF_TONES], `plum${i}`); fill(paths[i + LEAF_TONES * 2], "plumHeart"); }
 }

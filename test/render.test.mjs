@@ -16,6 +16,7 @@ import { sampleGraph, withBackendChanges, withChanges, withNursery } from "./fix
 
 // The ordinary tree whatever the date: Christmas has its own tests (festive.test.mjs)
 process.env.VIBEGARDEN_CHRISTMAS ??= "0";
+process.env.VIBEGARDEN_LUNAR_NEW_YEAR ??= "0";
 
 // ---------- Helpers -----------------------------------------------------------------------------
 const pagesOf = (graph, role) => graph.nodes.filter((n) => n.type === "page" && (!role || n.role === role));
