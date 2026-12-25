@@ -37,6 +37,26 @@ test("the parts are what a person sees: words, controls, pictures, boxes with a 
   ]);
 });
 
+test("what something solid lies over isn't seen, and what is only partly or thinly covered is", async () => {
+  const under = (over) => `<div style="position:relative;height:40px"><button style="position:absolute;left:0;top:0;width:80px;height:30px">Under</button>${over}</div>`;
+  const over = (style) => `<div style="position:absolute;left:0;top:0;height:30px;${style}"></div>`;
+  const has = async (html) => (await partsOf(html)).parts.some((part) => part.x === "Under");
+  assert.equal(await has(under(over("width:80px;background:#fff"))), false);
+  assert.equal(await has(under(over("width:40px;background:#fff"))), true, "half of it shows");
+  assert.equal(await has(under(over("width:80px;background:rgba(0,0,0,.5)"))), true, "seen through");
+  assert.equal(await has(under(over("width:80px;background:#fff;opacity:.5"))), true, "seen through");
+  assert.equal(await has(under(over("width:80px"))), true, "nothing drawn over it");
+  assert.equal(await has(`<div style="height:1200px"></div>${under(over("width:80px;background:#fff"))}`), true, "below the window: can't be told");
+});
+
+test("of two of the same laid over each other the one in front is taken, whole though what it stands in cuts", async () => {
+  const side = '<aside style="position:fixed;left:0;top:0;width:200px;height:400px;background:#fff"><a href="/">Home</a><button>Fold</button></aside>';
+  const once = [["aside", ["link Home"], ["button Fold"]]], main = (inner) => `<main style="margin-left:200px;height:400px;overflow:hidden"><h1>Plans</h1>${inner}</main>`;
+  const both = outline(await partsOf(side + main(side)));
+  assert.deepEqual(both, [["main", ["heading Plans"], ...once]]);
+  assert.deepEqual(outline(await partsOf(side + main(""))), [...once, ["main", ["heading Plans"]]]);
+});
+
 test("what only sits lower, or in one more wrapper, hasn't changed", async () => {
   const body = '<section><h2>Plans</h2><p>Nine a month</p><button>Buy</button></section>';
   const [before, wrapped, lower] = await Promise.all([body, `<div><div>${body}</div></div>`, `<header><p>Sale until Friday</p></header>${body}`].map(partsOf));

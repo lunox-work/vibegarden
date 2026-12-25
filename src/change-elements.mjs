@@ -56,12 +56,34 @@ export function partsIn({ width, tallest }) {
   const labelOf = (el) => squash(el.getAttribute("aria-label") || el.getAttribute("alt") || el.getAttribute("title")
     || (el.getAttribute("aria-labelledby") ?? "").split(/\s+/).map((id) => (id && document.getElementById(id)?.textContent) || "").join(" ")).slice(0, 80);
 
+  // Whether something solid lies over all of it: asked of the browser at a few
+  // points of its own shape. Below the window, or where it takes no pointer,
+  // the browser can't tell, and it counts as seen
+  const solid = (el) => {
+    const css = getComputedStyle(el);
+    if (!/^rgb\(|^(?:color|oklch|oklab|lch|lab)\([^/]*\)$/.test(css.backgroundColor)) return false;
+    for (let at = el; at; at = at.parentElement) if (Number(getComputedStyle(at).opacity) < 1) return false;
+    return true;
+  };
+  function covered(el, x0, y0, x1, y1) {
+    let hidden = 0;
+    for (const i of [0.1, 0.5, 0.9]) for (const j of [0.1, 0.5, 0.9]) {
+      const stack = document.elementsFromPoint(x0 + (x1 - x0) * i - scrollX, y0 + (y1 - y0) * j - scrollY), at = stack.findIndex((one) => el.contains(one));
+      if (at < 0) continue;
+      if (!stack.slice(0, at).some(solid)) return false;
+      hidden++;
+    }
+    return hidden > 0;
+  }
+
   // clip: what of the page can be seen here. line: inside words already taken
   function take(el, parent, clip, line) {
     const tag = el.tagName.toUpperCase();
     if (SKIP.has(tag)) return;
     const css = getComputedStyle(el);
     if (css.display === "none" || Number(css.opacity) === 0) return;
+    // One fixed to the window isn't cut by what it stands in
+    if (css.position === "fixed" && !el.offsetParent) clip = [0, 0, width, tallest];
     const rect = el.getBoundingClientRect(), contents = css.display === "contents";
     const x0 = Math.max(rect.left + scrollX, clip[0]), y0 = Math.max(rect.top + scrollY, clip[1]), x1 = Math.min(rect.right + scrollX, clip[2]), y1 = Math.min(rect.bottom + scrollY, clip[3]);
     const seen = !contents && x1 - x0 > 1 && y1 - y0 > 1 && css.visibility !== "hidden" && !/^rect\(0px,? 0px,? 0px,? 0px\)$/.test(css.clip);
@@ -90,6 +112,8 @@ export function partsIn({ width, tallest }) {
     // Set in a line of words already taken, or in a button's label
     if (line && kind !== "picture" && kind !== "link") kind = null;
     let at = parent;
+    // A field is left: its look is often a shape drawn over it
+    if (seen && ["button", "link", "heading", "text", "picture"].includes(kind) && covered(el, x0, y0, x1, y1)) return;
     if (kind && seen) {
       at = parts.length;
       const label = labelOf(el), id = idOf(el), part = { k: kind, p: parent, b: [x0, y0, x1 - x0, y1 - y0].map((n) => Math.round(n * 10) / 10), s: styleOf(css) };
@@ -109,6 +133,8 @@ export function partsIn({ width, tallest }) {
     if (whole) return;
     const root = el.shadowRoot ?? el;
     for (const child of root.children) take(child, at, within, line || held || (!!text && inLine(child)));
+    // A box with nothing left in it that shows, under another
+    if (at !== parent && at === parts.length - 1 && kind !== "field" && covered(el, x0, y0, x1, y1)) parts.pop();
   }
   const page = document.documentElement, body = document.body;
   parts.push({ k: "page", p: -1, b: [0, 0, width, Math.min(tallest, page.scrollHeight)], s: styleOf(getComputedStyle(body)) });
