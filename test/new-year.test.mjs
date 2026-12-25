@@ -1,5 +1,5 @@
 // Chinese New Year on the tree (src/viewer/new-year.js, plum.js): a plum in
-// flower with a red pocket for each page and gold ingots for each plot, on by
+// flower with a red pocket for each page and a gold ingot for each plot, on by
 // itself in its season, and to be had beside Christmas from December
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
@@ -75,13 +75,19 @@ test("one is on at most, off goes back to the ordinary tree, and the choice is r
   assert.deepEqual(errors, []);
 });
 
-test("the plum has every page where the ordinary tree has it, and a page opens from its red pocket", async (t) => {
+test("the plum has every page of the ordinary tree on a crown of its own, and a page opens from its red pocket", async (t) => {
   const { page, errors, flower } = await gardenOn(t, "2027-02-06");
   const plum = await places(page);
   await flower.click();
   const leafy = await places(page);
   assert.ok(plum.length > 5);
-  assert.deepEqual(plum, leafy);
+  assert.deepEqual(plum.map((p) => p.path).sort(), leafy.map((p) => p.path).sort());
+  // Wider and lower, sweeping to the right from a trunk that leans to the left
+  const span = (list, k) => Math.max(...list.map((p) => p[k])) - Math.min(...list.map((p) => p[k])), home = (list) => list.find((p) => p.path === "/");
+  assert.ok(span(plum, "x") > span(leafy, "x") * 1.2, `${span(plum, "x")} wide, the ordinary tree ${span(leafy, "x")}`);
+  assert.ok(span(plum, "y") < span(leafy, "y"), `${span(plum, "y")} tall, the ordinary tree ${span(leafy, "y")}`);
+  assert.ok(home(leafy).x === 0 && home(plum).x < 0 && home(plum).y === home(leafy).y);
+  assert.ok(Math.max(...plum.map((p) => p.x)) > -Math.min(...plum.map((p) => p.x)) * 1.2);
   await flower.click();
   await page.waitForFunction(() => { const n = vibegardenTest.model.branches.find((b) => b.page.path === "/pricing"), p = vibegardenTest.nodeOnScreen(n); return vibegardenTest.nodeAt(p.x, p.y) === n; });
   const at = await page.evaluate(() => { const n = vibegardenTest.model.branches.find((b) => b.page.path === "/pricing"), p = vibegardenTest.nodeOnScreen(n), end = vibegardenTest.toScreen(n.segment.to.x, n.segment.to.y), r = document.getElementById("tree").getBoundingClientRect(); return { x: p.x + r.x, y: p.y + r.y, hangs: p.y - end.y }; });
@@ -106,25 +112,25 @@ test("pockets are red, ingots gold and leaves blossom, with nothing of them on t
         if (r === 85 && g === 120 && b === 70) out.green++;
       }
       const standing = (n) => { for (let k = n; k; k = k.parent ? vibegardenTest.model.info.get(k.parent.id) : null) if (k.lie) return false; return true; };
-      return { ...out, shapes: [...new Set(vibegardenTest.model.branches.filter(standing).flatMap((n) => n.crown?.leaves.map((l) => l[10] ?? "leaf") ?? []))].sort(), gifts: vibegardenTest.model.gifts?.map((g) => [g.fs.length, g.pile?.spots.length]) ?? [] };
+      return { ...out, shapes: [...new Set(vibegardenTest.model.branches.filter(standing).flatMap((n) => n.crown?.leaves.map((l) => l[10] ?? "leaf") ?? []))].sort(), gifts: vibegardenTest.model.gifts?.length ?? 0, plots: new Set(vibegardenTest.model.ground.filter((k) => k.lie.kind === "sapling").map((k) => k.lie.bed?.group ?? k.page.id)).size };
     });
   };
   const on = await worn();
   assert.ok(on.red > 100 && on.pink > 100, JSON.stringify(on));
   assert.equal(on.green, 0);
   assert.deepEqual(on.shapes, ["bloom", "bud"]);
-  assert.ok(on.gifts.length > 0 && on.gifts.every(([pages, ingots]) => ingots === Math.min(pages, 15)), JSON.stringify(on.gifts));
+  assert.ok(on.gifts > 0 && on.gifts === on.plots, `${on.gifts} ingots for ${on.plots} plots`);
   await flower.click();
   const off = await worn();
-  assert.deepEqual([off.red, off.pink, off.shapes, off.gifts], [0, 0, ["leaf"], []]);
+  assert.deepEqual([off.red, off.pink, off.shapes, off.gifts], [0, 0, ["leaf"], 0]);
   assert.ok(off.green > 100);
   assert.deepEqual(errors, []);
 });
 
-test("a press on a pile of ingots opens its plot", async (t) => {
+test("a press on a gold ingot opens its plot", async (t) => {
   const { page, errors } = await gardenOn(t, "2027-02-06", { file: "plots.html" });
-  await page.waitForFunction(() => vibegardenTest.model.gifts?.length && vibegardenTest.model.gifts.every((g) => g.pile));
-  const at = await page.evaluate(() => { const g = vibegardenTest.model.gifts.at(-1), p = vibegardenTest.toScreen(g.at.x, g.at.y + g.pile.tall * 0.3), r = document.getElementById("tree").getBoundingClientRect(); return { x: p.x + r.x, y: p.y + r.y, key: g.key }; });
+  await page.waitForFunction(() => vibegardenTest.model.gifts?.length);
+  const at = await page.evaluate(() => { const g = vibegardenTest.model.gifts.at(-1), p = vibegardenTest.toScreen(g.at.x, g.at.y + g.unit * 0.3), r = document.getElementById("tree").getBoundingClientRect(); return { x: p.x + r.x, y: p.y + r.y, key: g.key }; });
   await page.mouse.click(at.x, at.y);
   await page.waitForFunction((key) => vibegardenTest.bedOpen?.key === key, at.key);
   assert.deepEqual(errors, []);

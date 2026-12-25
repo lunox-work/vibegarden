@@ -4,7 +4,7 @@ What changed in each release of the [`vibegarden`](https://www.npmjs.com/package
 
 ## Unreleased
 
-- **Chinese New Year has a tree of its own:** a plum in flower, with a red pocket for each page and a pile of gold ingots for each group of helper pages. It comes by itself two weeks before the day and stays until the Lantern Festival. Its flower switch stands beside the Christmas star from December, so you can have either.
+- **Chinese New Year has a tree of its own:** a plum in flower, its trunk winding and its crown swept to one side, with a red pocket for each page and a gold ingot for each group of helper pages. It comes by itself two weeks before the day and stays until the Lantern Festival. Its flower switch stands beside the Christmas star from December, so you can have either.
 - **A change's card counts what it changed:** "4 visual" for pages that look different, "2 logic" for rules, migrations and the code behind the pages. The count of logic turns the card over, in place of pointing at the time. A click anywhere else on the card opens its pages before and after, and its date puts the tree at that change.
 - Over a before and after, each page with a logic change has a button of its own, and **Behind the scenes** has what changed on no page. The heading **Backend** is now **Logic change**.
 - **Every place that looks different says why:** "Looks different here" is gone. A very small one is shown five times larger beside its place.

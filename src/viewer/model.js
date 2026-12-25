@@ -278,7 +278,8 @@ function buildTree(roleName, shape = null, only = null, whole = false) {
   const A = clamp(0.4 + 0.1 * R.span, 0.7, 1.05);
   const crown = Math.max(120, (R.span * 28) / (2 * A));
   const trunkLen = shape ? shape.pos.get(R.page.id).y : clamp(crown * 0.36, 56, 100);
-  R.pos = { x: 0, y: trunkLen }; R.angle = 0; R.theta = 0; R.depth = 0;
+  // Its lean is a plum's alone (layPlum, plum.js)
+  R.pos = { x: shape ? shape.pos.get(R.page.id).x : 0, y: trunkLen }; R.angle = 0; R.theta = 0; R.depth = 0;
   // The trunk rises straight out of the ground, so its foot sits level, then
   // leans a touch and straightens, so it does not stand like a post
   R.from = { x: 0, y: 0 }; R.c1 = { x: 0, y: trunkLen * 0.36 }; R.c2 = { x: 5, y: trunkLen * 0.7 }; R.endDir = { x: 0, y: 1 };
@@ -323,6 +324,9 @@ function buildTree(roleName, shape = null, only = null, whole = false) {
     }
   };
   if (!shape && !fir) fan(R, -A, A);
+  // To or from a fir the trunk winds all the way, not from halfway on
+  const wound = shape?.wound ?? plum;
+  if (wound) layPlum(R, crown, wound, !shape);
   // What leaves a fir for the ground grows from its page as it would on any
   // tree: it needs a shape to lie in, and no room on a bough
   if (fir && !shape) {

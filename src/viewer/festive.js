@@ -309,16 +309,16 @@ function giftsOf(m) {
     const n = fs.length, rows = n < 4 ? 1 : n < 9 ? 2 : 3;
     return { key, fs, lead: fs.reduce((a, b) => (b.lie.foot.y < a.lie.foot.y ? b : a)), at: { x: fs.reduce((t, k) => t + k.lie.foot.x, 0) / n, y: fs.reduce((t, k) => t + k.lie.foot.y, 0) / n }, cols: Math.ceil(n / rows), rows, unit };
   }).sort((a, b) => b.at.y - a.at.y);
-  if (festive === "newYear") m.gifts.forEach((gift) => pileClear(gift, m));
+  if (festive === "newYear") m.gifts.forEach((gift) => ingotClear(gift, m));
   return m.gifts;
 }
 // How a step along either side of a present's floor lies on the page
 const GIFT_CX = 0.8, GIFT_CY = 0.44;
-const giftTall = (gift) => festive === "newYear" ? pileOf(gift).tall : gift.unit * (0.92 + ((hash(`gift:${gift.key}`) >> 4) % 3) * 0.1);
+const giftTall = (gift) => festive === "newYear" ? ingotWide(gift) * INGOT_TALL : gift.unit * (0.92 + ((hash(`gift:${gift.key}`) >> 4) % 3) * 0.1);
 // A present's outline on the lawn, in the tree's own measures: its two near
 // sides and its top. The pointer takes the present there, and it glows there
 function giftOutline(gift) {
-  if (festive === "newYear") return pileOutline(gift);
+  if (festive === "newYear") return ingotOutline(gift);
   const la = gift.unit * gift.cols, lb = gift.unit * gift.rows, h = giftTall(gift);
   const x = gift.at.x - GIFT_CX * (la - lb) / 2, y = gift.at.y - GIFT_CY * (la + lb) / 2, ax = GIFT_CX * la, ay = GIFT_CY * la, bx = -GIFT_CX * lb, by = GIFT_CY * lb;
   return [[x, y], [x + ax, y + ay], [x + ax, y + ay + h], [x + ax + bx, y + ay + by + h], [x + bx, y + by + h], [x + bx, y + by]];
@@ -334,7 +334,7 @@ function giftAt(m, w) {
   return null;
 }
 function drawPresent(gift, g, px, now, open = 0) {
-  if (festive === "newYear") return drawIngots(gift, g, px, open);
+  if (festive === "newYear") return drawIngotGift(gift, g, px, open);
   if (!g || !gift.unit) return;
   const up = smooth(0, 1, g), seed = hash(`gift:${gift.key}`), [wrap, band] = GIFT_WRAPS[seed % GIFT_WRAPS.length];
   // Its height and its lid's

@@ -1,6 +1,6 @@
 // ---------- Chinese New Year: red pockets, ingots and petals -------------------------------------
 // What the plum tree (plum.js) wears while Chinese New Year is on
-// (festive.js): a red pocket for each page, a pile of gold ingots for each
+// (festive.js): a red pocket for each page, a gold ingot for each
 // plot, and a few petals falling behind everything. This is the one place
 // red is used, and on these alone: a line keeps its own colour, and so does
 // the seal of its pages' pockets
@@ -84,33 +84,22 @@ function drawPocket(p, up, R, px, { colour, opened, solid, ring }) {
 }
 
 // ---------- Gold ingots -------------------------------------------------------------------------
-// At Chinese New Year a plot's seedlings are a pile of gold ingots where a
-// present stands at Christmas (giftsOf, festive.js): one for each seedling, up
-// to INGOTS_MOST, in rows that narrow to the top. As its plot opens they
-// tumble off to either side, for the young trees to grow where they lay
-const INGOTS_MOST = 15, INGOT_TALL = 0.62, INGOT_STEP = 0.4, INGOT_NEXT = 0.88;
-// { w: one ingot's width, spots: each one's middle and foot, from the pile's
-// own, the back and lowest first, wide, tall }
-function pileOf(gift) {
-  if (gift.pile) return gift.pile;
-  const n = Math.min(gift.fs.length, INGOTS_MOST), rows = [];
-  let base = 1;
-  while ((base * (base + 1)) / 2 < n) base++;
-  for (let left = n, k = base; left > 0; k--) { rows.push(Math.min(k, left)); left -= k; }
-  const room = GIFT_CX * (gift.cols + gift.rows) * gift.unit, w = Math.min(room / (1 + (base - 1) * INGOT_NEXT), gift.unit * 1.55);
-  const spots = rows.flatMap((count, r) => Array.from({ length: count }, (_, i) => ({ x: (i - (count - 1) / 2) * w * INGOT_NEXT, y: r * w * INGOT_STEP })));
-  return (gift.pile = { w, spots, wide: w * (1 + (rows[0] - 1) * INGOT_NEXT), top: w * (1 + (rows.at(-1) - 1) * INGOT_NEXT), tall: w * (INGOT_TALL + (rows.length - 1) * INGOT_STEP) });
-}
-// A pile behind the trunk of tree m stands out to its nearer side, where it
-// can be seen and pressed: it is lower than a present
-function pileClear(gift, m) {
-  const clear = m.rMax * 1.35 + pileOf(gift).wide * 0.5;
+// At Chinese New Year a plot's seedlings are one gold ingot where a present
+// stands at Christmas (giftsOf, festive.js), wider the more of them there
+// are. As its plot opens it tumbles off to one side, for the young trees to
+// grow where it lay
+const INGOT_TALL = 0.62, INGOT_LEAST = 2.3, INGOT_MOST = 4;
+const ingotWide = (gift) => gift.unit * Math.min(INGOT_LEAST + 0.55 * (Math.sqrt(gift.fs.length) - 1), INGOT_MOST);
+// Stands the ingots of tree m where each can be seen and pressed: one behind
+// the trunk out to its nearer side, since it is lower than a present
+function ingotClear(gift, m) {
+  const clear = m.rMax * 1.35 + ingotWide(gift) * 0.5;
   if (gift.at.y > 0 && Math.abs(gift.at.x) < clear) gift.at.x = (gift.at.x < 0 ? -1 : 1) * clear;
 }
 // Its outline, for the pointer and the glow
-function pileOutline(gift) {
-  const { w, wide, top, tall } = pileOf(gift), x = gift.at.x, y = gift.at.y - w * 0.2;
-  return [[x - wide * 0.4, y], [x + wide * 0.4, y], [x + wide / 2, y + w * 0.44], [x + top / 2, y + tall - w * 0.14], [x + top * 0.2, y + tall], [x - top * 0.2, y + tall], [x - top / 2, y + tall - w * 0.14], [x - wide / 2, y + w * 0.44]];
+function ingotOutline(gift) {
+  const w = ingotWide(gift), x = gift.at.x, y = gift.at.y - w * 0.12;
+  return [[-0.18, 0], [0.18, 0], [0.38, 0.14], [0.5, 0.46], [0.27, 0.42], [0.15, 0.58], [0, INGOT_TALL], [-0.15, 0.58], [-0.27, 0.42], [-0.5, 0.46], [-0.38, 0.14]].map(([a, b]) => [x + a * w, y + b * w]);
 }
 // One ingot, w wide, its foot at the origin: a boat with its ends turned up
 // and a round of gold in its middle, lit from the right
@@ -130,22 +119,17 @@ function drawIngot(w) {
   ctx.beginPath(); ctx.moveTo(X(-0.5), X(0.46)); ctx.bezierCurveTo(X(-0.46), X(0.14), X(-0.32), 0, X(-0.16), 0); ctx.lineTo(X(0.16), 0); ctx.bezierCurveTo(X(0.32), 0, X(0.46), X(0.14), X(0.5), X(0.46)); ctx.bezierCurveTo(X(0.3), X(0.16), X(-0.3), X(0.16), X(-0.5), X(0.46)); ctx.closePath();
   ctx.fillStyle = hull; ctx.fill(); ctx.stroke();
 }
-function drawIngots(gift, g, px, open = 0) {
+function drawIngotGift(gift, g, px, open = 0) {
   if (!g || !gift.unit) return;
-  const up = smooth(0, 1, g), { w, spots, wide } = pileOf(gift), was = ctx.globalAlpha * Math.min(1, up * 1.6), gone = smooth(0.45, 0.9, open), off = smooth(0, 0.8, open);
-  groundPool(gift.at.x, wide * 0.62 * up, wide * 0.34 * up, 0.36 * (1 - gone) * Math.min(1, up * 1.6), gift.at.y);
-  ctx.save();
-  ctx.translate(gift.at.x, gift.at.y - w * 0.2); ctx.scale(up, up);
-  if (gone < 1) spots.forEach((s, i) => {
-    // Off to its own side, up a little and down again
-    const own = (hash(`ingot:${gift.key}:${i}`) % 100) / 100, to = s.x ? Math.sign(s.x) : own < 0.5 ? -1 : 1;
+  const up = smooth(0, 1, g), w = ingotWide(gift), was = ctx.globalAlpha * Math.min(1, up * 1.6), gone = smooth(0.45, 0.9, open), off = smooth(0, 0.8, open), to = hash(`ingot:${gift.key}`) % 2 ? 1 : -1;
+  groundPool(gift.at.x, w * 0.56 * up, w * 0.24 * up, 0.4 * (1 - gone) * Math.min(1, up * 1.6), gift.at.y);
+  if (gone < 1) {
     ctx.save();
     ctx.globalAlpha = was * (1 - gone);
-    ctx.translate(s.x + to * off * w * (0.7 + 0.8 * own), s.y * (1 - off) + Math.sin(off * Math.PI) * w * (0.35 + 0.5 * own));
-    ctx.rotate(-to * off * (0.5 + 0.9 * own));
+    // Off to its side, up a little and down again
+    ctx.translate(gift.at.x + to * off * w * 0.6, gift.at.y - w * 0.12 + Math.sin(off * Math.PI) * w * 0.3); ctx.scale(up, up); ctx.rotate(-to * off * 0.8);
     drawIngot(w);
     ctx.restore();
-  });
-  ctx.restore();
-  if (!open && up >= 1 && gift.key === bedHotKey()) giftGlow(pileOutline(gift), px);
+  }
+  if (!open && up >= 1 && gift.key === bedHotKey()) giftGlow(ingotOutline(gift), px);
 }

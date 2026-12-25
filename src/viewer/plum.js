@@ -1,7 +1,9 @@
 // ---------- Plum: the tree at Chinese New Year ---------------------------------------------------
 // While Chinese New Year is on (festive.js) the same pages stand on a plum
-// tree in flower: every page where it is on the ordinary tree, on darker wood
-// that bends more on its way, with blossom for leaves. What the tree says is
+// tree in flower, shaped as one in a New Year painting: a trunk that winds, a
+// crown wider and lower than the ordinary tree's that sweeps to one side
+// (layPlum), darker wood that bends more on its way, and blossom for leaves.
+// Every page keeps its neighbours and its order round the crown. What the tree says is
 // unchanged: a page with a picture is in flower, a pending one is a bare
 // branch. The blossom is the page's own leaves turned (crownOf, leaves.js),
 // so it grows, mutes, sways and moves with the wood as they do. The young
@@ -14,6 +16,40 @@ const BLOOM_SHARE = 0.23, BUD_SHARE = 0.13;
 const PLUM_BEND = 2.3;
 const PLUM_WOOD = { twig: [98, 74, 70], bark: [70, 52, 50], old: [46, 36, 37] }, PLUM_WOOD_NIGHT = { twig: [158, 132, 128], bark: [126, 104, 102], old: [98, 82, 82] };
 const inPlum = (m = model) => (m?.plum ?? 0) >= 0.5;
+
+// The crown's shape, as shares of its size: how much wider and lower than the
+// ordinary tree's it is, how far it leans over as it rises, how much further
+// and lower it reaches on the side it sweeps to, and how far its ends bow
+const PLUM_WIDE = 1.3, PLUM_LOW = 0.84, PLUM_LEAN = 0.2, PLUM_REACH = 0.2, PLUM_DIP = 0.2, PLUM_BOW = 0.1;
+// Where Home stands on its trunk, away from the side the crown sweeps to, so
+// the tree stands over its own foot
+const PLUM_TRUNK = -0.2;
+// Shapes the ordinary tree, laid out from R with its crown's size, into a
+// plum. The trunk's curve is k of the way in a move, where the pages already
+// have their places (place: false)
+function layPlum(R, crown, k, place) {
+  const T = R.pos.y, O = { ...R.pos };
+  if (place) {
+    R.pos.x = T * PLUM_TRUNK;
+    (function sweep(n, by) {
+      for (const c of n.kids) {
+        const u = (c.pos.x - O.x) / crown, v = (c.pos.y - O.y) / crown;
+        // What leaves for the ground keeps the shape it has on any tree
+        const to = by ?? (c.off ? { x: n.pos.x - n.was.x, y: n.pos.y - n.was.y } : null);
+        c.was = { ...c.pos };
+        if (to) c.pos = { x: c.pos.x + to.x, y: c.pos.y + to.y };
+        else c.pos = { x: R.pos.x + crown * (u * PLUM_WIDE + v * PLUM_LEAN + Math.max(0, u) * PLUM_REACH), y: Math.max(O.y + crown * (v * PLUM_LOW - Math.max(0, u) * PLUM_DIP - u * u * PLUM_BOW), T * 0.8) };
+        sweep(c, to);
+        delete c.was;
+      }
+    })(Object.assign(R, { was: O }), null);
+    delete R.was;
+  }
+  const bent = (p, x, y) => ({ x: lerp(p.x, x * T, k), y: lerp(p.y, y * T, k) });
+  // Straight out of the ground, so its foot sits level, then over and back
+  R.c1 = bent(R.c1, 0.03, 0.46); R.c2 = bent(R.c2, -0.44, 0.6); R.endDir = unitV(0.42 * k, 1);
+  R.len = R.arc1 = curveLen({ from: R.from, c1: R.c1, c2: R.c2, to: R.pos });
+}
 
 // Turns a page's leaves into blossom, k of them, each in a moment of its own.
 // A leaf's 11th place says its shape: "bloom" or "bud" here, true for a fir's
