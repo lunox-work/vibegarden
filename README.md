@@ -10,7 +10,7 @@ Start your dev server, then in your app's folder:
 npx vibegarden
 ```
 
-![A sample app as a Christmas tree: a bauble for each page, with the app's latest changes down the left](docs/images/sample-sitemap.webp)
+![Your web app, as a Christmas tree: a sample app with a bauble for each page, and the dates of its changes in a line under the tree](docs/images/sample-sitemap.webp)
 
 The tree opens in your browser. It comes from your routes and your git history, with no model involved. From 1 December to 6 January it is a Christmas tree; the star switch beside the sun/moon turns that off.
 
@@ -82,7 +82,7 @@ After `vibegarden init` this opens the garden in your own browser, where your ap
 
 ## When a page last changed
 
-Hovering a page on the tree shows when its code last changed beside its picture ("Changed 5 min ago", by Claude Code, Lovable or whoever committed it, or "Not committed yet"); an open page's **Changes** have that change's words and its commit. The times come from the repository's git history, read when the garden starts; a file only one page uses counts for that page, a shared one for none.
+Hovering a page on the tree shows when its code last changed beside its picture ("Changed 5 min ago", by Claude Code, Lovable or whoever committed it, or "Not committed yet"); an open page's **Changes** have that change's words and its commit, where it is one of the changes shown. The times come from the repository's git history, read when the garden starts; a file only one page uses counts for that page, a shared one for none.
 
 When the code behind a page changes (an API route it calls, a Supabase edge function, a table it reads), a thin vein of warm light runs inside that page's branch for a day, and the hover card says when it changed, under "Code behind it". The page's **Changes** name the route, function or table.
 
@@ -90,11 +90,11 @@ When the code behind a page changes (an API route it calls, a Supabase edge func
 
 See what your agent changed, page by page. **Changes**, the column down the left of the tree, starts with five from your app's history, the first at the top and the latest at the foot, with three between them, evenly spaced. Those five stay, and every change you make after that is added under them. Each is a prompt you typed to Claude Code in the app, a commit no prompt made (one built in Lovable, a hand edit), or what you haven't committed yet, with how many pages look different after it (**4 visual**) and how many things changed behind them (**2 logic**). An edit shows as soon as it is saved, whoever made it: a prompt's own, through Claude Code's edit tools or, with `vibegarden init`'s hook, the shell; anything else (a hand edit, another agent, a sync) under **Not committed yet**, until it is committed. Click its card to see every page it changed before and after, then one of its pages to see that page alone, with what changed outlined and said in lines (“Title larger, 18 → 24 px”); a rule read from the code (“Max upload size: 10 MB → 100 MB”) and what a database migration does are said the same way, each page with one having a button of its own; the count of logic turns the card over to them, and its commit opens from its time. A change's date, or the same date under the tree, shows the tree as that change left the app, and **Live** comes back. The pages counted are compared already, so they open at once. Open a page and the list is those of these changes that touched it.
 
-The local garden makes the latest change ready beside the pictures of the tree, then the other four one after another, and nothing else until you open it. One still on its way says **Building**; click it and it goes next. An old version whose packages differ runs on those installed now where they fit its ranges, else on its own, installed into the output folder with no install scripts run and cleared, oldest used first, past 2 GB. Prompts never leave your computer. [Changes](docs/guide/changes.md) has how the list reads and how the garden compares; [behaviour before and after](docs/guide/behaviour.md) compares named examples of your app's own handlers.
+The local garden makes the latest change ready beside the pictures of the tree, then the other four one after another, then each change you make after that, and nothing else until you open it. One still on its way says **Building**; click it and it goes next. An old version whose packages differ runs on those installed now where they fit its ranges, else on its own, installed into the output folder with no install scripts run and cleared, oldest used first, past 2 GB. Prompts never leave your computer. [Changes](docs/guide/changes.md) has how the list reads and how the garden compares; [behaviour before and after](docs/guide/behaviour.md) compares named examples of your app's own handlers.
 
 ## Point at a part and ask
 
-Open a page in the live garden and press **Edit page** in its address bar. The app holds still, and Vibegarden reads the parts on screen: what each part is, where it is, and, when the app says so, where it is in the code. To note something further down, turn Edit page off, scroll, and turn it on again. Where the app isn't running, Edit page works the same over the page's picture, whose parts were read when it was taken. Move over the page to see each part named, click one, and write what should change there. **Wider part** picks the part around it, such as the whole card around a button. Add as many edits as you like, on one page or several, at any of the screen sizes (**Desktop**, **Tablet** and **Phone**: on a phone three icons, past it one button that steps through them).
+Open a page in the live garden and press **Edit page** in its address bar. The app holds still, and Vibegarden reads the parts on screen: what each part is, where it is, and, when the app says so, where it is in the code. To note something further down, turn Edit page off, scroll, and turn it on again. In a saved garden, Edit page works the same over the page's picture, whose parts were read when it was taken; a live garden doesn't offer it while your dev server is stopped. Move over the page to see each part named, click one, and write what should change there. **Wider part** picks the part around it, such as the whole card around a button. Add as many edits as you like, on one page or several, at any of the screen sizes (**Desktop**, **Tablet** and **Phone**: on a phone three icons, past it one button that steps through them).
 
 Each edit goes into the box under **Changes**, with anything you type there, and one **Send** hands it all to your agent: [where it goes](#send-to-your-agent).
 
@@ -109,7 +109,7 @@ In beta. Type in the box under **Changes**, or pin edits with **Edit page**, and
 | Claude Code, with a session open in the app's folder | The prompt goes into that session, in the terminal or the desktop app. The garden says when it is working and when it is done. |
 | Claude Code, with none open | A terminal opens with the prompt filled in. Press Enter to send it. |
 | Codex, Cursor | A new chat opens with the prompt filled in. Press Enter to send it. |
-| Lovable, Bolt, Replit or anything else | **Copy prompt** copies it, to paste into the chat. A saved garden and a builder's preview always do this. |
+| Lovable, Bolt, Replit or anything else | **Copy prompt** copies it, to paste into the chat. A saved garden always does this. A builder's preview has no box: pin edits with **Edit page** and copy them from there. |
 
 Sending into an open session needs the hooks `npx vibegarden init` adds to `.claude/settings.json` (run it again in an app already set up, then reopen Claude Code). The session's own permissions apply: it still asks before anything it would ask about. Only the garden on your own computer can send, and `npx vibegarden init --no-hook` turns it off.
 
@@ -154,7 +154,7 @@ export default defineConfig({ plugins: [react(), vibegarden({ preview: true })] 
 
 For Next.js App Router, the route file `app/vibegarden/[[...path]]/route.ts` loads `vibegarden/next/preview` instead of `vibegarden/next`. With a shell, `npx vibegarden init --preview` makes either edit. Without one, the skill's agent makes it ([builders.md](skills/vibegarden/builders.md)).
 
-Preview mode reads only. It answers `GET` from any host, and the one `POST` it takes opens a before and after, which only reads older versions; it never accepts agent requests, never signs in as anyone, and its footer says "Anyone with this preview link can see this garden." It still never runs in a build. The garden runs in the builder's sandbox beside the dev server and takes its pictures there, of every page a visitor can open, with the sandbox's own Chromium (Lovable's has one) or one it installs into the sandbox once, never on your computer. **Changes** opens a page before and after the same way, starting the older version in the sandbox. Where the sandbox's home folder has under 1 GB free, the garden keeps its files in the system's temporary folder instead. Pages behind a sign-in are pictured with a [demo login](docs/guide/sign-in.md#a-demo-login), a made-up account with none of your data, on a Vite app whose pages are drawn in the browser (React Router, Lovable's older stack) and on TanStack Start (Lovable's newer one). Your app's server is told nothing of it, so a page the server itself keeps for signed-in users stays pending, as every such page does on Next.js: to picture those, sync the project to a computer and run it there.
+Preview mode reads only. It answers `GET` from any host, and on Vite the one `POST` it takes opens a before and after, which only reads older versions; it never accepts agent requests, never signs in as anyone, and a **Shared preview** tag says, when you point at it, "Anyone with this preview link can see this garden." It still never runs in a build. The garden runs in the builder's sandbox beside the dev server and takes its pictures there, of every page a visitor can open, with the sandbox's own Chromium (Lovable's has one) or one it installs into the sandbox once, never on your computer. On Vite, **Changes** opens a page before and after the same way, starting the older version in the sandbox; the Next.js preview opens none. Where the sandbox's home folder has under 1 GB free, the garden keeps its files in the system's temporary folder instead. Pages behind a sign-in are pictured with a [demo login](docs/guide/sign-in.md#a-demo-login), a made-up account with none of your data, on a Vite app whose pages are drawn in the browser (React Router, Lovable's older stack) and on TanStack Start (Lovable's newer one). Your app's server is told nothing of it, so a page the server itself keeps for signed-in users stays pending, as every such page does on Next.js: to picture those, sync the project to a computer and run it there.
 
 ## Show measured traffic
 
@@ -187,6 +187,7 @@ Vibegarden: /home/me/.vibegarden/my-app/index.html
 |---|---|
 | `--open` | Open the tree, even when output is piped (as an agent runs it) |
 | `--no-open` | Don't open the tree, even from a terminal |
+| `--no-init` | Leave the app as it is: don't run `init` on the first run |
 | `--json` | Print the run as JSON instead of the summary: the tree's path, the journeys, and each page with its name, journey, status and when it last changed. Opens nothing |
 | `--live` | Keep the live garden running even when no dev server answers (an agent starting it in the background uses this; the garden says when the app is down, and looks for it again meanwhile) |
 | `--port N` | The live garden's port (5199). Where this app's garden already holds it, that one is opened; where another app's garden does, the next free port is used and printed |
@@ -198,7 +199,7 @@ Each command takes `--help`. `signin` takes `--window`, `--url` and `--session-p
 
 ### Settings
 
-The browser that takes the pictures runs at 1280 × 800 in UTC, en-US, with reduced motion, and can't save data to a local address. An app with a hosted backend names it in `.vibegarden/tests.json` in the app's folder, so saves there are stopped too:
+The browser that takes the pictures runs at 1280 × 800 in UTC, en-US, with reduced motion, and can't save data to a local address. An app with a hosted backend other than its own Supabase names it in `.vibegarden/tests.json` in the app's folder, so saves there are stopped too:
 
 ```json
 { "version": 1, "settings": { "writeHosts": ["abc.supabase.co"], "reads": ["POST /auth/v1/token"] } }
@@ -208,7 +209,7 @@ The same file can set the browser's `timezone` and `locale`, a `devSignin` your 
 
 ## Limits
 
-Vibegarden reads framework routes, with a path-string fallback for unknown frameworks; the footer says when pages were guessed. It does not run or write tests, create accounts, record sessions, or prove that every code path is reachable. Pictures are taken by a live garden only, of Visitor pages and of signed-in accounts with a saved sign-in; a page whose address has a parameter (`/projects/:id`) is pictured once a pictured page links to one. Pictures at tablet and phone sizes are Chromium windows, not real devices. Edit page ties parts to code only in development builds that say where each element is written. The picture browser can't save to local addresses or to the hosts in `settings.writeHosts`; a save to any other host still goes through, and nothing reports it yet. [Known issues](docs/known-issues.md) has the rest.
+Vibegarden reads framework routes, with a path-string fallback for unknown frameworks; the garden says when pages were guessed. It does not run or write tests, create accounts, record sessions, or prove that every code path is reachable. Pictures are taken by a live garden only, of Visitor pages and of signed-in accounts with a saved sign-in; a page whose address has a parameter (`/projects/:id`) is pictured once a pictured page links to one. Pictures at tablet and phone sizes are Chromium windows, not real devices. Edit page ties parts to code only in development builds that say where each element is written. The picture browser can't save to local addresses, to your app's own Supabase or to the hosts in `settings.writeHosts`; a save to any other host still goes through, and nothing reports it yet. [Known issues](docs/known-issues.md) has the rest.
 
 ## Contributing
 

@@ -1,6 +1,6 @@
 # First pages first
 
-Status: built 20 December 2026, unreleased. Measured in [the run note](../runs/2026-12-20-first-pages-first.md): on the lab's app from zero, ten changes showing in 374 s where `main` took 497 s, and the first before and after in 87 s where it took 99 s, with every page compared to the same state. Short of the aims of 240 s and 60 s.
+Status: built 20 December 2026, released in 0.6.10. Measured in [the run note](../runs/2026-12-20-first-pages-first.md): on the lab's app from zero, ten changes showing in 374 s where `main` took 497 s, and the first before and after in 87 s where it took 99 s, with every page compared to the same state. Short of the aims of 240 s and 60 s.
 
 Since then (23 December 2026, later): the changes compared beforehand are the five shown, one after another, so there is no window to fill and no `SHOWN` to reach ([five stops](2026-12-23-five-stops-design.md)). The order inside a change stands.
 

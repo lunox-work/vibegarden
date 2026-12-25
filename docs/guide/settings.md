@@ -6,7 +6,7 @@ What the browser that takes the pictures does, what it installs, and what you ca
 
 The browser that takes the pictures runs at 1280 × 800 in UTC, en-US, light colour scheme, with reduced motion. Tablet (768 px) and phone (390 px) are the live frame's: your app laid out at that width in a browser window, not phone emulation, so the page's own breakpoints and code decide the layout. Without a running app, those sizes say to start it.
 
-It can't save data: anything but a GET, HEAD or OPTIONS request to a local address, the app's or its API's on another port, is stopped in the browser, and so is one to a host in `writeHosts` below.
+It can't save data: anything but a GET, HEAD or OPTIONS request to a local address, the app's or its API's on another port, is stopped in the browser, and so is one to your app's own Supabase, or to a host in `writeHosts` below.
 
 ### What it installs, and where
 
@@ -14,7 +14,7 @@ The first command that needs a browser on a machine (`vibegarden init`, a bare `
 
 ## The settings file
 
-An app with a hosted backend names it in `.vibegarden/tests.json` in the app's folder, so saves there are stopped too:
+An app with a hosted backend other than its own Supabase names it in `.vibegarden/tests.json` in the app's folder, so saves there are stopped too:
 
 ```json
 { "version": 1, "settings": { "writeHosts": ["abc.supabase.co"], "reads": ["POST /auth/v1/token"], "timezone": "Asia/Jakarta", "locale": "id-ID" } }
@@ -28,7 +28,7 @@ An app with a hosted backend names it in `.vibegarden/tests.json` in the app's f
 | `devSignin` | Each user's sign-in for development, below |
 | `behavior` | Named examples to compare before and after: [behaviour](behaviour.md) |
 
-Vibegarden reads only `settings` from that file and never writes to it. A value it can't use is left out, and the summary and the footer say so ("Setting not used: …").
+Vibegarden reads only `settings` from that file and never writes to it. A value it can't use is left out, and the summary and the garden say so ("Setting not used: …").
 
 ### Your app can sign in by itself
 
@@ -46,6 +46,7 @@ Where your app has a sign-in for development only (an address that signs in a te
 |---|---|
 | `VIBEGARDEN_AGENTS=1` | Turn on **Ask an agent** in a live garden ([README](../../README.md#ask-an-agent-from-the-garden)) |
 | `VIBEGARDEN_PICTURES=0` | A live garden takes no pictures of its own |
+| `VIBEGARDEN_HOOK=0` | The Claude Code hooks do nothing ([init](init.md#the-line-in-claude-code)) |
 | `VIBEGARDEN_BORROW=0` | Never take a copy of your browser's own sign-in ([sign-in](sign-in.md#your-browsers-own-sign-in)) |
 | `VIBEGARDEN_SKETCH=0` | No demo logins ([sign-in](sign-in.md#a-demo-login)) |
 | `VIBEGARDEN_OLD_PACKAGES=0` | Never install an old version's own packages ([changes](changes.md#old-versions-packages)) |

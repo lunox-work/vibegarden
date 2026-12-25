@@ -4,6 +4,7 @@ Status: built 16 December 2026, released in 0.6.2.
 Since then (17 December 2026): an old version's own packages are installed with nothing to click, as [everywhere else](2026-12-16-named-changes-design.md#old-packages-by-default) (An old version with other packages, below).
 
 Since then: an open page's history looks as Changes does and is called that, in the same place, unfolded, with the timeline below as a view of it: [one list](2026-12-17-one-list-design.md).
+Since then (24 December 2026): in a live garden the list has only those of the changes listed in Changes that show something on the page, not its whole history ([fixed five](2026-12-24-fixed-five-design.md)).
 
 Changes tells the app's story, newest at its foot. An open page had no story of its own. **History**, down the left of an open page, is that page's timeline: when it was created, every change since, and the page as it is now. A click on any of them shows the page before and after it.
 

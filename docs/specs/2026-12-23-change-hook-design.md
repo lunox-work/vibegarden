@@ -4,6 +4,7 @@ Status: built 23 December 2026, released in 0.6.13. Tried on three apps with rea
 Since then: the hook keeps every file a turn changed, before and after, in the archive (`changes/turns/`), so Changes lists a shell edit under its prompt before it is committed, and the line links to that prompt where the turn ran the shell: [Every edit in Changes before it is committed](2026-12-24-uncommitted-changes-design.md).
 
 Since then (24 December 2026): Changes shows [five changes](2026-12-23-five-stops-design.md), so the link opens a change only while it is one of them; an older turn's shows the tree. A second hook waits for what the person sends from the garden, and is the one that speaks to the agent ([send to your agent](2026-12-24-send-to-agent-design.md)).
+Since then (24 December 2026, later): a change made once the five are ready is added and stays, so its link keeps working ([fixed five](2026-12-24-fixed-five-design.md)).
 
 It brings back a Claude Code hook. The hooks of 0.5.0 were set aside on 12 December ([stash](../../stash/README.md)): they held the agent to recording each change, by refusing edits and sending it back at the end of a turn. This one refuses nothing, sends the agent back for nothing and says nothing to it. It tells the person.
 

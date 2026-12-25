@@ -1,6 +1,6 @@
 # Every edit in Changes before it is committed
 
-Status: built 24 December 2026, unreleased.
+Status: built 24 December 2026, released in 0.6.14.
 
 ## Why
 

@@ -1,6 +1,6 @@
 # No false sign-in: a user no page asks for is the same as Visitor
 
-Status: built 20 December 2026.
+Status: built 20 December 2026, released in 0.6.10.
 Since then: on 21 December the person chose to take such a user out of the viewer (`shownJourneys` in `src/viewer/core.js`): it has no person on the lawn, no journey to pick and no bare tree of its own, and the line over the lawn is gone: Visitor stands alone. The engine, the evidence and the CLI summary are as below. The same on 21 December for a declared page that shows a visitor the app's not-found page in its place (`if (!user) return <NotFound />`: `shownNotFound`): it joins Member and judges the sign-in too, which must open that page and not show the not-found page again (`notFound` in the sign-in's aim, `opensWith`). The matrix's `notfound` gate found it.
 Since then: on 21 December a page that sends a visitor up to Home or above it (`if (!user) router.push("/")`: `sentHome` in `src/pictures.mjs`) is no longer "nothing asks" in an app with a sign-in page of its own: Member joins and keeps its ask, and this browser's sign-in is judged by opening that page (it must open the page itself and show more than the page the visitor was sent to). The sign-in matrix's `home` gate found it: such an app never had a sign-in taken with no click.
 
