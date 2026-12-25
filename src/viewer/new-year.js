@@ -88,7 +88,7 @@ function drawPocket(p, up, R, px, { colour, opened, solid, ring }) {
 // stands at Christmas (giftsOf, festive.js), all of one size however many
 // there are. As its plot opens it tumbles off to one side, for the young
 // trees to grow where it lay
-const INGOT_TALL = 0.56, INGOT_WIDE = 2.9;
+const INGOT_TALL = 0.62, INGOT_WIDE = 2.8;
 const ingotWide = (gift) => gift.unit * INGOT_WIDE;
 // Stands the ingots of tree m where each can be seen and pressed: one behind
 // the trunk out to its nearer side, since it is lower than a present
@@ -97,58 +97,94 @@ function ingotClear(gift, m) {
   if (gift.at.y > 0 && Math.abs(gift.at.x) < clear) gift.at.x = (gift.at.x < 0 ? -1 : 1) * clear;
 }
 // Its outline, for the pointer and the glow
-function ingotOutline(gift) {
-  const w = ingotWide(gift), x = gift.at.x, y = gift.at.y - w * 0.12;
-  return [[-0.2, 0], [0.2, 0], [0.36, 0.12], [0.45, 0.3], [0.5, 0.5], [0.4, 0.46], [0.24, 0.35], [0.15, 0.5], [0, INGOT_TALL], [-0.15, 0.5], [-0.24, 0.35], [-0.4, 0.46], [-0.5, 0.5], [-0.45, 0.3], [-0.36, 0.12]].map(([a, b]) => [x + a * w, y + b * w]);
+const ingotOutline = (gift) => { const w = ingotWide(gift); return ingotShape().outline.map(([x, y]) => [gift.at.x + x * w, gift.at.y + y * w]); };
+// An ingot is a solid seen as a present is, from its corner and a little
+// above (GIFT_CX, GIFT_CY, festive.js), its length along a present's right
+// side but turned a little to the front (INGOT_TURN), so both ends show: a boat of gold on a small foot, both ends swept up, hollow under its
+// lip, a round of gold standing in the hollow. In shares of its length: small
+// flat faces, the farthest first, { p: corners on the page, light, shine },
+// lit from above on the right. Worked out once
+const INGOT_TURN = (21 * Math.PI) / 180;
+let ingotSolid = null;
+function ingotShape() {
+  if (ingotSolid) return ingotSolid;
+  const AROUND = 72, faces = [], mix = (u, v, t) => u.map((x, i) => lerp(x, v[i], t)), cross = (u, v) => [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]], dot = (u, v) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2], norm = (u) => { const l = Math.hypot(...u) || 1; return u.map((x) => x / l); };
+  const turned = ([a, b, z]) => [a * Math.cos(INGOT_TURN) + b * Math.sin(INGOT_TURN), b * Math.cos(INGOT_TURN) - a * Math.sin(INGOT_TURN), z];
+  const page = ([a, b, z]) => [GIFT_CX * (a - b), GIFT_CY * (a + b) + z];
+  const eye = norm([-0.59, -0.59, 0.55]), sun = norm([-0.05, -0.62, 0.78]), half = norm(eye.map((x, i) => x + sun[i]));
+  // The rim at turn t, its ends high and drawn in to a tip
+  const rim = (t, k = 0) => { const c = Math.cos(t), s = Math.sin(t); return [(0.5 - k) * c, (0.25 - k) * s * (1 - 0.22 * c * c), 0.19 + 0.2 * Math.abs(c) ** 3]; };
+  const foot = (t) => [0.2 * Math.cos(t), 0.15 * Math.sin(t), 0];
+  const lathe = (rows, at, dim = () => 1) => {
+    for (let j = 0; j < rows; j++) for (let i = 0; i < AROUND; i++) {
+      const [t0, t1] = [i, i + 1].map((x) => (x / AROUND) * Math.PI * 2), q = [at(t0, j / rows), at(t1, j / rows), at(t1, (j + 1) / rows), at(t0, (j + 1) / rows)].map(turned);
+      const n = norm(cross(q[2].map((x, k) => x - q[0][k]), q[3].map((x, k) => x - q[1][k])));
+      if (dot(n, eye) <= 0) continue;
+      faces.push({ p: q.map(page), far: -dot(mix(mix(q[0], q[1], 0.5), mix(q[2], q[3], 0.5), 0.5), eye), light: Math.max(0, dot(n, sun)) * dim((j + 0.5) / rows), shine: Math.max(0, dot(n, half)) ** 26 * dim((j + 0.5) / rows) });
+    }
+  };
+  // Its side, bellied, from the foot to the rim
+  // at its middle, flaring out to its ends
+  lathe(18, (t, v) => { const f = foot(t), r = rim(t), end = Math.abs(Math.cos(t)) ** 2, out = lerp(Math.sin((v * Math.PI) / 2) ** 0.8, v ** 0.8, end); return [lerp(f[0], r[0], out), lerp(f[1], r[1], out), r[2] * v ** lerp(1.1, 1.35, end)]; }, (v) => 0.7 + 0.3 * v);
+  // Its lip, and the hollow down to its floor, darker the deeper
+  const inner = (t) => { const r = rim(t, 0.034); return [r[0], r[1], r[2] + 0.004]; };
+  lathe(2, (t, v) => mix(rim(t), inner(t), v), () => 1.12);
+  lathe(10, (t, v) => { const r = inner(t), k = 1 - v; return [r[0] * k, r[1] * k, lerp(r[2], 0.14, Math.sin((v * Math.PI) / 2))]; }, (v) => 0.66 - 0.3 * Math.min(1, v * 1.8));
+  // The round
+  lathe(20, (t, v) => { const e = (v * Math.PI) / 2; return [0.2 * Math.cos(t) * Math.cos(e), 0.185 * Math.sin(t) * Math.cos(e), 0.14 + 0.24 * Math.sin(e)]; });
+  faces.sort((a, b) => b.far - a.far);
+  // Its outline: the farthest out it goes each way from its middle
+  const mid = [0, 0.2], reach = Array.from({ length: 48 }, () => null);
+  for (const f of faces) for (const [x, y] of f.p) {
+    const i = Math.floor(((Math.atan2(y - mid[1], x - mid[0]) / (Math.PI * 2) + 1) % 1) * reach.length), d = Math.hypot(x - mid[0], y - mid[1]);
+    if (!reach[i] || d > reach[i].d) reach[i] = { d, at: [x, y] };
+  }
+  return (ingotSolid = { faces, outline: reach.filter(Boolean).map((r) => r.at) });
 }
-// One ingot from the side, w wide, its foot at the origin: a boat of gold,
-// its two ends swept up to rounded tips, a lip along its rim and a round of
-// gold standing in its middle, lit from above on the right
-const ingotPaths = (() => {
-  const hull = new Path2D(), lip = new Path2D(), belly = new Path2D(), glint = new Path2D();
-  // Along the rim from tip to tip, then round under the foot
-  hull.moveTo(-0.455, 0.5); hull.bezierCurveTo(-0.37, 0.35, -0.2, 0.27, 0, 0.27); hull.bezierCurveTo(0.2, 0.27, 0.37, 0.35, 0.455, 0.5);
-  hull.bezierCurveTo(0.475, 0.525, 0.505, 0.51, 0.5, 0.475); hull.bezierCurveTo(0.475, 0.23, 0.36, 0.03, 0.19, 0.005); hull.quadraticCurveTo(0, -0.012, -0.19, 0.005); hull.bezierCurveTo(-0.36, 0.03, -0.475, 0.23, -0.5, 0.475); hull.bezierCurveTo(-0.505, 0.51, -0.475, 0.525, -0.455, 0.5); hull.closePath();
-  // The lip: a band under the rim, narrowing to the tips
-  lip.moveTo(-0.455, 0.5); lip.bezierCurveTo(-0.37, 0.35, -0.2, 0.27, 0, 0.27); lip.bezierCurveTo(0.2, 0.27, 0.37, 0.35, 0.455, 0.5); lip.bezierCurveTo(0.38, 0.32, 0.2, 0.222, 0, 0.222); lip.bezierCurveTo(-0.2, 0.222, -0.38, 0.32, -0.455, 0.5); lip.closePath();
-  // The shade its belly turns into
-  belly.moveTo(-0.44, 0.24); belly.bezierCurveTo(-0.3, 0.06, -0.12, 0.05, 0.02, 0.05); belly.bezierCurveTo(0.18, 0.05, 0.32, 0.07, 0.42, 0.18); belly.lineTo(0.42, -0.05); belly.lineTo(-0.44, -0.05); belly.closePath();
-  // Light along its near side
-  glint.moveTo(0.13, 0.165); glint.bezierCurveTo(0.24, 0.175, 0.34, 0.24, 0.405, 0.345); glint.bezierCurveTo(0.36, 0.215, 0.25, 0.125, 0.13, 0.125); glint.quadraticCurveTo(0.1, 0.145, 0.13, 0.165); glint.closePath();
-  return { hull, lip, belly, glint };
-})();
+// The ingot painted, for a palette and a size on the screen: kept, since it
+// is hundreds of faces. INGOT_BOX: the page it covers, in lengths
+const INGOT_BOX = { x: -0.64, y: -0.22, wide: 1.28, tall: 0.92 }, ingotArts = new Map();
+function ingotArt(size) {
+  const px = 2 ** Math.ceil(Math.log2(clamp(size, 32, 1024))), had = ingotArts.get(px);
+  if (had?.v === paletteV) return had.art;
+  const art = had?.art ?? document.createElement("canvas"), g = art.getContext("2d");
+  art.width = Math.ceil(INGOT_BOX.wide * px); art.height = Math.ceil(INGOT_BOX.tall * px);
+  g.setTransform(px, 0, 0, -px, -INGOT_BOX.x * px, (INGOT_BOX.y + INGOT_BOX.tall) * px);
+  g.lineJoin = "round";
+  const [edge, deep, gold, lit, glint] = ["ingotEdge", "ingotShade", "ingot", "ingotLit", "ingotGlint"].map((k) => mixRgb(...PAL[k]));
+  const blend = (a, b, t) => a.map((v, i) => lerp(v, b[i], clamp(t, 0, 1))), css = (c) => `rgb(${c.map(Math.round).join(",")})`;
+  const trace = (f) => { g.beginPath(); f.p.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath(); };
+  const { faces } = ingotShape();
+  // Its edge: every face with a line round it, under them all
+  g.strokeStyle = css(edge); g.lineWidth = Math.max(0.026, 2.2 / px);
+  for (const f of faces) { trace(f); g.stroke(); }
+  for (const f of faces) {
+    const l = f.light, c = l < 0.5 ? blend(deep, gold, (l - 0.05) / 0.45) : blend(gold, lit, (l - 0.5) / 0.45);
+    // A hair over its own edge, so no seam shows between two
+    g.fillStyle = g.strokeStyle = css(blend(c, glint, f.shine * 0.9)); g.lineWidth = 0.7 / px;
+    trace(f); g.fill(); g.stroke();
+  }
+  ingotArts.set(px, { v: paletteV, art });
+  return art;
+}
+// One ingot, w long, the middle of its foot at the origin
 function drawIngot(w) {
-  const { hull, lip, belly, glint } = ingotPaths, alpha = ctx.globalAlpha;
+  const { x, y, wide, tall } = INGOT_BOX;
   ctx.save();
-  ctx.scale(w, w);
-  ctx.lineJoin = "round"; ctx.lineWidth = Math.max(0.014, 0.6 / (cam.k * w)); ctx.strokeStyle = col("ingotEdge");
-  // The round, behind the rim
-  const dome = ctx.createRadialGradient(0.07, 0.45, 0, 0, 0.34, 0.25);
-  dome.addColorStop(0, col("ingotGlint")); dome.addColorStop(0.3, col("ingotLit")); dome.addColorStop(0.68, col("ingot")); dome.addColorStop(1, col("ingotShade"));
-  ctx.fillStyle = dome; ctx.beginPath(); ctx.ellipse(0, 0.33, 0.215, 0.225, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-  // Its side: bright under the rim, deeper to the foot and to the left
-  const side = ctx.createLinearGradient(-0.2, 0, 0.12, 0.5);
-  side.addColorStop(0, col("ingotShade")); side.addColorStop(0.42, col("ingot")); side.addColorStop(1, col("ingotLit"));
-  ctx.fillStyle = side; ctx.fill(hull);
-  ctx.save();
-  ctx.clip(hull);
-  ctx.globalAlpha = alpha * 0.45; ctx.fillStyle = col("ingotShade"); ctx.fill(belly);
-  ctx.restore();
-  ctx.globalAlpha = alpha * 0.75; ctx.fillStyle = col("ingotGlint"); ctx.fill(glint);
-  ctx.globalAlpha = alpha;
-  ctx.fillStyle = col("ingotLit"); ctx.fill(lip);
-  ctx.stroke(hull);
+  // An image's own way up is the page's, which the tree's measures turn over
+  ctx.scale(w, -w); ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(ingotArt(w * cam.k * DPR), x, -(y + tall), wide, tall);
   ctx.restore();
 }
 function drawIngotGift(gift, g, px, open = 0) {
   if (!g || !gift.unit) return;
   const up = smooth(0, 1, g), w = ingotWide(gift), was = ctx.globalAlpha * Math.min(1, up * 1.6), gone = smooth(0.45, 0.9, open), off = smooth(0, 0.8, open), to = hash(`ingot:${gift.key}`) % 2 ? 1 : -1;
-  groundPool(gift.at.x, w * 0.56 * up, w * 0.24 * up, 0.4 * (1 - gone) * Math.min(1, up * 1.6), gift.at.y);
+  groundPool(gift.at.x, w * 0.46 * up, w * 0.24 * up, 0.4 * (1 - gone) * Math.min(1, up * 1.6), gift.at.y);
   if (gone < 1) {
     ctx.save();
     ctx.globalAlpha = was * (1 - gone);
     // Off to its side, up a little and down again
-    ctx.translate(gift.at.x + to * off * w * 0.6, gift.at.y - w * 0.12 + Math.sin(off * Math.PI) * w * 0.3); ctx.scale(up, up); ctx.rotate(-to * off * 0.8);
+    ctx.translate(gift.at.x + to * off * w * 0.6, gift.at.y + Math.sin(off * Math.PI) * w * 0.3); ctx.scale(up, up); ctx.rotate(-to * off * 0.8);
     drawIngot(w);
     ctx.restore();
   }
