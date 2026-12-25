@@ -90,7 +90,7 @@ test("says which moved among its neighbours, the fewest that can have", () => {
 
 test("a box put round what was there adds the box alone", () => {
   const inner = [text("Monthly", 60), text("9 a month", 90)];
-  assert.deepEqual(said(changesBetween(form(...inner), form(["box", [10, 50, 380, 80], { b: [1, 1, 1, 1], bc: "grey" }, inner]))), ["Sign up: Box added"]);
+  assert.deepEqual(said(changesBetween(form(...inner), form(["box", [10, 50, 380, 80], { b: [1, 1, 1, 1], bc: "grey" }, inner]))), ["Sign up: Border added round “Monthly”"]);
 });
 
 test("a layout put round what was there takes nothing out and adds nothing back", () => {

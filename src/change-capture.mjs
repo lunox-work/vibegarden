@@ -709,5 +709,8 @@ export function pixelsBoth(before, after) {
 // Where they differ. One page longer than the other differs there too
 export function areasOf({ a, b, width, height }) {
   const areas = differingAreas(a, b, width, height);
-  return areas.length ? areas : differingAreas(a, b, width, height, FAINT);
+  if (areas.length) return areas;
+  const faint = differingAreas(a, b, width, height, FAINT);
+  // White to the lightest grey: seen only where all of a place is another tint
+  return faint.length ? faint : differingAreas(a, b, width, height, { ...FAINT, channel: 2, pixels: 60 });
 }

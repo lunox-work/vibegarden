@@ -42,23 +42,26 @@ export function partsIn({ width, tallest }) {
   const styles = [], numbers = new Map(), parts = [];
   // round: the corners of what cuts it to its own shape. ink: the words' colour,
   // where they are a field's hint and not its value
+  // veil: what a wrapper that is no part does to all in it: { o: how faint, filter }
+  let veil = { o: 1, filter: "" };
   function styleOf(css, [wide, high] = [px(css.width), px(css.height)], round = 0, ink = css.color) {
     // No corner is rounder than half the shorter side
     const most = Math.min(wide, high) / 2 || Infinity, corner = (v) => Math.min(most, /%/.test(v) ? parseFloat(v) * Math.min(wide, high) / 100 : parseFloat(v) || 0), kinds = [...new Set(["Top", "Right", "Bottom", "Left"].map((s) => (px(css[`border${s}Width`]) ? css[`border${s}Style`] : "none")))].filter((v) => v !== "none" && v !== "solid").join(" ");
     const sides = ["Top", "Right", "Bottom", "Left"], border = sides.map((s) => (css[`border${s}Style`] === "none" || clear(css[`border${s}Color`]) ? 0 : px(css[`border${s}Width`])));
     const style = {
       f: css.fontFamily.split(",")[0].replace(/["']/g, "").trim(), z: px(css.fontSize), w: Number(css.fontWeight) || 400, c: tint(ink), u: css.textDecorationLine === "none" ? "" : css.textDecorationLine,
-      g: clear(css.backgroundColor) ? "" : tint(css.backgroundColor), i: css.backgroundImage === "none" ? "" : css.backgroundImage.replace(/url\(["']?([^"')]*)["']?\)/g, "url($1)"),
+      g: clear(css.backgroundColor) ? "" : tint(css.backgroundColor), i: css.backgroundImage === "none" ? "" : css.backgroundImage.replace(/url\(["']?([^"')]*)["']?\)/g, "url($1)").replace(/\b(?:rgba?|hsla?|oklch|oklab|lch|lab|color)\([^()]*\)/g, tint),
       b: border, bc: sides.filter((_, n) => border[n]).map((s) => tint(css[`border${s}Color`])).join(" "), r: Math.max(round, Math.round(["TopLeft", "TopRight", "BottomRight", "BottomLeft"].reduce((sum, c) => sum + corner(css[`border${c}Radius`]), 0) * 2.5) / 10), h: shadow(css.boxShadow),
       ...(kinds ? { bk: kinds } : {}),
-      o: Math.round(css.opacity * 100) / 100, d: sides.map((s) => px(css[`padding${s}`])),
+      o: Math.round(css.opacity * veil.o * 100) / 100, d: sides.map((s) => px(css[`padding${s}`])),
     };
     const cut = css.overflowX !== "visible" && style.r > 0, rare = {
       italic: css.fontStyle === "normal" ? "" : "italic", letters: px(css.letterSpacing), lines: px(css.lineHeight), align: /^(?:start|left|-webkit-auto)$/.test(css.textAlign) ? "" : css.textAlign,
       // One only shifted is told by where it stands
-      turn: [css.transform.replace(/^matrix\(1, 0, 0, 1, .*\)$/, ""), css.rotate, css.scale].filter((v) => v && v !== "none").join(" "), filter: [css.filter, css.backdropFilter, css.mixBlendMode].filter((v) => v && v !== "none" && v !== "normal").join(" "),
+      turn: [css.transform.replace(/^matrix\(1, 0, 0, 1, .*\)$/, ""), css.rotate, css.scale].filter((v) => v && v !== "none").join(" "), filter: [veil.filter, css.filter, css.backdropFilter, css.mixBlendMode].filter((v) => v && v !== "none" && v !== "normal").join(" "),
       outline: css.outlineStyle === "none" || !px(css.outlineWidth) || clear(css.outlineColor) ? "" : `${css.outlineWidth} ${css.outlineStyle} ${css.outlineColor}`,
-      under: css.textDecorationLine === "none" || (css.textDecorationStyle === "solid" && css.textDecorationColor === css.color && /^(?:auto|from-font)$/.test(css.textDecorationThickness)) ? "" : `${css.textDecorationStyle} ${tint(css.textDecorationColor)} ${css.textDecorationThickness}`,
+      under: css.textDecorationLine === "none" || (css.textDecorationStyle === "solid" && css.textDecorationColor === css.color && /^(?:auto|from-font)$/.test(css.textDecorationThickness) && css.textUnderlineOffset === "auto") ? "" : `${css.textDecorationStyle} ${tint(css.textDecorationColor)} ${css.textDecorationThickness} ${css.textUnderlineOffset}`,
+      mark: css.display !== "list-item" || (css.listStyleType === "none" && css.listStyleImage === "none") ? "" : `${css.listStyleType} ${css.listStyleImage}`,
       caps: css.textTransform !== "none" ? css.textTransform : /small-caps/.test(css.fontVariantCaps) ? "small-caps" : "",
       glow: css.textShadow === "none" ? "" : css.textShadow, shape: [css.clipPath, css.maskImage].filter((v) => v && v !== "none").join(" "), cut: cut ? 1 : 0,
     };
@@ -86,8 +89,8 @@ export function partsIn({ width, tallest }) {
   }
   // Words in the line that don't look like the rest of it
   function runsOf(el, css) {
-    const look = (c) => [c.color, Number(c.fontWeight) || 400, c.fontStyle === "normal" ? "" : "italic", c.textDecorationLine === "none" ? "" : c.textDecorationLine, clear(c.backgroundColor) ? "" : c.backgroundColor, px(c.fontSize)];
-    const own = look(css).join(), runs = [];
+    const look = (c, own = true) => [tint(c.color), Number(c.fontWeight) || 400, c.fontStyle === "normal" ? "" : "italic", c.textDecorationLine === "none" ? "" : c.textDecorationLine, clear(c.backgroundColor) ? "" : tint(c.backgroundColor), px(c.fontSize), own && looks(c) ? px(c.borderTopLeftRadius) : 0, own && px(c.borderTopWidth) && c.borderTopStyle !== "none" && !clear(c.borderTopColor) ? `${c.borderTopWidth} ${c.borderTopStyle} ${tint(c.borderTopColor)}` : ""];
+    const own = look(css, false).join(), runs = [];
     for (const node of el.querySelectorAll("*")) {
       const words = squash([...node.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("")).slice(0, 80);
       if (!words || runs.length >= 20 || !inLine(node)) continue;
@@ -113,6 +116,12 @@ export function partsIn({ width, tallest }) {
   };
   const labelOf = (el) => squash(el.getAttribute("aria-label") || el.getAttribute("alt") || el.getAttribute("title")
     || (el.getAttribute("aria-labelledby") ?? "").split(/\s+/).map((id) => (id && document.getElementById(id)?.textContent) || "").join(" ")).slice(0, 80);
+
+  // The words a switch with none of its own stands beside
+  function besideIt(el) {
+    for (let at = el.parentElement, n = 0; at && n < 3; at = at.parentElement, n++) { const words = (at.innerText ?? "").split("\n").map(squash).find(Boolean); if (words) return at.querySelectorAll("button,input,select").length > 2 ? "" : words.slice(0, 80); }
+    return "";
+  }
 
   // Whether something solid lies over all of it: asked of the browser at a few
   // points of its own shape. Below the window, or where it takes no pointer,
@@ -144,7 +153,8 @@ export function partsIn({ width, tallest }) {
     if (css.position === "fixed" && !el.offsetParent) clip = [0, 0, width, tallest];
     const rect = el.getBoundingClientRect(), contents = css.display === "contents";
     const x0 = Math.max(rect.left + scrollX, clip[0]), y0 = Math.max(rect.top + scrollY, clip[1]), x1 = Math.min(rect.right + scrollX, clip[2]), y1 = Math.min(rect.bottom + scrollY, clip[3]);
-    const seen = !contents && x1 - x0 > 1 && y1 - y0 > 1 && css.visibility !== "hidden" && !/^rect\(0px,? 0px,? 0px,? 0px\)$/.test(css.clip);
+    // A line of a pixel is seen where it is long; a pixel by a pixel is words for a screen reader
+    const across = x1 - x0, down = y1 - y0, seen = !contents && ((across > 1 && down > 1) || (Math.max(across, down) >= 8 && Math.min(across, down) >= 0.5 && looks(css))) && css.visibility !== "hidden" && !/^rect\(0px,? 0px,? 0px,? 0px\)$/.test(css.clip);
     const cuts = !contents && el !== document.body && (css.overflowX !== "visible" || css.overflowY !== "visible");
     if (cuts && !seen && css.visibility !== "hidden") return;
     const within = cuts ? [x0, y0, x1, y1, Math.min(/%/.test(css.borderTopLeftRadius) ? Infinity : parseFloat(css.borderTopLeftRadius) || 0, Math.min(rect.width, rect.height) * (/%/.test(css.borderTopLeftRadius) ? Math.min(50, parseFloat(css.borderTopLeftRadius)) / 100 : 0.5))] : clip;
@@ -179,6 +189,7 @@ export function partsIn({ width, tallest }) {
       if (hidden) part.v = 1;
       if (words) part.x = words;
       if (label && label !== words) part.n = label;
+      else if (!label && !words && /^(?:switch|checkbox|radio)$/.test(el.getAttribute("role") ?? "")) { const near = besideIt(el); if (near) part.n = near; }
       if (id) part.id = id;
       if (tag === "IMG" && el.currentSrc) part.i = /^blob:/.test(el.currentSrc) ? "here" : /^data:/.test(el.currentSrc) ? `here ${el.currentSrc.length} ${printOf(el.currentSrc)}` : el.currentSrc;
       if (kind === "picture" && tag !== "IMG") part.d = printOf(tag === "SVG" ? el.innerHTML.replace(/\s(?:id|class|data-[\w-]+)="[^"]*"|url\(["']?#[^)]*\)|href="#[^"]*"/g, "").replace(/\s+/g, " ").slice(0, 20000) : window.__vibegardenDrawn?.get(el) || (el.currentSrc || el.src || "").replace(location.origin, "")); // each version has a port of its own
@@ -197,11 +208,14 @@ export function partsIn({ width, tallest }) {
       parts.push(part);
     }
     if (whole || hidden) return;
+    const round = veil, fades = !(kind && seen) && (Number(css.opacity) < 1 || css.filter !== "none");
+    if (fades) veil = { o: veil.o * Number(css.opacity), filter: [veil.filter, css.filter].filter((v) => v && v !== "none").join(" ") };
     // Of an element that is no part, it is drawn in the part round it
     const shapes = shapesOf(el), into = parts[at];
     if (shapes.length && (into.e?.length ?? 0) < 40) (into.e ??= []).push(...shapes);
     const root = el.shadowRoot ?? el;
     for (const child of root.children) take(child, at, within, line || held || (!!text && inLine(child)));
+    veil = round;
     // A box with nothing left in it that shows, under another
     if (at !== parent && !parts[at].v && kind !== "field" && parts.slice(at + 1).every((part) => part.v) && covered(el, x0, y0, x1, y1)) parts[at].v = 1;
   }

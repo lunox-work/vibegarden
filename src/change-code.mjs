@@ -33,7 +33,7 @@ const MAX_FILES = 400, MAX_USERS = 60;
 // is on the page; 3: what its migrations do; 4: the code behind the pages, and which part
 // of a file a rule is in; 5: what that code means, and no key shown; 6: limits
 // and checks that came or went, and who is let in)
-const READ = 6;
+const READ = 7;
 // What a change with migrations says where the SQL reader isn't installed
 export const SQL_MISSING = "The database setup changed. It couldn’t be read here.";
 

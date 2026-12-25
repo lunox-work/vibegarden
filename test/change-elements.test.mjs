@@ -107,3 +107,31 @@ test("what a person would call it: more space, fewer in a row, a column gone, a 
   // Another way to write the same page
   assert.deepEqual(await said("<section><ul style='list-style:none;margin:0;padding:0'><li>One</li><li>Two</li></ul></section>", "<section><div><div>One</div><div>Two</div></div></section>"), []);
 });
+
+// Its own words for each, found silent, missed or told in ten lines by probes
+// on 25 December 2026
+test("one cause is one line, and what is put round or beside something says so", async () => {
+  const side = async (body) => { const html = `<style>body{margin:0;font:16px Arial}.card{border:1px solid #ccc;padding:16px;background:#fff}td{border-bottom:1px solid #ddd;padding:8px}.sw{width:36px;height:20px;border:0;border-radius:99px}</style>${body}`; return { parts: await partsOf(html), shot: await shotOf(browser, html) }; };
+  const said = async (before, after) => { const [a, b] = [await side(before), await side(after)], pixels = pixelsBoth(a.shot, b.shot); return changesBetween(a.parts, b.parts, { pixels, areas: areasOf(pixels) }).flatMap((g) => g.lines.map((l) => `${g.name}: ${l.text}`)); };
+  const found = [], wanted = [], add = (lines, want) => { found.push(lines); wanted.push(want); };
+  const cards = (css, more = "") => `<main style="padding:24px"><div style="display:grid;grid-template-columns:repeat(3,1fr);gap:16px">${["Visitors", "Revenue", "Orders"].map((name) => `<div class="card" style="${css}"><h3>${name}</h3><p>Up from last week</p><button>Open</button>${more}</div>`).join("")}</div></main>`;
+  add(await said(cards(""), cards("padding:28px")), ["Page: Box “Visitors” and 2 more: more space inside"]);
+  add(await said(cards(""), cards("").replaceAll("Open", "See all")), ["Page: “Open” → “See all”, in 3 places"]);
+  add(await said(cards(""), cards("background:#f9fafb")), ["Page: Box “Visitors” and 2 more: colour changed"]);
+  add(await said(cards(""), cards("").replace("padding:24px", "padding:24px;max-width:1000px")), ["Page: Narrower, 1280 → 1048 px"]);
+  const top = (h) => `<header style="height:${h}px;display:flex;align-items:center;background:#eef"><b>Acme</b></header><main><p>One</p><p>Two</p></main>`;
+  add(await said(top(56), top(80)), ["Page: Header taller, 56 → 80 px"]);
+  const para = (x) => `<div class="card"><h2>Plan</h2><p>Read the ${x} before you pay.</p></div>`;
+  add(await said(para("full terms"), para('<a href="/t">full terms</a>')), ["Plan: “full terms” now a link"]);
+  const row = (x) => `<div class="card"><h2>Plan</h2><div style="${x}">Email me</div><p>Never more than one a week</p></div>`;
+  add(await said(row("padding-bottom:1px"), row("border-bottom:1px solid #999")), ["Plan: “Email me”: border added"]);
+  const people = (cell, head = "") => `<table><tr>${head}<th>Name</th><th>Role</th></tr>${["Ana", "Ben", "Cy"].map((name) => `<tr>${cell(name)}<td>${name}</td><td>Viewer</td></tr>`).join("")}</table>`;
+  add(await said(people(() => ""), people(() => '<td><input type="checkbox"></td>', "<th></th>")), ["Table: Column of fields added"]);
+  const form = (more) => `<form>${["Name", ...more, "Email"].map((x) => `<div style="margin:8px"><div>${x}</div><input style="padding:8px"></div>`).join("")}</form>`;
+  add(await said(form([]), form(["Company"])), ["Form: Field “Company” added"]);
+  const alerts = (on) => `<div class="card"><h2>Alerts</h2><div style="display:flex;justify-content:space-between"><span>Push</span><button class="sw" role="switch" aria-checked="${on}" style="background:${on ? "#111" : "#ccc"}"></button></div></div>`;
+  add(await said(alerts(false), alerts(true)), ["Alerts: Button: now on"]);
+  const list = (css) => `<h2>Why</h2><ul style="${css}"><li>Fast answers</li><li>Clear prices</li></ul>`;
+  add(await said(list("list-style:none"), list("")), ["Page: Item “Fast answers” and 1 more: bullets added"]);
+  assert.deepEqual(found, wanted);
+});

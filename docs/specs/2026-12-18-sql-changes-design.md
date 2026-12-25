@@ -3,6 +3,7 @@
 Status: built 18 December 2026, released in 0.6.2.
 
 Since then (23 December 2026, [every backend change says something](2026-12-23-backend-changes-design.md)): any `migrations` or `drizzle` folder is read, SQLite's and MySQL's spelling too, and Prisma's and Drizzle's lines are on the pages that use the table; a file the parser refuses is read statement by statement; triggers, grants, renames, views, allowed values and rows changed have words.
+Since then (25 December 2026): a default’s value on both sides, a foreign key to another table, two rows that may now be the same, a scheduled job removed, and a policy by one plain column (“those with status “live””) have words; `alter function … set search_path` says nothing. Prisma’s and Drizzle’s tables say the same, and a field renamed in code alone says nothing.
 
 A change that edits the code can already show [rules from the code](2026-12-17-logic-before-after-design.md) ("Max upload size: 10 MB → 100 MB"). A change that adds a database migration shows nothing today, though it may decide who can read a table, which fields are required or how long a name may be. This design reads a change's SQL migrations and says each new statement as a line, beside the rules.
 

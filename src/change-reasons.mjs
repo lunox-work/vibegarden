@@ -14,6 +14,7 @@ export const far = (x, y, least = 1) => [Math.abs(x) >= least && `${Math.abs(who
 const cameOr = (name) => (a, b) => (!a ? `${name} added` : !b ? `${name} removed` : `${name} changed`);
 const SIDE = { center: "in the middle", right: "to the right", end: "to the right", justify: "to both sides" };
 const RARE = {
+  mark: (a, b) => (!a ? "bullets added" : !b ? "bullets removed" : "bullets changed"),
   italic: (a, b) => (b ? "now italic" : "no longer italic"),
   letters: (a = 0, b = 0) => (b > a ? "letters further apart" : "letters closer together"),
   lines: (a, b) => (a && b ? (b > a ? "lines further apart" : "lines closer together") : null),
@@ -31,7 +32,7 @@ export const rare = (a, b) => Object.keys(RARE).filter((key) => a?.[key] !== b?.
 // Words in the line that look otherwise than they did
 export function runs(a, b) {
   const was = new Map((a.t ?? []).map((run) => [run[0], run])), now = new Map((b.t ?? []).map((run) => [run[0], run])), said = [];
-  const plain = (part) => [part.style.c, part.style.w, part.style.m?.italic ?? "", part.style.u, "", part.style.z];
+  const plain = (part) => [part.style.c, part.style.w, part.style.m?.italic ?? "", part.style.u, "", part.style.z, 0, ""];
   for (const words of new Set([...was.keys(), ...now.keys()])) {
     // One no longer set apart has the look of the line
     if (!(a.x ?? "").includes(words) || !(b.x ?? "").includes(words)) continue;
@@ -42,6 +43,8 @@ export function runs(a, b) {
     if (p[3] !== q[3]) one.push(lined(p[3], q[3]));
     if (p[4] !== q[4]) one.push("background changed");
     if (p[5] !== q[5]) one.push(q[5] > p[5] ? "larger" : "smaller");
+    if ((p[7] ?? "") !== (q[7] ?? "")) one.push(!p[7] ? "border added" : !q[7] ? "border removed" : "border changed");
+    if (Math.abs((p[6] ?? 0) - (q[6] ?? 0)) >= 1 && p[4] && q[4]) one.push(q[6] > p[6] ? "corners rounder" : "corners squarer");
     if (one.length) said.push(`${quoted(words)} ${one.join(", ")}`);
   }
   return said;
@@ -180,7 +183,11 @@ function sameHue(p, q) {
   const [u, v] = [p, q].map(({ mean, back }) => mean.map((n, c) => n - back[c])), long = (w) => Math.hypot(...w);
   return u.reduce((sum, n, c) => sum + n * v[c], 0) >= 0.97 * long(u) * long(v);
 }
-function seen(pixels, box, was, part) {
+// A line's words with those of what is set in it
+export const fullOf = (part) => { let n = 0; const its = part.children.filter((x) => x.all); return (part.x ?? "").replace(/…/g, () => its[n++]?.all ?? "…"); };
+// A picture whose own pixels differ in no way that has a word has changed
+function seen(...at) { const said = seenAt(...at); const { k, d, with: was } = at[3]; return k === "picture" && (/^(?:drawn otherwise|background colour)/.test(said ?? "") || (d !== was?.d && /^(?:colour changed|stronger|fainter)/.test(said ?? ""))) ? "changed" : said; }
+function seenAt(pixels, box, was, part) {
   const worded = !!part.x && part.k !== "field", size = `${whole(box[2])} × ${whole(box[3])} px`;
   if (!pixels) return `drawn otherwise, ${size}`;
   const moved = (by) => `${part.k === "text" || part.k === "heading" ? "" : worded ? "words in it " : "what is in it "}moved ${far(...by)}`;
@@ -226,7 +233,7 @@ export function reasonsAt({ A: _, B, pixels, fonts, styles, phrases, told = new 
   for (const x of here) {
     const a = x.with, inside = meet(x.b, box) || meet(a.b, was);
     // Words of a part that is told by what it holds, as an item is
-    if (inside && a.x !== x.x && (a.x || x.x)) { said.push({ part: x, said: [], words: [a.x ?? "", x.x ?? ""], was: a, now: x }); continue; }
+    if (inside && a.x !== x.x && (a.x || x.x)) { if (fullOf(a) !== fullOf(x)) said.push({ part: x, said: [], words: [fullOf(a), fullOf(x)], was: a, now: x }); continue; }
     // Beside a part, what is drawn round it
     const own = inside ? [...rare(a.style.m, x.style.m), ...runs(a, x), ...shapes(a, x, styles), ...phrases(a, x)] : phrases(a, x, false).filter((one) => /^shadow/.test(one));
     if (own.length) said.push({ part: x, said: [...new Set(own)].slice(0, 3), was: a, now: x });
