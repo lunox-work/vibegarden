@@ -40,10 +40,12 @@ export function labelOf({ subject = "", pages = [], parts = [], files = [] }) {
   return "No files changed";
 }
 
-// Files that draw something: components and styles. A helper module many
+// Files that draw something: components, styles, pictures and the words kept
+// in JSON. A helper module many
 // pages import (a date format, a data query) changes no page's look by
-// being edited, so it counts only for a page that owns it
-export const DRAWS = /\.(?:[cm]?[jt]sx|vue|svelte|astro|mdx|css|scss|sass|less|styl|html)$/;
+// being edited, so it counts only for a page that owns it, or where it only
+// holds words (owned.words)
+export const DRAWS = /\.(?:[cm]?[jt]sx|vue|svelte|astro|mdx|css|scss|sass|less|styl|html|json|png|jpe?g|gif|webp|avif|svg|mp4|webm|woff2?)$/;
 
 // What a set of changed files means in pages and parts. owned: pageFiles'
 // map; parts: backendParts; calls: pageParts; round: what stands round every
@@ -55,7 +57,7 @@ export function whatChanged(files, { owned, parts, calls, round = new Set(), ove
   const changed = files instanceof Set ? files : new Set(files);
   const reach = owned.reach ?? new Map([...owned].map(([path, own]) => [path, { own, seen: new Set(own) }]));
   const everywhere = [...round].filter((f) => changed.has(f));
-  const onPage = (path) => [...new Set([...[...(reach.get(path)?.seen ?? [])].filter((f) => changed.has(f) && (DRAWS.test(f) || owned.get(path)?.includes(f))), ...[...(over.get(path) ?? [])].filter((f) => changed.has(f)), ...everywhere])].sort(byText);
+  const onPage = (path) => [...new Set([...[...(reach.get(path)?.seen ?? [])].filter((f) => changed.has(f) && (DRAWS.test(f) || owned.words?.has(f) || owned.get(path)?.includes(f))), ...[...(over.get(path) ?? [])].filter((f) => changed.has(f)), ...everywhere])].sort(byText);
   const pages = [...reach.keys()].filter((path) => onPage(path).length).sort(byText);
   const ownedFiles = new Set([...owned.values()].flat());
   const shared = [...owned.reached].filter((f) => changed.has(f) && !ownedFiles.has(f)).sort(byText);

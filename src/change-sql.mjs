@@ -20,7 +20,7 @@ export const isMigration = (path) => MIGRATION.test(path) && !NOT_ONE.test(path)
 const toolOf = (path) => /^(.*?(?:^|\/)(?:migrations|drizzle))\//i.exec(path)?.[1] ?? path;
 
 // Nothing a person meets: said by no line, and no gap
-const SKIPPED = new Set(["IndexStmt", "CommentStmt", "VariableSetStmt", "CreateExtensionStmt", "VacuumStmt", "TransactionStmt", "NotifyStmt", "AlterRoleSetStmt", "AlterOwnerStmt"]);
+const SKIPPED = new Set(["CommentStmt", "VariableSetStmt", "CreateExtensionStmt", "VacuumStmt", "TransactionStmt", "NotifyStmt", "AlterRoleSetStmt", "AlterOwnerStmt"]);
 const NOT_READ = "Statement not read";
 
 const svals = (list) => (list ?? []).map((n) => n.String?.sval);
@@ -106,6 +106,27 @@ function constraintAt(history, end, table, name) {
       if (c.subtype === "AT_DropConstraint" && c.name === name) return true;
       const def = c.def?.Constraint;
       if (c.subtype === "AT_AddConstraint" && def && own(def, checkLimit(def.raw_expr)?.column)) return { ...of(def), item };
+    }
+    return undefined;
+  });
+}
+
+// A foreign key, by table and name: its columns, and what it does to a row
+// whose other one is deleted
+const ACTS = { a: "not allowed", r: "not allowed", c: "deleted too", n: "left empty", d: "set to its default" };
+const actOf = (def) => (Object.hasOwn(ACTS, def.fk_del_action) ? def.fk_del_action : "a");
+function linkAt(history, end, table, name) {
+  const of = (c, column, item) => { const keys = column ? [column] : svals(c.fk_attrs); return c.contype === "CONSTR_FOREIGN" && (c.conname ?? `${table}_${keys.join("_")}_fkey`) === name ? { keys, act: actOf(c), item } : null; };
+  return lookBack(history, end, (item) => {
+    const { node, stmt: st } = item.s;
+    if (tableDropped(item.s, table)) return true;
+    if (relOf(st) !== table) return undefined;
+    const inside = (def) => (def?.constraints ?? []).map((c) => of(c.Constraint, def.colname, item)).find(Boolean);
+    if (node === "CreateStmt") return (st.tableElts ?? []).map((e) => (e.Constraint ? of(e.Constraint, null, item) : inside(e.ColumnDef))).find(Boolean) ?? undefined;
+    if (node === "AlterTableStmt") for (const c of cmdsOf(st).reverse()) {
+      if (c.subtype === "AT_DropConstraint" && c.name === name) return true;
+      const found = c.def?.Constraint ? of(c.def.Constraint, null, item) : inside(c.def?.ColumnDef);
+      if (found) return found;
     }
     return undefined;
   });
@@ -202,6 +223,21 @@ function scheduled(st) {
 export function sqlLines({ added, older }) {
   const history = older.flatMap(({ file, statements = [] }) => rebuiltTables(statements).map((s) => ({ file, s, tool: toolOf(file) })));
   const out = [], drops = [];
+  const mine = added.flatMap((entry) => entry.statements ?? []), madeHere = new Set(mine.filter((s) => s.node === "CreateStmt").map((s) => relOf(s.stmt)));
+  // Policies the change drops, wherever in it: several made one are one line
+  const going = mine.filter((s) => s.node === "DropStmt" && s.stmt.removeType === "OBJECT_POLICY").flatMap((s) => (s.stmt.objects ?? []).map((o) => svals(o.List?.items))).map((parts) => ({ table: parts.at(-2), name: parts.at(-1) })), joined = new Set();
+  const plainly = (expr) => JSON.stringify(expr, (key, value) => (key === "location" ? undefined : value));
+  const terms = (expr) => (expr?.BoolExpr?.boolop === "OR_EXPR" ? expr.BoolExpr.args.flatMap(terms) : expr ? [expr] : []);
+  // Whether one lets in all that another does: the same people, for the same thing
+  const covers = (now, was) => (now.cmd_name ?? "all") === (was.cmd_name ?? "all") && plainly(now.roles) === plainly(was.roles) && ["qual", "with_check"].every((k) => { const has = terms(now[k]).map(plainly); return !was[k] === !now[k] && terms(was[k]).every((t) => has.includes(plainly(t))); });
+  function joins(st, at) {
+    const table = st.table.relname, defs = going.filter((d) => d.table === table && d.name !== st.policy_name).map((d) => ({ ...d, def: policyAt(history, at, table, d.name) ?? drops.find((x) => x.kind === "policy" && x.table === table && x.name === d.name)?.def })).filter((d) => d.def && covers(st, d.def.st));
+    if (defs.length < 2) return null;
+    for (const d of defs) { joined.add(`${table}\n${d.name}`); takeDrop("policy", (x) => x.table === table && x.name === d.name); }
+    const all = (k) => { const args = [...new Map(defs.flatMap((d) => terms(d.def.st[k])).map((t) => [plainly(t), t])).values()]; return args.length > 1 ? { BoolExpr: { boolop: "OR_EXPR", args } } : args[0]; };
+    const was = { ...defs[0].def.st, ...Object.fromEntries(["qual", "with_check"].filter((k) => st[k]).map((k) => [k, all(k)])) };
+    return { was, item: defs[0].def.item, same: covers(was, st) };
+  }
 
   function line(item, name, { before = null, after = null, was = null, plain = true, on = null } = {}) {
     return {
@@ -276,8 +312,17 @@ export function sqlLines({ added, older }) {
     if (SKIPPED.has(node)) return;
     const T = (name) => tableName(name);
     switch (node) {
+      // Only one that keeps two rows from being the same is met by anybody
+      case "IndexStmt": {
+        const table = relOf(st), keys = (st.indexParams ?? []).map((p) => p.IndexElem?.name);
+        if (!st.unique || !keys.length || madeHere.has(table)) return;
+        out.push(line(item, `${T(table)}: ${keys.every(Boolean) ? quoted(keys) : "one more thing"}: no two rows the same${st.whereClause ? ", for some rows" : ""}`, { on: `table:${table}`, ...(st.whereClause || !keys.every(Boolean) ? { plain: false } : {}) }));
+        return;
+      }
       case "CreatePolicyStmt": {
         const table = st.table.relname, cmd = st.cmd_name ?? "all";
+        const one = joins(st, at);
+        if (one) { if (!one.same) out.push(policyLine(item, table, one.was, st, one.item)); return; }
         const drop = takeDrop("policy", (d) => d.table === table && d.name === st.policy_name)
           ?? takeDrop("policy", (d) => d.table === table && d.def && (d.def.st.cmd_name ?? "all") === cmd);
         out.push(policyLine(item, table, drop?.def?.st ?? null, st, drop?.def?.item ?? null));
@@ -306,6 +351,8 @@ export function sqlLines({ added, older }) {
             out.push(checkLine(item, table, drop?.check ?? null, def.raw_expr, drop?.wasItem ?? null, name));
           } else if (c.subtype === "AT_DropConstraint") {
             const def = constraintAt(history, at, table, c.name);
+            const link = linkAt(history, at, table, c.name);
+            if (link) { dropped({ kind: "link", table, name: c.name, keys: link.keys, act: link.act, wasItem: link.item, item }); continue; }
             if (def && !def.check) { unread = true; continue; }
             dropped({ kind: "check", table, name: c.name, check: def?.check ?? null, limit: def?.check ? checkLimit(def.check) : null, wasItem: def?.item ?? null, item, known: !!def });
           } else if (c.subtype === "AT_AddConstraint" && c.def?.Constraint?.contype === "CONSTR_UNIQUE") {
@@ -313,8 +360,10 @@ export function sqlLines({ added, older }) {
             if (keys.length) out.push(line(item, `${T(table)}: ${quoted(keys)}: no two rows the same`, { on }));
             else unread = true;
           } else if (c.subtype === "AT_AddConstraint" && c.def?.Constraint?.contype === "CONSTR_FOREIGN") {
-            const def = c.def.Constraint;
-            out.push(line(item, `${T(table)}: ${quoted(svals(def.fk_attrs))} must be in ${T(def.pktable.relname)}`, { on }));
+            const def = c.def.Constraint, keys = svals(def.fk_attrs), old = takeDrop("link", (d) => d.table === table && String(d.keys) === String(keys));
+            // Made again: what differs is what happens to its rows
+            if (old) { if (old.act !== actOf(def)) out.push(line(item, `${T(table)}, when its ${T(def.pktable.relname)} row is deleted`, { before: ACTS[old.act], after: ACTS[actOf(def)], was: old.wasItem, on })); continue; }
+            out.push(line(item, `${T(table)}: ${quoted(keys)} must be in ${T(def.pktable.relname)}`, { on }));
           } else if (c.subtype === "AT_ColumnDefault") out.push(line(item, `${T(table)}: “${column}”, value when left empty: changed`, { was: columnAt(history, at, table, column)?.item, plain: false, on }));
           else if (c.subtype === "AT_AlterColumnType") {
             out.push(kindLine(item, table, column, columnsAt(history, at, table)?.get(column)?.type ?? null, typeOf(c.def?.ColumnDef), columnAt(history, at, table, column)?.item));
@@ -385,7 +434,7 @@ export function sqlLines({ added, older }) {
         return;
       }
       case "GrantStmt": {
-        const who = (st.grantees ?? []).map((g) => roleWords(g.RoleSpec)), verbs = (st.privileges ?? []).map((p) => PRIVILEGES[p.AccessPriv?.priv_name]);
+        const who = (st.grantees ?? []).map((g) => roleWords(g.RoleSpec)), verbs = (st.privileges ?? []).map((p) => { const verb = PRIVILEGES[p.AccessPriv?.priv_name], cols = svals(p.AccessPriv?.cols); return verb && cols.length ? `${verb} ${quoted(cols)}` : verb; });
         const kind = { OBJECT_TABLE: "table", OBJECT_FUNCTION: "function" }[st.objtype];
         const objects = (st.objects ?? []).map((o) => o.RangeVar?.relname ?? last(o.ObjectWithArgs?.objname));
         if (!kind || st.targtype !== "ACL_TARGET_OBJECT" || !who.length || !who.every(Boolean) || !verbs.every(Boolean) || !objects.length || !objects.every(Boolean)) { out.push(notRead(item)); return; }
@@ -400,6 +449,13 @@ export function sqlLines({ added, older }) {
       case "UpdateStmt":
       case "DeleteStmt": {
         const table = relOf(st);
+        // Whose files anybody may open
+        const open = table === "buckets" && node === "UpdateStmt" ? valueOf(constOf((st.targetList ?? []).find((t) => t.ResTarget?.name === "public")?.ResTarget?.val)) : undefined;
+        if (typeof open === "boolean") {
+          const where = st.whereClause?.A_Expr, id = where?.lexpr?.ColumnRef ? valueOf(constOf(where.rexpr)) : null;
+          out.push(line(item, `${typeof id === "string" ? `File bucket “${id}”` : "File buckets"}: now ${open ? "public" : "private"}`, { on: typeof id === "string" ? `bucket:${id}` : `table:${table}` }));
+          return;
+        }
         out.push(line(item, `${T(table)}: rows ${node === "UpdateStmt" ? "changed" : "deleted"}`, { on: `table:${table}` }));
         return;
       }
@@ -459,6 +515,9 @@ export function sqlLines({ added, older }) {
   // What was dropped and not made again
   for (const d of drops) {
     if (d.used) continue;
+    // Another rule of the change lets the same people in
+    if (d.kind === "policy" && joined.has(`${d.table}\n${d.name}`)) continue;
+    if (d.kind === "link") { out[d.slot] = line(d.item, `${tableName(d.table)}: ${quoted(d.keys)} no longer has to be in another table`, { was: d.wasItem, on: `table:${d.table}` }); continue; }
     if (d.kind === "policy") out[d.slot] = d.def ? policyLine(d.item, d.table, d.def.st, null, d.def.item) : line(d.item, `${tableName(d.table)}: access rule “${d.name}” removed`, { on: `table:${d.table}` });
     else if (d.kind === "check") out[d.slot] = d.known ? checkLine(d.item, d.table, d.check, null, d.wasItem, d.name) : line(d.item, `${tableName(d.table)}: constraint “${d.name}” removed`, { on: `table:${d.table}` });
     else if (d.kind === "trigger") { if (d.def) out[d.slot] = line(d.item, `${tableName(d.table)}: automatic step “${d.name}” removed`, { was: d.def.item, on: `table:${d.table}` }); }

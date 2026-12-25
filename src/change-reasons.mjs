@@ -19,13 +19,17 @@ const RARE = {
   lines: (a, b) => (a && b ? (b > a ? "lines further apart" : "lines closer together") : null),
   align: (a, b) => `words set ${SIDE[b] ?? "to the left"}`,
   turn: () => "turned or scaled otherwise",
+  under: (a, b) => "underline changed",
+  caps: (a, b) => (b === "uppercase" ? "now in capitals" : a === "uppercase" ? "no longer in capitals" : "capitals set otherwise"),
   filter: cameOr("filter"), outline: cameOr("outline"), glow: cameOr("shadow on the words"), shape: cameOr("cut-out shape"),
   cut: (a, b) => (b ? "corners rounder" : "corners squarer"),
 };
-const rare = (a, b) => Object.keys(RARE).filter((key) => a?.[key] !== b?.[key]).map((key) => RARE[key](a?.[key], b?.[key])).filter(Boolean);
+// Struck through is no underline
+export const lined = (s = "", t = "") => { const has = (u, v) => u.includes(v); return has(s, "line-through") !== has(t, "line-through") ? (has(t, "line-through") ? "struck through" : "no longer struck through") : !s === !t ? "underline changed" : t ? "underlined" : "underline removed"; };
+export const rare = (a, b) => Object.keys(RARE).filter((key) => a?.[key] !== b?.[key]).map((key) => RARE[key](a?.[key], b?.[key])).filter(Boolean);
 
 // Words in the line that look otherwise than they did
-function runs(a, b) {
+export function runs(a, b) {
   const was = new Map((a.t ?? []).map((run) => [run[0], run])), now = new Map((b.t ?? []).map((run) => [run[0], run])), said = [];
   const plain = (part) => [part.style.c, part.style.w, part.style.m?.italic ?? "", part.style.u, "", part.style.z];
   for (const words of new Set([...was.keys(), ...now.keys()])) {
@@ -35,7 +39,7 @@ function runs(a, b) {
     if (p[0] !== q[0]) one.push("colour changed");
     if (p[1] !== q[1]) one.push(q[1] > p[1] ? "bolder" : "lighter");
     if (p[2] !== q[2]) one.push(q[2] ? "now italic" : "no longer italic");
-    if (p[3] !== q[3]) one.push(q[3] ? "underlined" : "underline removed");
+    if (p[3] !== q[3]) one.push(lined(p[3], q[3]));
     if (p[4] !== q[4]) one.push("background changed");
     if (p[5] !== q[5]) one.push(q[5] > p[5] ? "larger" : "smaller");
     if (one.length) said.push(`${quoted(words)} ${one.join(", ")}`);
@@ -193,7 +197,8 @@ function seen(pixels, box, was, part) {
     // Its words as a whole, not only the squares that differ
     const [m, n] = ink(part.b, part.with.b), by = still && like(m, n, 0.85) && slid(pixels, part.b);
     if (by) return moved(by);
-    if (m.lines !== n.lines && m.lines && n.lines) return `now on ${n.lines} ${n.lines === 1 ? "line" : "lines"}, was on ${m.lines}`;
+    // Lines of ink are lines of words only where nothing is drawn round them
+    if (m.lines !== n.lines && m.lines && n.lines && !part.style.b.some(Boolean) && !part.with.style.b.some(Boolean)) return `now on ${n.lines} ${n.lines === 1 ? "line" : "lines"}, was on ${m.lines}`;
   }
   if (p.n <= 4 && q.n > 4) return worded ? "part of it now shows" : `shape added, ${q.size}`;
   if (q.n <= 4 && p.n > 4) return worded ? "part of it no longer shows" : `shape removed, ${p.size}`;
@@ -204,15 +209,20 @@ function seen(pixels, box, was, part) {
   if (over && !sameHue(p, q)) return "colour changed";
   if (over && Math.abs(p.strength - q.strength) > 16) return q.strength > p.strength ? "stronger" : "fainter";
   if (over && apart(p.mean, 0, q.mean, 0, 12)) return "colour changed";
-  return worded ? "words break into lines otherwise" : `drawn otherwise, ${size}`;
+  const [m, n] = worded ? ink(part.b, part.with.b) : [];
+  // The same words a part of a pixel further are smoothed otherwise, no more
+  if (worded && part.x === part.with.x && part.s === part.with.s && [0, 1].some((k) => { const d = Math.abs(part.b[k] - part.with.b[k]); return Math.abs(d - Math.round(d)) > 0.06; })) return null;
+  return worded && Math.max(m.lines, n.lines) > 1 && Math.max(part.b[3], part.with.b[3]) > part.style.z * 2.2 ? "words break into lines otherwise" : worded ? "words drawn otherwise" : `drawn otherwise, ${size}`;
 }
 
 // ---- The whole ----
 // box: where it differs, was: the same place before, part: the one there, or
 // null. Returns [{ part, said: [phrase], words?, was, now, boxes? }]: none only
 // where nothing but the smoothing of an edge differs
-export function reasonsAt({ A: _, B, pixels, fonts, styles, phrases }, box, was, part) {
-  const here = B.filter((x) => x.with && (meet(x.b, box, NEAR) || meet(x.with.b, was, NEAR))), said = [];
+// told: the parts a line is about already. still: only what is drawn there,
+// and never that something stands or measures otherwise
+export function reasonsAt({ A: _, B, pixels, fonts, styles, phrases, told = new Set(), still = false }, box, was, part) {
+  const here = B.filter((x) => x.with && !x.v && !x.with.v && !told.has(x) && (meet(x.b, box, NEAR) || meet(x.with.b, was, NEAR))), said = [];
   for (const x of here) {
     const a = x.with, inside = meet(x.b, box) || meet(a.b, was);
     // Words of a part that is told by what it holds, as an item is
@@ -230,7 +240,7 @@ export function reasonsAt({ A: _, B, pixels, fonts, styles, phrases }, box, was,
   const touched = B.filter((x) => x.p >= 0 && x.with && (meet(x.b, box) || meet(x.with.b, was) || (shifted(x) && (meet(x.b, box, 2 * NEAR) || meet(x.with.b, was, 2 * NEAR))))).sort((x, y) => area(x) - area(y));
   // One longer or wider from the same corner explains only what is past where it ended
   const past = (x) => { const b = x.b, a = x.with.b; return shifted(x) || box[0] + box[2] + NEAR > a[0] + Math.min(a[2], b[2]) && Math.abs(a[2] - b[2]) >= 1 || box[1] + box[3] + NEAR > a[1] + Math.min(a[3], b[3]) && Math.abs(a[3] - b[3]) >= 1; };
-  for (const x of new Set([inner, ...touched])) { const stands = x.with && past(x) && placed(B, x); if (stands) return [stands]; }
+  if (!still) for (const x of new Set([inner, ...touched])) { const stands = x.with && past(x) && placed(B, x); if (stands) return [stands]; }
   // Drawn in another font for want of its own, whatever the change did
   if (!fonts && inner.x) return [{ part: inner, said: ["drawn without its own font on one side"], was: inner.with, now: inner }];
   // The same picture: what differs lies over it

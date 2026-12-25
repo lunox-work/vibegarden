@@ -8,6 +8,9 @@
 import ts from "typescript";
 
 const ANSWERS = { 400: "that isn’t right", 401: "sign in first", 402: "pay first", 403: "not allowed", 404: "not found", 409: "already there", 413: "too large", 422: "that isn’t right", 429: "too many requests", 503: "not available now" };
+const TRPC = { UNAUTHORIZED: 401, FORBIDDEN: 403, NOT_FOUND: 404, CONFLICT: 409, BAD_REQUEST: 400, TOO_MANY_REQUESTS: 429, PAYLOAD_TOO_LARGE: 413 };
+// One word that says enough by itself
+const REFUSES = /^(?:unauthori[sz]ed|unauthenticated|forbidden)[.!]?$/i;
 const bare = (node) => { while (node && (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isNonNullExpression(node) || ts.isAwaitExpression(node) || ts.isSatisfiesExpression(node))) node = node.expression; return node; };
 const textOf = (node) => { node = bare(node); return node && (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) ? node.text : null; };
 const codeOf = (node) => { node = bare(node); return node && ts.isNumericLiteral(node) && Object.hasOwn(ANSWERS, node.text) ? node.text : null; };
@@ -66,7 +69,7 @@ const REPLY = /^(?:json|text|html|body|Response|NextResponse)$/, FAILS = /^(?:er
 
 // "kind value" of everything some code spells out. skip: nodes left out
 export function factsIn(root, skip = null, out = new Set()) {
-  const said = (node) => { const words = textOf(node)?.trim(); if (words && words.length <= 80 && / /.test(words)) out.add(`stop ${words}`); };
+  const said = (node) => { const words = textOf(node)?.trim(); if (words && words.length <= 80 && (/ /.test(words) || REFUSES.test(words))) out.add(`stop ${words}`); };
   (function walk(node) {
     if (skip?.has(node)) return;
     if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
@@ -88,7 +91,10 @@ export function factsIn(root, skip = null, out = new Set()) {
     }
     // throw new Error("Upgrade to add more"), and an action's { error: "…" }
     const stops = ts.isThrowStatement(node) ? bare(node.expression) : null;
-    if (stops && ts.isNewExpression(stops) && /Error$/.test(nameOf(stops.expression))) said(stops.arguments?.[0]);
+    if (stops && ts.isNewExpression(stops) && nameOf(stops.expression) === "TRPCError") {
+      const of = bare(stops.arguments?.[0]), code = of && ts.isObjectLiteralExpression(of) ? of.properties.find((p) => ts.isPropertyAssignment(p) && keyOf(p) === "code") : null, answer = code && TRPC[textOf(code.initializer) ?? ""];
+      if (answer) out.add(`answer ${answer}`);
+    } else if (stops && ts.isNewExpression(stops) && /Error$/.test(nameOf(stops.expression))) said(stops.arguments?.[0]);
     // return { statusCode: 401 }, as Netlify's functions and Lambda answer
     if (ts.isReturnStatement(node) && node.expression) {
       const of = bare(node.expression);
@@ -101,6 +107,23 @@ export function factsIn(root, skip = null, out = new Set()) {
     ts.forEachChild(node, walk);
   })(root);
   return out;
+}
+
+// Every text and number some code writes out, for a fact may only be told
+// another way: status: HTTP.UNAUTHORIZED, fetch(API_URL). A table's name in
+// a call that reads or saves it is that call's
+export function writtenIn(root, skip = null, out = new Set()) {
+  (function walk(node) {
+    if (skip?.has(node)) return;
+    if (ts.isStringLiteralLike(node) || ts.isNumericLiteral(node) || ts.isTemplateHead(node)) { if (!(ts.isCallExpression(node.parent) && nameOf(node.parent.expression) === "from")) out.add(node.text.trim()); }
+    ts.forEachChild(node, walk);
+  })(root);
+  return out;
+}
+export function stillWritten(fact, written) {
+  const at = fact.indexOf(" "), kind = fact.slice(0, at), what = fact.slice(at + 1);
+  if (kind === "answer" || kind === "stop" || kind === "send") return written.has(what);
+  return [...written].some((text) => (kind === "ask" ? text.toLowerCase().includes(what) : tableSaid(text) === what));
 }
 
 // ---- In words ----

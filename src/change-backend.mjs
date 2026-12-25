@@ -191,6 +191,8 @@ function oneSetting(before, after) {
   const [a, b] = [was, now].map((of) => (of.has(other[0]) ? String(of.get(other[0])) : "none"));
   return [a, b].every((v) => v.length <= 60 && hidden(`${name}: "${v}"`) === `${name}: "${v}"`) ? { called: wordsOf(name), before: a, after: b } : null;
 }
+// Which of Supabase's functions ask for a sign-in before they run
+const askedIn = (text) => { const out = new Map(); let name = null; for (const l of (text ?? "").split(/\r?\n/)) { const head = /^\s*\[(?:functions\.["']?([\w-]+)["']?)?/.exec(l); if (head) name = head[1] ?? null; const of = name && /^\s*verify_jwt\s*=\s*(true|false)/.exec(l); if (of) out.set(name, of[1] === "true"); } return out; };
 const cronsOf = (text) => { const all = text && json(text)?.crons; return new Map((Array.isArray(all) ? all : []).filter((c) => isObj(c) && typeof c.path === "string" && typeof c.schedule === "string").map((c) => [c.path, cronWords(c.schedule)])); };
 const redirectsIn = (text) => new Map([...(text ?? "").matchAll(/\bsource\s*:\s*["'`]([^"'`]+)["'`]\s*,\s*destination\s*:\s*["'`]([^"'`$]+)["'`]/g)].map((m) => [m[1], m[2]]));
 const listed = (names) => (names.length > 3 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.join(", ").replace(/, ([^,]*)$/, " and $1"));
@@ -312,12 +314,14 @@ export function backendLines({ files, rules = [], migrated = false }) {
       if (told) continue;
       if (isSource(file) && before !== null && after !== null && scriptShape(file, before) === scriptShape(file, after)) continue;
       if (state === "new" && /^(?:next|nuxt)\.config/.test(file)) continue;
+      const [was, now] = file.endsWith(".toml") ? [askedIn(before), askedIn(after)] : [new Map(), new Map()], asks = [...now].filter(([name, on]) => (was.get(name) ?? true) !== on);
+      if (asks.length) { for (const [name, on] of asks) line("config", null, { label: `Function ${name}`, state, value: { called: "sign-in asked first", before: on ? "no" : "yes", after: on ? "yes" : "no" }, ...code(hunks[0]) }); continue; }
       line("config", null, { label: "App settings", state, value: file.endsWith(".json") ? oneSetting(before, after) : null, ...code(hunks.find((h) => [...linesOf(before).slice(...h.a), ...linesOf(after).slice(...h.b)].some((l) => !NOTHING.test(l) && !IMPORTS.test(l))) ?? hunks[0]) });
       continue;
     }
     if (!isSource(file)) continue;
 
-    const a = before === null ? null : partsOf(file, before), b = after === null ? null : partsOf(file, after), jsx = JSX.test(file);
+    const a = before === null ? null : partsOf(file, before), b = after === null ? null : partsOf(file, after), jsx = JSX.test(file) && !addressOf(file) && !functionOf(file) && !(b ?? a).serves;
     const differ = (x, y) => [...new Set([...x?.keys() ?? [], ...y?.keys() ?? []])].filter((name) => x?.get(name)?.said !== y?.get(name)?.said);
     // The run of lines to show: the first in what changed, that no rule has said
     const lineOf = (text, pos) => text.slice(0, pos).split("\n").length - 1;
@@ -367,6 +371,12 @@ export function backendLines({ files, rules = [], migrated = false }) {
     const more = { ...code(hunk), places: hunk.more ?? 0, in: importsAlone ? [...(b ?? a).units.keys()].filter((name) => name !== "(imports)") : names, state, ...(importsAlone ? {} : meaning(names, a?.facts ?? NONE, b?.facts ?? NONE)) };
     if (GUARD.test(file)) { line("guard", null, { ...more, label: "Check before pages open", matcher: matcherOf(after), was: matcherOf(before), only: names.every((name) => /^config(?:\.|$)/.test(name)) }); continue; }
     const address = addressOf(file), its = functionOf(file);
+    // One method's check is no other's: DELETE of a route that also has GET
+    const METHOD = /^(?:GET|POST|PUT|PATCH|DELETE)$/, methods = address && a && b ? [...b.units.keys()].filter((name) => METHOD.test(name) && a.units.has(name)) : [];
+    if (methods.length > 1 && names.length < methods.length && names.every((name) => methods.includes(name))) {
+      for (const name of names) { const own = show([name]); if (own) line("api", null, { label: `${address}, ${name}`, ...code(own), places: own.more, in: [name], unit: name, ...meaning([name], one(a.units, name), one(b.units, name)), state }); }
+      continue;
+    }
     if (address || its) { line(address ? "api" : "function", null, { ...more, label: address ?? `Function ${its}` }); continue; }
     // One line for each of some units: an action, a server's route
     const each = (about, of, labelOf) => { for (const name of of) { const own = show([name]); if (own) line(about, null, { label: labelOf(name), ...code(own), places: own.more, in: [name], unit: name, ...meaning([name], one(a?.units, name), one(b?.units, name)), state: stateOf(name, a?.units, b?.units) }); } };

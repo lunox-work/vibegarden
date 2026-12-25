@@ -45,8 +45,8 @@ test("a constant from another file counts where it is used", () => {
   assert.deepEqual(rules.map(({ file, kind, name, before, after }) => ({ file, kind, name, before, after })), [{ file: "upload.tsx", kind: "limit", name: "Max files", before: "3", after: "10" }]);
   // Its code is where it is written, in the other file
   assert.deepEqual(rules[0].code.after, { file: "limits.ts", line: 1, text: "export const MAX_FILES = 10;", mark: [25, 27] });
-  assert.equal(constantsChanged("limits.ts", side(before), side(after)), true);
-  assert.equal(constantsChanged("limits.ts", side(before), side(before)), false);
+  assert.equal(constantsChanged("limits.ts", side(before), side(after)).length > 0, true);
+  assert.equal(constantsChanged("limits.ts", side(before), side(before)), null);
 });
 
 test("a validator's limits, a form field's rules and where things lead", () => {
@@ -144,7 +144,7 @@ test("who is let in is a rule: a role that is another, one more, and a check tha
   assert.deepEqual(said(page(""), page(only("admin"))), ["User role checked: none → admin"]);
   assert.deepEqual(said(page('if (!hasRole("admin")) return null;'), page('if (!hasRole("editor")) return null;')), ["Role checked: admin → editor"]);
   const gate = (role) => `const App = () => <RequireRole role="${role}"><Panel /></RequireRole>;`;
-  assert.deepEqual(said(gate("admin"), gate("editor")), ["Role checked: admin → editor"]);
+  assert.deepEqual(said(gate("admin"), gate("editor")), ["Panel role checked: admin → editor"], "by what it stands round");
   // Never said to be gone where another name may ask it
   assert.deepEqual(said(page(only("admin")), page("if (!isAdmin) return null;")), []);
   assert.deepEqual(said(page(only("admin")), page("if (!allowed(user)) return null;")), []);

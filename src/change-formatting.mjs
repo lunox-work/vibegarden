@@ -51,7 +51,7 @@ export function shapeOf(text, path, { rest = false } = {}) {
       if (tokens.at(-1) === "{" && after) { tokens.pop(); i += after[0].length; }
       continue;
     }
-    if (c === "/" && text[i + 1] === "/" && slashes) {
+    if (c === "/" && text[i + 1] === "/" && slashes && text[i - 1] !== ":") {
       const end = text.indexOf("\n", i);
       i = end < 0 ? text.length : end;
       continue;

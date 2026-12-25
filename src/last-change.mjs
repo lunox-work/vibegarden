@@ -78,7 +78,8 @@ export async function originOf(dir, timeoutMs = TIMEOUT_MS) {
 }
 
 // The files each route owns, as paths relative to the app folder. The map's
-// `reached` is every file any page reaches, its own or shared
+// `reached` is every file any page reaches, its own or shared; its `words`
+// the shared modules that only hold words
 // A component file's script: a Svelte or Vue file's <script> blocks, an
 // Astro file's frontmatter (and its <script> blocks); a script file whole
 const COMPONENT = /\.(?:svelte|vue|astro)$/;
@@ -88,6 +89,15 @@ export function scriptOf(file, text) {
   if (file.endsWith(".astro")) { const front = /^\s*---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1]; if (front) parts.unshift(front); }
   return parts.join("\n");
 }
+
+const PUBLIC = /["'`(]\/([\w@./ %-]+\.(?:png|jpe?g|gif|webp|avif|svg|mp4|webm|woff2?))(?=["'`)?#])/g;
+// A module of words and nothing else (the plans, a menu, the questions and
+// answers): what it says is on the pages that import it. One that does
+// anything, or holds no words, says nothing of a page's look
+const saysWords = (text) => {
+  const strings = [], code = text.replace(/\/\*[\s\S]*?\*\/|(?<!:)\/\/[^\n]*/g, "").replace(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`/g, (said) => { strings.push(said); return '""'; });
+  return /\bexport\b/.test(code) && !/=>|\bfunction\b|\bclass\b|[\w$>]\s*\(/.test(code) && strings.some((said) => /[A-Za-z]{2,}[,.]? [A-Za-z]{2,}/.test(said));
+};
 
 // The files a file imports that are in the app, resolved, cached per ctx
 const importCache = new WeakMap();
@@ -104,6 +114,9 @@ export function importsReader(ctx) {
         const target = resolveImport(file, fileName, has, ctx.aliases ?? []);
         if (target && !targets.includes(target)) targets.push(target);
       }
+      // A picture of the public folder is named by its address, not imported
+      const said = text ?? (/\.(?:css|scss|sass|less)$/.test(file) ? await ctx.read(file) : null);
+      if (said) for (const [, name] of said.matchAll(PUBLIC)) for (const target of [`public/${name}`, `static/${name}`]) if (has(target) && !targets.includes(target)) targets.push(target);
       imports.set(file, targets);
     }
     return imports.get(file);
@@ -135,6 +148,8 @@ export async function pageFiles(ctx, routes, prefix = "") {
     if (files.size) owned.set(path, [...files]);
   }
   owned.reached = new Set(reachedBy.keys());
+  owned.words = new Set();
+  for (const f of reachedBy.keys()) if (reachedBy.get(f) > 1 && /\.[cm]?[jt]s$/.test(f) && saysWords(await ctx.read(f) ?? "")) owned.words.add(f);
   // What each page reaches, its own files (own) and every file on it (seen)
   owned.reach = new Map([...reach].map(([path, { own, seen }]) => [path, { own, seen }]));
   return owned;

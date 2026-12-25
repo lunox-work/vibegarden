@@ -18,7 +18,7 @@ async function partsOf(html) {
 }
 // As an outline: kind, its words or label, what is in it
 function outline({ parts }) {
-  const of = (at) => parts.flatMap((part, i) => (part.p === at ? [[`${part.k}${part.x ? ` ${part.x}` : ""}${part.n ? ` (${part.n})` : ""}`, ...of(i)]] : []));
+  const of = (at) => parts.flatMap((part, i) => (part.p === at && !part.v ? [[`${part.k}${part.x ? ` ${part.x}` : ""}${part.n ? ` (${part.n})` : ""}`, ...of(i)]] : []));
   return of(0);
 }
 
@@ -38,10 +38,10 @@ test("the parts are what a person sees: words, controls, pictures, boxes with a 
   ]);
 });
 
-test("what something solid lies over isn't seen, and what is only partly or thinly covered is", async () => {
+test("what something solid lies over is marked as not seen, and what is only partly or thinly covered is", async () => {
   const under = (over) => `<div style="position:relative;height:40px"><button style="position:absolute;left:0;top:0;width:80px;height:30px">Under</button>${over}</div>`;
   const over = (style) => `<div style="position:absolute;left:0;top:0;height:30px;${style}"></div>`;
-  const has = async (html) => (await partsOf(html)).parts.some((part) => part.x === "Under");
+  const has = async (html) => (await partsOf(html)).parts.some((part) => part.x === "Under" && !part.v);
   assert.equal(await has(under(over("width:80px;background:#fff"))), false);
   assert.equal(await has(under(over("width:40px;background:#fff"))), true, "half of it shows");
   assert.equal(await has(under(over("width:80px;background:rgba(0,0,0,.5)"))), true, "seen through");

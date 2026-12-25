@@ -14,7 +14,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { backendParts, everyPart, partsCalled } from "./behind.mjs";
 import { backendLines, guardFile, matched, mayBeBehind, named, wordsOf } from "./change-backend.mjs";
-import { factsIn } from "./change-facts.mjs";
+import { factsIn, stillWritten, writtenIn } from "./change-facts.mjs";
 import { constantsChanged, rulesReader } from "./change-rules.mjs";
 import { hidden, hiddenCode } from "./change-secrets.mjs";
 import { isMigration, sqlLines } from "./change-sql.mjs";
@@ -224,7 +224,9 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
   // Where what it calls can't be read, or a package's own call came or went
   // with it, the line says only that it changed
   async function sure(entry, lines, versions, { texts, load }) {
-    const has = (line) => line.state === "changed" && (line.gains?.length || line.losses?.length);
+    // A check of the app's own that came or went is in what the code calls
+    const calls = (line) => line.state === "changed" && ["api", "action", "function", "guard"].includes(line.about) && !line.value;
+    const has = (line) => line.state === "changed" && (line.gains?.length || line.losses?.length || calls(line));
     if (!lines.some(has)) return lines;
     // Gained in one file and lost in another: moved
     const [gained, lost] = ["gains", "losses"].map((k) => new Set(lines.filter(has).flatMap((l) => l[k] ?? [])));
@@ -239,23 +241,24 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
       return { ctx, reach: codeReach(ctx, { names: false }) };
     });
     const known = async ({ reach, ctx }, { file, unit }) => {
-      const out = new Set(), calls = new Set(), { units } = ctx.has(file) ? await reach.from([{ file, ...(unit ? { unit } : {}) }]) : { units: new Map() };
+      const out = new Set(), written = new Set(), calls = new Set(), { units } = ctx.has(file) ? await reach.from([{ file, ...(unit ? { unit } : {}) }]) : { units: new Map() };
       let whole = true;
       for (const [path, names] of units) {
         const here = await reach.at(path);
         if (!here) { whole = false; continue; }
-        for (const one of here.units) if (one.side || one.names.some((name) => names.has(name))) factsIn(one.node, one.skip, out);
+        for (const one of here.units) if (one.side || one.names.some((name) => names.has(name))) { factsIn(one.node, one.skip, out); writtenIn(one.node, one.skip, written); }
         for (const name of here.lost) whole &&= !name;
         if (path === file) for (const name of here.outside) calls.add(name);
       }
-      return { out, calls, whole };
+      return { out, written, calls, whole };
     };
     const done = [];
     for (const line of lines) {
       if (!has(line)) { done.push(line); continue; }
-      const [was, is] = await Promise.all(sides.map((side) => known(side, line).catch(() => ({ out: new Set(), calls: new Set(), whole: false }))));
+      const [was, is] = await Promise.all(sides.map((side) => known(side, line).catch(() => ({ out: new Set(), written: new Set(), calls: new Set(), whole: false }))));
       const less = (a, b) => [...a.calls].every((name) => b.calls.has(name));
-      const gains = was.whole && less(was, is) ? line.gains.filter((f) => !was.out.has(f) && !lost.has(f)) : [], losses = is.whole && less(is, was) ? line.losses.filter((f) => !is.out.has(f) && !gained.has(f)) : [];
+      const more = (a, b) => (calls(line) && a.whole && b.whole ? [...a.out].filter((f) => f.startsWith("answer ") && !b.out.has(f)) : []), all = (own, others) => [...new Set([...own ?? [], ...others])];
+      const gains = was.whole && less(was, is) ? all(line.gains, more(is, was)).filter((f) => !was.out.has(f) && !lost.has(f) && !stillWritten(f, was.written)) : [], losses = is.whole && less(is, was) ? all(line.losses, more(was, is)).filter((f) => !is.out.has(f) && !gained.has(f) && !stillWritten(f, is.written)) : [];
       done.push(named({ ...line, gains, losses }));
       await new Promise((go) => { setImmediate(go); });
     }
@@ -293,15 +296,35 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
     // With what they import, where their constants may be written
     const around = async (paths) => [...new Set([...paths, ...(await Promise.all(paths.map(importsOf))).flat()])];
     await load(await around(files));
-    const sides = texts.map((of) => ({ text: (file) => of.get(file) ?? null, resolve }));
-    const same = (file) => texts[0].get(file) === texts[1].get(file);
+    // A file moved or renamed in the change is held against what it was
+    const was = new Map(), gone = (entry.files ?? []).map((f) => f.path).filter((path) => path.startsWith(prefix)).map(rel).filter((path) => isSource(path) && !mine.has(path));
+    const fresh = files.filter((file) => texts[0].get(file) === null && texts[1].get(file) !== null);
+    if (fresh.length && gone.length && fresh.length * gone.length <= 2500) {
+      await load(gone);
+      const linesOf = (text) => new Set((text ?? "").split("\n").map((line) => line.trim()).filter((line) => line.length > 3));
+      const old = gone.filter((file) => texts[1].get(file) === null && texts[0].get(file)).map((file) => [file, linesOf(texts[0].get(file))]);
+      for (const file of fresh) {
+        const lines = linesOf(texts[1].get(file));
+        const [best, share] = old.filter(([from]) => ![...was.values()].includes(from)).map(([from, all]) => [from, [...lines].filter((line) => all.has(line)).length / Math.max(lines.size, all.size, 1)]).sort((a, b) => b[1] - a[1])[0] ?? [];
+        if (share >= 0.6) was.set(file, best);
+      }
+    }
+    const sides = texts.map((of, i) => (i ? { text: (file) => of.get(file) ?? null, resolve } : { text: (file) => of.get(was.get(file) ?? file) ?? null, resolve: (from, name) => resolve(was.get(from) ?? from, name) }));
+    const same = (file) => sides[0].text(file) === texts[1].get(file);
     // Who uses a constant that isn't what it was: through a file that only
     // passes it on, too
     const users = new Set();
     let from = [];
-    for (const file of files) if (!same(file) && constantsChanged(file, ...sides)) { from.push(file); await new Promise((go) => { setImmediate(go); }); }
+    const names = new Set();
+    for (const file of files) { const said = same(file) ? null : constantsChanged(file, ...sides); if (!said) continue; for (const name of said) names.add(name); from.push(file); await new Promise((go) => { setImmediate(go); }); }
     for (let hop = 0; hop < 3 && from.length; hop++) {
-      const next = [...new Set(from.flatMap((file) => importers.get(file) ?? []))].filter((file) => !users.has(file) && mine.has(file)).sort(byText);
+      let next = [...new Set(from.flatMap((file) => importers.get(file) ?? []))].filter((file) => !users.has(file) && mine.has(file)).sort(byText);
+      // Of many, those that name what changed
+      if (next.length + users.size > MAX_USERS && next.length <= MAX_FILES && !names.has("default")) {
+        await load(next);
+        const named = new RegExp(`(?<![\\w$])(?:${[...names].map((name) => name.replace(/\$/g, "\\$")).join("|")})(?![\\w$])|\\bexport\\s*\\*`);
+        next = next.filter((file) => named.test(texts[1].get(file) ?? ""));
+      }
       for (const file of next) users.add(file);
       if (users.size > MAX_USERS) { users.clear(); break; }
       await load(await around(next));

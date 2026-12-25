@@ -271,7 +271,7 @@ test("an edge the browser smoothed otherwise is no change", () => {
   // One that moved by a pixel is one
   assert.deepEqual(said(changesBetween(one, one, { pixels: pixels([stroke], [[21, 64, 79, 12, 40]]), areas: at })), ["Sign up: “Hello” moved 1 px right"]);
   // And so is a bar of another colour
-  assert.deepEqual(said(changesBetween(one, one, { pixels: pixels([stroke], [[20, 64, 79, 12, 90]]), areas: at })), ["Sign up: “Hello”: background colour changed, 80 × 8 px"]);
+  assert.deepEqual(said(changesBetween(one, one, { pixels: pixels([stroke], [[20, 64, 79, 12, 90]]), areas: at })), ["Sign up: “Hello”: background colour changed, 88 × 16 px"]);
 });
 
 test("a shape on the page itself is said beside what else changed", () => {
