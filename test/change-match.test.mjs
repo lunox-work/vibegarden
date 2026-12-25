@@ -134,11 +134,37 @@ test("what differs with no name for it is said to look different, never left out
   // A shape drawn before the box: no part, and no style of one
   const box = page(["form", [0, 0, 400, 300], { g: "white" }, [["heading", [20, 10, 300, 30], { x: "Sign up" }], text("Hello", 60)]]);
   const groups = changesBetween(box, box, { pixels: pixels([], [[200, 150, 64, 64, 40]]), areas });
-  assert.deepEqual(said(groups), ["Sign up: Looks different here"]);
+  assert.deepEqual(said(groups), ["Sign up: Something new shows here"]);
+  assert.deepEqual(said(changesBetween(box, box, { pixels: pixels([[200, 150, 64, 64, 40]], []), areas })), ["Sign up: Something no longer shows here"]);
+  assert.deepEqual(said(changesBetween(box, box, { pixels: pixels([[200, 150, 64, 64, 40]], [[200, 150, 64, 64, 140]]), areas })), ["Sign up: Looks different here"]);
   const [[x, y, w, h]] = groups[0].lines[0].after;
   assert.ok(x <= 200 && y <= 152 && x + w >= 264 && y + h >= 208, `${[x, y, w, h]}`);
   // Nothing at all found: the places themselves
   assert.deepEqual(changesBetween(page(), page(), { areas }), [{ name: "Page", before: null, after: null, lines: [{ text: "Looks different here", before: [[8, 8, 16, 16]], after: [[8, 8, 16, 16]] }] }]);
+});
+
+test("corners say which they are, of what, and whether what is inside still covers them", () => {
+  const table = (more) => page(["box", [100, 100, 600, 300], { r: 8, b: [1, 1, 1, 1], ...more }, [["table", [101, 101, 598, 298], {}, [["row", [101, 101, 598, 40], {}, [text("Name", 110)]]]]]]);
+  const left = [{ x: 96, y: 96, w: 8, h: 8 }, { x: 96, y: 392, w: 8, h: 8 }], shown = (was, now, areas) => said(changesBetween(table(was), table(now), { areas }));
+  assert.deepEqual(shown({}, { v: 1 }, left), ["Page: Table: left corners no longer covered by what is inside"]);
+  assert.deepEqual(shown({ v: 1 }, {}, left), ["Page: Table: left corners covered by what is inside"]);
+  assert.deepEqual(shown({}, {}, left.slice(0, 1)), ["Page: Table: top left corner drawn differently"]);
+});
+
+test("the same words that moved inside their part, or were cut short, say so", () => {
+  const now = form(button({}, [40, 96, 200, 48]));
+  const bars = (x, n = 5) => Array.from({ length: n }, (_, i) => [x + i * 9 + (i % 2), 112, 4 + (i % 3), 16, 20]);
+  const between = (was, is) => said(changesBetween(now, now, { pixels: pixels(was, is) }));
+  assert.deepEqual(between(bars(100), bars(106)), ["Sign up: Button: what is inside moved 6 px right"]);
+  assert.deepEqual(between(bars(100), []), ["Sign up: Button: part of it no longer shows"]);
+  assert.deepEqual(between([], bars(100)), ["Sign up: Button: more of it shows"]);
+});
+
+test("a shadow is said though it falls outside its part, and an item's own words are read", () => {
+  const under = [[20, 141, 120, 3, 225]], one = (h) => form(text("Hello", 60), button({ h }));
+  assert.deepEqual(said(changesBetween(one(""), one("0 1px 2px black"), { pixels: pixels([], under) })), ["Sign up: Button shadow added"]);
+  const item = (x) => form(["item", [20, 60, 300, 20], { x }]);
+  assert.deepEqual(said(changesBetween(item("3 seats"), item("3 seats, 1 free"))), ["Sign up: “3 seats” → “3 seats, 1 free”"]);
 });
 
 test("a header that changed says the same on every page", () => {

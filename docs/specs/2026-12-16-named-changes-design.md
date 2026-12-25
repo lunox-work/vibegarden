@@ -5,6 +5,7 @@ Since then (17 December 2026): `src/change-html.mjs` is `src/visual-history.mjs`
 Since then (17 December 2026): a rule is shown [before and after](2026-12-17-logic-before-after-design.md), as a dashed tag on its field or link where that is certain, else two cards, with its code; still never an outline.
 Since then (24 December 2026): a line with a place on the two pages has that outline before it, small and grey, in its colour while the line is pointed at or chosen (for a rule, its four corners), and the hint says to hover.
 Since then (24 December 2026): the card of a change says none of these lines, at rest or opened, nor its files or its commit's number; they are over the two pages. The commit is an icon in the time's place while that is pointed at.
+Since then (24 December 2026): a difference no part's words or styles explain is named from the part it is on and what the two pictures show there (`src/change-unsaid.mjs`): its corners, what is inside it moved, came or went. “Looks different here” is left for what none of that tells. A place of at most 40 px is shown five times larger in a glass beside it, at once where nothing larger changed, else with its line.
 
 A change opens as Before and After with boxes over what differs. The boxes don't say what happened, a page that is new is left out, and a rule the page doesn't print (an upload limit) never shows. This design gives every change a kind and says it in a line:
 

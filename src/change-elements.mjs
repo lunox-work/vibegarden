@@ -28,6 +28,8 @@ export function partsIn({ width, tallest }) {
       g: clear(css.backgroundColor) ? "" : css.backgroundColor, i: css.backgroundImage === "none" ? "" : css.backgroundImage.replace(/url\(["']?([^"')]*)["']?\)/g, "url($1)"),
       b: border, bc: sides.filter((_, n) => border[n]).map((s) => css[`border${s}Color`]).join(" "), r: px(css.borderTopLeftRadius), h: css.boxShadow === "none" || css.boxShadow.split(/,(?![^(]*\))/).every((one) => /rgba\([^)]*, 0\)/.test(one)) ? "" : css.boxShadow,
       o: Math.round(css.opacity * 100) / 100, d: sides.map((s) => px(css[`padding${s}`])),
+      // Whether it cuts off what reaches past it, its round corners too
+      ...(css.overflowX !== "visible" && css.overflowY !== "visible" ? { v: 1 } : {}),
     };
     const key = JSON.stringify(style);
     if (!numbers.has(key)) { numbers.set(key, styles.length); styles.push(style); }

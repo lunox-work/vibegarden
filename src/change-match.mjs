@@ -7,6 +7,7 @@
 // No browser or files. The same two pages give the same lines: ties go to
 // the first in page order.
 // Spec: docs/specs/2026-12-16-named-changes-design.md
+import { onCorners, partAt, shownIn } from "./change-unsaid.mjs";
 import { byText, capital } from "./util.mjs";
 
 const CONTAINERS = new Set(["header", "nav", "footer", "main", "aside", "section", "article", "form", "dialog", "item", "table", "box"]);
@@ -143,13 +144,16 @@ function alikeAt(pixels, p, q, alone = null) {
 // ---- What differs in a pair ----
 const wider = (a, b, by = 0.5) => (Math.abs(a - b) < by ? 0 : b > a ? 1 : -1);
 const px = (n) => String(Math.round(n * 10) / 10);
+const shadowSaid = (s, t) => (!s.h ? "shadow added" : !t.h ? "shadow removed" : "shadow changed");
+const grown = ([x, y, w, h], by = 6) => [x - by, y - by, w + 2 * by, h + 2 * by];
 // As phrases, each what is said after the part's name
 // fonts: whether both pages were drawn in their own
 function phrasesOf(a, b, pixels, cover, fonts = true) {
   const said = [], s = a.style, t = b.style, worded = WORDED.has(a.k) && (a.x || b.x);
   // A small one's squares are its neighbours' too
   const large = a.k === "picture" && Math.min(a.b[2], a.b[3]) > 48, alike = alikeAt(pixels, a.b, b.b, large ? cover : null);
-  const words = worded && (a.x ?? "") !== (b.x ?? "");
+  // An item or a box may have words of its own too
+  const words = (worded || (a.x && b.x)) && a.k !== "picture" && (a.x ?? "") !== (b.x ?? "");
   if (a.k === "picture") {
     const size = wider(a.b[2], b.b[2], 2) || wider(a.b[3], b.b[3], 2), by = wider(a.b[2], b.b[2], 2) ? 2 : 3;
     if (size) said.push(`${size > 0 ? "larger" : "smaller"}, ${Math.round(a.b[by])} → ${Math.round(b.b[by])} px ${by === 2 ? "wide" : "high"}`);
@@ -161,7 +165,11 @@ function phrasesOf(a, b, pixels, cover, fonts = true) {
   }
   if (a.k === "page") return { said: alike === true || s.g === t.g ? [] : ["background colour changed"] };
   // Looks the same where it stands: whatever its styles say, nobody sees it
-  if (!words && alike === true) return { said };
+  if (!words && alike === true) {
+    // But for its shadow, which falls outside it
+    if (s.h !== t.h && alikeAt(pixels, grown(a.b), grown(b.b)) === false) said.push(shadowSaid(s, t));
+    return { said };
+  }
   if (a.k !== b.k) for (const kind of ["link", "button"]) {
     if (b.k === kind) said.push(`now a ${kind}`);
     else if (a.k === kind && b.k !== "button" && b.k !== "link") said.push(`no longer a ${kind}`);
@@ -180,7 +188,7 @@ function phrasesOf(a, b, pixels, cover, fonts = true) {
   if (background && !(t.g || t.i)) said.push("background removed");
   if (s.b.join() !== t.b.join()) said.push(!s.b.some(Boolean) ? "border added" : !t.b.some(Boolean) ? "border removed" : "border changed");
   if (wider(s.r, t.r, 1) && boxed(s) && boxed(t)) said.push(t.r > s.r ? "corners rounder" : "corners squarer");
-  if (s.h !== t.h) said.push(!s.h ? "shadow added" : !t.h ? "shadow removed" : "shadow changed");
+  if (s.h !== t.h) said.push(shadowSaid(s, t));
   if (wider(s.o, t.o, 0.05)) said.push(t.o > s.o ? "stronger" : "fainter");
   const inside = (x) => x.d.reduce((sum, n) => sum + n, 0);
   if (boxed(s) && boxed(t) && wider(inside(s), inside(t), 2)) said.push(inside(t) > inside(s) ? "more space inside" : "less space inside");
@@ -309,7 +317,31 @@ export function changesBetween(before, after, { pixels = null, areas = [] } = {}
 
   // What differs with nothing said of it
   for (const container of redesigned) told.add(container);
-  for (const { part, boxes } of unsaid(A, B, told, pixels)) say(around(B, part), { part, how: "unsaid", said: ["looks different here"], was: null, now: null, boxes });
+  for (const { part, boxes } of unsaid(A, B, told, pixels)) say(around(B, part), { part, how: "unsaid", said: [lookOf(part, boxes)], was: null, now: null, boxes });
+  // The pictures differ and no part says why: where it is, at least
+  if (!groups.size && areas.length) {
+    const places = boxesOf(areas), on = onCorners(B, places);
+    if (on) say(around(B, on.part), { part: framed(on.part), how: "unsaid", said: [on.said], was: null, now: null, boxes: places.map((box) => ({ was: box, now: box })) });
+    else {
+      const byPart = new Map();
+      for (const box of places) { const part = partAt(B, box, B[0].b); (byPart.get(part) ?? byPart.set(part, []).get(part)).push({ was: box, now: box }); }
+      if (!byPart.has(null)) for (const [part, boxes] of byPart) say(around(B, part), { part, how: "unsaid", said: [lookOf(part, boxes)], was: null, now: null, boxes });
+    }
+  }
+  function lookOf(part, boxes) {
+    // A page without its fonts is drawn otherwise whatever the change did, and
+    // the same picture with something over it isn't another
+    if (before.nofonts || after.nofonts || part.k === "picture") return HERE;
+    const shown = shownIn(pixels, boxes);
+    // In the room between what a part holds: not said of the part
+    if (holder(part) || part.p < 0 || (part.k === "box" && !part.all && !part.n)) return shown === "came" ? "something new shows here" : shown === "went" ? "something no longer shows here" : HERE;
+    return !shown ? "drawn differently" : shown === "came" ? "more of it shows" : shown === "went" ? "part of it no longer shows" : `what is inside moved ${shown}`;
+  }
+  // A box drawn round one thing is that thing: a table's border is the table's
+  function framed(part) {
+    for (let at = part; at; at = at.children.length === 1 && at.children[0].b.every((n, i) => Math.abs(n - at.b[i]) <= 2) ? at.children[0] : null) if (PLAIN.has(at.k)) return at;
+    return part;
+  }
 
   const nameOf = (container) => {
     if (container.p < 0 || container.k === "main") return NOUN.page;
@@ -325,6 +357,7 @@ export function changesBetween(before, after, { pixels = null, areas = [] } = {}
   if (!found.length && areas.length) found.push({ name: NOUN.page, before: null, after: null, lines: [{ text: "Looks different here", before: boxesOf(areas), after: boxesOf(areas) }] });
   return found;
 }
+const HERE = "looks different here";
 const boxesOf = (areas) => areas.slice(0, MARKS).map(({ x, y, w, h }) => [x, y, w, h]);
 
 // The lines of one container, in page order, those that say the same as one
@@ -341,7 +374,9 @@ function linesOf(container, said) {
   const rows = said.map((line) => {
     const { part, how } = line, box = line.now?.b ?? line.was?.b ?? line.boxes[0];
     if (how === "added" || how === "removed") return { ...line, box, same: `${how} ${part.k}`, text: `${called(part, !line.frame)} ${how}`, many: (n) => `${plural(part.k, n)} ${how}` };
-    if (how === "unsaid") return { ...line, box, same: how, text: "Looks different here", many: () => "Looks different here" };
+    if (how === "unsaid" && !/here$/.test(line.said[0])) { const name = called(part); return { ...line, box, same: line.said[0], text: `${name}: ${line.said[0]}`, many: (n) => `${called(part, true)} and ${n - 1} more: ${line.said[0]}` }; }
+    if (how === "unsaid" && line.said[0] !== HERE) return { ...line, box, same: line.said[0], text: capital(line.said[0]), many: () => capital(line.said[0]) };
+    if (how === "unsaid") return { ...line, box, same: how, text: capital(HERE), many: () => capital(HERE) };
     const rest = line.said.join("; ");
     if (how === "swept") return { ...line, box, same: rest, text: `${capital(rest)} all over` };
     const own = part === container, apart = /^(?:moved|changed)/.test(rest) ? " " : ": ";

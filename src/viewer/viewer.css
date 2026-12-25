@@ -1453,6 +1453,14 @@ button.dev-user-head{cursor:pointer}
 .changed-mark,.changed-hole,.changed-veil{transition:opacity .15s ease}
 .changed-mark.quiet,.changed-hole.quiet,.pointing .changed-mark:not(.lit),.pointing .changed-hole:not(.lit),.changed-marks.clear .changed-veil{opacity:0}
 .pointing .changed-mark.lit,.pointing .changed-hole.lit,.pointing .changed-marks.clear .changed-veil{opacity:1}
+/* A place too small to see, larger, in a glass beside it */
+.changed-close{--size:clamp(64px,26cqw,132px);position:absolute;box-sizing:border-box;width:var(--size);height:var(--size);left:min(calc(var(--x) + 16px),calc(100% - var(--size) - 4px));top:clamp(4px,calc(var(--y) - var(--size)/2),max(4px,calc(100% - var(--size) - 4px)));overflow:hidden;border-radius:50%;background:#fff;opacity:0;transition:opacity .15s ease;
+  box-shadow:0 0 0 2px var(--lift),0 0 0 3.5px #fffffff0,0 8px 22px -4px #0d102e80}
+.changed-close.left{left:max(4px,calc(var(--x) - var(--size) - 16px))}
+.changed-close iframe{position:absolute;left:50%;top:50%;border:0;transform-origin:0 0;pointer-events:none}
+.changed-close.first,.pointing .changed-close.lit{opacity:1}
+.pointing .changed-close:not(.lit){opacity:0}
+@media(prefers-reduced-motion:reduce){.changed-close{transition:none}}
 /* What changed, in lines over the two pages */
 .changed-said{columns:260px;column-gap:20px;margin:0 0 4px}
 .changed-group{break-inside:avoid;padding:0 0 12px}
