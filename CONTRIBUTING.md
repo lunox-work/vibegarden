@@ -54,7 +54,6 @@ To try a change on an app of your own, run `vibegarden` in that app's folder aft
 - If you change what the app suite expects (which pages a journey opens, leaves pending, drops or puts on saplings), say which expectations changed and why. Change them only for intended changes.
 - For viewer changes that affect layout or interaction, check the sample preview at 1440, 1000 and 390 px wide.
 - Keep the README and the skill (`skills/vibegarden/`) in step with the CLI's options and output.
-- Don't edit `LUNOX.md`. A person keeps it by hand. If it looks wrong, say so in an issue.
 
 ## Report a bug or ask for a feature
 
