@@ -9,7 +9,9 @@
 // Runs in the page, in the same turn as the copy. Self-contained: its source
 // text is sent. Returns { styles, parts }: parts in page order, the first the
 // page itself, each { k: kind, p: parent, b: [x, y, w, h], s: style, x?: its
-// words, n?: its label, id?, i?: a picture's address, l?: a field's <label> }
+// words, n?: its label, id?, i?: a picture's address, l?: a field's <label>,
+// t?: words in its line with a style of their own, e?: what ::before and
+// ::after draw in it }. A style's m, where it has any, is what is rarer
 export function partsIn({ width, tallest }) {
   const LAND = { HEADER: "header", NAV: "nav", FOOTER: "footer", MAIN: "main", ASIDE: "aside", SECTION: "section", ARTICLE: "article", FORM: "form", DIALOG: "dialog", LI: "item", TABLE: "table", TR: "row" };
   const ROLE = { banner: "header", navigation: "nav", contentinfo: "footer", main: "main", complementary: "aside", region: "section", form: "form", search: "form", dialog: "dialog", alertdialog: "dialog", listitem: "item", table: "table", row: "row", button: "button", tab: "button", switch: "field", checkbox: "field", radio: "field", combobox: "field", textbox: "field", searchbox: "field", slider: "field", link: "link", heading: "heading", img: "picture" };
@@ -29,6 +31,15 @@ export function partsIn({ width, tallest }) {
       b: border, bc: sides.filter((_, n) => border[n]).map((s) => css[`border${s}Color`]).join(" "), r: px(css.borderTopLeftRadius), h: css.boxShadow === "none" || css.boxShadow.split(/,(?![^(]*\))/).every((one) => /rgba\([^)]*, 0\)/.test(one)) ? "" : css.boxShadow,
       o: Math.round(css.opacity * 100) / 100, d: sides.map((s) => px(css[`padding${s}`])),
     };
+    const cut = css.overflowX !== "visible" && style.r > 0, rare = {
+      italic: css.fontStyle === "normal" ? "" : "italic", letters: px(css.letterSpacing), lines: px(css.lineHeight), align: /^(?:start|left|-webkit-auto)$/.test(css.textAlign) ? "" : css.textAlign,
+      // One only shifted is told by where it stands
+      turn: [css.transform.replace(/^matrix\(1, 0, 0, 1, .*\)$/, ""), css.rotate, css.scale].filter((v) => v && v !== "none").join(" "), filter: [css.filter, css.backdropFilter, css.mixBlendMode].filter((v) => v && v !== "none" && v !== "normal").join(" "),
+      outline: css.outlineStyle === "none" || !px(css.outlineWidth) || clear(css.outlineColor) ? "" : `${css.outlineWidth} ${css.outlineStyle} ${css.outlineColor}`,
+      glow: css.textShadow === "none" ? "" : css.textShadow, shape: [css.clipPath, css.maskImage].filter((v) => v && v !== "none").join(" "), cut: cut ? 1 : 0,
+    };
+    for (const key of Object.keys(rare)) if (!rare[key]) delete rare[key];
+    if (Object.keys(rare).length) style.m = rare;
     const key = JSON.stringify(style);
     if (!numbers.has(key)) { numbers.set(key, styles.length); styles.push(style); }
     return numbers.get(key);
@@ -47,6 +58,28 @@ export function partsIn({ width, tallest }) {
       else if (node.nodeType === 1 && node.innerText?.trim() && /^inline/.test(getComputedStyle(node).display)) text += "…";
     }
     return own ? squash(text) : "";
+  }
+  // Words in the line that don't look like the rest of it
+  function runsOf(el, css) {
+    const look = (c) => [c.color, Number(c.fontWeight) || 400, c.fontStyle === "normal" ? "" : "italic", c.textDecorationLine === "none" ? "" : c.textDecorationLine, clear(c.backgroundColor) ? "" : c.backgroundColor, px(c.fontSize)];
+    const own = look(css).join(), runs = [];
+    for (const node of el.querySelectorAll("*")) {
+      const words = squash([...node.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("")).slice(0, 80);
+      if (!words || runs.length >= 20 || !inLine(node)) continue;
+      const its = look(getComputedStyle(node));
+      if (its.join() !== own) runs.push([words, ...its]);
+    }
+    return runs;
+  }
+  // What CSS alone draws in an element
+  function shapesOf(el) {
+    return ["::before", "::after"].flatMap((which) => {
+      const css = getComputedStyle(el, which);
+      if (/^(?:none|normal|)$/.test(css.content) || css.display === "none" || css.visibility === "hidden" || Number(css.opacity) === 0) return [];
+      const words = squash(/^"(.*)"$/s.exec(css.content)?.[1] ?? ""), w = px(css.width), h = px(css.height), drawn = looks(css) || /^url/.test(css.content);
+      if (!words && !(drawn && (w || h || [css.borderTopWidth, css.borderLeftWidth].some((n) => px(n))))) return [];
+      return [{ on: which.slice(2), ...(words ? { x: words } : {}), w, h, at: [css.left, css.top].map(px), s: styleOf(css) }];
+    });
   }
   const idOf = (el) => {
     const given = el.getAttribute("data-testid") || el.getAttribute("data-test-id") || el.getAttribute("data-test");
@@ -128,9 +161,13 @@ export function partsIn({ width, tallest }) {
         const words = squash([...el.labels].map(own).join(" ")).slice(0, 80);
         if (words) part.l = words;
       }
+      if (words && !whole) { const runs = runsOf(el, css); if (runs.length) part.t = runs; }
       parts.push(part);
     }
     if (whole) return;
+    // Of an element that is no part, it is drawn in the part round it
+    const shapes = shapesOf(el), into = parts[at];
+    if (shapes.length && (into.e?.length ?? 0) < 40) (into.e ??= []).push(...shapes);
     const root = el.shadowRoot ?? el;
     for (const child of root.children) take(child, at, within, line || held || (!!text && inLine(child)));
     // A box with nothing left in it that shows, under another
