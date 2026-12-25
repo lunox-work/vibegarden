@@ -100,8 +100,8 @@ function roomForHistory() {
   roomForHistory.after = setTimeout(() => app.removeAttribute("data-making-room"), 480);
 }
 function placeHistory() {
-  // A change with all of its pages open is of no page: the app's own list is the one beside it
-  const its = hasHistory() && !wholeShown();
+  // A change looked through is of no page: the app's own list is the one beside it
+  const its = hasHistory() && !inChange();
   $("historyToggle").hidden = !its;
   app.toggleAttribute("data-has-history", its);
   roomForHistory();
@@ -384,17 +384,18 @@ function pickChange(c) {
   if (!replay || (storyPicked() ?? null) === (c?.id ?? null)) return;
   if (narrow()) openPanel("historyPanel", false);
   if (!LIVE?.visual) { historyPick = c?.id ?? null; markHistory(); return; }
-  const { target } = replay;
+  const { target } = replay, was = inChange();
   replay.change = c ? { id: c.id, path: target.path, role: target.role } : null;
   // The address says which, so a reload comes back to it (address.js)
   noteAddress();
   renderSnapshot();
+  // Out of a change looked through, the list is this page's
+  if (was) { placeHistory(); renderChanges({ fly: false }); }
   markHistory();
   markChangeShown();
   // Once its commit has opened out under it
   clearTimeout(pickChange.after);
   pickChange.after = setTimeout(() => markHistory({ follow: true, jump: false }), reduceMotion ? 0 : 280);
-  $("view").firstElementChild?.classList.add("fade-in");
 }
 function setupHistory() {
   const panel = $("historyPanel"), since = $("historySince"), list = $("historyList");

@@ -104,8 +104,8 @@ async function openPage(page, label) {
   await modeIs(page, "replay");
 }
 // A page picked by its exact name through search, the way a person finds
-// one, from the tree or beside an open page; the field empties after, so
-// nothing stays set back
+// one, from the tree or beside an open page; the viewer empties the field
+// after, so nothing stays set back
 async function pick(page, label) {
   await fillSearch(page, label);
   // A result's name is its first span, the letters found marked inside it
@@ -113,7 +113,6 @@ async function pick(page, label) {
   const row = page.locator("#results [role=option]").filter({ has: page.locator("span", { hasText: exact }) }).first();
   await row.waitFor({ state: "attached", timeout: 3000 });
   await row.dispatchEvent("pointerdown");
-  await page.evaluate(() => { const s = document.getElementById("search"); s.value = ""; s.dispatchEvent(new Event("input")); });
 }
 // A page's node, in page coordinates
 const nodeOf = (page, label) => page.evaluate((label) => {
@@ -167,6 +166,7 @@ test("the tree draws; a page opens from the tree and search; journeys switch", a
   // Picked in search: the page opens over the tree, named in the title bar, with its address
   await pick(page, "Pricing");
   await modeIs(page, "replay");
+  assert.equal(await page.locator("#search").inputValue(), "", "the search is done with: the tree isn't left dimmed for it");
   assert.equal(await page.locator("#replayTitle").textContent(), "Pricing");
   // The address bar shows the page's path, its whole address in its tooltip
   assert.equal(await page.locator("#url").textContent(), "/pricing");
@@ -2516,7 +2516,7 @@ test("a pointer on its way from a fallen page's label to its card keeps the card
   assert.deepEqual(errors, []);
 });
 
-test("night mode follows the system until chosen, is remembered, and blends the tree and panels on a switch", async (t) => {
+test("night mode follows the system until chosen, is remembered, and turns the tree and panels together on a switch", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "vibegarden-theme-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const file = join(dir, "index.html");
@@ -2547,7 +2547,8 @@ test("night mode follows the system until chosen, is remembered, and blends the 
   await page.evaluate((take) => {
     const one = new Function(`return (${take})()`), start = performance.now();
     window.switching = [];
-    const next = () => { window.switching.push(one()); if (performance.now() - start < 2000) requestAnimationFrame(next); };
+    window.turned = false;
+    const next = () => { window.switching.push(one()); window.turned ||= document.getAnimations().some((a) => a.animationName === "turn-in"); if (performance.now() - start < 2000) requestAnimationFrame(next); };
     document.getElementById("theme").addEventListener("click", () => requestAnimationFrame(next), { once: true });
   }, SAMPLE);
   await page.locator("#theme").click();
@@ -2559,9 +2560,11 @@ test("night mode follows the system until chosen, is remembered, and blends the 
   assert.equal(night.body, "rgb(15, 17, 16)");
   assert.equal(day.body, "rgb(244, 243, 239)");
   const said = (key) => [...new Set(switching.map((s) => String(s[key])))].join(" → ");
-  assert.ok(switching.some((s) => ![day.body, night.body].includes(s.body)), `panels blend: ${said("body")}`);
+  assert.equal(await page.evaluate(() => window.turned), true, "the new look opens over the old one");
+  // Each at once, in one step: halfway, words and their ground would meet in one grey
+  assert.equal(said("body"), switching[0].body === night.body ? night.body : `${day.body} → ${night.body}`);
   assert.ok(lum(night.trunk) > lum(day.trunk), "the trunk is moonlit at night");
-  assert.ok(switching.some((s) => lum(s.trunk) > lum(day.trunk) + 2 && lum(s.trunk) < lum(night.trunk) - 2), `the trunk blends: ${day.trunk} → ${said("trunk")} → ${night.trunk}`);
+  assert.ok(!switching.some((s) => lum(s.trunk) > lum(day.trunk) + 6 && lum(s.trunk) < lum(night.trunk) - 6), `the trunk with them: ${day.trunk} → ${said("trunk")} → ${night.trunk}`);
 
   // The choice is kept, and now wins over the system
   await page.reload();

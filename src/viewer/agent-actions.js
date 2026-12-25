@@ -59,6 +59,7 @@ function openAgent(node, from, request) {
   heading.append(title, close);
 
   const subject = el("p", "agent-subject", `${node.label} · ${node.path}`);
+  subject.prepend(pageMark());
   const form = el("form", "agent-form");
   const provider = el("select");
   for (const [key, name] of Object.entries(agentProviders)) {

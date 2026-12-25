@@ -8,8 +8,6 @@ const grownOf = (s, fr) => clamp((fr - s.arc0) / s.len, 0, 1);
 
 function frame(now) {
   frameNow = now;
-  // A switch between day and night moves the palette on
-  const themeChanged = themeTick(now);
   const festiveMoving = festiveTick(now);
   // What a search finds eases in and out (finds.js)
   searchTick(now);
@@ -47,7 +45,7 @@ function frame(now) {
   pointsMoved = false;
   // A stone's move in or out has landed (nursery.js)
   bedTick(now);
-  if (mode === "tree" || treeNeedsPaint || cameraMoving || themeChanged || festiveMoving || !pointsShown || reshapeFx || (!reduceMotion && selFx)) {
+  if (mode === "tree" || treeNeedsPaint || cameraMoving || festiveMoving || !pointsShown || reshapeFx || (!reduceMotion && selFx)) {
     treeNeedsPaint = false;
     draw(now);
   }

@@ -55,7 +55,7 @@ function noteAddress(push = false) {
     if (hashTarget || (!asPush && location.hash && !/^#(?:open|tree|change)=/.test(location.hash))) return;
     const want = addressOf();
     if (location.hash === want || (!want && !location.hash)) return;
-    try { history[asPush ? "pushState" : "replaceState"](history.state, "", location.pathname + location.search + want); } catch {}
+    try { history[asPush ? "pushState" : "replaceState"]({ ...history.state, within: !!inChange() }, "", location.pathname + location.search + want); } catch {}
   });
 }
 
@@ -73,7 +73,8 @@ function followAddress() {
   } catch { return; }
   followingAddress = true;
   try {
-    hashTarget = m ? { kind: m[1], value, change } : null;
+    // One page of a change looked through is that on a reload, and on Back and Forward, too
+    hashTarget = m ? { kind: m[1], value, change, within: !!history.state?.within } : null;
     if (m) retryHashOpen();
     // No hash: the journey that was open on arrival.
     else {
@@ -109,7 +110,7 @@ function retryHashOpen() {
     if (!found) {
       // One in no tree today: known by the change it is open on
       const [, , gone] = /^removed:([^:]*):(.*)$/.exec(want.value) ?? [], c = want.change && changeById(want.change), n = gone && c ? removedPage(c, gone) : null;
-      if (n) { hashTarget = null; openChangedPage(n, c); }
+      if (n) { hashTarget = null; if (want.within) openChange(c.id); openChangedPage(n, c, false, want.within); }
       return;
     }
     // A page the tree has held back is let on, so that it can be opened
@@ -117,7 +118,8 @@ function retryHashOpen() {
     hashTarget = null;
     if (found.role && found.role !== role && graph.roles.some((r) => r.name === found.role)) setRole(found.role);
     const n = pageIn(graph, role, found.page.path) ?? found.page;
-    const change = want.change && LIVE?.visual ? { id: want.change, path: n.path, role } : null;
+    const change = want.change && LIVE?.visual ? { id: want.change, path: n.path, role, within: want.within } : null;
+    if (change?.within) openChange(change.id);
     if (mode !== "replay" || selected !== n.id || (replay?.change?.id ?? null) !== (change?.id ?? null)) choose(n.id, change ? { change } : {});
     return;
   }
@@ -146,6 +148,7 @@ function openNamedChange(want) {
   }
   if (!want.shown) {
     want.shown = true;
+    app.removeAttribute("data-landing");
     if (mode === "replay") setMode("tree");
     openChange(c.id);
     openChanges(true);

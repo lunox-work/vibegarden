@@ -7,7 +7,7 @@
 // (docs/specs/2026-12-16-named-changes-design.md). The rules a change made
 // another stand beside them, read from the code (rule-views.js)
 const SAID_FIRST = 5, SAID_WIDE = 3, SAID_MANY = 12;
-// A place this small on the page, in its pixels, is shown larger beside it
+// A place this small on the page, in its pixels, is shown larger beside it while it is pointed at
 const CLOSE = { most: 40, zoom: 5, each: 2 };
 const calm = () => matchMedia("(prefers-reduced-motion:reduce)").matches;
 // A pane scrolled so that a part of it is in view, a quarter down
@@ -17,10 +17,19 @@ const bringIntoView = (frame, part) => { const pane = frame.closest(".changed-pa
 // windows: { before, after }, each the window a side's page is in, or null.
 // What changed is lifted off the page: a veil over the rest, cut open round
 // each place, and an outline standing over it. Laid over the window and not in
-// the scaled page, so the lines are as fine at any size. A container has a
-// quiet outline; a line with places all over, or about the whole page, has
-// them only while it is pointed at
+// the scaled page, so the lines are as fine at any size. With lines over the
+// pages, every place of each is outlined in the line's own colour and the pages
+// stand clear, until a line is pointed at: then its places alone, under the veil.
+// With none, a place about the whole page waits
 let saidVeils = 0;
+// The colours of the lines, in their order, one after another as unlike as can be and seen on a
+// light page and a dark one; round again after the last
+const SAID_COLOURS = ["#5a5fe0", "#c2410c", "#0b7f7b", "#d02f66", "#946200", "#0a76a4", "#9c36b5", "#4f7a0b"];
+function saidColours(groups) {
+  const colours = new Map();
+  for (const [g, group] of groups.entries()) for (const [l, line] of group.lines.entries()) if (line.before.length + line.after.length) colours.set(`${g}.${l}`, SAID_COLOURS[colours.size % SAID_COLOURS.length]);
+  return colours;
+}
 const svgEl = (name, attributes = {}) => { const e = document.createElementNS("http://www.w3.org/2000/svg", name); for (const [k, v] of Object.entries(attributes)) e.setAttribute(k, v); return e; };
 // A place too small to see at the size the pages are shown: the page again,
 // larger, in a round glass beside it. Its page comes with the first look
@@ -40,11 +49,26 @@ function closeUp(page, [x, y, w, h], width, height) {
   return glass;
 }
 const tiny = ([, , w, h]) => Math.max(w, h) <= CLOSE.most;
-// quiet: every place waits for its line to be pointed at or chosen
-function drawSaid(groups, windows, quiet = false) {
+// The large under the small, and an edge that runs along another's a step inside it, so that every
+// outline is seen whole. Two steps at most, about the room round a place: a thin one keeps its size
+function nestSaid(drawn, layer) {
+  const edges = ([x, y, w, h]) => [x, y, x + w, y + h];
+  drawn.sort((a, b) => b.box[2] * b.box[3] - a.box[2] * a.box[3]);
+  const glass = layer.querySelector(".changed-close");
+  for (const [i, { box, mark, hole, small }] of drawn.entries()) {
+    layer.insertBefore(mark, glass);
+    if (small) continue;
+    const e = edges(box), under = drawn.slice(0, i).map((other) => edges(other.box)).filter((o) => o[0] < e[2] && e[0] < o[2] && o[1] < e[3] && e[1] < o[3]);
+    for (let k = 0; k < 4; k++) {
+      const along = under.filter((o) => Math.abs(o[k] - e[k]) <= 8).length;
+      if (along) for (const part of [mark, hole]) part.style.setProperty(`--n${k}`, `${Math.min(2, along) * 3.5}px`);
+    }
+  }
+}
+// lined: the groups' lines stand over the pages
+function drawSaid(groups, windows, lined = false) {
   const layers = [];
-  // Nothing larger to see: the first line's places are shown larger at once
-  const all = groups.flatMap((group) => group.lines), small = all.length > 0 && all.every((line) => [...line.before, ...line.after].every(tiny));
+  const colours = lined ? saidColours(groups) : null;
   for (const side of ["before", "after"]) {
     const page = windows[side]?.querySelector(".changed-surface");
     if (!page) continue;
@@ -55,31 +79,38 @@ function drawSaid(groups, windows, quiet = false) {
     veil.append(mask, svgEl("rect", { class: "changed-dim", width: "100%", height: "100%", mask: `url(#${id})` }));
     layer.append(veil);
     const place = (part, [x, y, w, h]) => { for (const [k, v] of Object.entries({ "--l": x / width, "--t": y / height, "--r": 1 - (x + w) / width, "--b": 1 - (y + h) / height })) part.style.setProperty(k, `${v * 100}%`); return part; };
+    const drawn = [];
     for (const [g, group] of groups.entries()) {
-      if (!quiet && group[side] && group.name !== PAGE_NAME) layer.append(place(el("span", "changed-around"), group[side]));
+      if (!lined && group[side] && group.name !== PAGE_NAME) layer.append(place(el("span", "changed-around"), group[side]));
       for (const [l, line] of group.lines.entries()) {
-        const key = `${g}.${l}`;
+        const key = `${g}.${l}`, small = line[side].every(tiny);
         for (const box of line[side]) {
-          const how = quiet || line[side].length > SAID_MANY || box[2] * box[3] > 0.4 * width * height ? " quiet" : "";
+          const how = lined ? " own" : line[side].length > SAID_MANY || box[2] * box[3] > 0.4 * width * height ? " quiet" : "";
           const mark = place(el("span", `changed-mark${how}`), box), hole = place(svgEl("rect", { class: `changed-hole${how}` }), box);
           mark.dataset.said = hole.dataset.said = key;
+          if (small) mark.classList.add("small");
+          if (lined) {
+            mark.style.setProperty("--lift", colours.get(key));
+            drawn.push({ box, mark, hole, small });
+          }
           mask.append(hole);
           layer.append(mark);
         }
-        if (line[side].every(tiny)) for (const box of line[side].slice(0, CLOSE.each)) {
+        if (small) for (const box of line[side].slice(0, CLOSE.each)) {
           const glass = closeUp(page, box, width, height);
           glass.dataset.said = key;
-          if (small && key === "0.0") { glass.classList.add("first"); glass.fill(); }
+          if (lined) glass.style.setProperty("--lift", colours.get(key));
           layer.append(glass);
         }
       }
     }
+    nestSaid(drawn, layer);
     windows[side].append(layer);
     layers.push(layer);
   }
-  // A side with none of its own is veiled too, so both compare alike. With
+  // A side with none of its own is veiled too, so both compare alike. With lines, or
   // nothing lifted on either, the pages stand clear until a line is pointed at
-  if (!layers.some((layer) => layer.querySelector(".changed-mark:not(.quiet)"))) for (const layer of layers) layer.classList.add("clear");
+  if (lined || !layers.some((layer) => layer.querySelector(".changed-mark:not(.quiet)"))) for (const layer of layers) layer.classList.add("clear");
 }
 const higher = (a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top;
 // What the host calls the page itself
@@ -90,17 +121,23 @@ function saidPanel(groups, frame) {
   const placesOf = (key) => frame.querySelectorAll(`.changed-marks [data-said="${key}"]`);
   // held: the one clicked or in focus, lit while the pointer is elsewhere
   let lit = null, held = null;
-  const buttons = new Map();
+  const buttons = new Map(), colours = saidColours(groups);
   const light = (key) => {
     if (lit) for (const part of [buttons.get(lit), ...placesOf(lit)]) part.classList.remove("lit");
     lit = key;
     if (key) for (const part of [buttons.get(key), ...placesOf(key)]) { part.fill?.(); part.classList.add("lit"); }
     frame.classList.toggle("pointing", !!key && marksOf(key).length > 0);
   };
+  // A small place on the page lights its line as the line does it
+  for (const mark of frame.querySelectorAll(".changed-mark.small")) {
+    mark.onpointerenter = () => light(mark.dataset.said);
+    mark.onpointerleave = () => light(held);
+  }
   function lineButton({ text }, key) {
-    // Its outline, small, stands before a line that has one on the pages
+    // Its outline, small and in its colour, stands before a line that has one on the pages
     const item = el("li"), button = el("button", `changed-line${marksOf(key).length ? " placed" : ""}`, text);
     button.type = "button";
+    if (colours.has(key)) button.style.setProperty("--lift", colours.get(key));
     buttons.set(key, button);
     button.onpointerenter = () => light(key);
     button.onpointerleave = () => light(held);

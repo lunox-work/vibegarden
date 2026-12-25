@@ -532,6 +532,23 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
       }
     }
   });
+  // What is pinned to the window is pinned to the whole page here, as if the
+  // window were as tall: a column beside it (a sidebar) goes down as far, and
+  // what stands at the window's foot (a bar, a round button) stands at the
+  // page's. Else they would be half way down it, over what is there
+  await page.evaluate((tallest) => {
+    const more = Math.min(document.documentElement.scrollHeight, tallest) - innerHeight;
+    if (more <= 1) return;
+    for (const e of document.querySelectorAll("body *")) {
+      const css = getComputedStyle(e), { position } = css;
+      if (position !== "fixed" && position !== "sticky") continue;
+      // Measured as it is come to: one inside another has gone with it already
+      const r = e.getBoundingClientRect(), put = (all) => { for (const [name, value] of all) e.style.setProperty(name, value, "important"); };
+      if (r.width < 1 || r.height < 1) continue;
+      if (Math.abs(r.top) <= 1 && Math.abs(r.height - innerHeight) <= 1 && r.width <= innerWidth / 2) put([["height", `${innerHeight + more}px`], ["max-height", "none"], ["bottom", "auto"]]);
+      else if (position === "fixed" && r.top >= innerHeight / 2 && r.bottom <= innerHeight + 1 && innerHeight - r.bottom <= 40) put([["top", `${parseFloat(css.top) + more}px`], ["bottom", `${parseFloat(css.bottom) - more}px`]]);
+    }
+  }, TALLEST);
   // How far down it goes, and whether some of it is out of the picture: past
   // TALLEST, or scrolled inside a shell that wouldn't let out
   const { tall, inner } = await page.evaluate(() => ({

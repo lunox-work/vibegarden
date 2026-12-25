@@ -1,12 +1,13 @@
 // ---------- Theme: day and night ----------------------------------------------------------------
 // Two looks for everything the canvas draws: day, as the viewer always was,
 // and night, the same garden after dark. Every colour is a [day, night] pair;
-// col(name, alpha) blends the pair at nightK, which runs 0 (day) to 1 (night)
-// and eases across a switch in step with the panels, whose colours are
-// registered custom properties that :root transitions (viewer.css). The
-// choice is stored for every report in this browser; until one is made the
-// system setting is followed. index.html sets data-theme before first paint
-const THEME_KEY = "vibegarden:theme", THEME_MS = reduceMotion ? 0 : 500;
+// col(name, alpha) gives the one for nightK, 0 by day and 1 by night. A switch
+// changes everything at once, the page as it is opening out from the button
+// over the page as it was (a view transition): faded, words and their ground
+// met in one grey halfway, and each part went at its own pace. The choice is
+// stored for every report in this browser; until one is made the system setting
+// is followed. index.html sets data-theme before first paint
+const THEME_KEY = "vibegarden:theme";
 // The lines' colours, in the order they are given out (pageRouteColors in
 // model.js), each well apart from the next (viewer.css); Home's is its own
 const ROUTE_COLORS = ["cobalt", "brown", "navy", "magenta", "sky", "purple", "amber", "pink"].map((name) => `var(--tube-${name})`);
@@ -148,9 +149,9 @@ function parseColour(s) {
 }
 const PAL = Object.fromEntries(Object.entries(PALETTE).map(([k, [d, n]]) => [k, [parseColour(d), parseColour(n)]]));
 let nightK = document.documentElement.dataset.theme === "night" ? 1 : 0;
-// Bumped whenever the blend moves, so anything built from colours (the
+// Bumped on a switch, so anything built from colours (the
 // wood's shading gradients) knows to build again
-let paletteV = 0, themeFx = null;
+let paletteV = 0;
 const paletteCache = new Map();
 // A palette colour at the current blend, its alpha times a
 function col(name, a = 1) {
@@ -161,26 +162,31 @@ function col(name, a = 1) {
   return s;
 }
 const mixRgb = (day, night) => day.map((v, i) => Math.round(lerp(v, night[i], nightK)));
-// Moves the blend on; true while a switch is running. Called each frame
-function themeTick(now) {
-  if (!themeFx) return false;
-  const t = clamp((now - themeFx.t0) / THEME_MS, 0, 1);
-  nightK = lerp(themeFx.from, themeFx.to, smooth(0, 1, t));
-  paletteV++;
-  if (t >= 1) themeFx = null;
-  return true;
-}
-
 const themeButton = $("theme");
 const isNight = () => document.documentElement.dataset.theme === "night";
 function storedTheme() { try { const t = localStorage.getItem(THEME_KEY); return t === "night" || t === "day" ? t : null; } catch { return null; } }
 function setTheme(night, { remember = false } = {}) {
   if (remember) { try { localStorage.setItem(THEME_KEY, night ? "night" : "day"); } catch {} }
   if (isNight() !== night) {
-    document.documentElement.dataset.theme = night ? "night" : "day";
-    treeNeedsPaint = true;
-    if (THEME_MS) themeFx = { from: nightK, to: night ? 1 : 0, t0: performance.now() };
-    else { nightK = night ? 1 : 0; paletteV++; }
+    const root = document.documentElement, turn = {};
+    setTheme.turn = turn;
+    const swap = () => {
+      root.dataset.theme = night ? "night" : "day";
+      nightK = night ? 1 : 0;
+      paletteV++;
+      treeNeedsPaint = true;
+      syncThemeButton();
+    };
+    if (!canMorph || document.hidden) { swap(); return; }
+    // The whole page as one picture, with nothing fading on its own (viewer.css)
+    const at = themeButton.getBoundingClientRect(), x = at.left + at.width / 2, y = at.top + at.height / 2;
+    root.style.setProperty("--turn-at", `${x}px ${y}px`);
+    root.style.setProperty("--turn-r", `${Math.ceil(Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y)))}px`);
+    root.toggleAttribute("data-theming", true);
+    const fade = document.startViewTransition(swap), done = () => { if (setTheme.turn === turn) root.removeAttribute("data-theming"); };
+    fade.ready.catch(() => {});
+    fade.finished.then(done, done);
+    return;
   }
   syncThemeButton();
 }

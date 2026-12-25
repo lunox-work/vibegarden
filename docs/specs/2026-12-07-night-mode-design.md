@@ -7,6 +7,8 @@ Since then: the accent is indigo by day and a pale indigo at night, not gold. Th
 
 Since then (12 December 2026): leaves and the tube map were set aside ([the stash](../../stash/README.md)); the leaf greens, the broken red and the pale pending stay in the palette (`src/viewer/theme.js`) for when they come back.
 
+Since then (25 December 2026): a switch no longer blends the colours. Halfway, words and their ground met in one grey, and the canvas, the panels and the icons each got there at their own time. Everything takes its new colour in one step, and the page as it is opens out from the button over the page as it was (a view transition, 0.5 s; at once with reduced motion). No colour is registered with `@property`.
+
 A second look for the viewer, the same garden at night, with a toggle that
 blends every colour from one to the other.
 

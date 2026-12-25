@@ -2,17 +2,22 @@
 // A change's card clicked in Changes: in the tree's place, each page it
 // changed before and after, one under another in the order of the card's own
 // buttons. One of those buttons narrows it to that page (visual.js), and the
-// same button again brings them all back. The list beside it stays the app's.
+// same button again brings them all back. The list beside it stays the app's
+// all the while (inChange).
 // It is held as an open page is (`replay`, page.js), of no page: its target
 // has no path, and its change has parts, a comparison each. One is asked for
 // as it comes near, a few at a time: a change may touch every page there is
 const WHOLE_WORDS = {
   title: "Before and after", line: "In change", wait: "Getting its pages ready…", more: "Getting the other pages ready…",
   none: "There is no before and after of this change.", pages: "No pages changed", same: "No visible changes",
-  shared: (n) => `${n === 2 ? "Both pages" : `All ${n} pages`} showed the same content, so it is here once.`,
 };
 const WHOLE_AT_ONCE = 2;
 const wholeShown = () => (mode === "replay" && replay?.change?.whole ? replay.change : null);
+// The change being looked through: all of its pages, or one of them come to by
+// its button (within, openChangedPage in changes.js). The list beside it stays
+// the app's from page to page, this change marked in it; on a phone an open
+// page has a list of its own
+const inChange = () => (mode === "replay" && (replay?.change?.whole || (replay?.change?.within && !narrow())) ? replay.change : null);
 // behind: only what changed on none of its pages, the pages put away until it
 // is asked for again
 function openWhole(c, behind = false) {
@@ -57,6 +62,8 @@ function askWhole(change) {
     change.going++;
     part.ask().then(() => { change.going--; wholeShared(change); askWhole(change); });
   }
+  // Those in view are in, or there are none to wait for
+  if (!change.going) change.settle?.();
 }
 // What a frozen page shows, to tell whether another shows the same: its main
 // content, with any heading or dialog outside it. A menu around it marks the
@@ -85,31 +92,47 @@ function comparisonLooks({ before, after, kind, boxes, groups, rules }, htmlOf) 
   });
   return sides.includes(null) ? null : JSON.stringify([kind, sides, boxes, groups, rules]);
 }
-// Pages that came out the same stand once, under all their names, at the first
-// one's place: a check before every page, say, that stopped each at one screen
+// The one name for pages that all stand under one address, "/docs/*": null
+// where they share no start, or the change has another page there that isn't
+// one of them
+function sharedUnder(paths, all) {
+  const split = (path) => path.split("/").filter(Boolean), [one, ...rest] = paths.map(split);
+  let n = 0;
+  while (n < one.length && rest.every((parts) => parts[n] === one[n])) n++;
+  if (!n) return null;
+  const under = `/${one.slice(0, n).join("/")}`;
+  return all.some((path) => !paths.includes(path) && (path === under || path.startsWith(`${under}/`))) ? null : `${under}/*`;
+}
+// Pages that came out the same stand once, under one name or all of theirs, at
+// the first one's place: a check before every page, say, that stopped each at
+// one screen. Each keeps its button over the pages
 function wholeShared(change) {
-  const firsts = new Map();
+  const firsts = new Map(), all = change.parts.map((part) => part.path);
   for (const part of change.parts) {
     const first = part.looks ? firsts.get(part.looks) : null;
     if (first) first.push(part); else firsts.set(part.looks ?? part, [part]);
   }
   for (const [first, ...others] of firsts.values()) {
-    const key = others.map((part) => part.path).join("\n"), was = first.frame.querySelector(":scope > .changed-shared");
+    const paths = [first, ...others].map((part) => part.path), under = others.length ? sharedUnder(paths, all) : null;
+    const key = others.length ? [under ?? "", ...paths].join("\n") : "", was = first.frame.querySelector(":scope > .changed-shared"), own = first.frame.firstElementChild;
     first.frame.hidden = false;
     for (const part of others) part.frame.hidden = true;
+    own.hidden = !!under;
     if ((was?.dataset.key ?? "") === key) continue;
     was?.remove();
     if (!others.length) continue;
     const box = el("div", "changed-shared");
     box.dataset.key = key;
-    box.append(...others.map((part) => part.name()), el("p", "changed-message", WHOLE_WORDS.shared(others.length + 1)));
-    first.frame.firstElementChild.after(box);
+    if (under) { const name = el("h2", "changed-name"), words = el("span"); words.append(pageMark(), under); name.append(words); name.title = paths.join("\n"); box.append(name); }
+    else box.append(...others.map((part) => part.name()));
+    own.after(box);
   }
 }
 function wholePart(change, c, path, n) {
   const box = el("section", "changed-part"), part = { id: c.id, path, role: n.role, frame: box };
   part.name = () => {
-    const head = el("h2", "changed-name"), go = el("button", null, n.label);
+    const head = el("h2", "changed-name"), go = el("button");
+    go.append(pageMark(), n.label);
     go.type = "button";
     go.title = `${seeWords()}: ${path}`;
     go.onclick = () => openChangedPage(changedNode(c, path) ?? removedPage(c, path) ?? n, c);
@@ -144,10 +167,11 @@ function wholeAgain() {
   const known = new Set(were.values());
   for (const part of change.parts) if (!known.has(part)) change.near.observe(part.frame);
   wholeShared(change);
+  if (!change.parts.length) change.settle?.();
   const some = change.parts.length > 0, coming = paths.some((path) => changedPageState(c, path) === "coming") || (!some && changeState(c) === "coming");
   change.note.textContent = coming ? (some ? WHOLE_WORDS.more : WHOLE_WORDS.wait) : some ? ""
     : stopOf(c)?.why ?? (!changedPages(c).length ? WHOLE_WORDS.pages : !touchedPages(c).length ? WHOLE_WORDS.same : WHOLE_WORDS.none);
-  // What changed behind no page there is one of, here
+  // What changed behind no page there is one of, here: after all of the pages
   const rules = some ? pagelessRules(c) : changedRules(c), key = JSON.stringify(rules);
   const alone = !!change.behind && some && rules.length > 0;
   change.list.hidden = change.note.hidden = alone;
@@ -156,8 +180,8 @@ function wholeAgain() {
   change.rules?.remove();
   change.rules = null;
   if (!rules.length) return;
-  change.rules = el("div", "changed-said");
+  change.rules = el("div", "changed-said changed-last");
   change.rules.dataset.key = key;
   change.rules.append(rulesPanel(rules, null));
-  change.list.before(change.rules);
+  change.list.after(change.rules);
 }

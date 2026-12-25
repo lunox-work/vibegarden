@@ -16,6 +16,8 @@ Since then: a journey whose sign-in is a copy of the person's own browser's ([si
 
 Since then (17 December 2026): the frame no longer goes at 5 s, which dropped a page on a first compile. At 5 s the picture is the page again, and the frame keeps loading out of sight (`live-late`). It comes on if its page says it started, and goes 5 s after its page came without saying so (an error page, a browser that can't reach `*.localhost`), or at 60 s.
 
+Since then (25 December 2026): the picture no longer shows first. It is at another scale and may be in the app's other theme, so it only flashed before an app that comes in half a second. An opened page shows nothing for up to 0.9 s, or 1.5 s from the moment the app's page says it is on its way (`coming`), and then its picture until the app is in. The page before it stays on screen meanwhile and the two cross-fade (`showFrame` in `page.js`); going back to the tree lets go of the app once the page has faded. `started` waits for something on the page, its fonts and 60 ms without a change, a second after it loaded at the latest. The host's answer is kept for the tab, so a refresh asks for the app at once.
+
 Since then (14 December 2026): there is no Sitemap panel. The tree is the sitemap, its pages buttons and found by search, and a journey is picked by its tree in the garden and named in the trail of where you are.
 
 This is the first of three parts. The second drops the tablet and phone pictures, which the frame makes unnecessary, and keeps the desktop picture as the fallback. The third moves **Edit page** into the frame, so a person points at parts of the real page instead of a picture's saved map. Each gets its own spec once this one is built.

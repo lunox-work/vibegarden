@@ -115,7 +115,9 @@ function renderResults() {
     const dot = el("i", "dot " + n.status), line = model.info.get(n.id)?.routeColor, whose = whoseIs(n);
     if (line) dot.style.setProperty("--tube-route", line);
     if (whose) li.classList.add("theirs");
-    li.append(dot, label, el("small", null, whose ? `${journeyUser(whose)}’s page` : n.path));
+    const where = el("small", null, whose ? `${journeyUser(whose)}’s page` : n.path);
+    if (!whose) where.prepend(pageMark());
+    li.append(dot, label, where);
     li.addEventListener("pointerdown", (e) => { e.preventDefault(); pick(i); });
     ul.append(li);
   });
@@ -138,7 +140,11 @@ function pick(i) {
     if (peopleShown()) enterTree(whose.name); else setRole(whose.name);
     const page = model.pages.find((p) => p.path === n.path && !p.absent);
     if (page) choose(page.id);
+    endSearch();
     return;
   }
-  choose(n.id, { during: () => search.blur() });
+  choose(n.id, { during: () => { search.blur(); endSearch(); } });
 }
+// What was asked for is found: the tree isn't left dimmed behind the page, for
+// a search nobody sees once the field has folded away
+function endSearch() { search.value = ""; applySearch(); }

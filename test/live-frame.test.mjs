@@ -101,14 +101,31 @@ test("an open page shows the live app as its journey, at its size, and falls bac
   await whole();
   const shown = (await tab.evaluate(() => window.__seen)).map((f) => f.page);
   assert.ok(shown.every((o, i) => !i || o >= shown[i - 1] - 0.01), `the page never goes once it shows: ${shown.map((o) => o.toFixed(1)).join(" ")}`);
-  // Opened from the tree, its picture stays until the app has faded in over it
+  // Opened from the tree, an app that comes quickly is all there is to see: its
+  // picture, at another scale, would only flash before it
   await tab.keyboard.press("Escape");
   await tab.waitForSelector(".app[data-mode=tree]");
   await tab.evaluate((hash) => { window.__seen.length = 0; location.hash = hash; }, `open=${encodeURIComponent(idOf("guest", "/"))}`);
   await whole();
-  const fading = (await tab.evaluate(() => window.__seen)).filter((f) => f.live && f.app < 0.95 && f.under !== null);
-  assert.ok(fading.length, "the app fades in");
-  assert.ok(fading.every((f) => f.under), "over its picture, never over an empty frame");
+  const opening = await tab.evaluate(() => window.__seen);
+  assert.ok(opening.some((f) => !f.live), "watched from before the app was in");
+  assert.ok(!opening.some((f) => f.under), "its picture is never shown on the way");
+  // From page to page, the first stays until the next has something to show
+  const next = idOf("guest", "/pricing");
+  await tab.evaluate((hash) => {
+    window.__pane = [];
+    requestAnimationFrame(function look() {
+      const seen = [...document.querySelectorAll("#view > .frame")].some((f) => !f.matches(".under:not(.live-on)") && +getComputedStyle(f).opacity > 0.4 && f.matches(".live-on"));
+      window.__pane.push(seen);
+      requestAnimationFrame(look);
+    });
+    location.hash = hash;
+  }, `open=${encodeURIComponent(next)}`);
+  await tab.waitForFunction(() => { const all = document.querySelectorAll("#view > .frame"); return all.length === 1 && all[0].matches(".live-on:not(.under)") && document.getElementById("url").textContent.includes("/pricing"); }, null, { timeout: 10000 });
+  const pane = await tab.evaluate(() => window.__pane);
+  assert.ok(pane.length > 2 && pane.every(Boolean), `a live page in every frame: ${pane.map(Number).join("")}`);
+  await tab.evaluate((hash) => { location.hash = hash; }, `open=${encodeURIComponent(idOf("guest", "/"))}`);
+  await tab.waitForFunction(() => { const all = document.querySelectorAll("#view > .frame"); return all.length === 1 && all[0].matches(".live-on:not(.under)") && !document.getElementById("url").textContent.includes("/pricing"); }, null, { timeout: 10000 });
 
   // The sizes lay the frame out at their width
   await chooseSize(tab, "tablet");

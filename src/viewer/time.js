@@ -167,16 +167,12 @@ function drawTimeSlider() {
   const building = !live && timeBuilding.has(id), missed = timeNote && timeStops.find((one) => one.id === timeNote.id), broken = missed && `${dayText(missed.when)}: ${timeNote.why}`;
   const ready = !live && timeReady.has(id) && !building && !timeAsking;
   // Loading: from the pick until the tree has finished moving into that version, said the same by
-  // the node, its row in Changes and the line beside its card
+  // the node and its row in Changes
   const busy = !!id && !broken && !ready && (building || timeAsking || timeSettling);
   markStops(busy ? id : null);
   // Beside an open page the list says which version of the page is shown (changes.js)
-  if (mode === "replay" && !wholeShown()) markPageVersion();
-  else {
-    for (const li of $("changesList").children) li.classList.toggle("at-time", on && li.dataset.id === id);
-    timeRail.classList.toggle("is-loading", busy);
-    placeTimeRail();
-  }
+  if (mode === "replay" && !inChange()) markPageVersion();
+  else for (const li of $("changesList").children) li.classList.toggle("at-time", on && li.dataset.id === id);
   if (!on) return;
   drawTimeReel(i);
   timeFetchNear();
@@ -192,27 +188,6 @@ function drawTimeSlider() {
   range.setAttribute("aria-valuemax", String(timeStops.length - 1));
   range.setAttribute("aria-valuenow", String(i));
   range.setAttribute("aria-valuetext", [live ? STOP_WORDS.live : building ? `${STOP_WORDS.building}…` : said.textContent || (timeView?.id === id ? STOP_WORDS.viewing : ""), live ? "" : [dayText(stop.when), timeHour(i)].filter(Boolean).join(", ")].filter(Boolean).join(" "));
-}
-// The stop picked, or an open page's version, as one straight line down from its farmer beside its card
-const timeRail = el("span", "time-rail");
-timeRail.setAttribute("aria-hidden", "true");
-timeRail.hidden = true;
-changesScroller().append(timeRail);
-function placeTimeRail() {
-  const rows = [...$("changesList").children].filter((li) => li.classList.contains("at-time"));
-  timeRail.hidden = !rows.length;
-  if (!rows.length) return;
-  const sc = changesScroller(), box = sc.getBoundingClientRect(), first = (rows[0].querySelector(".change-card") ?? rows[0]).getBoundingClientRect();
-  const top = first.top - box.top + sc.scrollTop;
-  timeRail.style.top = `${top}px`;
-  // Under the middle of the farmer (34px wide, at the row's left)
-  timeRail.style.left = `${rows[0].getBoundingClientRect().left - box.left + 17 - 1.5}px`;
-  timeRail.style.height = `${rows.at(-1).getBoundingClientRect().bottom - box.top + sc.scrollTop - top}px`;
-}
-{
-  // Cards opening and pictures coming in move what the line runs beside
-  const moved = new ResizeObserver(placeTimeRail);
-  for (const part of [changesScroller(), $("changesList"), $("changesReading")]) moved.observe(part);
 }
 // How far back a past day is: "2d", "4m" from a month, "1y" from a year. The trunk says "ago" under
 // it (carveAppTag, app-tag.js)

@@ -86,6 +86,11 @@ test("the newest changes are compared before they are opened, the same each time
   assert.ok(Date.now() - asked < 1000, "opened from what was kept");
   assert.match(body.before.html, /Old<\/label>/);
   assert.match(body.after.html, /New<\/label>/);
+  // For the one page to turn into the other: a picture of each, and where each part went
+  const { status: turned, body: turn } = await later.compare({ header: later.token, search: new URLSearchParams({ id: "c", path: "/orders", role: "guest", moving: "1" }), graph });
+  assert.equal(turned, 200);
+  assert.deepEqual(turn.pictures.map((src) => src.slice(0, 22)), ["data:image/png;base64,", "data:image/png;base64,"]);
+  assert.ok(turn.moves.length && turn.moves.every(({ from, to, p }, i) => from.length === 4 && to.length === 4 && p < i));
   assert.match(body.after.html, /<i [^>]*>Slide 1<\/i>/);
   assert.doesNotMatch(body.after.html, /[^-]transform:matrix/, "the shape is laid at rest");
   assert.ok(body.boxes.length);

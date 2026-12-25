@@ -74,6 +74,8 @@ test("a change behind the pages is listed, says which part, and shows its code o
   await openChanged(page, "one");
   const frame = page.locator(".changed-page");
   await frame.getByText("This page looks the same. The change is in the code behind it.").waitFor();
+  // The page left stays a moment under the one opened (showFrame, page.js)
+  await page.waitForFunction(() => !document.querySelector("#view > .leaving"));
   assert.deepEqual(await frame.locator(".changed-rules h3").allInnerTexts(), ["Logic change"]);
   assert.equal(await frame.locator(".changed-rules h3 svg").innerHTML(), await card("one").locator(".change-count.logic svg").innerHTML(), "one icon for logic everywhere");
   // The code before and after stand side by side, as the pages under them do

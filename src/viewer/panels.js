@@ -65,16 +65,10 @@ function placeTreeDock() {
   return { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2, k };
 }
 let treeMotionEnd = 0;
-// The page, held out of sight on arrival, comes in out of focus (setMode)
-function landArrival() {
-  const r = $("replay");
-  clearTimeout(landArrival.timer);
-  if (!r.classList.contains("arrive-wait")) return;
-  r.classList.remove("arrive-wait");
-  void r.offsetWidth;
-  r.classList.add("arrive");
-  r.addEventListener("animationend", () => r.classList.remove("arrive"), { once: true });
-}
+// An open page's own fade as the tree comes back (.replay in viewer.css), and
+// when the last one was left
+const PAGE_GOES_MS = 320;
+let leftPageAt = 0;
 function setMode(next) {
   if (next === mode) return;
   clearRouteHover();
@@ -86,18 +80,6 @@ function setMode(next) {
     app.removeAttribute("data-landing");
     // The tree is already in its button: the lawn and the people are gone, not going
     peopleK = next === "tree" ? 1 : 0;
-    // The page itself comes in out of focus, not snapping into place. With a
-    // live app it waits a moment for the bar's Live mark and sizes, so they
-    // come in with the page rather than after it
-    if (next === "replay" && !reduceMotion) {
-      const r = $("replay");
-      r.classList.remove("arrive");
-      if (LIVE) {
-        r.classList.add("arrive-wait");
-        clearTimeout(landArrival.timer);
-        landArrival.timer = setTimeout(landArrival, 450);
-      } else { r.classList.add("arrive"); r.addEventListener("animationend", () => r.classList.remove("arrive"), { once: true }); }
-    }
   }
   const duration = reduceMotion || instant ? 0 : parseFloat(getComputedStyle(stage).getPropertyValue("--tree-motion")) * 1000;
   // The list stands where it stood, and what is in it changes: no panel
@@ -129,7 +111,7 @@ function setMode(next) {
   placeHistory();
   renderTimeline();
   // and the live app's frame is let go of: its scripts would run on unseen
-  if (mode === "tree") { changedLeave(); liveFrameUnload(); }
+  if (mode === "tree") { changedLeave(); liveFrameUnload(duration ? PAGE_GOES_MS : 0); leftPageAt = performance.now(); }
   // The list follows: filtered to the open page past a phone, the app's again on the tree
   renderChanges({ fly: false });
   measureFree();

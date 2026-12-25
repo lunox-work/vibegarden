@@ -1,22 +1,34 @@
 // ---------- The live frame -----------------------------------------------------------------------
 // In a live garden whose app answers, an open page shows the running app in
 // a frame, signed in as the open journey (src/host/frame.mjs gives each its
-// own host name), laid out at the picked screen size. The page's picture
-// stays underneath until the app's page says it started. Past 5 s the
+// own host name), laid out at the picked screen size. For a moment nothing
+// stands in for it (live-hold): the page's picture is at another scale, and
+// may be in the app's other theme, so shown first it only flashed. An app that
+// takes longer has its picture underneath until its page says it started, and
+// one whose page is on its way (coming) gets a little longer. Past 5 s the
 // picture is the page again while the frame loads out of sight, as a first
 // compile can take; the frame goes when its page came and never said it
-// started (an error page, a browser that can't reach *.localhost) or at 60 s. A view, not evidence: the frame never changes a
-// status or a count. Edit page holds the frame still under a layer
-// and reads the parts on screen from the app (frame-seed.js), placed in the
-// code by the host; while it can't, Edit page keeps to the picture.
+// started (an error page, a browser that can't reach *.localhost) or at 60 s.
+// A view, not evidence: the frame never changes a status or a count. Edit page
+// holds the frame still under a layer and reads the parts on screen from the
+// app (frame-seed.js), placed in the code by the host; while it can't, Edit
+// page keeps to the picture.
 // Spec: docs/specs/2026-12-12-live-frame-design.md,
 // docs/specs/2026-12-12-live-edit-page-design.md
 const FRAME_WIDTHS = { tablet: 768, phone: 390 };
+const FRAME_HOLD_MS = 900, FRAME_COMING_MS = 1500;
 const FRAME_WAIT_MS = 5000, FRAME_GIVE_UP_MS = 60000;
 const FRAME_ASK_MS = 10000;
 const PARTS_WAIT_MS = 3000;
-const liveFrame = { info: null, asking: null, at: 0, key: null, wrap: null, iframe: null, origin: null, timer: null, giveUp: null, fresh: false, node: null, parts: null, shown: null, view: null, failed: null, asks: 0 };
+const liveFrame = { info: null, asking: null, at: 0, key: null, wrap: null, iframe: null, origin: null, timer: null, giveUp: null, hold: null, fresh: false, node: null, parts: null, shown: null, view: null, failed: null, asks: 0 };
 
+// The host's last answer in this tab: a refresh lays the bar out and starts the
+// app with it, and the host, asked all the same, corrects it
+const FRAME_KEY = "vibegarden:frame";
+if (LIVE?.frame) try {
+  const kept = JSON.parse(sessionStorage.getItem(FRAME_KEY));
+  if (kept?.info?.port && kept.url === LIVE.frame) Object.assign(liveFrame, { info: kept.info, at: -Infinity });
+} catch {}
 // What the host says: the frame proxy's port (null while the app has no
 // address) and each journey it can show. Asked again now and then, and
 // whenever it said no; an answer that changes redraws the open page
@@ -28,7 +40,9 @@ function askFrame() {
     liveFrame.asking = fetch(LIVE.frame, { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null).then((info) => {
       const before = JSON.stringify(liveFrame.info);
       Object.assign(liveFrame, { info, asking: null, at: performance.now() });
+      try { sessionStorage.setItem(FRAME_KEY, JSON.stringify({ url: LIVE.frame, info })); } catch {}
       if (JSON.stringify(info) !== before && replay && mode === "replay") renderSnapshot();
+      else if (!liveFrame.iframe) frameHoldOver($("view").firstElementChild);
     });
   }
   return liveFrame.info;
@@ -68,16 +82,21 @@ function liveCan(node) {
 // The frame let go of: back on the tree, where nobody sees it and the app's
 // own scripts would run on, and when the host says the app stopped
 // answering, where it would only ask and fail. The picture under it stays
-function liveFrameUnload() {
+function liveFrameUnload(after = 0) {
   const { wrap, iframe } = liveFrame;
   clearTimeout(liveFrame.timer);
   clearTimeout(liveFrame.giveUp);
-  if (iframe) {
-    // Emptied first, so what the app left running in it stops now
-    try { iframe.src = "about:blank"; } catch {}
-    iframe.parentElement?.remove();
-  }
-  wrap?.classList.remove("live-wait", "live-late", "live-on");
+  clearTimeout(liveFrame.hold);
+  const go = () => {
+    if (iframe) {
+      // Emptied first, so what the app left running in it stops now
+      try { iframe.src = "about:blank"; } catch {}
+      iframe.parentElement?.remove();
+    }
+    wrap?.classList.remove("live-wait", "live-late", "live-on", "live-hold");
+  };
+  // Once the page has faded: let go of sooner, its picture would show through
+  if (after) setTimeout(() => { if (!wrap?.classList.contains("leaving")) go(); }, after); else go();
   Object.assign(liveFrame, { key: null, wrap: null, iframe: null, origin: null, parts: null, shown: null, view: null, node: null, failed: null, fresh: true });
   markLive();
 }
@@ -111,12 +130,14 @@ function liveFrameRelease() { liveFrame.failed = null; liveFrame.parts = null; }
 function withLiveFrame(f, node) {
   const address = liveAddress(node), journey = address ? liveJourney() : null;
   if (journey?.why) f.append(el("p", "frame-note", journey.why));
+  // Not known yet whether it can be shown live: a moment, for the answer
+  if (address && !liveFrame.info && liveFrame.asking && !appDown && !liveShut(node)) frameHold(f);
   if (!journey?.ok || !liveCan(node)) return f;
   const origin = `http://${role}.localhost:${journey.port}`;
   const key = frameKey(journey.port, address);
   liveFrame.node = node;
   // The same page at another size keeps its frame: moving an iframe reloads it
-  if (!liveFrame.fresh && liveFrame.key === key && liveFrame.wrap?.isConnected && !liveFrame.wrap.classList.contains("live-gone")) {
+  if (!liveFrame.fresh && liveFrame.key === key && liveFrameUp() && !liveFrame.wrap.classList.contains("live-gone")) {
     sizeLiveFrame();
     return liveFrame.wrap;
   }
@@ -131,6 +152,7 @@ function withLiveFrame(f, node) {
   f.append(layer);
   f.classList.add("live-wait");
   Object.assign(liveFrame, { key, wrap: f, iframe, origin, parts: null, shown: null });
+  frameHold(f);
   // Not heard from in 5 s: the picture again, the frame loading out of sight
   const waiting = () => liveFrame.iframe === iframe && !f.classList.contains("live-on");
   liveFrame.timer = setTimeout(() => {
@@ -142,6 +164,7 @@ function withLiveFrame(f, node) {
   const gone = () => {
     if (!waiting()) return;
     clearTimeout(liveFrame.timer);
+    frameHoldOver(f);
     layer.remove();
     f.classList.remove("live-wait", "live-late");
     f.classList.add("live-gone");
@@ -153,12 +176,29 @@ function withLiveFrame(f, node) {
   requestAnimationFrame(sizeLiveFrame);
   return f;
 }
+// The frame on the open page, not one leaving under the next (showFrame)
+const liveFrameUp = () => !!liveFrame.wrap?.isConnected && !liveFrame.wrap.classList.contains("leaving");
+// The moment given to the live app before its picture stands in for it. f.comes
+// is when there is something to see, the one or the other
+function frameHold(f, ms = FRAME_HOLD_MS) {
+  f.classList.add("live-hold");
+  f.comes ??= new Promise((done) => { f.landed = done; });
+  clearTimeout(liveFrame.hold);
+  liveFrame.hold = setTimeout(() => frameHoldOver(f), ms);
+}
+function frameHoldOver(f) {
+  f?.landed?.();
+  // Come in over nothing, the app has no picture under it
+  if (!f?.classList.contains("live-hold") || f.classList.contains("live-on")) return;
+  f.classList.remove("live-hold");
+  markLive();
+}
 // Laid out at the room there is, never wider and never shrunk, so the app's
 // own breakpoints decide what a narrow window shows: Desktop fills the frame,
 // Tablet and Phone keep their width while it fits and fill the frame when not
 function sizeLiveFrame() {
   const { wrap, iframe } = liveFrame;
-  if (!wrap?.isConnected || !iframe) return;
+  if (!iframe || !liveFrameUp()) return;
   const layer = iframe.parentElement, w = layer.clientWidth, h = layer.clientHeight;
   if (!w || !h) return;
   const width = Math.min(FRAME_WIDTHS[screenSize] ?? w, w);
@@ -173,7 +213,7 @@ function sizeLiveFrame() {
 // answer in time gives way to the picture
 function holdLiveFrame() {
   const { wrap, iframe, node } = liveFrame;
-  if (!wrap?.isConnected || !iframe) return;
+  if (!iframe || !liveFrameUp()) return;
   const layer = iframe.parentElement;
   const on = pointing && mode === "replay" && wrap.classList.contains("live-on");
   iframe.inert = on;
@@ -248,10 +288,13 @@ function showLiveParts(layer, node, map) {
 // The Live marker in the address bar, while the frame shows
 function markLive() {
   // Looking at a past day: its date stands where Live does (time.js)
-  if (timeView) return;
-  const on = !!liveFrame.wrap?.isConnected && liveFrame.wrap.classList.contains("live-on");
-  $("liveMark").hidden = !on;
-  if (on) landArrival();
+  // On the way back to the tree the page's bar fades as it stood
+  if (timeView || mode === "tree") return;
+  // On its way it has its place already, muted, so the address beside it
+  // doesn't move as it comes
+  const has = (name) => liveFrameUp() && liveFrame.wrap.classList.contains(name), on = has("live-on"), coming = !on && has("live-hold");
+  $("liveMark").hidden = !on && !coming;
+  $("liveMark").classList.toggle("coming-on", coming);
 }
 addEventListener("message", (e) => {
   const { iframe, wrap, origin } = liveFrame;
@@ -261,12 +304,15 @@ addEventListener("message", (e) => {
     if (ask && ask.id === e.data.id && !ask.answered) placeLiveParts(ask, e.data.raw ?? null);
     return;
   }
-  if (typeof e.data.path === "string" && wrap?.isConnected) showAddress(e.data.path);
+  if (e.data.type === "coming") { if (wrap?.classList.contains("live-hold") && !wrap.classList.contains("live-on")) frameHold(wrap, FRAME_COMING_MS); return; }
+  if (typeof e.data.path === "string" && liveFrameUp()) showAddress(e.data.path);
   if (e.data.type === "started" && wrap) {
     clearTimeout(liveFrame.timer);
     clearTimeout(liveFrame.giveUp);
     wrap.classList.remove("live-wait", "live-late");
     wrap.classList.add("live-on");
+    clearTimeout(liveFrame.hold);
+    wrap.landed?.();
     markLive();
     if (replay && mode === "replay") markPoint(replay.steps[replay.i]);
   }

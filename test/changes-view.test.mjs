@@ -343,10 +343,14 @@ test("a page from Changes in a live garden: before and after, under the change t
   // One on both sides, one on its own side, each cut out of the veil over the rest
   assert.deepEqual(await page.locator(".changed-side").evaluateAll((all) => all.map((s) => s.querySelectorAll(".changed-mark").length)), [1, 2]);
   assert.deepEqual(await page.locator(".changed-side").evaluateAll((all) => all.map((s) => s.querySelectorAll(".changed-veil .changed-hole").length)), [1, 2]);
-  assert.equal(await page.locator(".changed-page > .changed-message").innerText(), "Hover over a change to see it on the page.");
+  assert.equal(await page.locator(".changed-page > .changed-message").innerText(), "Hover over a change to see it alone.");
   const shown = () => page.locator(".changed-mark, .changed-hole").evaluateAll((all) => all.filter((m) => getComputedStyle(m).opacity === "1").map((m) => m.dataset.said));
-  // With lines to point at, nothing is outlined at rest: the pages stand clear
-  assert.equal((await shown()).length, 0);
+  // Every change is outlined at rest, each in the colour of its line, and the pages stand clear
+  const own = (key) => page.locator(`.changed-mark[data-said="${key}"]`).first().evaluate((m) => m.style.getPropertyValue("--lift"));
+  assert.deepEqual([...new Set(await page.locator(".changed-mark").evaluateAll((all) => all.filter((m) => getComputedStyle(m).opacity === "1").map((m) => m.dataset.said)))].sort(), ["0.0", "0.1"]);
+  assert.notEqual(await own("0.0"), await own("0.1"));
+  assert.deepEqual(await page.locator(".changed-line").evaluateAll((all) => all.map((b) => b.style.getPropertyValue("--lift"))), [await own("0.0"), await own("0.1")]);
+  assert.equal(await page.locator(".changed-veil").first().evaluate((v) => getComputedStyle(v).opacity), "0");
   // Each side says which change it is before or after, its commit last
   assert.deepEqual(await page.locator(".changed-side figcaption").evaluateAll((all) => all.map((c) => [...c.children].map((x) => x.textContent))), [
     ["Before", "Show yearly prices on the pricing page, with the saving in a badge. Monthly stays the default.", "Today", "b4b4b4b4"],
@@ -682,7 +686,7 @@ test("a change the host still means to look at is grey; one with nothing to show
   await hears(compared({ planned: [], asOpened: true }));
   assert.equal(await row(old).locator(".change-count.visual").innerText(), "1 page", "nobody has seen it differ yet");
   await row(old).locator(".change-count.visual").click();
-  await page.locator(".changed-page").getByText("Page removed", { exact: true }).waitFor();
+  await page.locator(".changed-page:not(.leaving)").getByText("Page removed", { exact: true }).waitFor();
   // The change clicked before asked for its own page
   assert.deepEqual(asked.filter(([id]) => id === old.id), [[old.id, "/old-plans", "guest"]]);
   assert.deepEqual(errors, []);
@@ -761,6 +765,11 @@ test("the newest change's picture stands over its row of pages, and only once a 
   assert.equal(await row.locator(".change-picture").evaluate((p) => p.nextElementSibling.className), "change-foot");
   assert.equal(await row.locator(".change-foot .change-picture").count(), 0);
   assert.equal(await row.locator(".change-foot .change-count.visual").innerText(), "1 visual");
+  // Looked at again on each snapshot, it stays the picture it was, in its card
+  await row.locator(".change-picture:not(.coming-in) img").waitFor();
+  await page.evaluate(() => { window.kept = document.querySelector(".change-picture img"); });
+  for (const going of [true, false]) await hears(compared({ going, planned: [], pages: { [newest.id]: { member: { "/pricing": "ready" }, guest: { "/pricing": "ready" } } } }));
+  assert.equal(await page.evaluate(() => kept.isConnected && kept.parentElement.matches(".change-picture") && kept.naturalWidth > 0), true, "the card never loses its picture");
   // Its one page can't be compared: nothing to show, so it leaves the list
   await hears(compared({ planned: [], pages: { [newest.id]: { member: { "/pricing": "none" }, guest: { "/pricing": "none" } } }, why: { [newest.id]: { member: { "/pricing": "The browser couldn’t open this page." } } } }));
   await until(async () => await row.count() === 0, "the change goes");
@@ -798,7 +807,7 @@ test("in a journey compared as Visitor, a change Visitor's page shows is listed,
   assert.deepEqual(errors, []);
 });
 
-test("before and after: the two pages first under a few lines with the rest behind one button, nothing outlined until a line is pointed at, and a side that didn't open says why once", async (t) => {
+test("before and after: the two pages first under a few lines with the rest behind one button, every change outlined until a line is pointed at, and a side that didn't open says why once", async (t) => {
   const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
   const { changes, ...graph } = withChanges(sampleGraph());
   const side = (revision) => ({ html: `<!doctype html><p>${revision}`, revision });
@@ -810,16 +819,16 @@ test("before and after: the two pages first under a few lines with the rest behi
   await opened(page);
   await openChanged(page, changes[0].id);
   await page.waitForFunction(() => document.querySelectorAll(".changed-side iframe").length === 2, null, { timeout: 3000 });
-  const lines = page.locator(".changed-said .changed-line"), seen = () => lines.evaluateAll((all) => all.filter((b) => b.getClientRects().length).map((b) => b.textContent));
+  const lines = page.locator(".changed-said .changed-line"), seen = () => lines.evaluateAll((all) => all.filter((b) => b.getClientRects().length).map((b) => b.lastChild.textContent));
   assert.deepEqual(await seen(), ["Line 1.1", "Line 1.2", "Line 1.3", "Line 1.4", "Line 2.1"], "five, in the host's order");
   assert.deepEqual(await page.locator(".changed-said .changed-group").evaluateAll((all) => all.filter((g) => g.getClientRects().length).map((g) => g.querySelector("h3").textContent)), ["Part 1", "Part 2"]);
   assert.ok(await page.locator(".changed-grid").evaluate((grid) => grid.getBoundingClientRect().top < innerHeight / 2), "both pages in the first screen");
   const lit = () => page.locator(".changed-mark, .changed-around").evaluateAll((all) => all.filter((m) => getComputedStyle(m).opacity === "1").length);
-  assert.equal(await lit(), 0, "no outline at rest");
+  assert.equal(await lit(), 32, "every one, on each side");
   await lines.nth(1).hover();
   assert.equal(await lit(), 2, "its own place, on each side");
   await page.mouse.move(0, 0);
-  assert.equal(await lit(), 0);
+  assert.equal(await lit(), 32);
   // The one chosen stays lit
   await lines.nth(2).click();
   await page.mouse.move(0, 0);
