@@ -11,6 +11,7 @@
 // the code round it is in both versions and nothing says it moved elsewhere.
 // Spec: docs/specs/2026-12-16-named-changes-design.md
 import ts from "typescript";
+import { addressOf as routeOf } from "./behind.mjs";
 import { capital, squash } from "./util.mjs";
 
 const K = ts.SyntaxKind;
@@ -18,11 +19,13 @@ const ORDERED = new Map([[K.GreaterThanToken, ">"], [K.GreaterThanEqualsToken, "
 const FLIPPED = { ">": "<", ">=": "<=", "<": ">", "<=": ">=" };
 // Numbers of the screen and of the machine, and not of what a person may do
 const UNMET = /cache|\bttl\b|\bstale|expir|elapsed|timeout|\bdelay|interval|debounce|throttle|duration|animat|\bframe(?:s|rate)?\b|scroll|inner (?:width|height)|\bclient (?:x|y|width|height)\b|offset|viewport|\bscreen\b|breakpoint|window|\bdelta|velocity|\bretr(?:y|ies)|\bindex\b|\bidx\b|\bperformance\b|\bdate\b|\bnow\b|\btime\b|\bmoved?\b|\bdrag|swipe|\bpointer|\bmouse|\btouch|\bz index|opacity|\bport\b|\bstatus\b/i;
+// "invite expiry days", "refund window days": days are a person's
+const unmet = (words) => (/ (?:days|weeks|months)(?: |$)/.test(words) ? /cache|\bttl\b|\bstale|timeout|\bdelay|interval|\bretr|chart|\bseed/.test(words) : UNMET.test(words));
 const FIELD_TAG = /^(?:input|textarea|select)$|(?:Input|Textarea|TextArea|TextField|Field|Select|Upload|Uploader|Dropzone|Checkbox|Picker)$/;
 const FIELD_RULES = { required: "required", min: "min", max: "max", minLength: "min length", maxLength: "max length", pattern: "pattern", accept: "file types", maxSize: "max size", minSize: "min size", maxFiles: "max files" };
 const VALIDATORS = { min: "min", max: "max", minLength: "min length", maxLength: "max length", length: "length", gt: "min", gte: "min", lt: "max", lte: "max", maxSize: "max size", minSize: "min size" };
 // What tells one person from another: "role", "user role", never "repo role"
-const WHO = /^(?:.*\b(?:user|member|membership|account|profile|session|viewer|person|actor|auth|me|current|my|own|employee|staff|customer|metadata)\b.*\b)?(?:roles?|permissions?|plan|tier|access(?: level)?|user type)$/;
+const WHO = /^(?:.*\b(?:user|member|membership|account|profile|session|viewer|person|actor|auth|me|current|my|own|employee|staff|customer|metadata|subscription|billing)\b.*\b)?(?:roles?|permissions?|plan|tier|access(?: level)?|user type)$/;
 const ASKS_WHO = /^(?:has|is|require|check|assert|ensure|with)[A-Z_]?\w*(?:role|permission)s?$/i, GIVES_WHO = /^(?:allowed|required?)(?:Roles?|Permissions?)$|^(?:roles|permissions?)$/, GATE = /Guard|Require|Protected|Route|Gate|^Can$/;
 // Not who somebody is: who says a line of a chat, and what a part of a page is
 const NOT_WHO = /^(?:assistant|system|tool|model|button|link|dialog|tab|menu|menuitem|option|checkbox|radio|img|alert|status|presentation|none)$/, CHAT = /\b(?:messages?|msg|chat|turn)\b/;
@@ -30,7 +33,7 @@ const NOT_WHO = /^(?:assistant|system|tool|model|button|link|dialog|tab|menu|men
 const INSTEAD = {
   limit: /\b(?:limit\w*|max\w*|min|minimum|exceed\w*|too|quotas?|allow\w*|valid\w*|can)\b|\b(?:is|at) (?:full|over)\b|\bover (?:limit|quota|max)/,
   who: /\b(?:admins?|owners?|roles?|permi\w*|access|allow\w*|auth|authori[sz]\w*|can|guard\w*|protect\w*)\b|\bis member/,
-  signin: /\b(?:auth\w*|sign(?:ed)? ?in|log(?:ged)? ?in|login|session|guard\w*|protect\w*|require\w*)\b/,
+  signin: /\b(?:get|fetch|load) (?:\w+ )?(?:user|session|viewer)\b|\b(?:auth\w*|sign(?:ed)? ?in|log(?:ged)? ?in|login|session|guard\w*|protect\w*|require\w*)\b/,
   given: /\b(?:required?|valid\w*|schema|resolver|parse|check\w*|missing)\b/,
   goes: /\b(?:open|href|location|navigate|redirect\w*|push|links?|router)\b/,
   asks: /\b(?:mutat\w*|request|invoke|action)\b/,
@@ -42,12 +45,12 @@ const TELLS = /^(?:console\.|log|track|toast|identify|analytics|posthog|gtag|set
 const unmetField = (words) => UNMET.test(words.replace(/\bduration\b/g, ""));
 const FORMATS = /^(?:email|url|uuid|datetime|date|time|ip|cuid2?|ulid|e164|emoji|jwt)$/, TYPED = /^(?:email|url|tel|number|date|time|datetime-local|month|week)$/;
 // A number told by its constant's name where it is counted with, and never compared
-const AMOUNT = /\b(?:rate|fee|tax|vat|price|discount|commission|deposit|trial|days|page size|per page)$/, SHARE = /\b(?:rate|fee|tax|vat|discount|commission)$/, DRAWN = /\b(?:chart|skeleton|grid|layout|padding|row|frame|sample|mock)\b/;
+const AMOUNT = /\b(?:rate|fee|tax|vat|price|discount|commission|deposit|trial|days|weeks|months|page size|per page|cost|percent|percentage)$/, SHARE = /\b(?:rate|fee|tax|vat|discount|commission)$/, DRAWN = /\b(?:chart|skeleton|grid|layout|padding|row|frame|sample|mock)\b/;
 // Whose a thing is, held against who is there
 const WHOSE = /(?:^|\.)(?:user_?id|owner_?id|author_?id|created_?by(?:_?id)?|owner|author)$/i, MYSELF = /^(?:(?:\w+\.)*(?:current_?user|user|me|viewer|profile)\.(?:id|uid|sub)|(?:current_?)?user_?id|uid)$/i;
 // Somebody signed in, and where who isn't is sent
 const SIGNED = /\b(?:user|session|signed in|logged in|authenticated|is auth|current user|user id)$/, TO_SIGN_IN = /log[-_ ]?in|sign[-_ ]?in|sign[-_ ]?up|\/auth\b|\bauth\s*\(/i;
-const SIGNS_IN = /^(?:Protected(?:Route|Page|Layout|Area)?|Private(?:Route|Page)|Require(?:Auth\w*|User|Login|Session|SignIn)|Auth(?:Guard|Gate|Required|Wall)|LoginRequired)$/, AWAY = /^(?:Navigate|Redirect|\w*(?:Login|SignIn|Unauthor|Forbidden|Denied|NotAllowed|NotFound|Upgrade|Paywall)\w*)$/;
+const SIGNS_IN = /^(?:Protected(?:Route|Page|Layout|Area)?|Private(?:Route|Page)|Require(?:Auth\w*|User|Login|Session|SignIn)|Auth(?:Guard|Gate|Required|Wall)|LoginRequired)$/, FOR_STAFF = /^(?:Require|Protected)?(Admin|Owner|Staff|Moderator)(?:Route|Guard|Gate|Only|Area|Protected\w*)$|^Require(Admin|Owner|Staff|Moderator)$/, AWAY = /^(?:Navigate|Redirect|\w*(?:Login|SignIn|Unauthor|Forbidden|Denied|NotAllowed|NotFound|Upgrade|Paywall)\w*)$/;
 const ABOUT = /^(?:string|number|array|object|date|file|coerce|bigint|mixed|set)$/;
 const GOES = { navigate: 1, redirect: 1, permanentRedirect: 1, goto: 1, navigateTo: 1 };
 
@@ -84,7 +87,13 @@ function parsed(file, text) {
       else if (ts.isNamedExports(one.exportClause)) for (const e of one.exportClause.elements) shown.set(e.name.text, { from: one.moduleSpecifier.text, name: (e.propertyName ?? e.name).text });
     }
   }
-  return { file, source, constants: declared(source), imports, passed, shown };
+  // const { maxProjects } = PLANS[plan]
+  const taken = new Map();
+  (function walk(node) {
+    if (ts.isVariableDeclaration(node) && ts.isObjectBindingPattern(node.name) && node.initializer) for (const e of node.name.elements) if (ts.isIdentifier(e.name) && !e.dotDotDotToken) taken.set(e.name.text, { from: node.initializer, key: (e.propertyName ?? e.name).getText(source) });
+    ts.forEachChild(node, walk);
+  })(source);
+  return { file, source, constants: declared(source), imports, passed, shown, taken };
 }
 
 // One version of the app's code: files parsed once, a constant followed to
@@ -132,6 +141,7 @@ function codeOf({ text, resolve }) {
       return all.length && all.every((v) => typeof v === "string") ? { value: all.join(", "), at } : null;
     }
     if (ts.isIdentifier(node)) {
+      if (node.text === "Infinity") return { value: Infinity, at };
       const found = meant(here, node.text, depth), of = found && valueOf(found.here, found.node, depth + 1);
       return of ? { ...of, name: node.text } : null;
     }
@@ -167,15 +177,39 @@ function codeOf({ text, resolve }) {
     const node = bare(given);
     if (!node || depth > 4) return null;
     const at = { here, node };
-    if (ts.isIdentifier(node)) { const found = meant(here, node.text, depth), of = found && choicesOf(found.here, found.node, depth + 1); return of && { ...of, name: of.name ?? node.text }; }
+    if (ts.isIdentifier(node)) {
+      const found = meant(here, node.text, depth), of = found && choicesOf(found.here, found.node, depth + 1);
+      if (of) return { ...of, name: of.name ?? node.text };
+      // const { maxProjects } = PLANS[plan]
+      const taken = here.taken.get(node.text);
+      return taken ? eachIn(pickedFrom(here, taken.from, depth + 1), taken.key) : null;
+    }
     if (ts.isCallExpression(node) && /^(?:Number|parseInt|parseFloat)$/.test(node.expression.getText(here.source))) return choicesOf(here, node.arguments[0], depth + 1);
-    if (ts.isConditionalExpression(node)) { const both = [node.whenTrue, node.whenFalse].map((n) => valueOf(here, n)?.value); return both.every((v) => typeof v === "number") ? { any: both, at } : null; }
-    if (ts.isBinaryExpression(node) && [K.QuestionQuestionToken, K.BarBarToken].includes(node.operatorToken.kind)) { const of = valueOf(here, node.right)?.value; return (typeof of === "number" || (typeof of === "string" && /^\d+$/.test(of))) && Number(of) !== 0 ? { unless: Number(of), at } : null; }
+    if (ts.isConditionalExpression(node)) {
+      const all = [];
+      (function each(n) { n = bare(n); if (ts.isConditionalExpression(n)) { each(n.whenTrue); each(n.whenFalse); } else all.push(valueOf(here, n)?.value); })(node);
+      return all.length <= 6 && all.every((v) => typeof v === "number") ? { any: all, at } : null;
+    }
+    if (ts.isBinaryExpression(node) && [K.QuestionQuestionToken, K.BarBarToken].includes(node.operatorToken.kind)) { const picked = choicesOf(here, node.left, depth + 1); if (picked?.each) return picked; const of = valueOf(here, node.right)?.value; return (typeof of === "number" || (typeof of === "string" && /^\d+$/.test(of))) && Number(of) !== 0 ? { unless: Number(of), at } : null; }
     // LIMITS[user.plan], PLANS[plan].projects
-    const pick = ts.isPropertyAccessExpression(node) ? bare(node.expression) : node;
-    if (!pick || !ts.isElementAccessExpression(pick)) return null;
-    const each = membersOf(objectOf(here, pick.expression)).map((p) => { const one = pick === node ? p : memberOf(objectOf(p.here, p.node), node.name.text), of = one && valueOf(one.here, one.node); return typeof of?.value === "number" ? { of: p.name, value: of.value, at: of.at } : null; }).filter(Boolean);
-    return each.length && each.length <= 8 ? { each, ...(pick === node ? {} : { name: node.name.text }) } : null;
+    return ts.isPropertyAccessExpression(node) ? eachIn(pickedFrom(here, node.expression, depth + 1), node.name.text) : eachIn(pickedFrom(here, node, depth + 1), null);
+  }
+  function eachIn(members, key) {
+    const each = (members ?? []).map((p) => { const one = key === null ? p : memberOf(objectOf(p.here, p.node), key), of = one && valueOf(one.here, one.node); return typeof of?.value === "number" ? { of: p.name, value: of.value, at: of.at } : null; }).filter(Boolean);
+    return each.length && each.length <= 8 ? { each, ...(key === null ? {} : { name: key }) } : null;
+  }
+  // The members one is picked from as the app runs: PLANS[plan], under a name
+  // too, and PLANS.find((p) => p.id === plan)
+  function pickedFrom(here, given, depth) {
+    const node = bare(given);
+    if (!node || depth > 6) return null;
+    if (ts.isElementAccessExpression(node)) return ts.isNumericLiteral(node.argumentExpression) ? null : membersOf(objectOf(here, node.expression));
+    if (ts.isIdentifier(node)) { const found = meant(here, node.text, depth); return found && pickedFrom(found.here, found.node, depth + 1); }
+    if (ts.isBinaryExpression(node) && [K.QuestionQuestionToken, K.BarBarToken].includes(node.operatorToken.kind)) return pickedFrom(here, node.left, depth + 1);
+    if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression) || node.expression.name.text !== "find") return null;
+    const list = bare(node.expression.expression), held = list && ts.isIdentifier(list) ? meant(here, list.text, depth) : null, all = held && bare(held.node);
+    if (!all || !ts.isArrayLiteralExpression(all)) return null;
+    return all.elements.map((e) => { const of = objectOf(held.here, e), name = of && ["name", "title", "label", "id", "key", "slug"].map((key) => memberOf(of, key)).map((m) => m && valueOf(m.here, m.node)?.value).find((v) => typeof v === "string"); return name ? { name, here: held.here, node: e } : null; }).filter(Boolean);
   }
   // Where an address leads, each part only the app knows as "…"
   function addressOf(here, given, depth = 0) {
@@ -183,6 +217,9 @@ function codeOf({ text, resolve }) {
     if (!node || depth > 4) return null;
     if (typeof whole?.value === "string") return whole;
     const part = (n) => { const of = addressOf(here, n, depth + 1)?.value; return typeof of === "string" ? of : "…"; };
+    if (ts.isConditionalExpression(node)) { const [a, b] = [addressOf(here, node.whenTrue, depth + 1)?.value, addressOf(here, node.whenFalse, depth + 1)?.value]; return typeof a === "string" && typeof b === "string" ? { value: a === b ? a : [a, b].sort().join(" or "), at: { here, node } } : null; }
+    // href={{ pathname: "/plans" }}
+    if (ts.isObjectLiteralExpression(node)) { const to = memberOf({ here, node }, "pathname"); return to && addressOf(here, to.node, depth + 1); }
     let text = null;
     if (ts.isTemplateExpression(node)) text = node.head.text + node.templateSpans.map((span) => part(span.expression) + span.literal.text).join("");
     else if (ts.isBinaryExpression(node) && node.operatorToken.kind === K.PlusToken) text = part(node.left) + part(node.right);
@@ -199,8 +236,9 @@ const MB = 1024 * 1024;
 // The unit a constant's name gives, taken out of it
 const NAMED_UNITS = [[/ (?:in )?(?:mb|megabytes?)$/, "MB"], [/ (?:in )?(?:kb|kilobytes?)$/, "KB"], [/ (?:in )?(?:gb|gigabytes?)$/, "GB"], [/ (?:in )?percent(?:age)?$/, "%"], [/ (?:in )?days$/, "days"], [/ (?:in )?hours$/, "hours"], [/ (?:in )?(?:minutes|mins)$/, "minutes"]];
 const BYTES = / (?:in )?bytes$/, SIZED = /\bsize\b|bytes|byte length/, OF_FILE = /\bfiles?\b|blob|upload|image|photo|picture|video|audio|attachment|document|avatar|body|bytes|bucket/;
-const number = (n) => (Math.abs(n) >= 1e4 ? n.toLocaleString("en-US") : String(Math.round(n * 1000) / 1000));
+const number = (n) => (n === Infinity ? "unlimited" : Math.abs(n) >= 1e4 ? n.toLocaleString("en-US") : String(Math.round(n * 1000) / 1000));
 function inBytes(n) {
+  if (n === Infinity) return "unlimited";
   for (const [unit, by] of [["GB", 1024 ** 3], ["MB", MB], ["KB", 1024], ["GB", 1e9], ["MB", 1e6], ["KB", 1000]]) if (n >= by && Number.isInteger(n / by * 10)) return `${number(n / by)} ${unit}`;
   return `${number(n)} bytes`;
 }
@@ -211,7 +249,7 @@ function around(node) {
     if ((ts.isFunctionDeclaration(at) || ts.isMethodDeclaration(at) || ts.isClassDeclaration(at)) && at.name) names.unshift(at.name.getText());
     else if (ts.isArrowFunction(at) || ts.isFunctionExpression(at)) {
       let held = at.parent;
-      while (held && ts.isCallExpression(held) && /(?:^|\.)(?:memo|forwardRef|useCallback|useMemo|observer)$/.test(held.expression.getText())) held = held.parent;
+      while (held && ts.isCallExpression(held) && /(?:^|\.)(?:memo|forwardRef|useCallback|useMemo|observer|query|mutation|action|handler)$/.test(held.expression.getText())) held = held.parent;
       if (held && (ts.isVariableDeclaration(held) || ts.isPropertyAssignment(held))) names.unshift(held.name.getText());
       else if (at.name) names.unshift(at.name.getText());
     }
@@ -233,6 +271,14 @@ const joined = (at, kinds = [K.AmpersandAmpersandToken, K.BarBarToken]) => { whi
 // const isFull = items.length >= 5: what holds an answer
 const heldOf = (node) => { const { parent } = joined(node); return parent && ts.isVariableDeclaration(parent) && ts.isIdentifier(parent.name) ? parent.name.text : null; };
 const lastOf = (then) => (ts.isBlock(then) ? then.statements.at(-1) : then);
+// newErrors.password = "Too short", setPasswordError("Too short"): one that
+// is taken away again refuses nothing
+const ERRS = /^set\w*Err|(?:^|[a-z.])(?:[eE]rr(?:or)?s?)(?:$|[.[])/;
+function faults(statement) {
+  if (!ts.isExpressionStatement(statement)) return false;
+  const of = statement.expression, call = ts.isCallExpression(of), to = call ? of.expression.getText() : ts.isBinaryExpression(of) && of.operatorToken.kind === K.EqualsToken ? of.left.getText() : "", given = call ? of.arguments[0] : of.right;
+  return ERRS.test(to) && !/^(?:console|toast|log)/.test(to) && !(given && /^(?:null|undefined|false|""|''|\{\})$/.test(given.getText()));
+}
 function refuses(node, depth = 0) {
   const at = joined(node), { parent } = at;
   if (ts.isJsxExpression(parent)) return ts.isJsxAttribute(parent.parent) && /^(?:disabled|isDisabled|aria-disabled)$/.test(parent.parent.name.getText());
@@ -248,14 +294,15 @@ function refuses(node, depth = 0) {
   const last = lastOf(parent.thenStatement);
   if (!last) return false;
   if (ts.isThrowStatement(last)) return true;
-  // errors.password = "Too short", setError("name", …), navigate("/plans")
-  if (ts.isExpressionStatement(last)) { const of = last.expression, to = ts.isCallExpression(of) ? of.expression.getText() : ts.isBinaryExpression(of) && of.operatorToken.kind === K.EqualsToken ? of.left.getText() : ""; return /^set\w*err|\berr(?:or)?s?\b/i.test(to) && !/^(?:console|toast|log)/.test(to) || Object.hasOwn(GOES, to); }
+  if ((ts.isBlock(parent.thenStatement) ? [...parent.thenStatement.statements] : [last]).some(faults)) return true;
+  // navigate("/plans")
+  if (ts.isExpressionStatement(last)) return ts.isCallExpression(last.expression) && Object.hasOwn(GOES, last.expression.expression.getText());
   if (!ts.isReturnStatement(last)) return false;
   const given = bare(last.expression), tag = given && (ts.isJsxElement(given) ? given.openingElement : ts.isJsxSelfClosingElement(given) ? given : null);
   return tag ? AWAY.test(tag.tagName.getText()) : !(given && ts.isJsxFragment(given));
 }
 // Whether what follows tells somebody what they missed
-const tells = (node) => { const { parent } = joined(node); return ts.isIfStatement(parent) && /(?:\btoast[\w.]*|\balert|\bset\w*(?:Err|Message|Msg)\w*|\bnotify\w*)\s*\(|\berr(?:or)?s?(?:\.\w+|\[[^\]]+\])\s*=[^=]/i.test(parent.thenStatement.getText()); };
+const tells = (node) => { const { parent } = joined(node); return ts.isIfStatement(parent) && /(?:\btoast[\w.]*|\balert|\bset\w*(?:Err|Message|Msg)\w*|\bnotify\w*)\s*\(|err(?:or)?s?(?:\.\w+|\[[^\]]+\])\s*=[^=]/i.test(parent.thenStatement.getText()); };
 // A name given to what is gone through: users.map((user) => …)
 function eachOf(node, root) {
   for (let at = node.parent; at; at = at.parent) if (ts.isFunctionLike(at) && at.parameters.some((p) => (ts.isIdentifier(p.name) ? p.name.text === root : p.name.elements?.some((e) => e.name?.getText() === root)))) return ts.isCallExpression(at.parent) && ts.isPropertyAccessExpression(at.parent.expression) && /^(?:map|flatMap|filter|find|findIndex|findLast|some|every|forEach|reduce|sort)$/.test(at.parent.expression.name.text);
@@ -267,6 +314,11 @@ function onlyDraws(node) {
   if (parent && ts.isConditionalExpression(parent) && text(parent.whenTrue) && text(parent.whenFalse)) return true;
   for (let at = node.parent; at && !ts.isFunctionLike(at) && !ts.isJsxElement(at); at = at.parent) if (ts.isJsxAttribute(at)) return /^(?:class|className|style|variant|color)$/.test(at.name.getText());
   return false;
+}
+// 99 of count > 99 ? "99+" : count, and of when to say "3 days ago"
+function picksWords(node) {
+  const { parent } = joined(node), said = (n) => ts.isStringLiteralLike(bare(n)) || ts.isTemplateExpression(bare(n)), call = (n) => ts.isCallExpression(bare(n));
+  return !!parent && ts.isConditionalExpression(parent) && (said(parent.whenTrue) || said(parent.whenFalse) || (call(parent.whenTrue) && call(parent.whenFalse)));
 }
 const inLoop = (node) => ts.isForStatement(node.parent) && node.parent.condition === node;
 
@@ -307,6 +359,27 @@ function rulesIn(code, file) {
   // cut: what two values are the same by, where how they read isn't it
   const add = (node, what, name, given, said, { at = null, match = null, plain = true, ...more } = {}) => { const scope = around(node).join(" > "); rules.push({ key: `${scope}|${what}`, scope, what, name: capital(name), value: given, said, place: at ?? { here, node }, match, plain, within: unitOf(node), cut: given, ...more }); };
 
+  // Fields asked for with nothing said, and checks a query makes itself
+  const softly = rules.softly = new Set(), shows = new Set();
+  const handler = (name) => wordsOf(name.replace(/^(?:handle|on)(?=[A-Z])/, ""));
+  // As a person has it: (items ?? []).filter(…).length is of items,
+  // text.trim().split(/\s+/).length of its words, sizeMB of what it was made of
+  function countedOf(node) {
+    node = bare(node);
+    if (ts.isIdentifier(node) && here.constants.has(node.text)) { const from = bare(here.constants.get(node.text)); if (ts.isBinaryExpression(from) && from.operatorToken.kind === K.SlashToken && /^[\d\s*_/()e]+$/.test(from.right.getText(here.source))) return countedOf(from); return node.text; }
+    if (ts.isCallExpression(node) && /^differenceIn(?:Calendar|Business)?(?:Minutes|Hours|Days|Weeks|Months|Years)$/.test(node.expression.getText(here.source)) && node.arguments.length >= 2) {
+      const unit = /(Minutes|Hours|Days|Weeks|Months|Years)$/.exec(node.expression.getText(here.source))[1].toLowerCase(), [one, other] = node.arguments.map((n) => squash(n.getText(here.source))), now = (t) => /^(?:new Date\(\)|Date\.now\(\)|now|today)$/.test(t);
+      return now(other) && !now(one) ? `${unit}_until_${one.replace(/^new Date\((.*)\)$/, "$1")}` : now(one) && !now(other) ? `${unit}_since_${other.replace(/^new Date\((.*)\)$/, "$1")}` : null;
+    }
+    if (ts.isPropertyAccessExpression(node) && node.name.text === "length") {
+      let of = bare(node.expression), words = "";
+      while (ts.isCallExpression(of) && ts.isPropertyAccessExpression(of.expression) && /^(?:filter|trim|split|replace|flat)$/.test(of.expression.name.text)) { if (of.expression.name.text === "split" && !/^["'`]{2}$/.test(of.arguments[0]?.getText(here.source) ?? "")) words = /\\s|^["'] ["']$/.test(of.arguments[0]?.getText(here.source) ?? "") ? "_words" : "_parts"; of = bare(of.expression.expression); }
+      if (ts.isBinaryExpression(of) && ts.isArrayLiteralExpression(bare(of.right))) of = bare(of.left);
+      return `${of.getText(here.source)}${words ? words : ".length"}`;
+    }
+    return node.getText(here.source);
+  }
+
   // file.size > MAX_UPLOAD
   function comparison(node) {
     const sign = ORDERED.get(node.operatorToken.kind);
@@ -316,28 +389,36 @@ function rulesIn(code, file) {
     // With what only the running app knows: it had a limit all the same
     if (!left && !right) for (const one of [node.left, node.right]) unread.add(`${around(node).join(" > ")}|${squash(one.getText(here.source))}`);
     if (left && right) return;
+    // const left = 5 - items.length: what is left of the same limit
+    for (const one of [node.left, node.right].map(bare)) { const from = ts.isIdentifier(one) ? bare(here.constants.get(one.text)) : null; if (from && ts.isBinaryExpression(from) && from.operatorToken.kind === K.MinusToken && typeof code.valueOf(here, from.left)?.value === "number") { unread.add(`${around(node).join(" > ")}|${squash(from.right.getText(here.source)).replace(/\?\./g, ".")}`); return; } }
+    // A rank looked up by a role, held against another's
+    if ([node.left, node.right].some((one) => /\[[^\]]*\brole\]/i.test(one.getText(here.source)))) { rules.ranked = true; return; }
+    if (picksWords(node)) return;
     const some = left || right ? null : [code.choicesOf(here, node.left), code.choicesOf(here, node.right)];
     if (some && !some[0] === !some[1]) return;
     const first = left || !!some?.[0], limit = left ? a : right ? b : some[0] ?? some[1], op = first ? FLIPPED[sign] : sign;
-    let of = squash((first ? node.right : node.left).getText(here.source)).replace(/^\((.+?) (?:\?\?|\|\|) 0\)$/, "$1").replace(/\?\./g, "."), unit = null, file = "";
+    let of = squash(countedOf(first ? node.right : node.left) ?? "()").replace(/^\((.+?) (?:\?\?|\|\|) 0\)$/, "$1").replace(/\?\./g, "."), unit = null, file = "";
     // Divided down to megabytes before it is compared
     const divided = /\s*\/\s*(?:\(?\s*1024\s*(?:\*|\/)\s*1024\s*\)?|1048576|1e6|1_?000_?000)\s*\)?$/.exec(of);
     if (divided) { of = of.slice(0, divided.index).replace(/^\(+/, ""); unit = "MB"; }
+    const kilo = divided ? null : /\s*\/\s*(?:1024|1_?000)\s*\)?$/.exec(of);
+    if (kilo && SIZED.test(wordsOf(of.slice(0, kilo.index)))) { of = of.slice(0, kilo.index).replace(/^\(+/, ""); unit = "KB"; }
     if (of.length > 80 || /^[\d"'`]/.test(of)) return;
     // refine((f) => f.size <= …) of a field is about the field
     const checked = checkOf(node, rootIn(of));
     if (checked) { of = `${checked.name}${of.slice(rootIn(of).length)}`; file = checked.file ? "file" : ""; }
     // Named only "max", it says nothing the thing doesn't
     const subject = subjectOf(of), words = limit.name ? wordsOf(limit.name) : null, called = words && !/^(?:max|min|limit|maximum|minimum|max count|n|cap)$/.test(words) ? words : null;
-    if (UNMET.test(`${subject} ${called ?? ""}`) || /\(|=>|[&|?:]/.test(subject) || !/[a-z]{2}/.test(subject)) return;
-    const about = `${subject} ${called ?? ""} ${file}`, name = called ?? `${subject} limit`;
+    if ((!/^(?:minutes|hours|days|weeks|months|years) (?:until|since) /.test(subject) && unmet(`${subject} ${called ?? ""}`)) || /\(|=>|[&|?:]/.test(subject) || !/[a-z]{2}/.test(subject)) return;
+    const about = `${subject} ${called ?? ""} ${file}`, name = called ?? `${subject} ${ts.isConditionalExpression(joined(node).parent) && !refuses(node) && /^[-\d]/.test(bare(joined(node).parent.whenTrue).getText(here.source)) ? "threshold" : "limit"}`;
+    if (/^(?:width|height|days|hours|minutes|seconds|weeks|months)$/.test(subject) && ts.isConditionalExpression(joined(node).parent)) return;
     // > 5 and <= 5 part the same numbers, and so do > 5 and >= 6
     const over = op === ">" || op === "<=", more = { plain: !limit.pattern, op, over, sided: !!checked || refuses(node), subject: of };
-    const cutOf = (value, by) => { const whole = by === "MB" ? value * MB : value; return Number.isInteger(whole) ? whole + (over ? 0.5 : -0.5) : `${whole}${over ? "+" : "-"}`; };
+    const cutOf = (value, by) => { const whole = by === "MB" ? value * MB : by === "KB" ? value * 1024 : value; return Number.isInteger(whole) ? whole + (over ? 0.5 : -0.5) : `${whole}${over ? "+" : "-"}`; };
     if (some) {
       unread.add(`${around(node).join(" > ")}|${of}`);
       if (limit.each) for (const one of limit.each) { const said = measured(`${wordsOf(one.of)} ${name}`, one.value, unit, about); add(node, `${of} @${one.of}`, said.name, said.text, "limit", { at: one.at, ...more, cut: cutOf(one.value, unit), base: `${around(node).join(" > ")}|${of}` }); }
-      else { const said = (limit.any ?? [limit.unless]).map((value) => measured(name, value, unit, about)), text = said.map((x) => x.text).join(" or ") + (limit.any ? "" : " unless set"); add(node, of, said[0].name, text, "limit", { at: limit.at, ...more, cut: `${text}${over ? "+" : "-"}`, sided: false }); }
+      else { const said = (limit.any ?? [limit.unless]).map((value) => measured(name, value, unit, about)), each = said.map((x) => x.text), text = limit.any ? [each.slice(0, -1).join(", "), each.at(-1)].join(" or ") : `${each[0]} unless set`; add(node, of, said[0].name, text, "limit", { at: limit.at, ...more, cut: `${[...each].sort().join("\n")}${over ? "+" : "-"}`, sided: false }); }
       return;
     }
     const { name: thing, text } = measured(name, limit.value, unit, about, limit.sum);
@@ -367,7 +448,11 @@ function rulesIn(code, file) {
   }
   // user.role !== "admin", ["admin", "owner"].includes(user.role): all that
   // one function asks of one thing is one rule
+  // What asks it, for an "or" is one answer: !== joined by "and" says no to
+  // each, as === joined by "or" says yes
+  const isNot = (node) => (ts.isBinaryExpression(node) && /^!==?$/.test(node.operatorToken.getText(here.source))) || (ts.isPrefixUnaryExpression(node.parent) && !ts.isBinaryExpression(node));
   function who(node, of, values) {
+    if (shows.has(node)) return;
     of = of.replace(/\?\./g, ".");
     const subject = subjectOf(of);
     if (of.length > 80 || !WHO.test(subject) || CHAT.test(subject) || values.some((v) => NOT_WHO.test(v)) || /\(|=>|[&|?:]/.test(subject)) return;
@@ -375,25 +460,30 @@ function rulesIn(code, file) {
     if (eachOf(node, rootIn(of)) || onlyDraws(node) || (subject === "role" && values.length === 1 && values[0] === "user")) return;
     // One picked on the page, and not the one somebody has
     if (new RegExp(`\\[\\s*${rootIn(of).replace(/\$/g, "\\$")}\\s*,[^\\]]*\\]\\s*=\\s*(?:React\\.)?useState`).test(here.source.text)) return;
-    if (/^(?:plan|tier)$/.test(subject) && !(ts.isBinaryExpression(node) && refuses(node))) return;
+    if (/^(?:plan|tier)$/.test(subject) && !(ts.isCallExpression(node) || ts.isBinaryExpression(node) && refuses(node))) return;
     asked(node, `who ${of}`, `${subject} checked`, values);
   }
   // All that is asked in one "or" is one answer: whose it is, or a role
   const answers = new Map();
   function asked(node, what, name, values, more = {}) {
-    const scope = around(node).join(" > "), key = `${scope}|${what}`, chain = joined(node, [K.BarBarToken]), before = (more.lone ? null : answers.get(chain)) ?? rules.find((rule) => rule.key === key), all = [...new Set([...before?.all ?? [], ...values])];
+    const scope = around(node).join(" > "), key = `${scope}|${what}`, chain = joined(node, [isNot(node) ? K.AmpersandAmpersandToken : K.BarBarToken]), before = (more.lone ? null : answers.get(chain)) ?? rules.find((rule) => rule.key === key), all = [...new Set([...before?.all ?? [], ...values])];
     if (!values.length) { unread.add(key); return; }
     const cut = all.map((v) => v.toLowerCase()).sort().join("\n");
-    if (before) Object.assign(before, { all, value: all.join(", "), cut });
+    if (before) Object.assign(before, { all, value: all.join(", "), cut, ...(what.startsWith("whose") ? { key, what, name: capital(name), none: more.none } : {}) });
     else { add(node, what, name, all.join(", "), "limit", { all, cut, sided: true, subject: what.replace(/^who /, ""), held: heldOf(node), ...more }); answers.set(chain, rules.at(-1)); }
   }
   // post.user_id === user.id
+  // A route's method by its address, else the function's name
+  const asker = (node) => { const of = around(node).at(-1) ?? "", route = /^(?:GET|POST|PUT|PATCH|DELETE)$/.test(of) ? routeOf(file) : null; return route ? `${route} ${of}` : handler(of); };
+  const spoken = (node) => /["'`\w]*\b(?:401|unauthori[sz]ed|unauthenticated)\b/i.test(functionText(node)) || /\b(?:require|ensure|assert)(?:User|Auth|Session|SignedIn)\w*\(|protectedProcedure/.test(functionText(node));
+  function functionText(node) { let at = node; while (at.parent && !(ts.isFunctionLike(at) && at.parent && !ts.isCallExpression(at.parent))) at = at.parent; return at.getText(here.source); }
   function whose(node) {
+    if (shows.has(node)) return;
     const [a, b] = [node.left, node.right].map((n) => squash(n.getText(here.source)).replace(/[?!]/g, "")), of = WHOSE.test(a) && a.includes(".") && MYSELF.test(b) ? a : WHOSE.test(b) && b.includes(".") && MYSELF.test(a) ? b : null;
     if (!of || eachOf(node, rootIn(of)) || onlyDraws(node)) return;
     const held = heldOf(node), where = around(node).at(-1);
     if (!held && !refuses(node)) return;
-    asked(node, `whose ${held ?? ""}`, held ? wordsOf(held) : `${wordsOf((where ?? "").replace(/^(?:handle|on)(?=[A-Z])/, ""))} lets in`, ["owner"], { none: "anyone", subject: of, sided: refuses(node) || /^can[A-Z]/.test(held ?? "") });
+    asked(node, `whose ${held ?? ""}`, held ? wordsOf(held) : `${where ? asker(node) : "page"} lets in`, ["owner"], { none: spoken(node) ? "anyone signed in" : "anyone", subject: of, sided: refuses(node) || /^can[A-Z]/.test(held ?? "") });
   }
   // if (!user.isAdmin) return <Navigate …>
   function flagged(node) {
@@ -401,18 +491,68 @@ function rulesIn(code, file) {
     if (!of || here.constants.has(name) || (ts.isPropertyAccessExpression(node.parent) && node.parent.name !== node) || ts.isBindingElement(node.parent) || !ts.isPrefixUnaryExpression(node.parent) || !refuses(node)) return;
     asked(node, "who flag", "role checked", [wordsOf(of[1])]);
   }
+  // if (!isPro) return <Upgrade />
+  const PAID = /^(?:is_?|has_?)?(Pro|Premium|Paid|Plus|Subscribed|Subscriber|Subscription|ActiveSubscription)(?:User|Plan|Member)?$/i;
+  function paid(node) {
+    const name = ts.isIdentifier(node) ? node.text : node.name.text, of = PAID.exec(name), from = around(node);
+    if (!of || !from.length || /^(?:plus|subscription|pro)$/i.test(name) || here.constants.get(name)?.kind === K.TrueKeyword || !ts.isPrefixUnaryExpression(node.parent) || !(refuses(node) || soldTo(node))) return;
+    add(node, "paid", `${handler(from.at(-1))} needs a plan`, "yes", "limit", { cut: "paid", sided: true, none: "no", as: "paid", subject: name });
+  }
+  // … return <UpgradeCard />
+  function soldTo(node) { const { parent } = joined(node); if (!ts.isIfStatement(parent)) return false; const last = lastOf(parent.thenStatement), given = last && ts.isReturnStatement(last) ? bare(last.expression) : null, tag = given && (ts.isJsxElement(given) ? given.openingElement : ts.isJsxSelfClosingElement(given) ? given : null); return !!tag && /Upgrade|Paywall|Pricing|Subscribe|Locked|Upsell/.test(tag.tagName.getText(here.source)); }
+  // {isAdmin && <Button>Delete</Button>}: who it is shown to. Of one that
+  // holds nothing to press (a badge) nothing is said
+  function shownTo(node) {
+    const drawn = (n) => { n = bare(n); return n && (ts.isJsxElement(n) || ts.isJsxSelfClosingElement(n) || ts.isJsxFragment(n)) ? n : null; };
+    let test = null, given = null;
+    if (ts.isConditionalExpression(node) && inJsx(node) && drawn(node.whenTrue) && bare(node.whenFalse).kind === K.NullKeyword) { test = node.condition; given = drawn(node.whenTrue); }
+    else if (ts.isBinaryExpression(node) && node.operatorToken.kind === K.AmpersandAmpersandToken && inJsx(node) && drawn(node.right)) { test = node.left; given = drawn(node.right); }
+    if (!given) return;
+    const all = [], asks = [], flags = [];
+    let whole = true;
+    (function ask(n) {
+      n = bare(n);
+      if (ts.isBinaryExpression(n) && [K.BarBarToken, K.AmpersandAmpersandToken].includes(n.operatorToken.kind)) { ask(n.left); ask(n.right); return; }
+      const name = ts.isIdentifier(n) ? n.text : ts.isPropertyAccessExpression(n) ? n.name.text : "", flag = /^(?:is|can)_?(Super_?Admin|Admin|Owner|Staff|Moderator|Editor)$/i.exec(name);
+      if (flag) { all.push(wordsOf(flag[1])); flags.push(name); return; }
+      if (ts.isBinaryExpression(n) && [K.EqualsEqualsEqualsToken, K.EqualsEqualsToken].includes(n.operatorToken.kind)) {
+        const [a, b] = [n.left, n.right].map((x) => squash(x.getText(here.source)).replace(/[?!]/g, ""));
+        if ((WHOSE.test(a) && a.includes(".") && MYSELF.test(b)) || (WHOSE.test(b) && b.includes(".") && MYSELF.test(a))) { all.push("owner"); asks.push(n); return; }
+        for (const [one, other] of [[n.left, n.right], [n.right, n.left]]) { const subject = subjectOf(squash(one.getText(here.source)).replace(/\?\./g, ".")); if ((ts.isPropertyAccessExpression(bare(one)) || ts.isIdentifier(bare(one))) && WHO.test(subject) && !CHAT.test(subject) && !/\b(?:plan|tier)$/.test(subject)) { const values = textsIn(other); if (values.length && !values.some((v) => NOT_WHO.test(v))) { all.push(...values); asks.push(n); return; } } }
+      }
+      whole = false;
+    })(test);
+    if (!all.length || (test && eachOf(test, rootIn(squash(bare(test).getText(here.source)))) && !asks.length)) return;
+    const pressed = new Set();
+    (function walk(n) {
+      const open = ts.isJsxElement(n) ? n.openingElement : ts.isJsxSelfClosingElement(n) ? n : null, kind = open?.tagName.getText(here.source) ?? "";
+      if (open && (/button$|^a$|Link$|Item$|Trigger$/i.test(kind) || attribute(open, "onClick"))) { const words = (ts.isJsxElement(n) && wordsIn(n)) || written(attribute(open, "aria-label")) || written(attribute(open, "title")); if (words) { pressed.add(words); return; } }
+      ts.forEachChild(n, walk);
+    })(given);
+    const own = ts.isJsxElement(given) ? given.openingElement.tagName.getText(here.source) : ts.isJsxSelfClosingElement(given) ? given.tagName.getText(here.source) : "", part = /^[A-Z]\w*(?:Panel|Section|Menu|Form|Actions|Tools|Controls|Settings|Card|Table|List|Dialog)$/.test(own) ? own : null;
+    for (const n of asks) shows.add(n);
+    if (!pressed.size && !part) return;
+    const name = pressed.size ? `“${short([...pressed][0])}”${pressed.size > 1 ? ` and ${pressed.size - 1} more` : ""}` : wordsOf(part), values = [...new Set(all)];
+    add(test, `shown ${pressed.size ? [...pressed][0] : part}`, `${name} shown to`, values.join(", "), "limit", { all: values, cut: values.map((v) => v.toLowerCase()).sort().join("\n"), sided: true, none: "everyone", as: "shown", subject: "", flags, present: pressed.size ? [...pressed][0] : part });
+  }
+  const inEffect = (node) => { for (let at = node.parent; at; at = at.parent) if (ts.isCallExpression(at) && /(?:^|\.)use(?:Layout)?Effect$/.test(at.expression.getText(here.source))) return true; return false; };
   // Who isn't signed in is sent to sign in
   const where = (node) => { const of = around(node); return of.find((name) => /^[A-Z]/.test(name)) ?? of.at(-1) ?? null; };
   function signIn(node) {
     const no = ts.isPrefixUnaryExpression(node) && node.operator === K.ExclamationToken, of = squash((no ? node.operand : node.left).getText(here.source)).replace(/[?!]/g, ""), at = joined(node), { parent } = at;
     if (no ? !SIGNED.test(wordsOf(of)) : !/["']unauthenticated["']/.test(node.right.getText(here.source))) return;
     if (!ts.isIfStatement(parent) || parent.expression !== at || !TO_SIGN_IN.test(parent.thenStatement.getText(here.source)) || !where(node)) return;
+    // What a click does, and not the page
+    const inner = around(node), last = inner.at(-1), press = inner.length > 1 && /^[a-z]/.test(last) && !/^(?:use|get|load|fetch|init|check|require|ensure|verify|run|main)(?=[A-Z]|$)/.test(last) && /^[A-Z]/.test(inner[0]) && !inEffect(node);
+    if (press) { add(node, "signin press", `${handler(last)} asks to sign in first`, "yes", "limit", { cut: "signin", sided: true, none: "no", as: "signin", subject: of }); return; }
     add(node, "signin", `${wordsOf(where(node).replace(/^(?:handle|on)(?=[A-Z])/, ""))} sign-in`, "needed", "limit", { cut: "signin", sided: true, none: "not needed", as: "signin", subject: of });
   }
   // if (!name.trim()) { toast.error("Name is required"); return; }
-  function mustGive(node) {
-    const of = squash(node.operand.getText(here.source)).replace(/\?\./g, ".").replace(/\.trim\(\)$|\.length$/, ""), words = subjectOf(of);
-    if (!/^[\w.]+$/.test(of) || !/[a-z]{3}/.test(words) || /\b(?:user|session|auth\w*|data|res|response|result|ok|id|client|token|ref|context|key|config|env|error|is|has|can|supabase|loading|mounted|open|ready|valid|success|current|profile)\b/.test(words) || (here.constants.has(rootIn(of)) && !/\.trim\(\)|\.get\(/.test(here.constants.get(rootIn(of)).getText(here.source))) || !refuses(node) || !tells(node)) return;
+  function mustGive(node, asks = node.operand) {
+    const of = squash(asks.getText(here.source)).replace(/\?\./g, ".").replace(/\.trim\(\)$|\.length$/, ""), words = subjectOf(of);
+    if (!/^[\w.]+$/.test(of) || !/[a-z]{3}/.test(words) || /\b(?:user|session|auth\w*|data|res|response|result|ok|id|client|token|ref|context|key|config|env|error|is|has|can|supabase|loading|mounted|open|ready|valid|success|current|profile)\b/.test(words) || (here.constants.has(rootIn(of)) && !/\.trim\(\)|\.get\(/.test(here.constants.get(rootIn(of)).getText(here.source))) || !refuses(node)) return;
+    softly.add(words);
+    if (!tells(node)) return;
     add(node, `given ${of}`, words, "required", "field", { cut: `required ${words}`, sided: true, none: "optional", as: "given", subject: of });
   }
   // const SHOW_BETA = false, where something is shown by it
@@ -430,10 +570,79 @@ function rulesIn(code, file) {
     const of = around(node).at(-1);
     if (of) add(node, "confirm", `${wordsOf(of.replace(/^(?:handle|on)(?=[A-Z])/, ""))} asks first`, "yes", "limit", { sided: true, none: "no", as: "confirm", cut: "confirm" });
   }
+  // <AlertDialogAction onClick={handleDelete}> asks before it does it
+  function confirmed(tag) {
+    if (!/^(?:AlertDialogAction|Popconfirm|ConfirmDialog|ConfirmButton|ConfirmModal|DeleteConfirmation\w*)$/.test(tag.tagName.getText(here.source))) return;
+    const does = ["onClick", "onConfirm"].map((name) => attribute(tag, name)).find(Boolean), name = does && doneBy(does);
+    if (name) add(tag, "confirm", `${handler(name)} asks first`, "yes", "limit", { sided: true, none: "no", as: "confirm", cut: "confirm", needs: name });
+  }
+  // onClick={handleArchive}, onClick={() => handleArchive(id)}
+  function doneBy(attr) {
+    let of = attr.initializer && ts.isJsxExpression(attr.initializer) ? bare(attr.initializer.expression) : null;
+    if (of && ts.isArrowFunction(of) && !ts.isBlock(of.body)) of = bare(of.body);
+    while (of && (ts.isVoidExpression(of) || ts.isAwaitExpression(of))) of = bare(of.expression);
+    if (of && ts.isCallExpression(of)) of = /^handleSubmit$/.test(of.expression.getText(here.source)) && of.arguments[0] ? bare(of.arguments[0]) : bare(of.expression);
+    return of && ts.isIdentifier(of) && !/^set[A-Z]/.test(of.text) ? of.text : null;
+  }
+  // What a button does, by the function it calls
+  function does(tag, element) {
+    const attr = attribute(tag, "onClick") ?? attribute(tag, "onSubmit"), name = attr && doneBy(attr), words = element && wordsIn(element);
+    if (name && words && /button/i.test(tag.tagName.getText(here.source))) add(tag, `does ${words}`, `button “${short(words)}” does`, handler(name), "link", { at: { here, node: attr }, match: { k: "button", x: words }, does: name });
+    // Off until something is agreed to
+    const off = attribute(tag, "disabled"), text = off?.initializer && ts.isJsxExpression(off.initializer) ? off.initializer.expression?.getText(here.source) ?? "" : "", until = [...text.matchAll(/!\s*([\w.]*(?:accept|agree|consent|terms|confirmed)\w*)/gi)].map((m) => wordsOf(m[1].split(".").at(-1)));
+    if (words && /button/i.test(tag.tagName.getText(here.source))) add(tag, `off ${words}`, `button “${short(words)}” is off until`, until.length ? until.join(" and ") : "never", "limit", { at: { here, node: off ?? tag }, off: true });
+  }
+  // toast.success("Saved"), setError("Too long"): what somebody is told, which
+  // no picture shows
+  function says(node) {
+    const text = node.expression.getText(here.source), kind = /^(?:(?:sonner)?toast(?:\.(?:success|error|info|warning|message))?|alert|window\.alert|set\w*(?:Error|Message))$/.exec(text)?.[0], from = around(node).at(-1);
+    if (!kind || !from || !node.arguments[0]) return;
+    const given = bare(node.arguments[0]), of = ts.isObjectLiteralExpression(given) ? ["title", "description"].map((name) => given.properties.find((p) => ts.isPropertyAssignment(p) && p.name.getText(here.source) === name)?.initializer).find(Boolean) : given, words = of && code.valueOf(here, of);
+    if (typeof words?.value !== "string" || !/[a-z]{2}/i.test(words.value) || words.value.length > 160) return;
+    add(node, `says ${kind}`, `${handler(from)} says`, `“${short(words.value)}”`, "field", { at: words.at, cut: words.value });
+  }
+  // user.email === "ana@acme.com"
+  function letIn(node, one, other) {
+    const of = squash(one.getText(here.source)).replace(/\?\./g, "."), value = code.valueOf(here, other)?.value;
+    if (/(?:user|session|profile)\.(?:\w+\.)*email$/i.test(of) && typeof value === "string" && value.includes("@")) add(node, `emails ${of}`, "address let in", "1 address", "limit", { cut: value, other: "1 other address", unshown: true, sided: refuses(node), none: "any" });
+  }
+  // if (!/^\S+@\S+$/.test(email)) return setError("…"), and one that has to
+  // be the same as another
+  function matches(node) {
+    const { expression: call } = node;
+    if (!ts.isPropertyAccessExpression(call) || call.name.text !== "test" || node.arguments.length !== 1 || !ts.isPrefixUnaryExpression(node.parent) || !refuses(node)) return;
+    const pattern = code.valueOf(here, call.expression), of = squash(node.arguments[0].getText(here.source)).replace(/\.trim\(\)$/, ""), words = subjectOf(of);
+    if (pattern?.pattern && /^[\w.]+$/.test(of) && /[a-z]{2}/.test(words)) add(node, `pattern ${of}`, `${words} pattern`, pattern.value, "field", { at: pattern.at, plain: false, sided: true, as: "pattern", subject: of });
+  }
+  function exactly(node) {
+    const [a, b] = [node.left, node.right].map((n) => squash(n.getText(here.source)));
+    if (/^""$|^''$/.test(b) && !isNot(node)) { mustGive(node, node.left); return; }
+    if (b === "0" && !isNot(node) && /\.length$/.test(a)) { mustGive(node, node.left); return; }
+    if (!isNot(node) || !refuses(node)) return;
+    const size = code.valueOf(here, node.right);
+    if (/\.length$/.test(a) && typeof size?.value === "number" && size.value > 1) { const words = subjectOf(a); if (!/\(/.test(words)) add(node, `length ${a}`, words, number(size.value), "limit", { at: size.at, sided: true, as: "length", subject: a }); return; }
+    if (/^[\w.]+$/.test(a) && /^[\w.]+$/.test(b) && [a, b].some((x) => /confirm|repeat|again|verify/i.test(x)) && tells(node)) { const [one, other] = [a, b].map(subjectOf); add(node, `same ${[a, b].sort().join(" ")}`, `${one} must match ${other}`, "yes", "field", { sided: true, none: "no", as: "same", subject: a }); }
+  }
+  // Where a query asks only for one's own, nobody else's is let in
+  function ownOnly(node) {
+    const near = (name) => /^(?:insert|create\w*|upsert|values|track|set|identify)$/.test(name);
+    let key = null, value = null;
+    if (ts.isPropertyAssignment(node)) [key, value] = [node.name.getText(here.source).replace(/["']/g, ""), node.initializer];
+    else if (ts.isCallExpression(node) && node.arguments.length === 2 && /(?:^|\.)eq$/.test(node.expression.getText(here.source))) [key, value] = [node.arguments[0].getText(here.source).replace(/["']/g, "").split(".").at(-1), node.arguments[1]];
+    if (!key || !WHOSE.test(key) || !MYSELF.test(squash(value.getText(here.source)).replace(/[?!]/g, ""))) return;
+    for (let at = node.parent; at && !ts.isFunctionLike(at); at = at.parent) if ((ts.isCallExpression(at) && near(ts.isPropertyAccessExpression(at.expression) ? at.expression.name.text : at.expression.getText(here.source))) || (ts.isPropertyAssignment(at) && at.name.getText(here.source) === "data")) return;
+    unread.add(`${around(node).join(" > ")}|whose `);
+  }
+  // useDropzone({ maxFiles: 3, maxSize: 5 * MB })
+  function dropped(node) {
+    if (!/^use(?:Dropzone|FileUpload|FilePicker|Upload)$/.test(node.expression.getText(here.source))) return;
+    const of = bare(node.arguments[0]);
+    if (of && ts.isObjectLiteralExpression(of)) for (const p of of.properties) if (ts.isPropertyAssignment(p) && /^(?:min|max)(?:Size|Files|Length)$|^maxFileSize$/.test(p.name.getText(here.source))) { const value = code.valueOf(here, p.initializer), name = p.name.getText(here.source); if (typeof value?.value === "number") add(node, `dropped ${name}`, wordsOf(name), /Size$/.test(name) ? inBytes(value.value) : number(value.value), "limit", { at: value.at, cut: value.value }); }
+  }
   // TAX_RATE in a sum, PAGE_SIZE handed to a call
   function amount(node) {
     const { parent } = node, words = wordsOf(node.text);
-    if (!AMOUNT.test(words) || UNMET.test(words) || DRAWN.test(words)) return;
+    if (!AMOUNT.test(words) || unmet(words) || DRAWN.test(words)) return;
     const sum = ts.isBinaryExpression(parent) && [K.PlusToken, K.MinusToken, K.AsteriskToken, K.SlashToken].includes(parent.operatorToken.kind);
     if (!sum && !(ts.isCallExpression(parent) && parent.arguments.includes(node))) return;
     // In a comparison it is that one's limit
@@ -480,6 +689,8 @@ function rulesIn(code, file) {
     if (![K.EqualsEqualsEqualsToken, K.EqualsEqualsToken, K.ExclamationEqualsEqualsToken, K.ExclamationEqualsToken].includes(node.operatorToken.kind)) return;
     whose(node);
     signIn(node);
+    exactly(node);
+    letIn(node, node.left, node.right);
     for (const [one, other] of [[node.left, node.right], [node.right, node.left]]) if (ts.isIdentifier(bare(one)) || ts.isPropertyAccessExpression(bare(one))) who(node, squash(one.getText(here.source)), textsIn(other));
   }
   function asksWho(node) {
@@ -500,6 +711,9 @@ function rulesIn(code, file) {
     const kind = tag.tagName.getText(here.source);
     if (/^[a-z]/.test(kind)) return;
     let role = false;
+    // <AdminRoute>, <ProtectedRoute adminOnly>
+    const staff = FOR_STAFF.exec(kind), only = GATE.test(kind) ? tag.attributes.properties.find((p) => ts.isJsxAttribute(p) && /^(?:admin|owner|staff)Only$|^requires?(?:Admin|Owner|Staff)$/.test(p.name.getText(here.source)) && !/false/.test(p.initializer?.getText(here.source) ?? "")) : null;
+    if (staff || only) { role = true; const value = wordsOf(staff ? staff[1] ?? staff[2] : only.name.getText(here.source).replace(/Only$|^requires?/g, "")); for (const one of guards(tag)) asked(tag, `gate role ${one}`, `${called(one)} role checked`, [value], { needs: one, lone: true }); }
     for (const p of tag.attributes.properties) if (ts.isJsxAttribute(p) && p.initializer) {
       const name = p.name.getText(here.source);
       if (!GIVES_WHO.test(name) && !(GATE.test(kind) && /^(?:role|permission)$/.test(name))) continue;
@@ -507,7 +721,7 @@ function rulesIn(code, file) {
       const at = guards(tag), values = textsIn(ts.isStringLiteral(p.initializer) ? p.initializer : p.initializer.expression), words = `${wordsOf(name).replace(/^(?:allowed|required?) /, "")} checked`;
       for (const one of at.length ? at : [null]) asked(tag, `gate ${/permission/i.test(name) ? "permission" : "role"} ${one ?? kind}`, one ? `${called(one)} ${words}` : words, values, { needs: one, lone: true });
     }
-    if (SIGNS_IN.test(kind)) for (const one of guards(tag)) {
+    if (SIGNS_IN.test(kind) || role) for (const one of guards(tag)) {
       if (role) unread.add(`${around(tag).join(" > ")}|signin ${one}`);
       else add(tag, `signin ${one}`, `${called(one)} sign-in`, "needed", "limit", { cut: "signin", sided: true, none: "not needed", as: "signin", needs: one, subject: one });
     }
@@ -535,12 +749,18 @@ function rulesIn(code, file) {
     const calls = [];
     let at = node, first = null;
     while (ts.isCallExpression(at) && ts.isPropertyAccessExpression(at.expression)) { calls.push(at.expression.name.text); first = at; at = at.expression.expression; }
-    if (!ts.isIdentifier(at) || at.text !== "z" || !first) return;
+    if (!ts.isIdentifier(at) || !/^(?:z|yup|Yup)$/.test(at.text) || !first) return;
+    // What yup asks for need not be given, unless it says so
+    const loose = at.text !== "z";
     if (!filledIn(node)) return;
     const path = [], words = wordsOf(node.parent.name.getText(here.source).replace(/["']/g, "")), about = calls.at(-1);
     for (let up = node.parent; up; up = up.parent) if (ts.isPropertyAssignment(up) || ts.isVariableDeclaration(up)) path.unshift(up.name.getText(here.source));
     const place = { at: { here, node } };
-    if (!calls.some((name) => /^(?:pipe|transform|and|or|preprocess|catch)$/.test(name))) add(node, `${path.join(".")} required`, words, calls.some((name) => /^(?:optional|nullish|default)$/.test(name)) ? "optional" : "required", "field", place);
+    if (!calls.some((name) => /^(?:pipe|transform|and|or|preprocess|catch)$/.test(name))) add(node, `${path.join(".")} required`, words, (loose ? !calls.includes("required") : calls.some((name) => /^(?:optional|nullish|default)$/.test(name))) ? "optional" : "required", "field", place);
+    if (about === "boolean" || about === "literal") { const only = about === "literal" ? code.valueOf(here, first.arguments[0])?.value : null; if (about === "boolean" || only === true) add(node, `${path.join(".")} ticked`, `${words} must be ticked`, only === true ? "yes" : "no", "field", place); }
+    for (let up = node; ts.isCallExpression(up); up = up.expression.expression) if (up.expression.name?.text === "default" && up.arguments[0]) { const of = code.valueOf(here, up.arguments[0]); if (of && String(of.value).trim() && String(of.value).length <= 60) add(node, `${path.join(".")} default`, `${words} default`, typeof of.value === "number" ? number(of.value) : String(of.value), "field", { at: of.at }); }
+    if (about === "number") { const bound = calls.find((name) => /^(?:positive|nonnegative)$/.test(name)); if (bound) add(node, `${path.join(".")} min`, `${words} min`, bound === "positive" ? "more than 0" : "0", "limit", place); }
+    if (about === "string" && calls.includes("nonempty")) add(node, `${path.join(".")} min`, `${words} min length`, "1", "limit", place);
     if (about === "enum") {
       const given = code.valueOf(here, first.arguments[0]);
       if (typeof given?.value === "string") add(node, `${path.join(".")} choices`, `${words} choices`, given.value, "field", { at: given.at, cut: given.value.split(", ").sort().join("\n") });
@@ -602,6 +822,15 @@ function rulesIn(code, file) {
     let round = null;
     for (let at = tag.parent; at && !ts.isFunctionLike(at) && !round; at = at.parent) if (ts.isJsxElement(at) && /^(?:label|.*Label)$/.test(at.openingElement.tagName.getText(here.source))) round = wordsIn(at);
     const label = own ?? labels.get(id) ?? labels.get(name) ?? round, plain = name ?? id;
+    if (!plain && !label) {
+      // <FormField name="bio">, a label beside it, what it holds, its hint
+      let held = null, beside = null;
+      for (let at = tag.parent; at && !held; at = at.parent) { const open = ts.isJsxElement(at) ? at.openingElement : ts.isJsxSelfClosingElement(at) ? at : null; if (open && /^(?:FormField|Controller|Field)$/.test(open.tagName.getText(here.source))) held = written(attribute(open, "name")); }
+      const own = ts.isJsxSelfClosingElement(tag) ? tag : tag.parent, box = own.parent;
+      if (ts.isJsxElement(box)) { const near = box.children.filter((c) => ts.isJsxElement(c) && /^(?:label|.*Label)$/.test(c.openingElement.tagName.getText(here.source))), fields = box.children.filter((c) => FIELD_TAG.test((ts.isJsxElement(c) ? c.openingElement : ts.isJsxSelfClosingElement(c) ? c : null)?.tagName.getText(here.source) ?? "")); if (near.length === 1 && fields.length === 1) beside = wordsIn(near[0]).replace(/[\s:*]+$/, ""); }
+      const value = attribute(tag, "value")?.initializer, of = value && ts.isJsxExpression(value) && value.expression && /^[\w.]+$/.test(value.expression.getText(here.source)) ? subjectOf(value.expression.getText(here.source)) : null, hint = written(attribute(tag, "placeholder")), words = beside || (held ? wordsOf(held) : null) || of || hint;
+      return { key: held ?? of ?? words, words, shown: false };
+    }
     // Only a label a person reads names the field on the page
     return { key: plain ?? label, words: label ? label.replace(/[\s:*]+$/, "") : plain ? wordsOf(plain) : written(attribute(tag, "placeholder")), shown: !!label };
   }
@@ -661,6 +890,7 @@ function rulesIn(code, file) {
   const address = (attr) => (!attr?.initializer ? null : ts.isStringLiteral(attr.initializer) ? given(attr) : code.addressOf(here, attr.initializer.expression));
   const short = (words) => (words.length > 40 ? `${words.slice(0, 39).trimEnd()}…` : words);
   function link(tag, element) {
+    does(tag, element);
     for (const name of ["href", "to", "action"]) {
       const attr = attribute(tag, name), to = attr && address(attr)?.value;
       if (!leads(to) || (name === "action" && tag.tagName.getText(here.source) !== "form")) continue;
@@ -668,6 +898,7 @@ function rulesIn(code, file) {
       if (kind === "link") return;
       const at = address(attr).at, button = /button/i.test(kind);
       if (/^(?:Navigate|Redirect)$/.test(kind)) { const [where] = around(tag).slice(-1); if (where) add(tag, "redirect tag", `${wordsOf(where)} leads to`, to, "link", { at, match: { page: true } }); }
+      else if (words && name === "action") add(tag, `sends ${words}`, `form “${short(words)}” sends to`, to, "link", { at });
       else if (words) add(tag, `link ${words}`, `${button ? "button" : "link"} “${short(words)}” leads to`, to, "link", { at, match: { k: button ? "button" : "link", x: words } });
       return;
     }
@@ -687,19 +918,23 @@ function rulesIn(code, file) {
       return;
     }
     const from = around(node).at(-1);
-    if (from && !inJsx(node)) add(node, effect ? "redirect effect" : "redirect", `${wordsOf(from.replace(/^(?:handle|on)(?=[A-Z])/, ""))} leads to`, to.value, "link", { at: to.at, match: { page: true }, ...(effect || /^[A-Z]/.test(from) ? {} : { as: "goes", sided: true, none: "nowhere" }) });
+    if (from && !inJsx(node)) add(node, effect ? "redirect effect" : "redirect", `${wordsOf(from.replace(/^(?:handle|on)(?=[A-Z])/, ""))} leads to`, to.value, "link", { at: to.at, match: { page: true }, ...(effect || /^[A-Z]/.test(from) || TO_SIGN_IN.test(to.value) ? {} : { as: "goes", sided: true, none: "nowhere" }) });
   }
   function redirect(node) {
     const call = node.expression, name = ts.isIdentifier(call) ? call.text : null, text = call.getText(here.source), router = ts.isPropertyAccessExpression(call) && /^(?:push|replace|assign)$/.test(call.name.text) && /(?:router|history|navigation|location)$/i.test(call.expression.getText(here.source));
     if ((name && Object.hasOwn(GOES, name)) || router || /^(?:window\.)?open$/.test(text)) {
       const goes = node.arguments.map((arg) => code.addressOf(here, arg)).find((of) => leads(of?.value));
       if (goes) goesTo(node, goes);
+      else if (/^-\d$/.test(node.arguments[0]?.getText(here.source) ?? "")) goesTo(node, { value: "the page before", at: { here, node } });
+      // Somewhere only the running app knows
+      else unread.add(`${around(node).join(" > ")}|redirect`);
       return;
     }
+    if (/(?:router|history|navigation)\.(?:back|goBack)$/i.test(text)) { goesTo(node, { value: "the page before", at: { here, node } }); return; }
     // fetch("/api/leads"), api.post("/leads")
     const verb = /^(?:axios|api|http|client|ky)\.(get|post|put|patch|delete)$/i.exec(text)?.[1] ?? (/^(?:fetch|axios|apiRequest|apiFetch)$/.test(text) ? /method\s*:\s*["'](\w+)/.exec(node.arguments[1]?.getText(here.source) ?? "")?.[1] ?? "get" : null);
     const to = verb && node.arguments[0] && code.addressOf(here, node.arguments[0]), from = around(node).at(-1);
-    if (typeof to?.value === "string" && /^\/(?!\/)/.test(to.value) && from) add(node, "asks", `${wordsOf(from.replace(/^(?:handle|on)(?=[A-Z])/, ""))} asks`, to.value.replace(/\?.*$/, ""), "link", { at: to.at, as: "asks", sided: !/^get$/i.test(verb) });
+    if (typeof to?.value === "string" && /^\/(?!\/)/.test(to.value) && from) add(node, "asks", `${handler(from)} asks`, to.value.replace(/\?.*$/, ""), "link", { at: to.at, full: `${verb.toUpperCase()} ${to.value.replace(/\?.*$/, "")}`, cut: `${verb.toLowerCase()} ${to.value.replace(/\?.*$/, "").replace(/^\/api(?=\/)/, "")}`, as: "asks", sided: !/^get$/i.test(verb) });
   }
   // location.href = "/a"
   function assigned(node) {
@@ -717,15 +952,17 @@ function rulesIn(code, file) {
   }
 
   (function walk(node) {
+    if (ts.isBinaryExpression(node) || ts.isConditionalExpression(node)) shownTo(node);
+    if (ts.isPropertyAssignment(node) || ts.isCallExpression(node)) ownOnly(node);
     if (ts.isBinaryExpression(node)) { comparison(node); equality(node); assigned(node); }
-    else if (ts.isCallExpression(node)) { validator(node); schemaField(node); asksWho(node); registered(node); redirect(node); confirms(node); capped(node); }
+    else if (ts.isCallExpression(node)) { validator(node); schemaField(node); asksWho(node); registered(node); redirect(node); confirms(node); capped(node); says(node); matches(node); dropped(node); }
     else if (ts.isPrefixUnaryExpression(node) && node.operator === K.ExclamationToken) { signIn(node); mustGive(node); }
     else if (ts.isCaseClause(node)) who(node, squash(node.parent.parent.expression.getText(here.source)), textsIn(node.expression));
     else if (ts.isObjectLiteralExpression(node)) places(node);
-    else if (ts.isJsxSelfClosingElement(node)) { jsxField(node); gate(node); link(node, null); }
-    else if (ts.isJsxElement(node)) { jsxField(node.openingElement); gate(node.openingElement); link(node.openingElement, node); }
-    if (ts.isIdentifier(node) && !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node)) { flag(node); flagged(node); amount(node); }
-    else if (ts.isPropertyAccessExpression(node)) { flag(node); flagged(node); }
+    else if (ts.isJsxSelfClosingElement(node)) { jsxField(node); gate(node); confirmed(node); link(node, null); }
+    else if (ts.isJsxElement(node)) { jsxField(node.openingElement); gate(node.openingElement); confirmed(node.openingElement); link(node.openingElement, node); }
+    if (ts.isIdentifier(node) && !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node)) { flag(node); flagged(node); paid(node); amount(node); }
+    else if (ts.isPropertyAccessExpression(node)) { flag(node); flagged(node); paid(node); }
     ts.forEachChild(node, walk);
   })(here.source);
   return rules;
@@ -737,9 +974,10 @@ const rootOf = (rule) => /^[A-Za-z_$][\w$]*/.exec(rule.subject ?? "")?.[0] ?? nu
 const grouped = (rules, key) => { const by = new Map(); for (const rule of rules) (by.get(key(rule)) ?? by.set(key(rule), []).get(key(rule))).push(rule); return by; };
 // What a file's functions are called, and what each hands to which call
 function shapeOf(here) {
-  const scopes = new Set([""]), calls = new Map(), names = new Set(), paths = new Set();
+  const scopes = new Set([""]), calls = new Map(), names = new Set(), paths = new Set(), words = new Set();
   const gives = (scope, name, nodes) => { const of = calls.get(scope) ?? calls.set(scope, new Map()).get(scope), given = of.get(name) ?? of.set(name, new Set()).get(name); for (const arg of nodes) (function inner(at) { if (ts.isFunctionLike(at)) return; if (ts.isIdentifier(at)) given.add(at.text); ts.forEachChild(at, inner); })(arg); };
   (function walk(node) {
+    if (ts.isJsxText(node) && node.text.trim()) words.add(squash(node.text));
     if (ts.isIdentifier(node)) names.add(node.text);
     else if (ts.isStringLiteralLike(node) && node.text.length < 200) paths.add(`/${node.text.replace(/^\/+/, "")}`);
     if (ts.isFunctionLike(node) || ts.isClassDeclaration(node)) { const first = node.body ?? node.members?.[0]; if (first) scopes.add(around(ts.isBlock(first) ? first : { parent: node }).join(" > ")); }
@@ -748,7 +986,7 @@ function shapeOf(here) {
     if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && /^[A-Z]/.test(node.tagName.getText(here.source))) gives(around(node).join(" > "), `<${node.tagName.getText(here.source)}`, [node.attributes]);
     ts.forEachChild(node, walk);
   })(here.source);
-  return { scopes, calls, names, paths, constants: here.constants };
+  return { scopes, calls, names, paths, words, constants: here.constants };
 }
 // Whether one version hands what a rule is about to a call the other doesn't
 // make: the rule may live on in there
@@ -771,6 +1009,15 @@ export function rulesReader(before, after) {
   // something else there is the same, and so is the way to sign in
   const familyOf = (rule) => rule.as ?? (rule.all ? "who" : rule.op ? "limit" : null);
   const nameOf = (rule) => `${familyOf(rule) ?? rule.name}\n${rule.cut}`;
+  // Whether the part a rule left holds the one it is in now, or is in it: only
+  // then has it moved, and not gone from one while another got one like it
+  // A limit moves to any helper; who may, only to one it calls
+  const tied = (shape, a, b, rule) => { const [x, y] = [a, b].map((scope) => scope.split(" > ")[0]); return x === y || !x || !y || (!!rule.op && ![x, y].every((name) => /^[A-Z]/.test(name))) || [[x, y], [y, x]].some(([one, other]) => [...shape.calls].some(([scope, of]) => scope.split(" > ")[0] === one && (of.has(other) || of.has(`<${other}`)))); };
+  const routed = (rule) => !!rule.needs?.startsWith?.("/");
+  const imports = (file) => { const here = now.at(file); return here ? [...[...here.imports.values()].map((x) => x.from), ...here.passed.map((x) => x.from), ...[...here.shown.values()].map((x) => x.from)].map((from) => after.resolve(file, from)).filter(Boolean) : []; };
+  // The same of two files: one brings in the other, by one between them too,
+  // or stands round every page
+  const near = (a, b) => { if (a === b) return true; if ([a, b].some((file) => /(?:^|\/)(?:middleware|proxy|_?layout|_app|App|__root|root|\+layout\S*|routes?|main)\.[cm]?[jt]sx?$|(?:^|\/)(?:api|server|actions|functions|middleware|guards?)\//.test(file))) return true; for (const [x, y] of [[a, b], [b, a]]) { const first = imports(x); if (first.includes(y) || first.some((file) => imports(file).includes(y))) return true; } return false; };
   function read(file) {
     const A = rulesIn(was, file), B = rulesIn(now, file), pairs = new Map();
     // The same rule asked twice is one, and one that is as it was is no news
@@ -781,6 +1028,10 @@ export function rulesReader(before, after) {
       drop(a, b);
       // Another part than before, which may ask for it inside
       if (a.by !== b.by && ((a.gone && /^[A-Z]/.test(a.by ?? "")) || (b.gone && /^[A-Z]/.test(b.by ?? "")))) return;
+      // Both functions are there in both: another is called, and none renamed
+      if (a.does && !(was.at(file)?.source.text.includes(b.does) && now.at(file)?.source.text.includes(a.does))) return;
+      // Asked for another way than by the field itself
+      if (/ required$/.test(a.what) && a.value !== b.value) { const asks = (a.value === "required" ? B : A).softly, name = b.name.toLowerCase(), key = b.what.replace(/ required$/, "").toLowerCase(); if ([...asks].some((w) => w === name || wordsOf(key) === w || new RegExp(`\\b${w}\\b`).test(name))) return; }
       if (!alike(a, b) && !(a.quiet && b.quiet)) pairs.set(b, a);
     };
     // The least and the most of a thing, each of which stops somebody, are two
@@ -800,7 +1051,7 @@ export function rulesReader(before, after) {
       const [mine, its] = [was.at(file), now.at(file)].map((here) => here && shapeOf(here));
       if (mine && its) {
         // Moved within the file as it is
-        for (const a of left) { const b = right.find((x) => x.what === a.what && alike(a, x)); if (b) drop(a, b); }
+        for (const a of left) { const b = right.find((x) => x.what === a.what && alike(a, x) && (!familyOf(a) || tied(its, a.scope, x.scope, a) || !its.scopes.has(a.scope))); if (b) drop(a, b); }
         // In a function called something else now
         both((rule) => rule.what, (a, b) => !its.scopes.has(a.scope) && !mine.scopes.has(b.scope));
         // Of a thing called something else now
@@ -812,13 +1063,22 @@ export function rulesReader(before, after) {
         const inside = (x, y) => x === y || x.startsWith(`${y} > `) || y.startsWith(`${x} > `) || !x || !y;
         both((rule) => `${rule.what}\n${rule.op?.[0] ?? ""}`, (a, b) => !a.worded && !b.worded && familyOf(a) && inside(a.scope, b.scope));
         // The same answer asked another way: of what holds it, or in one place
-        for (const a of left) { const b = familyOf(a) && right.find((x) => familyOf(x) === familyOf(a) && alike(a, x)); if (b) drop(a, b); }
+        for (const a of left) { const b = familyOf(a) && right.find((x) => familyOf(x) === familyOf(a) && alike(a, x) && !(routed(a) && routed(x)) && (tied(its, a.scope, x.scope, a) || !its.scopes.has(a.scope))); if (b) drop(a, b); }
         both((rule) => `${rule.scope}\n${rule.held ?? rule.key}`, (a, b) => !!a.all && !!b.all);
         both((rule) => (rule.all && !rule.needs ? `who\n${rule.scope}` : rule.key), (a, b) => !!a.all && !!b.all);
         for (const [rules, there, own, others, all] of [[left, its, mine, B, went], [right, mine, its, A, came]]) for (const rule of rules) {
           if (!rule.sided || rule.quiet || !there.scopes.has(rule.scope) || others.unread.has(rule.key) || handed(rule, own, there)) continue;
           // A route that is new is no route that was opened up
           if (rule.needs && !there.paths.has(rule.needs) && !there.names.has(rule.needs)) continue;
+          if (rule.present && !there.words.has(rule.present) && !there.names.has(rule.present) && ![...there.paths].includes(`/${rule.present}`)) continue;
+          // A role is asked by its rank there
+          if (rule.all && others.ranked) continue;
+          // Asked for there too, and no more said of it
+          if (rule.as === "given" && others.softly.has(rule.name.toLowerCase())) continue;
+          // Asked or gone to by something it calls there
+          if (["asks", "goes"].includes(rule.as) && [...there.calls.get(rule.scope)?.keys() ?? []].some((name) => !own.calls.get(rule.scope)?.has(name) && !TELLS.test(name) && (/^(?:\w+\.)?on[A-Z]/.test(name) || !own.names.has(name.split(".").at(-1))))) continue;
+          // Said of what is shown by it
+          if (rule.all && rule.held && rules.some((x) => x.flags?.includes(rule.held))) continue;
           if (rule.base && (others.unread.has(rule.base) || others.some((x) => x.key === rule.base || x.base === rule.base))) continue;
           // const isAdmin was asked here, and is handed over now
           const held = rule.held && there.names.has(rule.held) ? bare(there.constants.get(rule.held)) : null;
@@ -827,7 +1087,7 @@ export function rulesReader(before, after) {
           if (rule.as === "given" && [...others, ...rules].some((x) => x.said === "field" && x !== rule && x.value === "required" && x.name === rule.name)) continue;
           // What one version alone has a name for may be the same, asked another way
           const instead = INSTEAD[rule.as ?? (rule.op ? "limit" : "who")];
-          if ([...there.names].some((name) => !own.names.has(name) && instead?.test(wordsOf(name)))) continue;
+          if ([...there.names].some((name) => !own.names.has(name) && instead?.test(wordsOf(name)) && !(rule.needs && (SIGNS_IN.test(name) || FOR_STAFF.test(name))) && !(rule.as === "shown"))) continue;
           // What was written another way before may have been the same limit
           if (rule.op && there.names.has(rootOf(rule)) === false && own.names.has(rootOf(rule)) && rules === left) continue;
           all.push({ file, rule });
@@ -835,7 +1095,7 @@ export function rulesReader(before, after) {
       }
     }
     // Every rule only one side has, for what moved to or from another file
-    lone.went.push(...left.map(nameOf)); lone.came.push(...right.map(nameOf));
+    lone.went.push(...left.map((rule) => ({ file, name: nameOf(rule), rule }))); lone.came.push(...right.map((rule) => ({ file, name: nameOf(rule), rule })));
 
     const changed = [], seen = new Set();
     const tell = (old, rule) => {
@@ -844,6 +1104,7 @@ export function rulesReader(before, after) {
       const worded = old?.op && rule?.op && old.over !== rule.over, text = (x) => (!x ? (rule ?? old).none ?? "none" : !worded && !x.worded ? x.value : { ">": `more than ${x.value}`, ">=": `${x.value} or more`, "<": `less than ${x.value}`, "<=": `${x.value} or less` }[x.op]);
       const one = { file, kind: said, name, before: text(old), after: text(rule) };
       if (one.before === one.after && rule?.other) one.after = rule.other;
+      if (one.before === one.after && rule?.full && old?.full) { one.before = old.full; one.after = rule.full; }
       if (one.before === one.after) return;
       const key = JSON.stringify(one);
       if (seen.has(key)) return;
@@ -853,7 +1114,7 @@ export function rulesReader(before, after) {
       if (plain === false || old?.plain === false) one.plain = false;
       // Where it is, for the pages that use that part of the file; no part of what is said
       Object.defineProperty(one, "within", { value: within, enumerable: false });
-      if (!old || !rule) Object.defineProperty(one, "lone", { value: [old ? "came" : "went", nameOf(old ?? rule)], enumerable: false });
+      if (!old || !rule) Object.defineProperty(one, "lone", { value: [old ? "came" : "went", nameOf(old ?? rule), old ?? rule], enumerable: false });
       changed.push(one);
     };
     const news = new Set(came.filter((x) => x.file === file).map((x) => x.rule));
@@ -862,7 +1123,7 @@ export function rulesReader(before, after) {
     return changed;
   }
   const lone = { came: [], went: [] };
-  read.settled = (rules) => rules.filter((rule) => !rule.lone || !lone[rule.lone[0]].includes(rule.lone[1]));
+  read.settled = (rules) => rules.filter((rule) => !rule.lone || !lone[rule.lone[0]].some((x) => x.name === rule.lone[1] && x.file !== rule.file && !(routed(x.rule) && routed(rule.lone[2])) && (near(rule.file, x.file) || (!!x.rule.op && [rule.file, x.file].some((file) => /\.[cm]?[jt]s$/.test(file))))));
   return read;
 }
 export const rulesBetween = (files, before, after) => { const read = rulesReader(before, after); return read.settled(files.flatMap(read)); };

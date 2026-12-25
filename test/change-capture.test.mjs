@@ -345,3 +345,23 @@ ${'<p class="b">many</p>'.repeat(6)}<p class="a">after alone</p><p class="r b">t
   const rules = /<style>([\s\S]*?)<\/style>/.exec(side.html)[1].split("\n"), whole = rules.find((r) => r.startsWith("[data-vg-style]{"));
   assert.ok(whole && rules.filter((r) => /^\[data-vg-style="/.test(r)).every((r) => r.length < whole.length / 2), "each element's own rule holds only what it has otherwise");
 });
+
+test("what a canvas shows is in the copy, a frame keeps its place, and what no picture shows is told apart", async (t) => {
+  const chart = (height) => `<canvas id="c" width="200" height="100"></canvas><script>const x=document.getElementById("c").getContext("2d");x.fillStyle="teal";x.fillRect(20,${100 - height},60,${height})</script>`;
+  const list = (last) => `<div style="height:100px;overflow-y:auto">${"<p>Row</p>".repeat(9)}<p>${last}</p></div>`;
+  const pages = { "/low": chart(30), "/high": chart(90), "/one": '<iframe width="300" height="200" src="/low"></iframe>', "/two": '<iframe width="300" height="200" src="/high"></iframe>', "/first": list("First"), "/last": list("Last"), "/plain": "<p>Plans</p>" };
+  const server = createServer((req, res) => { res.writeHead(200, { "content-type": "text/html" }); res.end(`<!doctype html><body><h1>Plans</h1>${pages[req.url] ?? ""}</body>`); }).listen(0, "127.0.0.1");
+  await new Promise((done) => server.once("listening", done));
+  const browser = await launchBrowser({ installs: false });
+  t.after(async () => { await browser.close(); server.close(); });
+  const at = versionAt(new URL(`http://127.0.0.1:${server.address().port}/`), "/nowhere");
+  const side = async (address) => { const { html, parts, past } = await capture(browser, at, { address, at: "2026-01-01T00:00:00Z", role: "guest", journeys: [] }); return { html, parts: JSON.parse(parts), past }; };
+  const [low, again, high, one, two, first, last, plain] = await Promise.all(["/low", "/low", "/high", "/one", "/two", "/first", "/last", "/plain"].map(side));
+  assert.match(low.html, /data-vg-drawn="\d+"\]\{background-image:url\("data:image\/png/);
+  assert.equal(low.html, again.html);
+  assert.notEqual(low.html, high.html);
+  assert.deepEqual(one.parts.parts.filter((part) => part.k === "picture").map((part) => part.b.slice(2)), [[304, 204]]);
+  assert.ok(one.past && two.past && one.past !== two.past, "a frame of another address");
+  assert.ok(first.past && last.past && first.past !== last.past, "a row further down a list");
+  assert.equal(plain.past, undefined);
+});

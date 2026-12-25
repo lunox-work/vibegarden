@@ -94,3 +94,16 @@ test("what only CSS draws and words styled in their line are taken, and say why 
   assert.deepEqual(await said(".mark{font-style:italic;color:goldenrod}"), ["Plans: “Acmeboard”: “Acme” colour changed, now italic"]);
   assert.deepEqual(await said(".card::after{content:none}"), []);
 });
+
+test("what a person would call it: more space, fewer in a row, a column gone, a hint in another colour", async () => {
+  const side = async (body) => { const html = `<style>body{margin:0;font:16px Arial}</style>${body}`; return { parts: await partsOf(html), shot: await shotOf(browser, html) }; };
+  const said = async (before, after) => { const [a, b] = [await side(before), await side(after)], pixels = pixelsBoth(a.shot, b.shot); return changesBetween(a.parts, b.parts, { pixels, areas: areasOf(pixels) }).flatMap((g) => g.lines.map((l) => `${g.name}: ${l.text}`)); };
+  const cards = (across, more = "") => `<section><h2>Plans</h2><div style="display:grid;grid-template-columns:repeat(${across},1fr);gap:16px">${["Small", "Middle", "Large", "Huge"].map((name) => `<div style="border:1px solid #999;padding:16px"><h3>${name}</h3><p>For a team</p></div>`).join("")}</div>${more}</section>`;
+  assert.deepEqual(await said(cards(4), cards(2)), ["Plans: Boxes now 2 in a row, was 4"]);
+  const table = (names) => `<table>${["Name", "Date", "Owner"].filter((n) => names.includes(n)).length ? `<tr>${names.map((n) => `<th style="width:200px;text-align:left">${n}</th>`).join("")}</tr>${[1, 2, 3].map((row) => `<tr>${names.map((n) => `<td>${n} ${row}</td>`).join("")}</tr>`).join("")}` : ""}</table>`;
+  assert.deepEqual(await said(table(["Name", "Date", "Owner"]), table(["Name", "Owner"])), ["Table: Column “Date” removed"]);
+  const field = (colour) => `<style>input::placeholder{color:${colour}}</style><form><input placeholder="Your email" style="padding:8px"></form>`;
+  assert.deepEqual(await said(field("#9ca3af"), field("#4b5563")), ["Page: Field colour changed"]);
+  // Another way to write the same page
+  assert.deepEqual(await said("<section><ul style='list-style:none;margin:0;padding:0'><li>One</li><li>Two</li></ul></section>", "<section><div><div>One</div><div>Two</div></div></section>"), []);
+});

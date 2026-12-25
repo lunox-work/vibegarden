@@ -131,7 +131,7 @@ test("what a schema asks: the least it takes, whether it has to be there, and wh
   assert.deepEqual(said(schema("z.array(z.string())"), schema("z.array(z.string()).min(2)")), ["Password min items: none → 2"]);
   assert.deepEqual(said(schema("z.string().optional()"), schema("z.string()")), ["Password: optional → required"]);
   assert.deepEqual(said(schema('z.enum(["a", "b"])'), schema('z.enum(["a", "b", "c"])')), ["Password choices: a, b → a, b, c"]);
-  assert.deepEqual(said(schema("z.string().nonempty()"), schema("z.string().min(8)")), [], "it had one, not written as a number");
+  assert.deepEqual(said(schema("z.string().nonempty()"), schema("z.string().min(8)")), ["Password min length: 1 → 8"]);
 });
 
 test("who is let in is a rule: a role that is another, one more, and a check that came or went", () => {
@@ -201,4 +201,33 @@ test("each rule has the lines that hold it in each version, and what it is on th
   assert.deepEqual(by["Button “Pricing” leads to"].match.after, { k: "button", x: "Pricing" });
   assert.deepEqual(by["Save leads to"].match.after, { page: true });
   assert.equal(by["Save leads to"].code.after.text.slice(...by["Save leads to"].code.after.mark), '"/thanks"');
+});
+
+test("who may, whether someone must be signed in, and whether they are asked first", () => {
+  const gate = (test) => `export default function Panel() { const { user } = useAuth(); if (${test}) return <Navigate to="/login" />; return <main />; }`;
+  assert.deepEqual(said(gate('user.role !== "admin"'), gate('user.role !== "editor"')), ["User role checked: admin → editor"]);
+  const list = (button) => `export function Row({ project }) { const { user } = useAuth(); return <li>{project.name}${button}</li>; }`;
+  assert.deepEqual(said(list("<button onClick={remove}>Delete</button>"), list('{user.role === "admin" && <button onClick={remove}>Delete</button>}')), ["“Delete” shown to: everyone → admin"]);
+  const remove = (ask) => `export function Row({ id }) { const handleDelete = async () => { ${ask}await api.remove(id); }; return <button onClick={handleDelete}>Delete</button>; }`;
+  assert.deepEqual(said(remove(""), remove('if (!window.confirm("Delete it?")) return; ')), ["Delete asks first: no → yes"]);
+});
+
+test("a field that must be filled in, and what a format takes", () => {
+  const schema = (field) => `const profile = z.object({ name: z.string(), site: ${field} });`;
+  assert.deepEqual(said(schema("z.string().optional()"), schema("z.string()")), ["Site: optional → required"]);
+  assert.deepEqual(said(schema("z.string()"), schema("z.string().url()")), ["Site format: any → url"]);
+  const send = (test) => `export function Form() { const [title, setTitle] = useState(""); const submit = () => { if (${test}) { toast.error("Title is required"); return; } save(title); }; return <button onClick={submit}>Save</button>; }`;
+  assert.deepEqual(said(send("false"), send("!title.trim()")), ["Title: optional → required"]);
+});
+
+test("a limit each plan has of its own is said for that plan", () => {
+  const plans = (n) => `const LIMITS = { free: 3, pro: ${n} }; export function add(plan, projects) { if (projects.length >= LIMITS[plan]) throw new Error("Too many"); }`;
+  assert.deepEqual(said(plans(20), plans(50)), ["Pro projects limit: 20 → 50"]);
+});
+
+test("where a button and a saved form lead, and nothing where only the names in the code changed", () => {
+  const go = (to) => `export function Start() { const navigate = useNavigate(); return <button onClick={() => navigate("${to}")}>Get started</button>; }`;
+  assert.deepEqual(said(go("/signup"), go("/plans")), ["Button “Get started” leads to: /signup → /plans"]);
+  const add = (name, item) => `export function Tags() { const [${name}, setAll] = useState([]); const add = (${item}) => { if (${name}.length >= 5) return; setAll([...${name}, ${item}]); }; return <button onClick={add}>Add</button>; }`;
+  assert.deepEqual(said(add("tags", "tag"), add("labels", "label")), []);
 });

@@ -7,8 +7,8 @@ import { join, dirname } from "node:path";
 import { promisify } from "node:util";
 import { scanRepository } from "../src/scan.mjs";
 import { blobHash, readBlob, stableJson } from "../src/archive.mjs";
-import { buildChanges, writeChanges, labelOf, changesForGraph, PROMPT_SHOWN } from "../src/changes.mjs";
-import { originOf } from "../src/last-change.mjs";
+import { buildChanges, writeChanges, labelOf, changesForGraph, PROMPT_SHOWN, whatChanged } from "../src/changes.mjs";
+import { originOf, pageFiles } from "../src/last-change.mjs";
 
 const exec = promisify(execFile);
 
@@ -485,4 +485,14 @@ test("a shallow clone, whose oldest commits name parents it doesn't hold, is rea
   assert.equal(changes[0].id, `commit:${m}`);
   assert.deepEqual(changes[0].commits, [s2, m], "the commits of the branch the clone holds");
   assert.deepEqual(changes[0].commits, (await exec("git", ["-C", shallow, "rev-list", "--reverse", `${m}^1..${m}`])).stdout.split("\n").filter(Boolean));
+});
+
+test("shared words, pictures and JSON change every page that shows them; a shared helper none", async (t) => {
+  const page = (name, up = "..") => `import { plans } from "${up}/data/plans";\nimport en from "${up}/data/en.json";\nimport { money } from "${up}/data/money";\nexport default function ${name}() { return <main><img src="/hero.png" />{plans[0].name}{en.hi}{money(9)}</main>; }\n`;
+  const files = { "app/page.tsx": page("Home"), "app/plans/page.tsx": page("Plans", "../.."), "data/plans.ts": 'export const plans = [{ name: "Small team", price: 9 }];\n', "data/en.json": '{"hi":"Hello"}', "data/money.ts": "export function money(n) { return `${n} a month`; }\n", "public/hero.png": "picture" };
+  const ctx = { files: new Set(Object.keys(files)), aliases: [], read: async (file) => files[file] ?? null };
+  const owned = await pageFiles(ctx, [{ path: "/", files: ["app/page.tsx"] }, { path: "/plans", files: ["app/plans/page.tsx"] }]);
+  const pages = (file) => whatChanged([file], { owned, parts: [], calls: new Map() }).pages;
+  for (const file of ["data/plans.ts", "data/en.json", "public/hero.png"]) assert.deepEqual(pages(file), ["/", "/plans"], file);
+  assert.deepEqual(pages("data/money.ts"), []);
 });

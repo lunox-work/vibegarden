@@ -116,7 +116,10 @@ test("one value written otherwise is said, before and after", () => {
   const [line] = lines(file, plans(1200), plans(1500));
   assert.deepEqual([line.value.of, line.value.called, line.value.before, line.value.after], ["Team", "cents", "1200", "1500"]);
   assert.deepEqual(names("app/api/plans/route.ts", ROUTE('  return db.from("plans").select().limit(20);'), ROUTE('  return db.from("plans").select().limit(50);')), ["/api/plans, “limit”: 20 → 50"]);
-  assert.equal(lines(file, plans(1200), plans(1500).replace("Team", "Teams"))[0].value, null, "two of them");
+  assert.equal(lines(file, plans(1200), plans(1500).replace("Team", "Teams"))[0].value, null, "named otherwise too");
+  const two = (a, b) => `export const PLANS = [{ name: "Pro", price: ${a} }, { name: "Team", price: ${b} }];\n`;
+  assert.deepEqual(lines(file, two(19, 49), two(24, 59)).map((l) => [l.value.of, l.value.before, l.value.after]), [["Pro", "19", "24"], ["Team", "49", "59"]], "each of them");
+  assert.deepEqual(names("app/api/chat/route.ts", ROUTE('  return ask(openai("gpt-4o"));'), ROUTE('  return ask(openai("gpt-4o-mini"));')), ["/api/chat, “openai”: gpt-4o → gpt-4o-mini"]);
   const key = (v) => `export const mail = { apiKey: "${v}" };\n`;
   const [secret] = lines(file, key("abc-old-1"), key("abc-new-2"));
   assert.equal(secret.value, null);
@@ -145,11 +148,30 @@ test("a settings file with one value changed says it", () => {
 test("tables written in code say what an edit does to them", () => {
   const prisma = (body) => `model Project {\n  id Int @id\n${body}  owner User @relation(fields: [ownerId], references: [id])\n  @@map("projects")\n}\nmodel User {\n  id Int @id\n  model String\n}\n`;
   assert.deepEqual(names("prisma/schema.prisma", prisma("  name String\n"), prisma('  name String?\n  dueDate DateTime @map("due_date")\n')), ["Projects: “name”: required → optional", "Projects: new column “due_date”"]);
-  assert.deepEqual(names("prisma/schema.prisma", prisma("  name String\n"), prisma("  name String @default(\"x\")\n")), ["Table definitions: changed"]);
+  assert.deepEqual(names("prisma/schema.prisma", prisma("  name String\n"), prisma("  name String @default(\"x\")\n")), ["Projects: “name”, value when left empty: none → x"]);
+  assert.deepEqual(names("prisma/schema.prisma", prisma("  dueDate DateTime\n"), prisma('  due DateTime @unique @map("dueDate")\n')), ["Projects: “dueDate”: no two rows the same"], "another name in code alone is no news");
+  assert.deepEqual(names("prisma/schema.prisma", prisma(""), prisma("").replace("references: [id]", "references: [id], onDelete: Cascade")), ["Projects, when its User row is deleted: not allowed → deleted too"]);
   assert.deepEqual(names("prisma/schema.prisma", prisma(""), `${prisma("")}model Use {\n  model String?\n}\n`), ["Use: new table"], "a column named model is no model");
   const drizzle = (body) => `import { pgTable, text } from "drizzle-orm/pg-core";\nexport const projects = pgTable("projects", {\n  name: text("name"),\n${body}});\n`;
   const [column] = lines("lib/schema.ts", drizzle(""), drizzle('  dueDate: text("due_date"),\n'));
   assert.deepEqual([column.name, column.on], ["Projects: new column “due_date”", "table:projects"]);
   assert.match(column.code.after.text, /dueDate/);
   assert.deepEqual(names("prisma/schema.prisma", prisma("  name String\n"), prisma(""), { migrated: true }), []);
+});
+
+test("who a procedure or a server's addresses are for", () => {
+  const router = (kind) => `export const projects = router({\n  remove: ${kind}Procedure.input(id).mutation(({ ctx, input }) => ctx.db.project.delete({ where: { id: input } })),\n});\n`;
+  assert.deepEqual(names("server/api/projects.ts", router("protected"), router("public")), ["Remove sign-in: needed → not needed"]);
+  assert.deepEqual(names("server/api/projects.ts", router("admin"), router("protected")), ["Remove role checked: admin → none"]);
+  const server = (more) => `import { Hono } from "hono";\nconst app = new Hono();\n${more}app.get("/api/projects", (c) => c.json(all()));\nexport default app;\n`;
+  assert.deepEqual(names("server/index.ts", server('app.use("/api/*", requireAuth);\n'), server("")), ["Everything under /api sign-in: needed → not needed"]);
+  assert.deepEqual(names("server/index.ts", server(""), server("app.use(logger());\n")), ["(server)"], "a logger asks nobody in");
+});
+
+test("the pages a check lets anyone open, and what a webhook acts on", () => {
+  const guard = (list) => `const isPublic = createRouteMatcher([${list}]);\nexport default clerkMiddleware((auth, req) => { if (!isPublic(req)) auth.protect(); });\n`;
+  assert.deepEqual(names("middleware.ts", guard('"/", "/pricing"'), guard('"/", "/pricing", "/reports(.*)"')), ["Check before pages open: changed, can now let anyone open /reports"]);
+  const hook = (more) => ROUTE(`  switch (event.type) {\n    case "invoice.paid": await paid(event); break;\n${more}  }\n  return new Response("ok");`);
+  assert.deepEqual(names("app/api/webhooks/route.ts", hook('    case "customer.subscription.deleted": await ended(event); break;\n'), hook("")), ["/api/webhooks: changed, can no longer act on “customer.subscription.deleted”"]);
+  assert.deepEqual(names("app/actions/a.ts", '"use server";\nexport async function invite(to) { await save(to); }\n', '"use server";\nexport async function invite(to) { await save(to); await resend.emails.send({ to }); }\n'), ["Action invite: changed, can now send an email"]);
 });

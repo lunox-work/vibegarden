@@ -12,8 +12,8 @@
 import { execFile, spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { backendParts, everyPart, partsCalled } from "./behind.mjs";
-import { backendLines, guardFile, matched, mayBeBehind, named, wordsOf } from "./change-backend.mjs";
+import { addressOf, backendParts, everyPart, partsCalled } from "./behind.mjs";
+import { backendLines, functionOf, guardFile, matched, mayBeBehind, named, toldBy, wordsOf } from "./change-backend.mjs";
 import { factsIn, stillWritten, writtenIn } from "./change-facts.mjs";
 import { constantsChanged, rulesReader } from "./change-rules.mjs";
 import { hidden, hiddenCode } from "./change-secrets.mjs";
@@ -211,7 +211,7 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
     const load = (paths) => Promise.all(versions.map(async (version, i) => { for (const [path, text] of await textsOf(version, paths.filter((path) => !texts[i].has(path)))) texts[i].set(path, text); }));
     const [rules, lines] = await Promise.all([readRules(entry, versions, now, { texts, load }), readSql(entry, versions)]);
     const behind = await readBehind(entry, rules, lines, { texts, load });
-    return [...rules, ...lines, ...await sure(entry, behind, versions, { texts, load })].map(keyless);
+    return [...rules, ...lines, ...await sure(entry, behind, versions, { texts, load, rules })].map(keyless);
   }
   // What is kept of a line, with no key in it
   const keyless = (line) => ({
@@ -223,13 +223,14 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
   // the other version: a check moved into a helper is no check that is gone.
   // Where what it calls can't be read, or a package's own call came or went
   // with it, the line says only that it changed
-  async function sure(entry, lines, versions, { texts, load }) {
+  async function sure(entry, lines, versions, { texts, load, rules }) {
     // A check of the app's own that came or went is in what the code calls
-    const calls = (line) => line.state === "changed" && ["api", "action", "function", "guard"].includes(line.about) && !line.value;
+    const calls = (line) => line.state === "changed" && ["api", "action", "function", "guard", "server"].includes(line.about) && !line.value;
     const has = (line) => line.state === "changed" && (line.gains?.length || line.losses?.length || calls(line));
     if (!lines.some(has)) return lines;
     // Gained in one file and lost in another: moved
     const [gained, lost] = ["gains", "losses"].map((k) => new Set(lines.filter(has).flatMap((l) => l[k] ?? [])));
+    const dropped = new Set(lines.filter((l) => l.state !== "new").flatMap((l) => l.losses ?? []));
     const today = scan().ctx, changed = new Set((entry.files ?? []).map((f) => f.path).filter((path) => path.startsWith(prefix)).map(rel));
     const reachNow = codeReach(today), near = new Set();
     for (const line of lines.filter(has)) for (const file of (await reachNow.from([{ file: line.file }])).units.keys()) near.add(file);
@@ -254,12 +255,15 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
     };
     const done = [];
     for (const line of lines) {
+      // Code of its own now for what another part did: moved, no news of it
+      if (line.state === "new" && line.gains?.some((f) => dropped.has(f))) { done.push(named({ ...line, gains: line.gains.filter((f) => !dropped.has(f)) })); continue; }
       if (!has(line)) { done.push(line); continue; }
       const [was, is] = await Promise.all(sides.map((side) => known(side, line).catch(() => ({ out: new Set(), written: new Set(), calls: new Set(), whole: false }))));
       const less = (a, b) => [...a.calls].every((name) => b.calls.has(name));
-      const more = (a, b) => (calls(line) && a.whole && b.whole ? [...a.out].filter((f) => f.startsWith("answer ") && !b.out.has(f)) : []), all = (own, others) => [...new Set([...own ?? [], ...others])];
+      const more = (a, b) => (calls(line) && a.whole && b.whole ? [...a.out].filter((f) => /^(?:answer|stop|send) /.test(f) && !b.out.has(f)) : []), all = (own, others) => [...new Set([...own ?? [], ...others])];
       const gains = was.whole && less(was, is) ? all(line.gains, more(is, was)).filter((f) => !was.out.has(f) && !lost.has(f) && !stillWritten(f, was.written)) : [], losses = is.whole && less(is, was) ? all(line.losses, more(was, is)).filter((f) => !is.out.has(f) && !gained.has(f) && !stillWritten(f, is.written)) : [];
-      done.push(named({ ...line, gains, losses }));
+      const aside = toldBy(rules, line.file);
+      done.push(named({ ...line, gains: gains.filter((f) => !aside(f)), losses: losses.filter((f) => !aside(f)) }));
       await new Promise((go) => { setImmediate(go); });
     }
     return done;
@@ -275,15 +279,37 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
       return [path, blob === undefined ? at.get(prefix + path) ?? null : blob === null ? null : await readFile(join(out, "changes", "blobs", blob), "utf8").catch(() => null)];
     })));
   }
+  // new file → the one it was: most of its lines are that one's. A short
+  // one only under the same name, for any two are alike in a line or two
+  function renamed(fresh, gone, before, after, may = () => true) {
+    const out = new Map(), taken = new Set(), linesOf = (text) => new Set((text ?? "").split("\n").map((line) => line.trim()).filter((line) => line.length > 3)), called = (file) => file.replace(/\.\w+$/, "").split("/").slice(/\/(?:page|route|layout|index)\.\w+$/.test(file) ? -2 : -1).join("/").toLowerCase();
+    if (!fresh.length || !gone.length || fresh.length * gone.length > 2500) return out;
+    const old = gone.map((file) => [file, linesOf(before.get(file))]), found = [];
+    for (const file of fresh) {
+      const lines = linesOf(after.get(file));
+      for (const [from, all] of old) if (may(from, file)) {
+        const share = [...lines].filter((line) => all.has(line)).length / Math.max(lines.size, all.size, 1), same = called(from) === called(file) || (guardFile(from) && guardFile(file));
+        if (share >= (same ? 0.4 : 0.6) && (same || Math.max(lines.size, all.size) > 5)) found.push([share + (same ? 1 : 0), file, from]);
+      }
+    }
+    for (const [, file, from] of found.sort((a, b) => b[0] - a[0])) if (!out.has(file) && !taken.has(from)) { out.set(file, from); taken.add(from); }
+    return out;
+  }
   // What else it changed of the code behind the pages
   async function readBehind(entry, rules, lines, { texts: [before, after], load }) {
     const paths = (entry.files ?? []).map((f) => f.path).filter((path) => path.startsWith(prefix)).map(rel).filter(mayBeBehind).sort(byText);
     if (!paths.length || paths.length > MAX_FILES) return [];
     await load(paths);
     const found = [], migrated = lines.length > 0;
+    // One moved or renamed is held against what it was: into a group's
+    // folder, .js to .ts, middleware.ts to Next's proxy.ts
+    const was = renamed(paths.filter((file) => before.get(file) === null && after.get(file) !== null), paths.filter((file) => before.get(file) && after.get(file) === null), before, after, (from, to) => guardFile(from) === guardFile(to) && addressOf(from) === addressOf(to) && functionOf(from) === functionOf(to)), moved = new Set(was.values()), calledProxy = (text) => text.replace(/\bmiddleware\b/g, "proxy");
     for (const file of paths) {
+      if (moved.has(file)) continue;
+      const from = was.get(file);
+      if (from && (before.get(from) === after.get(file) || (guardFile(file) && calledProxy(before.get(from)) === calledProxy(after.get(file))))) continue;
       // One that can't be parsed or lined up says nothing, and stops no other
-      try { found.push(...backendLines({ files: [{ file, before: before.get(file), after: after.get(file) }], rules, migrated })); } catch { /* the rest */ }
+      try { found.push(...backendLines({ files: [{ file, before: before.get(from ?? file), after: after.get(file) }], rules, migrated })); } catch { /* the rest */ }
       await new Promise((go) => { setImmediate(go); });
     }
     return found;
@@ -301,13 +327,7 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
     const fresh = files.filter((file) => texts[0].get(file) === null && texts[1].get(file) !== null);
     if (fresh.length && gone.length && fresh.length * gone.length <= 2500) {
       await load(gone);
-      const linesOf = (text) => new Set((text ?? "").split("\n").map((line) => line.trim()).filter((line) => line.length > 3));
-      const old = gone.filter((file) => texts[1].get(file) === null && texts[0].get(file)).map((file) => [file, linesOf(texts[0].get(file))]);
-      for (const file of fresh) {
-        const lines = linesOf(texts[1].get(file));
-        const [best, share] = old.filter(([from]) => ![...was.values()].includes(from)).map(([from, all]) => [from, [...lines].filter((line) => all.has(line)).length / Math.max(lines.size, all.size, 1)]).sort((a, b) => b[1] - a[1])[0] ?? [];
-        if (share >= 0.6) was.set(file, best);
-      }
+      for (const [file, from] of renamed(fresh, gone.filter((file) => texts[1].get(file) === null && texts[0].get(file)), ...texts)) was.set(file, from);
     }
     const sides = texts.map((of, i) => (i ? { text: (file) => of.get(file) ?? null, resolve } : { text: (file) => of.get(was.get(file) ?? file) ?? null, resolve: (from, name) => resolve(was.get(from) ?? from, name) }));
     const same = (file) => sides[0].text(file) === texts[1].get(file);

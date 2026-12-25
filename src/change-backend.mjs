@@ -96,6 +96,8 @@ function calledOf(node) {
   const up = node.parent;
   if (ts.isVariableDeclaration(up) && ts.isIdentifier(up.name)) return { called: wordsOf(up.name.text) };
   if (ts.isCallExpression(up) && ts.isPropertyAccessExpression(up.expression) && up.arguments[0] === node && CAPS.test(up.expression.name.text)) return { called: up.expression.name.text };
+  // openai("gpt-4o"), Ratelimit.slidingWindow(10, "1 h"), revalidatePath("/")
+  if ((ts.isCallExpression(up) || ts.isNewExpression(up)) && up.arguments?.includes(node)) { const by = ts.isPropertyAccessExpression(up.expression) ? up.expression.name.text : ts.isIdentifier(up.expression) ? up.expression.text : null; return by && !/^(?:push|get|set|has|log|error|warn|info|eq|neq|json|text|require|fetch|test|match|split|join|replace|includes|startsWith|endsWith|parseInt|Number|String|Error)$/.test(by) && !/Error$/.test(by) ? { called: wordsOf(by) } : null; }
   if (!ts.isPropertyAssignment(up) || up.initializer !== node || !keyIn(up)) return null;
   const beside = up.parent.properties.filter((p) => p !== up && ts.isPropertyAssignment(p) && ts.isStringLiteral(p.initializer)), title = TITLES.map((t) => beside.find((p) => keyIn(p) === t)).find(Boolean);
   return { called: wordsOf(keyIn(up)), ...(title && title.initializer.text.length <= 40 ? { of: title.initializer.text } : {}) };
@@ -103,16 +105,24 @@ function calledOf(node) {
 // { called, of?, before, after } where all that differs in some units is one
 // value written out under a name, or null. Never one that reads as a key
 function oneValue(names, a, b) {
-  let found = null;
+  const all = [], seen = new Set();
   for (const name of names) {
     const x = a?.get(name), y = b?.get(name);
     if (!x || !y || x.pieces.length !== y.pieces.length) return null;
+    // One statement of many names is one unit
+    if (seen.has(x)) continue;
+    seen.add(x);
     for (const [i, piece] of x.pieces.entries()) if (piece !== y.pieces[i]) {
-      if (found || !x.values.has(i) || !y.values.has(i)) return null;
-      found = [x.values.get(i), y.values.get(i)];
+      if (all.length >= MOST_VALUES || !x.values.has(i) || !y.values.has(i)) return null;
+      all.push([x.values.get(i), y.values.get(i)]);
     }
   }
-  const [was, now] = (found ?? []).map(calledOf);
+  const said = all.map(sayValue);
+  return said.length && said.every(Boolean) ? { ...said[0], ...(said.length > 1 ? { rest: said.slice(1) } : {}) } : null;
+}
+const MOST_VALUES = 4;
+function sayValue(found) {
+  const [was, now] = found.map(calledOf);
   // A status is said by what it answers (change-facts.mjs)
   if (!was || was.called !== now?.called || was.of !== now.of || /^status(?: code)?$/.test(was.called)) return null;
   const said = found.map((node) => (ts.isLiteralExpression(node) ? `${ts.isPrefixUnaryExpression(node.parent) && node.parent.operator === ts.SyntaxKind.MinusToken ? "-" : ""}${node.text}` : node.kind === ts.SyntaxKind.TrueKeyword ? "yes" : "no"));
@@ -250,12 +260,60 @@ export function named(line) {
   const means = factsSaid(line);
   return { ...line, name: `${label}: ${state}${means ? `, ${means}` : ""}`, means, plain: !!means };
 }
+const WHOLE = / (?:sign-in|role checked|leads to|lets in)$/;
+// The facts a rule of the same file says already, in better words: the
+// answer to someone not signed in, where its sign-in line says who is asked
+export function toldBy(rules, file) {
+  const its = rules.filter((rule) => rule.file === file && WHOLE.test(rule.name));
+  const about = (re) => its.some((rule) => re.test(rule.name)), to = new Set(its.filter((rule) => rule.name.endsWith(" leads to")).flatMap((rule) => [rule.before, rule.after]));
+  const asks = about(/ sign-in$/), who = about(/ (?:lets in|role checked)$/);
+  return (fact) => (asks && /^(?:answer 401$|stop .*(?:unauth|sign(?:ed)?.?in|log(?:ged)?.?in)|send \/(?:[\w-]+\/)*(?:log-?in|sign-?in|auth)\b)/i.test(fact)) || (who && /^(?:answer 40[13]$|stop .*(?:forbidden|unauth|not allowed|permission|admin|owner))/i.test(fact)) || (fact.startsWith("send ") && to.has(fact.slice(5)));
+}
+// What a guard's own list or test names: the pages it lets anyone open, or
+// holds back. "open /pricing", "guard /settings", "look /x" where it isn't told
+function pathsNamed(text) {
+  const out = new Set();
+  if (text === null || text === undefined) return out;
+  const source = ts.createSourceFile("a.ts", text, ts.ScriptTarget.Latest, true);
+  const kindOf = (name) => (/public|open|guest|unprotected|allowed|anon/i.test(name) ? "open" : /protect|private|secure|guard|authed|admin|require/i.test(name) ? "guard" : "look");
+  (function walk(node, name) {
+    if (ts.isVariableDeclaration(node)) { if (node.name.getText(source) === "config") return; name = node.name.getText(source); }
+    if (ts.isStringLiteralLike(node) && /^\/(?!\/)/.test(node.text)) {
+      const up = node.parent, list = ts.isArrayLiteralExpression(up), call = ts.isCallExpression(up) && /(?:startsWith|createRouteMatcher|includes)$/.test(up.expression.getText(source)), equal = ts.isBinaryExpression(up) && /^[!=]==?$/.test(up.operatorToken.getText(source));
+      if (list || call || equal) out.add(`${kindOf(name ?? "")} ${node.text.replace(/\(\.\*\)$|\/?:\w+\*$/, "") || "/"}`);
+    }
+    ts.forEachChild(node, (child) => walk(child, name));
+  })(source, null);
+  return out;
+}
+// Which kind of person each of tRPC's procedures asks for, and each address
+// a server puts a check before: name → what is asked
+const ASKS_IN = /^(?:require|ensure|verify|check|is|with)\w*(?:Auth|User|Session|SignedIn|LoggedIn|Token|Jwt)\w*$|^(?:auth|authenticate|authenticated|authMiddleware|bearerAuth|basicAuth|jwt|protect)$/i;
+function askedOf(text) {
+  const procedures = new Map(), before = new Map();
+  if (text === null || text === undefined || !/Procedure\b|\.use\(/.test(text)) return { procedures, before };
+  const source = ts.createSourceFile("a.ts", text, ts.ScriptTarget.Latest, true), at = (node) => [node.getStart(source), node.getEnd()];
+  (function walk(node) {
+    if (ts.isPropertyAssignment(node) && keyIn(node) && ts.isCallExpression(node.initializer)) {
+      let root = node.initializer;
+      while (ts.isCallExpression(root) || ts.isPropertyAccessExpression(root)) root = root.expression;
+      const base = ts.isIdentifier(root) ? /^(\w+)Procedure$/.exec(root.text)?.[1].toLowerCase() : null;
+      if (base) procedures.set(keyIn(node), { base, at: at(node) });
+    }
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "use" && ts.isIdentifier(node.expression.expression)) {
+      const [first] = node.arguments, path = first && ts.isStringLiteralLike(first) ? first.text : "", checks = node.arguments.some((arg) => { const one = ts.isCallExpression(arg) ? arg.expression : arg; return ts.isIdentifier(one) && ASKS_IN.test(one.text); });
+      if (checks) before.set(path, { at: at(node) });
+    }
+    ts.forEachChild(node, walk);
+  })(source);
+  return { procedures, before };
+}
 export function backendLines({ files, rules = [], migrated = false }) {
   const out = [];
   // Lines a rule has said already, on each side
   const said = { before: new Map(), after: new Map() };
   // One that came or went says there is a limit, not what happens at it
-  for (const rule of rules) if (rule.code?.before && rule.code.after) for (const side of ["before", "after"]) {
+  for (const rule of rules) if ((rule.code?.before && rule.code.after) || (rule.code && WHOLE.test(rule.name))) for (const side of ["before", "after"]) {
     const at = rule.code?.[side];
     if (!at?.mark) continue;
     const lines = said[side].get(at.file) ?? said[side].set(at.file, new Set()).get(at.file), nth = (pos) => at.line - 1 + at.text.slice(0, pos).split("\n").length - 1;
@@ -263,7 +321,7 @@ export function backendLines({ files, rules = [], migrated = false }) {
   }
   for (const { file, before, after } of files) {
     if (before === after || (before === null && after === null)) continue;
-    const state = before === null ? "new" : after === null ? "removed" : "changed", line = (about, name, more = {}) => out.push(named({ kind: "backend", file, name, before: null, after: null, plain: false, about, ...more }));
+    const state = before === null ? "new" : after === null ? "removed" : "changed", line = (about, name, { value = null, ...more } = {}) => { const { rest = [], ...one } = value ?? {}; for (const of of value ? [one, ...rest] : [null]) out.push(named({ kind: "backend", file, name, before: null, after: null, plain: false, about, ...more, value: of })); };
     // What is shown of it, with no key in it (change-secrets.mjs)
     const kept = new Map(), shown = (text) => kept.get(text) ?? kept.set(text, (CONFIG.test(file) ? hiddenSettings : hidden)(text)).get(text);
     const hunks = hunksOf(before, after), sided = before === null || after === null;
@@ -302,6 +360,7 @@ export function backendLines({ files, rules = [], migrated = false }) {
         }
         const others = (text) => { const all = text ? json(text) : null; return isObj(all) ? JSON.stringify({ ...all, crons: 0 }) : text ?? JSON.stringify({ crons: 0 }); };
         if (told && others(before) === others(after)) continue;
+        if (told) { line("config", null, { label: "App settings", state, value: oneSetting(others(before), others(after)), ...code(hunks[0]) }); continue; }
       }
       if (/^next\.config/.test(file)) {
         const a = redirectsIn(before), b = redirectsIn(after);
@@ -311,7 +370,8 @@ export function backendLines({ files, rules = [], migrated = false }) {
           told = true;
         }
       }
-      if (told) continue;
+      const redirectless = (text) => scriptShape(file, (text ?? "").replace(/\{[^{}]*\bsource\s*:[^{}]*\bdestination\b[^{}]*\},?/g, "").replace(/(?:async\s+)?\bredirects\s*(?:\(\s*\)\s*\{\s*return|:\s*async\s*\(\s*\)\s*=>)\s*\[\s*\];?\s*\}?,?/, ""));
+      if (told && (state !== "changed" || redirectless(before) === redirectless(after))) continue;
       if (isSource(file) && before !== null && after !== null && scriptShape(file, before) === scriptShape(file, after)) continue;
       if (state === "new" && /^(?:next|nuxt)\.config/.test(file)) continue;
       const [was, now] = file.endsWith(".toml") ? [askedIn(before), askedIn(after)] : [new Map(), new Map()], asks = [...now].filter(([name, on]) => (was.get(name) ?? true) !== on);
@@ -335,9 +395,10 @@ export function backendLines({ files, rules = [], migrated = false }) {
       return mine.length ? { ...mine[0], ...(from > ROUND ? { [before === null ? "b" : "a"]: [from, mine[0][before === null ? "b" : "a"][1]] } : {}), more: sided ? 0 : mine.length - 1 } : null;
     };
     // What the code in some units means, in place of only that it changed
+    const aside = toldBy(rules, file);
     const meaning = (names, had, has) => ({
       ...(state === "changed" ? { value: oneValue(names, a?.units, b?.units) } : {}),
-      gains: [...has].filter((f) => !had.has(f)), losses: [...had].filter((f) => !has.has(f)),
+      gains: [...has].filter((f) => !had.has(f) && !aside(f)), losses: [...had].filter((f) => !has.has(f) && !aside(f)),
     });
     const NONE = new Set(), one = (units, name) => units?.get(name)?.facts() ?? NONE;
 
@@ -366,10 +427,33 @@ export function backendLines({ files, rules = [], migrated = false }) {
     if (!importsAlone) names = others;
     if (!names.length) continue;
     const hunk = importsAlone ? hunks[0] : show(names);
+    // One place, that a rule says all of what can be told of it
+    const toldAll = (at, facts) => at && !at.more && ["before", "after"].some((side, i) => { const [from, to] = at[i ? "b" : "a"], lines = said[side].get(file); return lines && Array.from({ length: to - from }, (_, n) => from + n).some((n) => lines.has(n)); }) && !facts.gains.length && !facts.losses.length && !facts.value && rules.some((rule) => rule.file === file && WHOLE.test(rule.name));
     // Every line of it is a rule's already, or a comment's
     if (!hunk) continue;
     const more = { ...code(hunk), places: hunk.more ?? 0, in: importsAlone ? [...(b ?? a).units.keys()].filter((name) => name !== "(imports)") : names, state, ...(importsAlone ? {} : meaning(names, a?.facts ?? NONE, b?.facts ?? NONE)) };
-    if (GUARD.test(file)) { line("guard", null, { ...more, label: "Check before pages open", matcher: matcherOf(after), was: matcherOf(before), only: names.every((name) => /^config(?:\.|$)/.test(name)) }); continue; }
+    if (GUARD.test(file)) {
+      const [x, y] = [pathsNamed(before), pathsNamed(after)], place = (of) => of.slice(of.indexOf(" ") + 1), kept = (of, other) => [...of].filter((f) => !other.has(f) && (!f.startsWith("look ") || ![...other].some((o) => place(o) === place(f))));
+      if (state === "changed") { more.gains = [...more.gains ?? [], ...kept(y, x)]; more.losses = [...more.losses ?? [], ...kept(x, y)]; }
+      line("guard", null, { ...more, label: "Check before pages open", matcher: matcherOf(after), was: matcherOf(before), only: names.every((name) => /^config(?:\.|$)/.test(name)) });
+      continue;
+    }
+    // Who each procedure, and each address a check stands before, is for
+    if (state === "changed") {
+      const already = out.length, [x, y] = [askedOf(before), askedOf(after)], role = (base) => (["public", "protected", "private", "authed", "auth", "authenticated"].includes(base) ? "none" : wordsOf(base)), own = (from, to) => { const h = hunks.find((one) => within(one, [{ side: "a", from: from[0], to: from[1] }, { side: "b", from: to[0], to: to[1] }])); if (h) for (const [side, name] of [["a", "before"], ["b", "after"]]) { const lines = said[name].get(file) ?? said[name].set(file, new Set()).get(file); for (let i = h[side][0]; i < h[side][1]; i++) lines.add(i); } return h ?? hunks[0]; };
+      for (const [name, now] of y.procedures) {
+        const was = x.procedures.get(name);
+        if (!was || was.base === now.base) continue;
+        const h = own(was.at, now.at), called = wordsOf(name).replace(/^./, (c) => c.toUpperCase());
+        if ((was.base === "public") !== (now.base === "public")) line("server", `${called} sign-in`, { before: was.base === "public" ? "not needed" : "needed", after: now.base === "public" ? "not needed" : "needed", plain: true, in: names, ...code(h) });
+        if (role(was.base) !== role(now.base)) line("server", `${called} role checked`, { before: role(was.base), after: role(now.base), plain: true, in: names, ...code(h) });
+      }
+      for (const path of new Set([...x.before.keys(), ...y.before.keys()])) if (x.before.has(path) !== y.before.has(path)) {
+        const one = x.before.get(path) ?? y.before.get(path), h = own(one.at, one.at);
+        line("server", `${path ? `Everything under ${path.replace(/\/?\*+$/, "") || "/"}` : "Every address"} sign-in`, { before: x.before.has(path) ? "needed" : "not needed", after: y.before.has(path) ? "needed" : "not needed", plain: true, in: names, ...code(h) });
+      }
+      if (out.length > already && !show(names)) continue;
+    }
     const address = addressOf(file), its = functionOf(file);
     // One method's check is no other's: DELETE of a route that also has GET
     const METHOD = /^(?:GET|POST|PUT|PATCH|DELETE)$/, methods = address && a && b ? [...b.units.keys()].filter((name) => METHOD.test(name) && a.units.has(name)) : [];
@@ -377,9 +461,10 @@ export function backendLines({ files, rules = [], migrated = false }) {
       for (const name of names) { const own = show([name]); if (own) line("api", null, { label: `${address}, ${name}`, ...code(own), places: own.more, in: [name], unit: name, ...meaning([name], one(a.units, name), one(b.units, name)), state }); }
       continue;
     }
+    if ((address || its) && !importsAlone && toldAll(hunk, more)) continue;
     if (address || its) { line(address ? "api" : "function", null, { ...more, label: address ?? `Function ${its}` }); continue; }
     // One line for each of some units: an action, a server's route
-    const each = (about, of, labelOf) => { for (const name of of) { const own = show([name]); if (own) line(about, null, { label: labelOf(name), ...code(own), places: own.more, in: [name], unit: name, ...meaning([name], one(a?.units, name), one(b?.units, name)), state: stateOf(name, a?.units, b?.units) }); } };
+    const each = (about, of, labelOf) => { for (const name of of) { const own = show([name]), means = own && meaning([name], one(a?.units, name), one(b?.units, name)); if (own && !toldAll(own, means)) line(about, null, { label: labelOf(name), ...code(own), places: own.more, in: [name], unit: name, ...means, state: stateOf(name, a?.units, b?.units) }); } };
     if ((b ?? a).serves) {
       const actions = others.filter((name) => (b ?? a).shown.has(name) || a?.shown.has(name));
       each("action", actions, (name) => `Action ${wordsOf(name)}`);
@@ -392,6 +477,7 @@ export function backendLines({ files, rules = [], migrated = false }) {
     // Drizzle's tables, where no migration of the change says what they do
     if (DRIZZLE.test(after ?? before)) { if (!migrated) defined(); continue; }
     const text = (side, units) => names.map((name) => { const at = units?.get(name); return at ? side.slice(at.from, at.to) : ""; }).join("\n"), touched = `${text(before ?? "", a?.units)}\n${text(after ?? "", b?.units)}`;
+    if (toldAll(hunk, more)) continue;
     // server: it says itself that it only runs there
     line("server", null, { ...more, keys: [...keysIn(touched)].sort(), ...(/["']server-only["']/.test(after ?? before) || /\.server\.[jt]s$|^(?:src\/)?server\//.test(file) ? { sure: true } : {}) });
   }

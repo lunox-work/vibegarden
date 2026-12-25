@@ -116,7 +116,7 @@ function constraintAt(history, end, table, name) {
 const ACTS = { a: "not allowed", r: "not allowed", c: "deleted too", n: "left empty", d: "set to its default" };
 const actOf = (def) => (Object.hasOwn(ACTS, def.fk_del_action) ? def.fk_del_action : "a");
 function linkAt(history, end, table, name) {
-  const of = (c, column, item) => { const keys = column ? [column] : svals(c.fk_attrs); return c.contype === "CONSTR_FOREIGN" && (c.conname ?? `${table}_${keys.join("_")}_fkey`) === name ? { keys, act: actOf(c), item } : null; };
+  const of = (c, column, item) => { const keys = column ? [column] : svals(c.fk_attrs); return c.contype === "CONSTR_FOREIGN" && (c.conname ?? `${table}_${keys.join("_")}_fkey`) === name ? { keys, act: actOf(c), to: c.pktable?.relname, item } : null; };
   return lookBack(history, end, (item) => {
     const { node, stmt: st } = item.s;
     if (tableDropped(item.s, table)) return true;
@@ -159,6 +159,50 @@ function columnsOf(st) {
   for (const e of st.tableElts ?? []) if (e.Constraint?.contype === "CONSTR_PRIMARY") for (const key of svals(e.Constraint.keys)) primary.add(key);
   for (const { ColumnDef: def } of st.tableElts ?? []) if (def) columns.set(def.colname, { required: isRequired(def) || primary.has(def.colname), type: typeOf(def) });
   return columns;
+}
+// What a column is given when it is left empty: { expr, item }, expr null where nothing is
+function defaultAt(history, end, table, column) {
+  const own = (def, item) => { const c = (def?.constraints ?? []).find((x) => x.Constraint?.contype === "CONSTR_DEFAULT"); return def?.colname === column ? { expr: c?.Constraint.raw_expr ?? null, item } : null; };
+  return lookBack(history, end, (item) => {
+    const { node, stmt: st } = item.s;
+    if (tableDropped(item.s, table)) return true;
+    if (relOf(st) !== table) return undefined;
+    if (node === "CreateStmt") return (st.tableElts ?? []).map((e) => own(e.ColumnDef, item)).find(Boolean) ?? undefined;
+    if (node === "AlterTableStmt") for (const c of cmdsOf(st).reverse()) {
+      if (c.subtype === "AT_ColumnDefault" && c.name === column) return { expr: c.def ?? null, item };
+      const found = c.subtype === "AT_AddColumn" ? own(c.def?.ColumnDef, item) : null;
+      if (found) return found;
+    }
+    return undefined;
+  });
+}
+// In words: a value written out, the time it is, or null for anything else
+function defaultSaid(expr) {
+  if (!expr) return "none";
+  const c = constOf(expr), given = c?.fval ? c.fval.fval : valueOf(c), call = last((expr.TypeCast?.arg ?? expr).FuncCall?.funcname);
+  if (c?.isnull) return "none";
+  if (given !== undefined) return typeof given === "boolean" ? (given ? "yes" : "no") : given === "" ? "empty text" : String(given).length <= 60 ? String(given) : null;
+  if (/^now$|^timezone$/.test(call ?? "") || expr.SQLValueFunction) return "the time it is";
+  return /^(?:gen_random_uuid|uuid_generate_v4)$/.test(call ?? "") ? "a new id" : null;
+}
+// What keeps two rows from being the same, a constraint or an index, by name
+function uniqueAt(history, end, table, name) {
+  const of = (c, column, made, item) => { const keys = column ? [column] : svals(c.keys); return c.contype === "CONSTR_UNIQUE" && (c.conname ?? `${made}_${keys.join("_")}_key`) === name ? { table: made, keys, item } : null; };
+  return lookBack(history, end, (item) => {
+    const { node, stmt: st } = item.s, made = relOf(st);
+    if (table && tableDropped(item.s, table)) return true;
+    if (node === "DropStmt" && droppedHere(st, "OBJECT_INDEX", name)) return true;
+    if (table && made !== table) return undefined;
+    if (node === "IndexStmt" && st.unique && (st.idxname ?? "") === name && !st.whereClause) return { table: made, keys: (st.indexParams ?? []).map((p) => p.IndexElem?.name).filter(Boolean), item };
+    const inside = (def) => (def?.constraints ?? []).map((c) => of(c.Constraint, def.colname, made, item)).find(Boolean);
+    if (node === "CreateStmt") return (st.tableElts ?? []).map((e) => (e.Constraint ? of(e.Constraint, null, made, item) : inside(e.ColumnDef))).find(Boolean) ?? undefined;
+    if (node === "AlterTableStmt") for (const c of cmdsOf(st).reverse()) {
+      if (c.subtype === "AT_DropConstraint" && c.name === name) return true;
+      const found = c.def?.Constraint ? of(c.def.Constraint, null, made, item) : inside(c.def?.ColumnDef);
+      if (found) return found;
+    }
+    return undefined;
+  });
 }
 const triggerAt = (history, end, table, name) => lookBack(history, end, (item) => {
   const { node, stmt: st } = item.s;
@@ -316,6 +360,7 @@ export function sqlLines({ added, older }) {
       case "IndexStmt": {
         const table = relOf(st), keys = (st.indexParams ?? []).map((p) => p.IndexElem?.name);
         if (!st.unique || !keys.length || madeHere.has(table)) return;
+        if (!st.whereClause && keys.every(Boolean) && takeDrop("unique", (d) => d.table === table && String([...d.keys].sort()) === String([...keys].sort()))) return;
         out.push(line(item, `${T(table)}: ${keys.every(Boolean) ? quoted(keys) : "one more thing"}: no two rows the same${st.whereClause ? ", for some rows" : ""}`, { on: `table:${table}`, ...(st.whereClause || !keys.every(Boolean) ? { plain: false } : {}) }));
         return;
       }
@@ -352,19 +397,25 @@ export function sqlLines({ added, older }) {
           } else if (c.subtype === "AT_DropConstraint") {
             const def = constraintAt(history, at, table, c.name);
             const link = linkAt(history, at, table, c.name);
-            if (link) { dropped({ kind: "link", table, name: c.name, keys: link.keys, act: link.act, wasItem: link.item, item }); continue; }
+            if (link) { dropped({ kind: "link", table, name: c.name, keys: link.keys, act: link.act, to: link.to, wasItem: link.item, item }); continue; }
+            const only = uniqueAt(history, at, table, c.name);
+            if (only) { dropped({ kind: "unique", table, name: c.name, keys: only.keys, wasItem: only.item, item }); continue; }
             if (def && !def.check) { unread = true; continue; }
             dropped({ kind: "check", table, name: c.name, check: def?.check ?? null, limit: def?.check ? checkLimit(def.check) : null, wasItem: def?.item ?? null, item, known: !!def });
           } else if (c.subtype === "AT_AddConstraint" && c.def?.Constraint?.contype === "CONSTR_UNIQUE") {
             const keys = svals(c.def.Constraint.keys);
-            if (keys.length) out.push(line(item, `${T(table)}: ${quoted(keys)}: no two rows the same`, { on }));
+            if (keys.length) { if (!takeDrop("unique", (d) => d.table === table && String([...d.keys].sort()) === String([...keys].sort()))) out.push(line(item, `${T(table)}: ${quoted(keys)}: no two rows the same`, { on })); }
             else unread = true;
           } else if (c.subtype === "AT_AddConstraint" && c.def?.Constraint?.contype === "CONSTR_FOREIGN") {
             const def = c.def.Constraint, keys = svals(def.fk_attrs), old = takeDrop("link", (d) => d.table === table && String(d.keys) === String(keys));
             // Made again: what differs is what happens to its rows
-            if (old) { if (old.act !== actOf(def)) out.push(line(item, `${T(table)}, when its ${T(def.pktable.relname)} row is deleted`, { before: ACTS[old.act], after: ACTS[actOf(def)], was: old.wasItem, on })); continue; }
+            if (old) { if (old.to && old.to !== def.pktable.relname) out.push(line(item, `${T(table)}: ${quoted(keys)} must be in`, { before: T(old.to), after: T(def.pktable.relname), was: old.wasItem, on })); if (old.act !== actOf(def)) out.push(line(item, `${T(table)}, when its ${T(def.pktable.relname)} row is deleted`, { before: ACTS[old.act], after: ACTS[actOf(def)], was: old.wasItem, on })); continue; }
             out.push(line(item, `${T(table)}: ${quoted(keys)} must be in ${T(def.pktable.relname)}`, { on }));
-          } else if (c.subtype === "AT_ColumnDefault") out.push(line(item, `${T(table)}: “${column}”, value when left empty: changed`, { was: columnAt(history, at, table, column)?.item, plain: false, on }));
+          } else if (c.subtype === "AT_ColumnDefault") {
+            const old = defaultAt(history, at, table, column), [b, a] = [old ? defaultSaid(old.expr) : "none", defaultSaid(c.def ?? null)], was = old?.item ?? columnAt(history, at, table, column)?.item;
+            if (old && a !== null && a === b) continue;
+            out.push(a !== null && b !== null && (old || c.def) ? line(item, `${T(table)}: “${column}”, value when left empty`, { before: b, after: a, was, on }) : line(item, `${T(table)}: “${column}”, value when left empty: changed`, { was, plain: false, on }));
+          }
           else if (c.subtype === "AT_AlterColumnType") {
             out.push(kindLine(item, table, column, columnsAt(history, at, table)?.get(column)?.type ?? null, typeOf(c.def?.ColumnDef), columnAt(history, at, table, column)?.item));
           } else if (c.subtype !== "AT_ValidateConstraint" && c.subtype !== "AT_ChangeOwner") unread = true;
@@ -384,7 +435,10 @@ export function sqlLines({ added, older }) {
       }
       case "DropStmt": {
         const named = (st.objects ?? []).map((o) => (o.List ? svals(o.List.items) : svals(o.ObjectWithArgs?.objname)));
-        if (st.removeType === "OBJECT_INDEX") return;
+        if (st.removeType === "OBJECT_INDEX") {
+          for (const parts of named) { const only = uniqueAt(history, at, null, parts.at(-1)); if (only) dropped({ kind: "unique", table: only.table, name: parts.at(-1), keys: only.keys, wasItem: only.item, item }); }
+          return;
+        }
         if (st.removeType === "OBJECT_POLICY") {
           for (const parts of named) {
             const [table, name] = parts.slice(-2);
@@ -462,6 +516,8 @@ export function sqlLines({ added, older }) {
       case "SelectStmt": {
         // SELECT 1, a migration with nothing to do, changes nothing
         if (!st.fromClause && !st.intoClause && st.targetList?.length && st.targetList.every((t) => t.ResTarget?.val?.A_Const)) return;
+        const ends = st.targetList?.length === 1 ? st.targetList[0].ResTarget?.val?.FuncCall : null;
+        if (ends && svals(ends.funcname).join(".") === "cron.unschedule") { const name = valueOf(constOf(ends.args?.[0])); out.push(line(item, `Scheduled job ${typeof name === "string" ? `“${name}” ` : ""}removed`)); return; }
         const job = scheduled(st), runs = st.targetList?.length === 1 && !st.fromClause ? last(st.targetList[0].ResTarget?.val?.FuncCall?.funcname) : null;
         out.push(job ? line(item, `Scheduled job “${job.name}”`, { after: job.when }) : runs ? line(item, `Runs ${runs} once`) : notRead(item));
         return;
@@ -477,6 +533,14 @@ export function sqlLines({ added, older }) {
         const was = takeDrop("function", (d) => d.name === name)?.def ?? functionAt(history, at, name);
         if (was && squash(was.item.s.text) === squash(item.s.text)) return;
         out.push(line(item, `Function ${name}: ${was ? "changed" : "new"}`, { was: was?.item, plain: false, on }));
+        return;
+      }
+      // alter function … set search_path = '': how it is looked up, not what it does
+      case "AlterFunctionStmt": {
+        const set = (st.actions ?? []).map((a) => a.DefElem), name = last(st.func?.objname);
+        if (set.length && set.every((d) => d?.defname === "set")) return;
+        const definer = set.length === 1 && set[0]?.defname === "security" ? set[0].arg?.Boolean?.boolval ?? set[0].arg?.boolval ?? false : null;
+        out.push(name && definer !== null ? line(item, `Function ${name}: runs with ${definer ? "its maker’s permissions" : "the permissions of whoever calls it"}`, { on: `function:${name}` }) : notRead(item));
         return;
       }
       case "AlterEnumStmt": {
@@ -517,6 +581,7 @@ export function sqlLines({ added, older }) {
     if (d.used) continue;
     // Another rule of the change lets the same people in
     if (d.kind === "policy" && joined.has(`${d.table}\n${d.name}`)) continue;
+    if (d.kind === "unique") { if (d.keys.length) out[d.slot] = line(d.item, `${tableName(d.table)}: ${quoted(d.keys)}: two rows may be the same now`, { was: d.wasItem, on: `table:${d.table}` }); continue; }
     if (d.kind === "link") { out[d.slot] = line(d.item, `${tableName(d.table)}: ${quoted(d.keys)} no longer has to be in another table`, { was: d.wasItem, on: `table:${d.table}` }); continue; }
     if (d.kind === "policy") out[d.slot] = d.def ? policyLine(d.item, d.table, d.def.st, null, d.def.item) : line(d.item, `${tableName(d.table)}: access rule “${d.name}” removed`, { on: `table:${d.table}` });
     else if (d.kind === "check") out[d.slot] = d.known ? checkLine(d.item, d.table, d.check, null, d.wasItem, d.name) : line(d.item, `${tableName(d.table)}: constraint “${d.name}” removed`, { on: `table:${d.table}` });

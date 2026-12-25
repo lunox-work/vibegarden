@@ -24,8 +24,16 @@ function which(node) {
   const expr = node?.A_Expr;
   if (expr && expr.kind === "AEXPR_OP" && names(expr.name).join() === "=") {
     if ((isUid(expr.lexpr) && columnOf(expr.rexpr)) || (isUid(expr.rexpr) && columnOf(expr.lexpr))) return ["their own"];
+    const role = names(bare(once(expr.lexpr))?.FuncCall?.funcname).join(".") === "auth.role" ? constOf(expr.rexpr)?.sval?.sval : null;
+    if (role === "authenticated") return ["all of them, once signed in"];
+    // published = true, status = 'live': those it is so of
+    const column = columnOf(expr.lexpr), held = constOf(expr.rexpr);
+    if (column && held?.boolval) return [`those ${held.boolval.boolval ? "" : "not "}${column.replace(/^is_/, "").replace(/_/g, " ")}`];
+    if (column && /^[\w -]{1,40}$/.test(held?.sval?.sval ?? "")) return [`those with ${column.replace(/_/g, " ")} “${held.sval.sval}”`];
     return null;
   }
+  const test = node?.NullTest;
+  if (test?.nulltesttype === "IS_NOT_NULL" && isUid(test.arg)) return ["all of them, once signed in"];
   const call = node?.FuncCall;
   if (call && names(call.funcname).at(-1) === "has_role" && call.args?.length === 2 && isUid(call.args[0])) {
     const role = constOf(call.args[1])?.sval?.sval;
@@ -34,7 +42,7 @@ function which(node) {
   const bool = node?.BoolExpr;
   if (bool?.boolop === "OR_EXPR") {
     const parts = bool.args.map(which);
-    return parts.every(Boolean) ? [...new Set(parts.flat())] : null;
+    return parts.every(Boolean) ? [...new Set(parts.flat())].sort((a, b) => a.startsWith("those ") - b.startsWith("those ")) : null;
   }
   return null;
 }
@@ -58,7 +66,7 @@ export function policyWords(stmt) {
   const conditions = [stmt.qual, stmt.with_check].filter(Boolean);
   if (conditions.length === 2 && JSON.stringify(strip(conditions[0])) !== JSON.stringify(strip(conditions[1]))) return { what, value: null };
   const who = whom(stmt.roles), said = conditions.length ? which(conditions[0]) : null;
-  return { what, value: who && said ? `${who}: ${said.join(" and ")}` : null };
+  return { what, value: who && said ? `${who}: ${said.map((part) => (who === WHO.authenticated ? part.replace(", once signed in", "") : part)).join(" and ")}` : null };
 }
 // A node without where it is written, to compare two
 function strip(node) {

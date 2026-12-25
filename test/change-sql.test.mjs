@@ -155,7 +155,7 @@ create policy "Team can add" on public.projects for insert with check (is_member
     "Projects: status, allowed values: Now open, done",
     "Projects: “owner_id” and “name”: no two rows the same",
     "Projects: “owner_id” must be in Profiles",
-    "Projects: “note”, value when left empty: changed [SQL]",
+    "Projects: “note”, value when left empty: none → x",
     "Projects: “note”, kind of value: changed [SQL]",
     "Projects: column “note” renamed “notes”",
     "Projects: table renamed “boards”",
@@ -222,4 +222,34 @@ create table if not exists public.projects (id uuid);
   const first = await linesOf(BASE, added);
   assert.deepEqual(said(first), ["Notes: new table", "Notes: body, max length: 500 → 2000"], "a table already made says nothing");
   assert.deepEqual(await linesOf(BASE, added), first);
+});
+
+test("a unique index, a file bucket opened, and what goes with a row that goes", async () => {
+  const lines = async (sql) => said(await linesOf(BASE, { [NEW]: sql }));
+  assert.deepEqual(await lines("create unique index projects_name on public.projects (name);"), ["Projects: “name”: no two rows the same"]);
+  assert.deepEqual(await lines("update storage.buckets set public = true where id = 'photos';"), ["File bucket “photos”: now public"]);
+  const link = (then) => `alter table public.projects drop constraint if exists projects_owner; alter table public.projects add constraint projects_owner foreign key (owner_id) references auth.users(id)${then};`;
+  assert.deepEqual(said(await linesOf({ ...BASE, "supabase/migrations/20260102_link.sql": link("") }, { [NEW]: link(" on delete cascade") })), ["Projects, when its Users row is deleted: not allowed → deleted too"]);
+});
+
+test("what a column is given, where it must be, and what may now be twice", async () => {
+  const older = { "supabase/migrations/20260101_a.sql": "create table users (id uuid primary key);\ncreate table profiles (id uuid primary key);\ncreate table posts (id uuid primary key, author uuid references users(id), slug text unique, status text not null default 'draft', open boolean default false);\ncreate unique index one_author on posts (author);" };
+  assert.deepEqual(said(await linesOf(older, { [NEW]: `
+alter table posts alter column status set default 'live';
+alter table posts alter column open drop default;
+alter table posts drop constraint posts_author_fkey;
+alter table posts add constraint posts_author_fkey foreign key (author) references profiles(id);
+alter table posts drop constraint posts_slug_key;
+drop index one_author;
+alter function public.has_role(uuid) set search_path = '';
+select cron.unschedule('digest');
+` })), [
+    "Posts: “status”, value when left empty: draft → live",
+    "Posts: “open”, value when left empty: no → none",
+    "Posts: “author” must be in: Users → Profiles",
+    "Posts: “slug”: two rows may be the same now",
+    "Posts: “author”: two rows may be the same now",
+    "Scheduled job “digest” removed",
+  ]);
+  assert.deepEqual(said(await linesOf(older, { [NEW]: "alter table posts drop constraint posts_slug_key;\ncreate unique index posts_slug on posts (slug);" })), [], "kept by an index now");
 });
