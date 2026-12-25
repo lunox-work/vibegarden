@@ -135,3 +135,35 @@ test("one cause is one line, and what is put round or beside something says so",
   add(await said(list("list-style:none"), list("")), ["Page: Item “Fast answers” and 1 more: bullets added"]);
   assert.deepEqual(found, wanted);
 });
+
+// More of the same, from another round of probes the same day
+test("a change beside another is still said, and what only moved along says nothing", async () => {
+  const side = async (body) => { const html = `<style>body{margin:0;font:16px Arial}.card{border:1px solid #ccc;padding:16px;background:#fff}th,td{border-bottom:1px solid #ddd;padding:12px;text-align:left}p,h2,h3{margin:0}</style>${body}`; return { parts: await partsOf(html), shot: await shotOf(browser, html) }; };
+  const said = async (before, after) => { const [a, b] = [await side(before), await side(after)], pixels = pixelsBoth(a.shot, b.shot); return changesBetween(a.parts, b.parts, { pixels, areas: areasOf(pixels) }).flatMap((g) => g.lines.map((l) => `${g.name}: ${l.text}`)); };
+  const found = [], wanted = [], add = (lines, want) => { found.push(lines); wanted.push(want); };
+  // A card with a shadow goes down whole
+  const shaded = (more) => `<main style="padding:24px">${more}<div style="padding:24px;box-shadow:0 4px 12px rgba(0,0,0,.2)"><h3>Plan</h3><p>Free</p></div></main>`;
+  add(await said(shaded(""), shaded("<p>New note</p>")), ["Page: “New note” added"]);
+  // A header's line is its own, and none of what is under it
+  const top = (colour) => `<header style="height:56px;border-bottom:1px solid ${colour}"><b>Acme</b></header><main><p>One</p></main>`;
+  add(await said(top("#e5e7eb"), top("#6b7280")), ["Page: Header border colour changed"]);
+  // A sidebar's width hides nothing else, and it is as tall as its page
+  const app = (aside, header, more = "") => `<div style="display:flex;min-height:100vh"><aside style="width:${aside}px;background:#eef">Menu</aside><main style="flex:1"><header style="height:${header}px;background:#fee"><b>Acme</b></header><h2 style="${more}">Plans</h2><p>For a team</p></main></div>`;
+  add(await said(app(200, 60), app(260, 80)), ["Page: Sidebar wider, 200 → 260 px", "Page: Header taller, 60 → 80 px"]);
+  // Rows of a table
+  const names = ["Ana", "Ben", "Cy"], table = (cell, css = "") => `<style>td{${css}}</style><table style="width:600px"><tr><th>Name</th><th>Role</th></tr>${names.map((name) => `<tr>${cell(name)}<td>Viewer</td></tr>`).join("")}</table>`;
+  const plain = (name) => `<td>${name}</td>`;
+  add(await said(table(plain), table(plain, "padding:4px 12px")), ["Table: “Ana” and 5 more: less space inside"]);
+  add(await said(table(plain), `<table style="width:600px"><tr><th>Name</th><th>Role</th></tr><tr><td colspan="2">Nobody yet</td></tr></table>`), ["Table: Row “Ana Viewer” removed", "Table: Row “Ben Viewer” removed", "Table: Row “Cy Viewer” removed", "Table: Row “Nobody yet” added"]);
+  add(await said(table(plain), table((name) => `<td><a href="/${name}">${name}</a></td>`)), ["Table: Link “Ana” and 2 more: now a link; underlined; colour changed"]);
+  // Put round, numbered, chosen, and edited twice
+  const plans = "<h2>Plans</h2><p>Pick one that fits</p><div class=\"card\"><h3>Free</h3><p>For one person</p></div>";
+  add(await said(`<main style="padding:24px">${plans}</main>`, `<main style="padding:24px"><div class="card">${plans}</div></main>`), ["Page: Box added round “Plans”"]);
+  const steps = (tag) => `<${tag} style="${tag === "ul" ? "list-style:none" : ""}"><li>Sign up</li><li>Pay</li></${tag}>`;
+  add(await said(steps("ul"), steps("ol")), ["Page: Item “Sign up” and 1 more: numbers added"]);
+  const tabs = (on) => `<div role="tablist">${["Account", "Password"].map((name) => `<button role="tab" aria-selected="${name === on}" style="background:${name === on ? "#fff" : "#ddd"};border:0;padding:8px">${name}</button>`).join("")}</div>`;
+  add(await said(tabs("Account"), tabs("Password")), ["Page: Button “Account”: no longer chosen", "Page: Button “Password”: now chosen"]);
+  const words = (n, end) => `<p style="width:600px">Today ${n} hundred shops use Acme to plan their week, pay their people and answer their customers within ${end}.</p>`;
+  add(await said(words("four", "an hour"), words("six", "a day")), ["Page: “Today four hundred…” → “Today six hundred…” and “…within an hour.” → “…within a day.”"]);
+  assert.deepEqual(found, wanted);
+});

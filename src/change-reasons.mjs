@@ -14,7 +14,7 @@ export const far = (x, y, least = 1) => [Math.abs(x) >= least && `${Math.abs(who
 const cameOr = (name) => (a, b) => (!a ? `${name} added` : !b ? `${name} removed` : `${name} changed`);
 const SIDE = { center: "in the middle", right: "to the right", end: "to the right", justify: "to both sides" };
 const RARE = {
-  mark: (a, b) => (!a ? "bullets added" : !b ? "bullets removed" : "bullets changed"),
+  mark: (a, b) => { const of = /^(?:decimal|lower|upper|cjk|[\w-]*(?:roman|alpha|latin))/.test(b || a) ? "numbers" : "bullets"; return !a ? `${of} added` : !b ? `${of} removed` : `${of} changed`; },
   italic: (a, b) => (b ? "now italic" : "no longer italic"),
   letters: (a = 0, b = 0) => (b > a ? "letters further apart" : "letters closer together"),
   lines: (a, b) => (a && b ? (b > a ? "lines further apart" : "lines closer together") : null),
@@ -233,7 +233,7 @@ export function reasonsAt({ A: _, B, pixels, fonts, styles, phrases, told = new 
   for (const x of here) {
     const a = x.with, inside = meet(x.b, box) || meet(a.b, was);
     // Words of a part that is told by what it holds, as an item is
-    if (inside && a.x !== x.x && (a.x || x.x)) { if (fullOf(a) !== fullOf(x)) said.push({ part: x, said: [], words: [fullOf(a), fullOf(x)], was: a, now: x }); continue; }
+    if (inside && a.x !== x.x && (a.x || x.x) && fullOf(a) !== fullOf(x)) { said.push({ part: x, said: [], words: [fullOf(a), fullOf(x)], was: a, now: x }); continue; }
     // Beside a part, what is drawn round it
     const own = inside ? [...rare(a.style.m, x.style.m), ...runs(a, x), ...shapes(a, x, styles), ...phrases(a, x)] : phrases(a, x, false).filter((one) => /^shadow/.test(one));
     if (own.length) said.push({ part: x, said: [...new Set(own)].slice(0, 3), was: a, now: x });

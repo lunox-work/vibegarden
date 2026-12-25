@@ -116,6 +116,7 @@ Open problems found on real-app runs ([first run](runs/2026-12-05-first-real-run
 - **What code can newly do is told by the calls it spells out.** A refusal through a helper of a package (`auth.protect()`), a table reached through a library that names it otherwise, or an address put together from parts says only "changed". So does a condition, a filter or a sort: the line opens on its code.
 
 - **A `DO` block in a migration is not read.** It says "1 statement not read" and opens on its SQL: what it does depends on the database it runs in.
+- **Some changes on the server only say “changed”.** A filter by owner that is dropped, a client with more rights put in the place of another, a webhook's signature no longer checked, and code put in a `try` or a helper of its own all read “/api/projects: changed”, opening on the code (`src/change-backend.mjs`). The first three matter and have no words yet. *Proposed:* say who a query is limited to, as a policy's line does.
 
 - **Past a phone, a page's own history that can't be read says nothing.** Beside an open page the list down the left is Changes filtered to the page, which needs no read of its own; the page's own history (its timeline and Live) is read as before, and where that read fails or runs out of time, its words and **Try again** are drawn only in the phone's sheet, hidden on a wider screen. The timeline layover falls back to the app's list. Proposed fix: say it, with **Try again**, at the head of the timeline layover while a page is open.
 

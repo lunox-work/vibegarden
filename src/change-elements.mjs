@@ -47,10 +47,12 @@ export function partsIn({ width, tallest }) {
   function styleOf(css, [wide, high] = [px(css.width), px(css.height)], round = 0, ink = css.color) {
     // No corner is rounder than half the shorter side
     const most = Math.min(wide, high) / 2 || Infinity, corner = (v) => Math.min(most, /%/.test(v) ? parseFloat(v) * Math.min(wide, high) / 100 : parseFloat(v) || 0), kinds = [...new Set(["Top", "Right", "Bottom", "Left"].map((s) => (px(css[`border${s}Width`]) ? css[`border${s}Style`] : "none")))].filter((v) => v !== "none" && v !== "solid").join(" ");
+    // A picture seen through the words is their colour, and no background
+    const through = (css.backgroundClip || css.webkitBackgroundClip) === "text" && css.backgroundImage !== "none";
     const sides = ["Top", "Right", "Bottom", "Left"], border = sides.map((s) => (css[`border${s}Style`] === "none" || clear(css[`border${s}Color`]) ? 0 : px(css[`border${s}Width`])));
     const style = {
-      f: css.fontFamily.split(",")[0].replace(/["']/g, "").trim(), z: px(css.fontSize), w: Number(css.fontWeight) || 400, c: tint(ink), u: css.textDecorationLine === "none" ? "" : css.textDecorationLine,
-      g: clear(css.backgroundColor) ? "" : tint(css.backgroundColor), i: css.backgroundImage === "none" ? "" : css.backgroundImage.replace(/url\(["']?([^"')]*)["']?\)/g, "url($1)").replace(/\b(?:rgba?|hsla?|oklch|oklab|lch|lab|color)\([^()]*\)/g, tint),
+      f: css.fontFamily.split(",")[0].replace(/["']/g, "").trim(), z: px(css.fontSize), w: Number(css.fontWeight) || 400, c: through ? css.backgroundImage : tint(ink), u: css.textDecorationLine === "none" ? "" : css.textDecorationLine,
+      g: clear(css.backgroundColor) ? "" : tint(css.backgroundColor), i: css.backgroundImage === "none" || through ? "" : css.backgroundImage.replace(/url\(["']?([^"')]*)["']?\)/g, "url($1)").replace(/\b(?:rgba?|hsla?|oklch|oklab|lch|lab|color)\([^()]*\)/g, tint),
       b: border, bc: sides.filter((_, n) => border[n]).map((s) => tint(css[`border${s}Color`])).join(" "), r: Math.max(round, Math.round(["TopLeft", "TopRight", "BottomRight", "BottomLeft"].reduce((sum, c) => sum + corner(css[`border${c}Radius`]), 0) * 2.5) / 10), h: shadow(css.boxShadow),
       ...(kinds ? { bk: kinds } : {}),
       o: Math.round(css.opacity * veil.o * 100) / 100, d: sides.map((s) => px(css[`padding${s}`])),
@@ -192,10 +194,15 @@ export function partsIn({ width, tallest }) {
       else if (!label && !words && /^(?:switch|checkbox|radio)$/.test(el.getAttribute("role") ?? "")) { const near = besideIt(el); if (near) part.n = near; }
       if (id) part.id = id;
       if (tag === "IMG" && el.currentSrc) part.i = /^blob:/.test(el.currentSrc) ? "here" : /^data:/.test(el.currentSrc) ? `here ${el.currentSrc.length} ${printOf(el.currentSrc)}` : el.currentSrc;
-      if (kind === "picture" && tag !== "IMG") part.d = printOf(tag === "SVG" ? el.innerHTML.replace(/\s(?:id|class|data-[\w-]+)="[^"]*"|url\(["']?#[^)]*\)|href="#[^"]*"/g, "").replace(/\s+/g, " ").slice(0, 20000) : window.__vibegardenDrawn?.get(el) || (el.currentSrc || el.src || "").replace(location.origin, "")); // each version has a port of its own
+      if (kind === "picture" && tag !== "IMG") part.d = printOf(tag === "SVG" ? `${[css.fill === "none", css.stroke === "none", css.strokeWidth].join(" ")} ${el.innerHTML}`.replace(/\s(?:id|class|data-[\w-]+)="[^"]*"|url\(["']?#[^)]*\)|href="#[^"]*"/g, "").replace(/\s+/g, " ").slice(0, 20000) : window.__vibegardenDrawn?.get(el) || (el.currentSrc || el.src || "").replace(location.origin, "")); // each version has a port of its own
       // Ticked, chosen or on, or not: what it is set to is no words of it
       const set = tag === "INPUT" ? { checkbox: "ticked", radio: "chosen" }[el.type] : { switch: "on", checkbox: "ticked", radio: "chosen" }[el.getAttribute("role")];
       if (set && (kind === "field" || el.hasAttribute("aria-checked"))) part.q = [set, (tag === "INPUT" ? el.checked : el.getAttribute("aria-checked") === "true") ? 1 : 0];
+      // A tab, and a button that stays pressed
+      if (!part.q && el.hasAttribute("aria-selected")) part.q = ["chosen", el.getAttribute("aria-selected") === "true" ? 1 : 0];
+      if (!part.q && kind === "button" && /^(?:true|false)$/.test(el.getAttribute("aria-pressed") ?? "")) part.q = ["pressed", el.getAttribute("aria-pressed") === "true" ? 1 : 0];
+      // A row's own cells: one with two lines in it is still one
+      if (tag === "TR") part.cells = el.cells.length;
       if (tag === "INPUT" && el.type === "range") part.q = ["at", el.value];
       // A field's own label, the words a rule from the code names it by
       // (change-pins.mjs); a field set in it says nothing of it
