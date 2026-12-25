@@ -155,12 +155,31 @@ let selFx = null;
 
 // ---------- Helpers ---------------------------------------------------------------------------
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+// A page of the app, wherever one is named by its address: a leaf, one half of
+// it in the light
+const PAGE = '<path class="lit" d="M13.9 1.3c.5 0 .8.3.8.8.3 4.3-.5 7.9-2.9 10.3-2.5 2.5-6.3 2.8-8.7.6C.8 10.7 1 7 3.4 4.7 5.8 2.3 9.5 1.4 13.9 1.3Z"/><path d="M14.65 1.7c.4 4.5-.4 8.2-2.85 10.7-2.5 2.5-6.3 2.8-8.7.6C5.2 9.3 9.2 5.3 14.65 1.7Z"/>';
+function pageMark() {
+  const mark = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  for (const [name, value] of Object.entries({ class: "page-mark", viewBox: "0 0 16 16", "aria-hidden": "true" })) mark.setAttribute(name, value);
+  mark.innerHTML = PAGE;
+  return mark;
+}
 // The page a node is. Every node is a page for now; a test hung on one
 const pageOfNode = (n) => (n.type === "page" ? n : model.byId.get(n.page) ?? model.pages.find((p) => p.path === n.path) ?? model.root.page);
 function selectedPage() { if (!selected || !model || model.empty) return null; const n = model.byId.get(selected); return n ? pageOfNode(n) : null; }
 
 // Whether the pointer was used last, on the root for viewer.css: a focus ring
 // is for the keyboard, and a button pressed, or given the focus after a
-// press, shows none. Any key but a modifier brings the rings back
+// press, shows none
 addEventListener("pointerdown", () => { document.documentElement.dataset.pointer = ""; }, true);
-addEventListener("keydown", (e) => { if (!["Shift", "Control", "Alt", "Meta"].includes(e.key)) delete document.documentElement.dataset.pointer; }, true);
+// Only a key that moves the focus brings the ring: Tab, or another that did move it (the arrows along a
+// list). Not a shortcut, a screenshot's among them, Escape or typing, which leave it where a press put it
+document.documentElement.dataset.pointer = "";
+addEventListener("keydown", (e) => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const byKeys = () => { delete document.documentElement.dataset.pointer; };
+  if (e.key === "Tab") return byKeys();
+  if (!/^(Arrow|Home|End|Page)/.test(e.key)) return;
+  const was = document.activeElement;
+  setTimeout(() => { if (document.activeElement !== was) byKeys(); });
+}, true);

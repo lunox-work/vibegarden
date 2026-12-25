@@ -40,7 +40,7 @@ A change that adds a database migration (in `supabase/migrations`, `prisma/migra
 
 A page that a change added or removed says **New** or **Removed**, and opens beside an empty frame. That comes from the routes of both revisions, never from how a page failed to open.
 
-Where several pages of a change showed the same content, such as one screen asking for a setting before any page opens, they stand once under all their names, saying “All 4 pages showed the same content, so it is here once.” Menus around the content don’t count; a different heading, dialog or listed change keeps a page apart.
+Where several pages of a change showed the same content, such as one screen asking for a setting before any page opens, they stand once, as “/docs/*” where they are all the changed pages under that address, or else under all their names. Menus around the content don’t count; a different heading, dialog or listed change keeps a page apart.
 
 ## An open page's changes
 

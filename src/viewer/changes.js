@@ -334,6 +334,7 @@ function markPageHere(here) {
   line.classList.toggle("of-change", !!whole);
   line.firstElementChild.textContent = whole ? WHOLE_WORDS.line : "In page";
   if (code.textContent !== name) code.textContent = code.title = name;
+  if (!line.querySelector(".page-mark")) code.before(pageMark());
 }
 // Which version an open page is showing, on its list as the app's own list says
 // it (markStops): the change open before and after, else the past version the
@@ -365,8 +366,6 @@ function markPageVersion() {
     if (mark.lastChild.textContent !== shown.words) mark.lastChild.textContent = shown.words;
     mark.title = new Date(li.dataset.when).toLocaleDateString(undefined, { dateStyle: "long" });
   }
-  timeRail.classList.remove("is-loading");
-  placeTimeRail();
 }
 // The change shown before and after: its card lit
 function markChangeShown() {
@@ -632,7 +631,6 @@ function turnChange(id, to) {
   else card.animate([at(0), at(90 * way)], { duration: TURN_MS, easing: "ease-in", fill: "forwards" }).finished.then(swap, swap);
 }
 
-const CHIPS = 3;
 const UNSURE = "Part of a page couldn’t be seen, so a change there may be missing here.";
 // On the button of a page the change brought or took away
 const CHIP_KIND = { new: "New", gone: "Removed" };

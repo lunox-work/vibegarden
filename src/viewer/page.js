@@ -71,7 +71,9 @@ function pictureFrame(step) {
     // Still shut after every way in: the padlock over it, as round the tree
     const wall = !sized.note && walledOff(node);
     if (wall) { empty.classList.add("wall"); empty.append(wallMark()); }
-    empty.append(el("code", null, node.path), el("h3", null, node.label));
+    const where = el("code", null, node.path);
+    where.prepend(pageMark());
+    empty.append(where, el("h3", null, node.label));
     const note = sized.note ?? (missing && hasSizes(node) && screenSize !== "desktop" ? `The ${SIZES[screenSize].toLowerCase()} picture is missing.` : null) ?? noteOf(node);
     empty.append(el("p", null, note));
     if (!sized.note) empty.append(...[noteLine(node), nextLine(node), wall ? wallTried(node) : null].filter(Boolean));

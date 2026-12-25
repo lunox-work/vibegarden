@@ -71,7 +71,9 @@ function fillPoint(n) {
   const more = tag.querySelector(":scope > .more");
   more.replaceChildren();
   if (PAGE_TEXT[p.status]) more.append(el("em", "st " + p.status, PAGE_TEXT[p.status]), el("span", "sep", "·"));
-  more.append(el("small", null, p.path));
+  const where = el("small", null, p.path);
+  where.prepend(pageMark());
+  more.append(where);
   n.tagW = 0;
 }
 // A new snapshot of the same journey: each page keeps its button, label and

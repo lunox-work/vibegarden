@@ -8,6 +8,8 @@ Since then (24 December 2026): over the two pages, what comes from the code look
 
 Since then (24 December 2026): in the card a rule is a line opening on its code, among the change's **Logic changes**, with no value cards; those are over the pages, and in the tree's place for a change on no page.
 
+Since then (25 December 2026): logic comes last. A page's rules stand under its two pictures, not over them, and what changed on none of a change's pages stands after all of them.
+
 A page that looks different opens as two pictures with what changed outlined. Logic that changed is only words: a rule from the code is one line ("Max upload size: 10 MB → 100 MB, from the code"), and a [behaviour example](2026-12-16-behavior-history-design.md) is two lists of values. This design shows a logic change as a Before and an After too, in whichever way suits it.
 
 ## What the person sees

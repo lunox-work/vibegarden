@@ -102,6 +102,21 @@ document.body.innerHTML = '<div style="height:100vh;display:flex"><nav style="wi
   assert.equal(home.alike, "same");
 });
 
+test("what is pinned to the window is pinned to the whole page in its picture: a sidebar goes down as far, a button at its foot stands at the page's", async (t) => {
+  const page = (foot) => `document.body.style.margin = "0";
+document.body.innerHTML = '<nav style="position:fixed;inset:0 auto 0 0;height:100vh;width:200px;display:flex;flex-direction:column;justify-content:space-between"><b>Menu</b><i>Me</i></nav><main style="margin-left:200px"><div style="height:2000px">Same</div><p>${foot}</p></main><div style="position:fixed;right:10px;bottom:12px;height:30px"><u style="position:fixed;right:10px;bottom:12px;height:30px">Chat</u></div><s style="position:fixed;top:0;right:0">Top</s>';`;
+  const { open } = await site(t, { "src/main.js": page("Old foot") }, { "src/main.js": page("New foot") });
+  const { after } = await open("/", "guest"), { chromium } = await import("playwright"), browser = await chromium.launch();
+  t.after(() => browser.close());
+  const tab = await browser.newPage({ viewport: { width: 1280, height: after.height } });
+  await tab.setContent(after.html);
+  const foot = await tab.locator("i").boundingBox();
+  assert.ok(after.height > 2000 && Math.abs(foot.y + foot.height - after.height) < 3, "its foot is the page's");
+  const chat = await tab.locator("u").boundingBox();
+  assert.equal(Math.round(after.height - chat.y - chat.height), 12, "as far from the foot as it was");
+  assert.equal((await tab.locator("s").boundingBox()).y, 0, "what is at the top stays");
+});
+
 test("a list read through POST is compared once settings.reads lets it through, and until then isn't said to be the same", async (t) => {
   const { createServer } = await import("node:http"), asked = [];
   const backend = createServer((req, res) => {
@@ -569,7 +584,7 @@ test("what changed stands in lines over the two pages, and a line lights its own
   const side = { as: "demo", html: "<p>Page", height: 3000 };
   const { page } = await viewer(t, () => ({ viewport: { width: 1280, height: 800 }, before: side, after: side, boxes: [{ x: 120, y: 120, w: 200, h: 30 }], groups: GROUPS, kind: "changed" }));
   const frame = await openFirst(page, "guest"), said = frame.locator(".changed-said");
-  await frame.getByText("Hover over a change to see it on the page.").waitFor();
+  await frame.getByText("Hover over a change to see it alone.").waitFor();
   assert.deepEqual((await said.locator("h3").allTextContents()).slice(0, 3), ["Page", "Plans", "Card 0"]);
   // Five lines over the two pages, in the order given: the places after them wait
   const places = () => said.locator("section:not([hidden])").count();
@@ -578,7 +593,8 @@ test("what changed stands in lines over the two pages, and a line lights its own
   const marks = (which, text) => frame.locator(".changed-side").nth(which).locator(`.changed-mark[data-said="${text}"]`).count();
   assert.deepEqual([await marks(0, "1.0"), await marks(1, "1.0"), await marks(0, "1.1"), await marks(1, "1.1")], [1, 0, 0, 1]);
   const seen = () => frame.locator(".changed-mark").evaluateAll((all) => all.filter((m) => getComputedStyle(m).opacity === "1").map((m) => m.dataset.said));
-  assert.ok(!(await seen()).includes("0.0"), "a mark of the whole page waits until it is pointed at");
+  await page.waitForFunction(() => [...document.querySelectorAll(".changed-mark")].every((m) => getComputedStyle(m).opacity === "1"));
+  assert.equal(new Set(await seen()).size, GROUPS.flatMap((g) => g.lines).length, "every change at once, the whole page's too");
   // Then the rest, at one click
   const plans = said.locator("section").nth(1);
   assert.equal(await said.locator(".changed-line:visible").count(), 5);
@@ -594,7 +610,110 @@ test("what changed stands in lines over the two pages, and a line lights its own
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 });
 
-test("a place too small to see is shown larger beside it: at once where nothing larger changed, else with its line", async (t) => {
+// Two pages of one box that went from the left to the right, and one that came
+const TWO = { viewport: { width: 1280, height: 800 }, before: { as: "demo", html: "<p>Old" }, after: { as: "demo", html: "<p>New" }, boxes: [{ x: 100, y: 100, w: 200, h: 100 }], kind: "changed",
+  groups: [{ name: "Page", before: null, after: null, lines: [{ text: "Box moved right", before: [[100, 100, 200, 100]], after: [[800, 100, 200, 100]] }, { text: "Link added", before: [], after: [[100, 500, 100, 40]] }] }] };
+const picture = (page, x) => page.evaluate((left) => { const c = document.createElement("canvas"); c.width = 1280; c.height = 800; const ctx = c.getContext("2d"); ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, 1280, 800); ctx.fillStyle = "#f00"; ctx.fillRect(left, 100, 200, 100); return c.toDataURL(); }, x);
+
+test("before and after stand side by side, under a divider, or as one that turns into the other; the way chosen is kept", async (t) => {
+  let pictures = null;
+  const asks = [], { page } = await viewer(t, (_, query) => { asks.push(query.get("moving")); return query.has("moving") ? { pictures, moves: [{ from: [100, 100, 200, 100], to: [800, 100, 200, 100], p: -1 }] } : TWO; });
+  pictures = [await picture(page, 100), await picture(page, 800)];
+  const frame = await openFirst(page, "guest"), opener = frame.getByRole("button", { name: /^Show before and after as: / }), choose = async (name) => { await opener.click(); await frame.getByRole("menuitemradio", { name, exact: true }).click(); }, windows = frame.locator(".changed-window"), grid = frame.locator(".changed-grid");
+  await opener.waitFor();
+  const at = () => windows.evaluateAll((all) => all.map((w) => Math.round(w.getBoundingClientRect().left)));
+  // One icon, for the way it is in; the three are in its menu
+  const menu = frame.getByRole("menu", { name: "Show before and after as" });
+  assert.equal(await opener.getAttribute("aria-label"), "Show before and after as: Side by side");
+  assert.equal(await menu.isVisible(), false);
+  await opener.press("Enter");
+  assert.deepEqual(await menu.getByRole("menuitemradio").evaluateAll((all) => all.map((i) => [i.textContent, i.getAttribute("aria-checked")])), [["Side by side", "true"], ["Slider", "false"], ["Morph", "false"]]);
+  await page.waitForFunction(() => document.activeElement.dataset.view === "side");
+  await page.keyboard.press("ArrowUp");
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.view), "morph");
+  await page.keyboard.press("Escape");
+  await menu.waitFor({ state: "hidden" });
+  assert.equal(await opener.evaluate((b) => b === document.activeElement), true, "and the comparison stays open");
+  assert.notEqual(...(await at()));
+  // Each change has its number, on its line and its places
+  assert.deepEqual(await frame.locator(".changed-line .changed-n").allTextContents(), ["1", "2"]);
+  assert.deepEqual(await frame.locator(".changed-side").last().locator(".changed-mark").evaluateAll((all) => all.map((m) => [m.dataset.said, m.textContent]).sort()), [["0.0", "1"], ["0.1", "2"]]);
+
+  // The divider: one over the other, neither loaded again
+  await frame.locator("iframe").evaluateAll((all) => all.forEach((f) => { f.mine = true; }));
+  await choose("Slider");
+  assert.equal(...(await at()));
+  const box = await frame.locator(".changed-divide").boundingBox(), cut = () => grid.evaluate((g) => Math.round(parseFloat(g.style.getPropertyValue("--cut"))));
+  assert.equal(await cut(), 50);
+  // How many changes are on each side, each counted once
+  const counts = () => frame.locator(".changed-count").allTextContents();
+  assert.deepEqual(await counts(), ["2 changes", "0 changes"]);
+  await page.mouse.move(box.x + box.width / 2, box.y + 200);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 4, box.y + 210, { steps: 3 });
+  await page.mouse.up();
+  await page.mouse.move(box.x + box.width * 0.9, box.y + 200);
+  assert.equal(await cut(), 25, "let go of, it stays");
+  assert.deepEqual(await counts(), ["1 change", "1 change"]);
+  // What is seen left of it is Before, right of it After
+  const side = (x) => page.evaluate(([px, py]) => { const all = [...document.querySelectorAll(".changed-window")]; return all.findIndex((w) => w.contains(document.elementFromPoint(px, py))); }, [box.x + box.width * x, box.y + 300]);
+  assert.deepEqual([await side(0.1), await side(0.6)], [0, 1]);
+  const knob = frame.getByRole("slider", { name: "How much of Before is shown" });
+  await knob.press("ArrowRight");
+  assert.equal(await cut(), 27);
+  await knob.press("Home");
+  assert.equal(await knob.getAttribute("aria-valuetext"), "0% Before with 0 changes, 100% After with 2 changes");
+  assert.deepEqual(await counts(), ["0 changes", "2 changes"]);
+  assert.deepEqual(await frame.locator(".changed-knob > .changed-count").evaluateAll((all) => all.map((c) => c.classList.contains("tight"))), [true, false], "no room at the edge");
+  assert.deepEqual(await frame.locator(".changed-count").evaluateAll((all) => all.map((c) => c.classList.contains("some"))), [false, true], "green where there are some");
+
+  // One into the other: drawn on its way, the real pages at both ends
+  assert.ok(!asks.includes("1"), "its pictures are asked for only now");
+  await choose("Morph");
+  await page.waitForFunction(() => document.querySelector(".changed-grid").dataset.at === "moving");
+  const range = frame.getByRole("slider", { name: "From before to after" }), to = (v) => range.evaluate((i, value) => { i.value = value; i.dispatchEvent(new Event("input", { bubbles: true })); }, v);
+  await to(500);
+  const red = (x) => frame.locator(".changed-turn canvas").evaluate((c, px) => [...c.getContext("2d").getImageData(px, 150, 1, 1).data].slice(0, 3).join(), x);
+  assert.deepEqual([await red(200), await red(550), await red(900)], ["255,255,255", "255,0,0", "255,255,255"], "half way, and nowhere else");
+  const rings = await frame.locator(".changed-rings .changed-mark").evaluateAll((all) => all.map((m) => [m.textContent, Number(m.style.opacity || 1)]));
+  assert.deepEqual(rings, [["1", 1], ["2", 0.5]]);
+  await to(1000);
+  assert.equal(await grid.getAttribute("data-at"), "after");
+  assert.deepEqual(await windows.evaluateAll((all) => all.map((w) => getComputedStyle(w).opacity)), ["0", "1"]);
+  assert.equal(await frame.locator(".changed-play button").count(), 0);
+  await page.waitForTimeout(300);
+  assert.equal(await range.inputValue(), "1000", "taken hold of, it waits");
+  await choose("Morph");
+  await page.waitForFunction(() => document.querySelector(".changed-play input").value !== "1000");
+  await to(1000);
+  // A press on the page goes over to the other and stays
+  await windows.last().click({ position: { x: 300, y: 300 } });
+  await page.waitForFunction(() => document.querySelector(".changed-grid").dataset.at === "before");
+  assert.equal(await frame.locator("iframe").evaluateAll((all) => all.filter((f) => f.mine).length), 2, "the same two frames in all three");
+
+  // Kept for the next
+  await page.reload();
+  await openFirst(page, "guest");
+  await page.waitForFunction(() => document.querySelector('.changed-menu [data-view="morph"]')?.getAttribute("aria-checked") === "true");
+});
+
+test("with no pictures to turn, the one page fades into the other; with one page alone there is nothing to choose", async (t) => {
+  const { page } = await viewer(t, (_, query) => (query.has("moving") ? {} : TWO));
+  const frame = await openFirst(page, "guest");
+  await frame.getByRole("button", { name: /^Show before and after as: / }).click();
+  await frame.getByRole("menuitemradio", { name: "Morph", exact: true }).click();
+  await page.waitForFunction(() => document.querySelector(".changed-grid").dataset.at === "fading");
+  const { page: other } = await viewer(t, () => ({ ...TWO, kind: "new", before: { absent: true, reason: "Didn’t exist yet" }, boxes: null, groups: undefined }));
+  await other.evaluate(() => localStorage.setItem("vibegarden:compare", "slider"));
+  await other.reload();
+  const alone = await openFirst(other, "guest");
+  await alone.getByText("Didn’t exist yet").waitFor();
+  await alone.locator("iframe").waitFor();
+  assert.equal(await alone.locator(".changed-views").isVisible(), false);
+  assert.notEqual(...(await alone.locator(".changed-window").evaluateAll((all) => all.map((w) => Math.round(w.getBoundingClientRect().left)))));
+});
+
+test("a place too small to see is shown larger beside it only while it or its line is pointed at", async (t) => {
   const side = { as: "demo", html: "<p>Page", height: 800 }, corner = [272, 208, 8, 8], line = (text, box) => ({ text, before: [box], after: [box] });
   const small = line("Table: top left corner drawn differently", corner), large = line("Colour changed", [100, 300, 400, 200]);
   const glasses = (frame) => frame.locator(".changed-close").evaluateAll((all) => all.map((g) => [getComputedStyle(g).opacity === "1", !!g.querySelector("iframe[sandbox='']")]));
@@ -605,14 +724,22 @@ test("a place too small to see is shown larger beside it: at once where nothing 
     return { page, frame };
   };
   const shows = (page) => page.waitForFunction(() => { const all = [...document.querySelectorAll(".changed-close")]; return all.length === 2 && all.every((g) => getComputedStyle(g).opacity === "1" && g.querySelector("iframe")); });
+  // At its usual size until the pointer is on it, on either page
   const alone = await opened([small]);
+  const outlined = (frame) => frame.locator(".changed-mark.small").evaluateAll((all) => all.map((m) => { for (const a of m.getAnimations()) a.finish(); return getComputedStyle(m).opacity; }));
+  assert.deepEqual(await glasses(alone.frame), [[false, false], [false, false]]);
+  assert.deepEqual(await outlined(alone.frame), ["1", "1"], "outlined, so it can be found");
+  await alone.frame.locator(".changed-mark").first().hover();
   await shows(alone.page);
   assert.deepEqual(await glasses(alone.frame), [[true, true], [true, true]]);
   // The place is in the middle of its glass
   assert.deepEqual(await alone.frame.locator(".changed-close iframe").first().evaluate((f) => { const m = new DOMMatrix(getComputedStyle(f).transform); return [276 * m.a + m.e, 212 * m.d + m.f]; }), [0, 0]);
-  // Beside something larger it waits, its page not yet drawn
+  await alone.page.mouse.move(2, 2);
+  await alone.page.waitForFunction(() => [...document.querySelectorAll(".changed-close")].every((g) => getComputedStyle(g).opacity === "0"));
+  // The same beside something larger, and from its line
   const both = await opened([large, small]);
   assert.deepEqual(await glasses(both.frame), [[false, false], [false, false]]);
+  assert.deepEqual(await outlined(both.frame), ["1", "1"]);
   await both.frame.getByRole("button", { name: small.text }).hover();
   await shows(both.page);
 });
@@ -643,18 +770,36 @@ test("pages of a change that showed the same content stand once under all their 
   await page.locator("#changesList .change-head").click();
   const parts = page.locator(".changed-part:visible"), shared = page.locator(".changed-shared");
   // Each comes in as the ones over it make room
-  for (let i = 0; i < 20 && await page.locator(".changed-part iframe").count() < 5; i++) { await parts.last().scrollIntoViewIfNeeded(); await page.waitForTimeout(100); }
+  for (let i = 0; i < 20 && await page.locator(".changed-part iframe").count() < 5; i++) { await parts.evaluateAll((all) => all.at(-1)?.scrollIntoView()); await page.waitForTimeout(100); }
   await page.waitForFunction(() => [...document.querySelectorAll(".changed-part")].filter((x) => !x.hidden).length === 3);
   assert.equal(await shared.count(), 1);
-  assert.equal(await shared.locator(".changed-message").innerText(), "All 3 pages showed the same content, so it is here once.");
+  assert.equal(await shared.locator(".changed-message").count(), 0);
   const names = await parts.filter({ has: shared }).locator(".changed-name").allInnerTexts();
   assert.equal(names.length, 3);
+  assert.equal(new Set(await parts.filter({ has: shared }).locator(".changed-name").evaluateAll((all) => all.map((x) => Math.round(x.getBoundingClientRect().top)))).size, 1, "along one line");
   for (const path of ["/blog", "/docs"]) assert.ok(!names.some((name) => name.includes(path)), `${path} stands apart`);
   assert.equal(await page.locator(".changed-by .change-chip").count(), 5, "each keeps its button");
   // A name under the first still opens its own page
   await shared.getByRole("button").first().click();
   await page.locator(".changed-page > .changed-grid iframe").waitFor();
   assert.notEqual(await page.locator("#pageHere").textContent(), "In page /");
+});
+
+test("pages with the same content under one address have one name, unless another changed page there differs", async (t) => {
+  const { changes, roles } = withChanges(sampleGraph()), paths = ["/docs", "/docs/api", "/docs/quickstart", "/pricing"];
+  const one = { ...changes.find((x) => x.pages?.length), pages: paths, pagesBehind: [], byPage: {} }, all = readyBut([one], roles, { going: false });
+  for (const [apart, expected] of [[["/pricing"], ["/docs/*"]], [["/pricing", "/docs/api"], []]]) {
+    const { page } = await viewer(t, (n, query) => ({ ...shown, kind: "gone", before: { html: `<main><h1>${apart.includes(query.get("path")) ? query.get("path") : "Same"}</h1></main>` }, after: { reason: "No longer a page", absent: true }, boxes: null }), all, { changes: [one] });
+    await page.evaluate(() => vibegardenTest.setRole("guest"));
+    if (!(await page.locator("#changesPanel").evaluate((p) => p.classList.contains("open")))) await page.locator("#changesToggle").click();
+    await page.locator("#changesList .change-head").click();
+    const parts = page.locator(".changed-part:visible");
+    for (let i = 0; i < 20 && await page.locator(".changed-part iframe").count() < 4; i++) { await parts.evaluateAll((all) => all.at(-1)?.scrollIntoView()); await page.waitForTimeout(100); }
+    await page.waitForFunction((n) => [...document.querySelectorAll(".changed-part")].filter((x) => !x.hidden).length === n, apart.length + 1);
+    const names = await parts.locator(".changed-name:visible").allInnerTexts();
+    assert.deepEqual(names.filter((name) => name.includes("*")), expected);
+    assert.equal(names.length, expected.length ? 2 : 4);
+  }
 });
 
 test("a change's card opens every page it changed before and after, asked for as they come near; one of the buttons over them leaves that page alone, and again brings them back", async (t) => {
@@ -739,6 +884,7 @@ test("a rule that changed is said as behind the scenes, over both pages with not
   const frame = page.locator(".changed-page");
   await frame.getByText("This page looks the same. The change is in a rule it follows.").waitFor();
   const rules = frame.locator(".changed-rules");
+  assert.ok(await frame.evaluate((f) => f.querySelector(".changed-grid").getBoundingClientRect().bottom <= f.querySelector(".changed-rules").getBoundingClientRect().top), "under the two pages");
   assert.deepEqual([await frame.locator("iframe").count(), await frame.locator(".changed-mark, .changed-around").count()], [2, 0]);
   // A limit: two cards to scale, its code folded
   const limit = rules.locator(".rule-item").nth(0);
@@ -839,6 +985,7 @@ test("a date in Changes moves the tree, and the card opens the change wherever i
   assert.deepEqual((await pills.allInnerTexts()).sort(), ["Behind the scenes", "Home", "Pricing", "Pricing"]);
   assert.equal(await page.locator(".changed-by .change-chip.logic").count(), 2);
   assert.match(await rulesOver.innerText(), /Weekly emails limit/);
+  assert.ok(await rulesOver.evaluate((r) => r.previousElementSibling.matches(".changed-list")), "after all of the pages");
   assert.doesNotMatch(await rulesOver.innerText(), /Daily emails limit/, "said with its own page");
   // Behind the scenes: that alone, its button marked, and the pages back when pressed again
   const loose = page.locator(".changed-by .change-chip.logic", { hasText: "Behind the scenes" }), parts = page.locator(".changed-part");

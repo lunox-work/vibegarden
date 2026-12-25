@@ -115,7 +115,9 @@ function renderResults() {
     const dot = el("i", "dot " + n.status), line = model.info.get(n.id)?.routeColor, whose = whoseIs(n);
     if (line) dot.style.setProperty("--tube-route", line);
     if (whose) li.classList.add("theirs");
-    li.append(dot, label, el("small", null, whose ? `${journeyUser(whose)}’s page` : n.path));
+    const where = el("small", null, whose ? `${journeyUser(whose)}’s page` : n.path);
+    if (!whose) where.prepend(pageMark());
+    li.append(dot, label, where);
     li.addEventListener("pointerdown", (e) => { e.preventDefault(); pick(i); });
     ul.append(li);
   });

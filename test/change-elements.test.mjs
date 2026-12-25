@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { launchBrowser } from "../src/browser.mjs";
 import { areasOf, pixelsBoth, shotOf } from "../src/change-capture.mjs";
 import { partsIn } from "../src/change-elements.mjs";
-import { changesBetween } from "../src/change-match.mjs";
+import { changesBetween, movesBetween } from "../src/change-match.mjs";
 
 const browser = await launchBrowser();
 test.after(() => browser.close());
@@ -166,4 +166,10 @@ test("a change beside another is still said, and what only moved along says noth
   const words = (n, end) => `<p style="width:600px">Today ${n} hundred shops use Acme to plan their week, pay their people and answer their customers within ${end}.</p>`;
   add(await said(words("four", "an hour"), words("six", "a day")), ["Page: “Today four hundred…” → “Today six hundred…” and “…within an hour.” → “…within a day.”"]);
   assert.deepEqual(found, wanted);
+});
+
+test("each part that is on both pages says where it was and is, and which of them it stands in", async () => {
+  const page = (left, more = "") => `<main style="position:absolute;left:${left}px;top:0;width:600px"><h1>Plans</h1><p>Pay by the month</p>${more}</main>`;
+  const [before, after] = [await partsOf(page(100)), await partsOf(page(300, "<button>Buy</button>"))], moves = movesBetween(before, after);
+  assert.deepEqual(moves.map(({ from, to, p }) => [to[0] - from[0], p]), [[200, -1], [200, 0], [200, 0]], "the button, on one alone, isn't there");
 });

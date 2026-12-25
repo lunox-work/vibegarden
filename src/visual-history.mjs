@@ -38,7 +38,7 @@ import { join } from "node:path";
 import { launchBrowser } from "./browser.mjs";
 import { NO_DATA, areasOf, capture, drawnAlike, pixelsBoth, shotOf, versionAt, viewport, whyNot } from "./change-capture.mjs";
 import { PERSON_ALONE, furnishWith, wayNamed } from "./change-demo.mjs";
-import { changesBetween, inOneLine } from "./change-match.mjs";
+import { changesBetween, inOneLine, movesBetween } from "./change-match.mjs";
 import { createPackages, nearestModules } from "./change-packages.mjs";
 import { accountIn } from "./no-refresh.mjs";
 import { createRules } from "./change-code.mjs";
@@ -528,7 +528,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   // A kept page as HTML, or null once its files are gone
   const pageOf = (hash) => store.html(hash).catch(async (error) => { if (error.code !== "ENOENT") throw error; await store.drop(hash); return null; });
   // Each page's picture once, however many comparisons it is in
-  const shots = createKept(async (hash, browser) => { const html = await pageOf(hash); return html === null ? null : shotOf(browser, html); });
+  const shots = createKept(async (hash, browser) => { const html = await pageOf(hash); return html === null ? null : shotOf(typeof browser === "function" ? await browser() : browser, html); });
   async function outline(browser, [{ html: a }, { html: b }], job, under = log) {
     const row = under.row(`outlines ${job.role} ${job.address}`, { detail: job.title });
     const said = (text) => [job.title, text].filter(Boolean).join(" · ");
@@ -691,6 +691,23 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
       if (!gone?.()) { note(job, sides); say(); }
       return { viewport, before, after, boxes, ...(boxes?.length && groups?.length ? { groups } : {}), ...(rules ? { rules } : {}), ...(kind ? { kind } : {}), ...(alike ? { alike } : {}) };
     }
+  }
+
+  // The two pages as pictures, and where each part of the first is on the
+  // second: what the viewer turns one into the other with. null where a side
+  // didn't open. The browser is started only for a picture not kept
+  async function moving(job, gone, stop) {
+    const [{ sides }] = await open([job], { gone, stop });
+    if (opened(sides) < 2) return null;
+    const hashes = sides.map((s) => s.html), parts = await Promise.all(hashes.map((hash) => store.parts(hash)));
+    if (parts.includes(null)) return null;
+    let coming = null;
+    const shut = () => { coming?.then((browser) => browser.close()).catch(() => {}); };
+    stop.addEventListener("abort", shut, { once: true });
+    try {
+      const pictures = await Promise.all(hashes.map((hash) => shots(hash, () => (coming ??= launch()))));
+      return pictures.includes(null) ? null : { pictures: pictures.map((png) => `data:image/png;base64,${png.toString("base64")}`), moves: movesBetween(...parts) };
+    } finally { stop.removeEventListener("abort", shut); shut(); }
   }
 
   // ---- What was found, for every open page ----
@@ -1548,7 +1565,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
           const job = await jobOf({ entry, path, role, graph, between, ruled });
           // A page's own commit says no rule of the change: its rules are the list's
           if (entry !== inside) noteRules(entry.id, ruled);
-          return body(job, heard, gone, stop);
+          return search.has("moving") ? moving(job, gone, stop) : body(job, heard, gone, stop);
         })();
         begun = true;
         answering.add(answer);

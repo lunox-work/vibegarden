@@ -42,6 +42,7 @@ const PARTS = [
   "page.js", // an open page: its picture at each screen size
   "whole-change.js", // a change's card clicked: every page of it before and after, in the tree's place
   "visual.js", // the two historical HTML views opened from Changes
+  "compare.js", // those two views side by side, under a divider, or turning one into the other
   "said.js", // what changed, in lines: over those two views with its marks, and in a change's card
   "rule-views.js", // a rule from the code, before and after: tags on the pages, two cards, its code
   "notes.js", // Point and ask: parts of a page picture, notes on them, the request

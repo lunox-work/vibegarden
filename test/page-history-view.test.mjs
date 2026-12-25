@@ -314,7 +314,6 @@ test("a change picked on it shows the page before and after, with its commit; Li
   const picture = await shown();
   assert.equal(picture.id, ids[0], "the change open before and after has it");
   assert.match(picture.words, /^Viewing /);
-  assert.ok(await wide.page.locator(".time-rail").evaluate((rail) => { const r = rail.getBoundingClientRect(), c = document.querySelector("#changesList .at-time .change-card").getBoundingClientRect(); return !rail.hidden && Math.abs(r.top - c.top) < 2 && Math.abs(r.height - c.height) < 2; }), "with the line beside its card");
   const width = () => wide.page.locator(".changed-window").first().evaluate((w) => w.getBoundingClientRect().width), beside = await width();
   await wide.page.locator("#columnToggle").click();
   await wide.page.waitForFunction((was) => document.querySelector(".changed-window").getBoundingClientRect().width > was + 50, beside);

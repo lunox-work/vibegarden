@@ -953,6 +953,24 @@ function unsaid(A, B, told, pixels, areas, groups) {
   });
 }
 
+// Where each part that is on both pages was and is, in page order, for the
+// viewer to take it from one to the other (compare.js): [{ from, to, p }], p
+// the nearest of them it stands in, by its place in the list, or -1
+const MOVES = 1500;
+export function movesBetween(before, after) {
+  const A = treeOf(before), B = treeOf(after), moves = [], at = new Map();
+  pair(A, B);
+  for (const b of B) {
+    const a = b.with;
+    if (!a || b.p < 0 || a.p < 0 || a.v || b.v || moves.length >= MOVES || [a, b].some((x) => x.b[2] < 1 || x.b[3] < 1)) continue;
+    let up = B[b.p];
+    while (up && !at.has(up)) up = B[up.p];
+    at.set(b, moves.length);
+    moves.push({ from: a.b, to: b.b, p: up ? at.get(up) : -1 });
+  }
+  return moves;
+}
+
 // A container's first lines as one, for the card of the change
 const LINES = 2;
 export function inOneLine({ lines }) {
