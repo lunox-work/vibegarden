@@ -136,18 +136,37 @@
     try { if (typeof collectParts === "function") raw = collectParts(config.cap); } catch {}
     try { window.parent.postMessage({ vibegarden: "frame", type: "parts", id: ask.id, raw }, e.origin); } catch {}
   });
-  // Started: the page has loaded (its images too) and drawn once, so the
-  // garden fades it in over its picture without the app's loading state
-  // first; a page still loading 2.5 s after its HTML is shown as it is
+  // The page is on its way: the garden waits for it a little longer before it
+  // shows the page's picture
+  tell({ type: "coming" });
+  // Started: the page has loaded (its images too), has something on it, in its
+  // own fonts, and has stopped changing, so the garden fades it in with
+  // neither a blank page nor the app's loading state first. One that never
+  // stops, or stays empty, is shown a second after it loaded, and one still
+  // loading 2.5 s after its HTML as it is
   let told = false;
-  const started = () => {
+  const FULL_MS = 1000, STILL_MS = 60;
+  const full = () => { const b = document.body; return !!b && (!!b.innerText.trim() || !!b.querySelector("img,svg,canvas,video,input,button")); };
+  const started = (settled = false) => {
     if (told) return;
     told = true;
-    requestAnimationFrame(() => requestAnimationFrame(() => { last = where(); tell({ type: "started", path: last }); }));
+    const said = () => requestAnimationFrame(() => requestAnimationFrame(() => { last = where(); tell({ type: "started", path: last }); }));
+    if (settled !== true) return said();
+    const from = performance.now();
+    let moved = from;
+    const watch = new MutationObserver(() => { moved = performance.now(); });
+    watch.observe(document, { childList: true, subtree: true });
+    const look = () => {
+      const now = performance.now();
+      if (now - from < FULL_MS && (now - moved < STILL_MS || document.fonts?.status === "loading" || !full())) { setTimeout(look, 30); return; }
+      watch.disconnect();
+      said();
+    };
+    look();
   };
-  if (document.readyState === "complete") started();
+  if (document.readyState === "complete") started(true);
   else {
-    addEventListener("load", started, { once: true });
+    addEventListener("load", () => started(true), { once: true });
     const late = () => setTimeout(started, 2500);
     if (document.readyState === "loading") addEventListener("DOMContentLoaded", late, { once: true });
     else late();

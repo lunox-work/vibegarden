@@ -77,11 +77,12 @@ test("an open page's changes are Changes filtered to it: the same list in the sa
   // Over the list, which page it is of: text, nothing to press
   assert.equal(await wide.page.locator("#pageHere").textContent(), "In page /pricing");
   assert.equal(await wide.page.locator("#pageHere button, #pageHere a").count(), 0);
-  // The way back stands on that line, the arrow then the tree, and the bar has the app's name alone
+  // The way back's arrow stands on that line, and the tree over the page, before its title
   const inside = (a, b) => a.x >= b.x && a.y >= b.y && a.x + a.width <= b.x + b.width && a.y + a.height <= b.y + b.height;
-  const line = await box("#pageHere"), arrow = await box("#backArrow"), tree2 = await box("#back"), words = await box("#pageHere span");
-  assert.ok(inside(arrow, line) && inside(tree2, line), "both on the line");
-  assert.ok(arrow.x + arrow.width <= tree2.x && tree2.x + tree2.width <= words.x, "in that order, before its words");
+  const line = await box("#pageHere"), arrow = await box("#backArrow"), tree2 = await box("#back"), words = await box("#pageHere span"), title = await box("#replayTitle");
+  assert.ok(inside(arrow, line) && !inside(tree2, line), "the arrow alone on the line");
+  assert.ok(arrow.x + arrow.width <= words.x, "before its words");
+  assert.ok(tree2.x >= (await box("#view")).x && tree2.x + tree2.width <= title.x && Math.abs(tree2.y + tree2.height / 2 - title.y - title.height / 2) < 2, "the tree beside the title");
   const drawn = await box("#tree"), mid = { x: drawn.x + drawn.width / 2, y: drawn.y + drawn.height / 2 };
   assert.ok(Math.abs(mid.x - tree2.x - tree2.width / 2) < 2 && Math.abs(mid.y - tree2.y - tree2.height / 2) < 2, "the tree is drawn in its button");
   const left = await cards.count();
@@ -263,7 +264,7 @@ test("before and after is the same page from either list", async (t) => {
   await openChanged(page, yearly.id);
   const fromChanges = await shown();
   await page.locator("#backLive").click();
-  assert.equal(await page.locator(".changed-page").count(), 0);
+  assert.equal(await page.locator(".changed-page:not(.leaving)").count(), 0);
   await page.locator("#timelineToggle").click();
   await page.locator("#timelineList .story-item", { hasText: "Its own copy" }).click();
   assert.equal(await shown(), fromChanges);
@@ -295,7 +296,7 @@ test("a change picked on it shows the page before and after, with its commit; Li
 
   await sheet();
   await page.locator(".story-live .story-item").click();
-  assert.equal(await page.locator(".changed-page, .story-more").count(), 0);
+  assert.equal(await page.locator(".changed-page:not(.leaving), .story-more").count(), 0);
   await sheet();
   assert.match(await picked(), /^Live/);
   assert.deepEqual(errors, []);

@@ -135,26 +135,33 @@ function renderSnapshot() {
   if (f !== was) showFrame(f, was);
   markReplayStep();
 }
-// A new picture of the page on screen (a live garden took it again) waits
-// for its image to be ready, the old one showing until then, so the page
-// never flashes blank. Anything else is shown at once
+// What is on screen stays there, over the next page, until that one has
+// something to show (its `comes`: the live app drawn, a picture decoded, a
+// before and after in), then fades off it: never an empty pane between two
+// pages, nor a picture on its way to the live app. The same page drawn again
+// takes its own place at once, but for a new picture of it, which is waited for
+const LEAVE_MS = reduceMotion ? 0 : 200;
+const within = (promise, ms) => Promise.race([promise, new Promise((done) => setTimeout(done, ms))]).catch(() => {});
 function showFrame(f, was) {
-  clearTimeout(showFrame.wait);
-  const turn = (showFrame.turn = {});
+  const view = $("view"), turn = (showFrame.turn = {});
   const img = f.querySelector(":scope > img"), old = was?.querySelector?.(":scope > img");
-  const same = !!was && was.dataset.node === f.dataset.node && was.className === f.className;
-  if (!img || !old || !same || img.complete || old.getAttribute("src") === img.getAttribute("src") || typeof img.decode !== "function") {
-    $("view").replaceChildren(f);
-    return;
-  }
-  const swap = () => {
+  const same = !!was?.dataset.node && was.dataset.node === f.dataset.node;
+  const retaken = same && was.className === f.className && !!img && !!old && !img.complete && old.getAttribute("src") !== img.getAttribute("src");
+  if (!f.comes && img && !img.complete && (retaken || !same)) f.comes = within(img.decode(), 1500);
+  // Still over one that never got to show
+  const held = view.querySelector(":scope > .leaving:not(.gone)"), over = held ?? (same && !retaken ? null : was);
+  for (const one of [...view.children]) if (one !== over) one.remove();
+  view.prepend(f);
+  if (!over) return;
+  over.classList.add("leaving");
+  over.inert = true;
+  over.setAttribute("aria-hidden", "true");
+  f.classList.add("under");
+  Promise.resolve(f.comes).then(() => {
     if (showFrame.turn !== turn) return;
-    clearTimeout(showFrame.wait);
-    if ($("view").firstElementChild === was) $("view").replaceChildren(f);
-  };
-  img.decode().then(swap, swap);
-  // Never longer than a moment
-  showFrame.wait = setTimeout(swap, 1500);
+    over.classList.add("gone");
+    setTimeout(() => { over.remove(); f.classList.remove("under"); }, LEAVE_MS);
+  });
 }
 // Desktop, Tablet and Phone over a page pictured at those sizes, or live
 function markSizes(s) {

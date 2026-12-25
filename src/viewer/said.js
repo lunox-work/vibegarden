@@ -23,16 +23,12 @@ const bringIntoView = (frame, part) => { const pane = frame.closest(".changed-pa
 // With none, a place about the whole page waits
 let saidVeils = 0;
 // The colours of the lines, in their order, one after another as unlike as can be and seen on a
-// light page and a dark one, with white words on them; round again after the last. So each has a
-// number too, on its line and its places, unless it is the only one
+// light page and a dark one; round again after the last
 const SAID_COLOURS = ["#5a5fe0", "#c2410c", "#0b7f7b", "#d02f66", "#946200", "#0a76a4", "#9c36b5", "#4f7a0b"];
 function saidColours(groups) {
   const colours = new Map();
   for (const [g, group] of groups.entries()) for (const [l, line] of group.lines.entries()) if (line.before.length + line.after.length) colours.set(`${g}.${l}`, SAID_COLOURS[colours.size % SAID_COLOURS.length]);
   return colours;
-}
-function saidNumber(colours, key) {
-  return colours.size > 1 && colours.has(key) ? el("span", "changed-n", String([...colours.keys()].indexOf(key) + 1)) : null;
 }
 const svgEl = (name, attributes = {}) => { const e = document.createElementNS("http://www.w3.org/2000/svg", name); for (const [k, v] of Object.entries(attributes)) e.setAttribute(k, v); return e; };
 // A place too small to see at the size the pages are shown: the page again,
@@ -61,9 +57,6 @@ function nestSaid(drawn, layer) {
   const glass = layer.querySelector(".changed-close");
   for (const [i, { box, mark, hole, small }] of drawn.entries()) {
     layer.insertBefore(mark, glass);
-    // Its number beside those at the same corner already
-    const corner = drawn.slice(0, i).filter((other) => Math.abs(other.box[0] - box[0]) < 40 && Math.abs(other.box[1] - box[1]) < 40).length;
-    if (corner) mark.style.setProperty("--shift", `${Math.min(6, corner) * 18}px`);
     if (small) continue;
     const e = edges(box), under = drawn.slice(0, i).map((other) => edges(other.box)).filter((o) => o[0] < e[2] && e[0] < o[2] && o[1] < e[3] && e[1] < o[3]);
     for (let k = 0; k < 4; k++) {
@@ -98,10 +91,6 @@ function drawSaid(groups, windows, lined = false) {
           if (small) mark.classList.add("small");
           if (lined) {
             mark.style.setProperty("--lift", colours.get(key));
-            mark.append(...[saidNumber(colours, key)].filter(Boolean));
-            // Inside where the page ends there
-            mark.classList.toggle("at-left", box[0] < 36);
-            mark.classList.toggle("at-top", box[1] < 36);
             drawn.push({ box, mark, hole, small });
           }
           mask.append(hole);
@@ -149,8 +138,6 @@ function saidPanel(groups, frame) {
     const item = el("li"), button = el("button", `changed-line${marksOf(key).length ? " placed" : ""}`, text);
     button.type = "button";
     if (colours.has(key)) button.style.setProperty("--lift", colours.get(key));
-    const number = saidNumber(colours, key);
-    if (number) { button.classList.add("numbered"); button.prepend(number); }
     buttons.set(key, button);
     button.onpointerenter = () => light(key);
     button.onpointerleave = () => light(held);

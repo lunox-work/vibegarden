@@ -77,7 +77,7 @@ const grewBefore = (() => { try { return localStorage.getItem(GREW_KEY) === "1";
 // first touches the page, a tree "starts" long ago (freshStart), so it
 // stands whole, its leaves, veins and people with it
 const ARRIVED_AT = performance.now();
-let arriving = (() => { try { return /^#(?:open|tree)=/.test(location.hash) || performance.getEntriesByType("navigation")[0]?.type === "reload"; } catch { return false; } })();
+let arriving = (() => { try { return /^#(?:open|tree|change)=/.test(location.hash) || performance.getEntriesByType("navigation")[0]?.type === "reload"; } catch { return false; } })();
 for (const type of ["pointerdown", "keydown", "wheel"]) addEventListener(type, () => { arriving = false; app.removeAttribute("data-arriving"); app.removeAttribute("data-landing"); }, { capture: true, once: true });
 function freshStart() {
   const now = performance.now();
@@ -137,7 +137,7 @@ let replay = null;
 const app = document.querySelector(".app");
 // Arriving by a link or a refresh, nothing slides or fades into its place
 // for a moment (data-arriving, held a while longer by each move that comes
-// with the arrival), and a link to a page keeps the sitemap out of sight
+// with the arrival), and a link to a page or a change keeps the sitemap out of sight
 // until the page is open (data-landing), so it never shows a frame of it
 let arrivingTimer = 0;
 function holdArriving(ms) {
@@ -147,7 +147,9 @@ function holdArriving(ms) {
 }
 if (arriving) {
   holdArriving(1600);
-  if (/^#open=/.test(location.hash)) { app.setAttribute("data-landing", ""); setTimeout(() => app.removeAttribute("data-landing"), 5000); }
+  // A change may have to be read first: the sitemap doesn't wait for that long
+  const [, to] = /^#(open|change)=/.exec(location.hash) ?? [];
+  if (to) { app.setAttribute("data-landing", ""); setTimeout(() => app.removeAttribute("data-landing"), to === "open" ? 5000 : 1500); }
 }
 // The path to the selected page grows up from where it leaves the
 // previous one, and the abandoned part fades

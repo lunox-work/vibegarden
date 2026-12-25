@@ -8,7 +8,9 @@ Side by side shows both pages at under half their size, and the eye goes back an
 - **Slider**: one page over the other, with a divider. Here and in Morph the page is as wide as lets all of it be seen (at most 960 px, or the pane's width on a phone), in the middle of a ground of its own. Before is at its left and After at its right, so pulled left there is more of After. Anywhere on the page takes hold of it; from the keyboard the arrows move it by 2%, with Shift by 10%, and Home and End go to its ends. At each side of its handle stands how many changes are on that side, green where there are some (gone where the page's edge leaves it no room): a change is where the middle of its places is, on both pages together, so each is counted once and the two make them all.
 - **Morph**: one page that turns into the other and back, resting on each. What is on one page alone fades in the middle of the way, so that nothing slides over it half seen. It has no play button: moved by hand it stops there, a press on the page sends it to the other one, where it stays, and choosing Morph again sets it going.
 
-There is nothing to choose where a page came or went, a side didn't open, or nothing visible changed: those stand as they did.
+A page that came or went has nothing on its other side, and that is what it is compared with: an empty frame of the page's own shape, which says “Didn’t exist yet” or “No longer a page”. The Slider uncovers it, and in Morph the page goes into nothing or comes out of it, a little smaller as it fades.
+
+There is nothing to choose where a side didn't open or nothing visible changed: those stand as they did.
 
 ## How
 
@@ -18,6 +20,6 @@ There is nothing to choose where a page came or went, a side didn't open, or not
 - What is on one page alone fades. With no pictures to be had, the one page fades into the other.
 - With reduced motion Morph doesn't play by itself, and a press goes over at once.
 
-## Numbers
+## Colours
 
-Each change has a number beside its colour, on its line and at the corner of its places, since colours come round again after eight and not everyone tells them apart. One change alone has none.
+Each change has a colour, on its line as a small outline and round its places. Colours come round again after eight: pointing at a line shows its places alone. Numbers beside them were tried and taken out: they were heavier than the words they stood by.

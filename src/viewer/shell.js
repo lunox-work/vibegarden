@@ -25,12 +25,18 @@ function markColumn() {
   placeHead();
 }
 // Folded away, the bar's left part is as wide as the name and its buttons,
-// and what follows it in the bar moves up beside it
+// and what follows it in the bar moves up beside it. The name slides along as
+// the way back comes in (--bar-lead): the width is the one it comes to rest at
 function placeHead() {
-  const closed = app.hasAttribute("data-column-closed"), was = app.style.getPropertyValue("--head");
-  const head = closed ? `${Math.ceil($("topbar").getBoundingClientRect().width)}px` : "";
-  if (head === was) return;
+  const closed = app.hasAttribute("data-column-closed"), was = app.style.getPropertyValue("--head"), bar = $("topbar");
+  let head = "";
+  if (closed) {
+    const css = getComputedStyle(bar), rest = bar.getBoundingClientRect().width - parseFloat(css.paddingLeft) + parseFloat(css.getPropertyValue("--bar-lead"));
+    head = `${Math.ceil(Math.min(rest, parseFloat(css.maxWidth) || Infinity) - .01)}px`;
+  }
+  if (head === was) return false;
   if (head) app.style.setProperty("--head", head); else app.style.removeProperty("--head");
+  return true;
 }
 function setColumn(on) {
   chooseChanges(on);
@@ -38,14 +44,14 @@ function setColumn(on) {
   placeChanges({ fly: false });
   measureFree();
   if (mode === "tree" && !userMovedCamera) flyTo(treeView);
-  // The tree goes with its button, from the page's line to the bar and back
+  // The tree goes with its button, beside the page's title, wherever that starts
   if (mode === "replay") { camAnim = null; Object.assign(cam, placeTreeDock()); treeNeedsPaint = true; }
 }
 
 // ---- The timeline, in its own panel ----
 const timelineOpen = () => !$("timelinePanel").hidden;
 // An open page's, once it is read; else the app's
-const timelineOfPage = () => (mode === "replay" && hasHistory() && historyShown?.path === replay?.target.path ? historyShown : null);
+const timelineOfPage = () => (mode === "replay" && !inChange() && hasHistory() && historyShown?.path === replay?.target.path ? historyShown : null);
 // One of the app's changes: its words, who and the day, and how many pages.
 // A click opens the pages it changed, before and after
 function appNode(c) {
@@ -194,5 +200,6 @@ function setupShell() {
     stops[at + step].focus();
   });
   markColumn();
-  new ResizeObserver(placeHead).observe($("topbar"), { box: "border-box" });
+  // An open page's tree stands before its title, which starts where the head ends
+  new ResizeObserver(() => { if (placeHead() && mode === "replay" && !camAnim) { Object.assign(cam, placeTreeDock()); treeNeedsPaint = true; } }).observe($("topbar"), { box: "border-box" });
 }

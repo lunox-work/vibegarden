@@ -686,7 +686,7 @@ test("a change the host still means to look at is grey; one with nothing to show
   await hears(compared({ planned: [], asOpened: true }));
   assert.equal(await row(old).locator(".change-count.visual").innerText(), "1 page", "nobody has seen it differ yet");
   await row(old).locator(".change-count.visual").click();
-  await page.locator(".changed-page").getByText("Page removed", { exact: true }).waitFor();
+  await page.locator(".changed-page:not(.leaving)").getByText("Page removed", { exact: true }).waitFor();
   // The change clicked before asked for its own page
   assert.deepEqual(asked.filter(([id]) => id === old.id), [[old.id, "/old-plans", "guest"]]);
   assert.deepEqual(errors, []);
@@ -765,6 +765,11 @@ test("the newest change's picture stands over its row of pages, and only once a 
   assert.equal(await row.locator(".change-picture").evaluate((p) => p.nextElementSibling.className), "change-foot");
   assert.equal(await row.locator(".change-foot .change-picture").count(), 0);
   assert.equal(await row.locator(".change-foot .change-count.visual").innerText(), "1 visual");
+  // Looked at again on each snapshot, it stays the picture it was, in its card
+  await row.locator(".change-picture:not(.coming-in) img").waitFor();
+  await page.evaluate(() => { window.kept = document.querySelector(".change-picture img"); });
+  for (const going of [true, false]) await hears(compared({ going, planned: [], pages: { [newest.id]: { member: { "/pricing": "ready" }, guest: { "/pricing": "ready" } } } }));
+  assert.equal(await page.evaluate(() => kept.isConnected && kept.parentElement.matches(".change-picture") && kept.naturalWidth > 0), true, "the card never loses its picture");
   // Its one page can't be compared: nothing to show, so it leaves the list
   await hears(compared({ planned: [], pages: { [newest.id]: { member: { "/pricing": "none" }, guest: { "/pricing": "none" } } }, why: { [newest.id]: { member: { "/pricing": "The browser couldn’t open this page." } } } }));
   await until(async () => await row.count() === 0, "the change goes");

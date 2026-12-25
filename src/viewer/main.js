@@ -16,6 +16,8 @@ if (LIVE?.frame) updateSearchMode();
 setupTraffic();
 setupCompose();
 setupHistory();
+// Known before a page is opened, so its live app is asked for at once
+askFrame();
 setupShell();
 setupRoom();
 requestAnimationFrame(frame);

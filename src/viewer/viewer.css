@@ -372,15 +372,6 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 /* Route colours stay clear of the three result colours: no green, no red,
    no pale beige. Blues, plum, violet and ochre only */
 /* Route colours: the lines of the tree and the Sitemap panel's dots, in the order they are given out (theme.js), each well apart from the next by day, at night and for red-green colour blindness; Home's line is charcoal */
-@property --tube-cobalt{syntax:"<color>";inherits:true;initial-value:#2459b8}
-@property --tube-brown{syntax:"<color>";inherits:true;initial-value:#8a4b22}
-@property --tube-navy{syntax:"<color>";inherits:true;initial-value:#1b2a6b}
-@property --tube-magenta{syntax:"<color>";inherits:true;initial-value:#c0307a}
-@property --tube-sky{syntax:"<color>";inherits:true;initial-value:#1c9ad6}
-@property --tube-purple{syntax:"<color>";inherits:true;initial-value:#8b3fa6}
-@property --tube-amber{syntax:"<color>";inherits:true;initial-value:#d98914}
-@property --tube-pink{syntax:"<color>";inherits:true;initial-value:#e07bb0}
-@property --tube-home{syntax:"<color>";inherits:true;initial-value:#3f4a44}
 :root{--tube-cobalt:#2459b8;--tube-brown:#8a4b22;--tube-navy:#1b2a6b;--tube-magenta:#c0307a;--tube-sky:#1c9ad6;--tube-purple:#8b3fa6;--tube-amber:#d98914;--tube-pink:#e07bb0;--tube-home:#3f4a44}
 :root[data-theme=night]{--tube-cobalt:#82a8f2;--tube-brown:#b97a52;--tube-navy:#e2e7ff;--tube-magenta:#f07fbf;--tube-sky:#6fd0f5;--tube-purple:#c58ce3;--tube-amber:#f2a64a;--tube-pink:#f7b6d8;--tube-home:#9aa39d}
 /* Rings for interchanges; ticks and end bars in their line's colour. The
@@ -405,8 +396,14 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 .changes-hint{margin:1px 0 0;font-size:12px;color:var(--muted)}
 /* Over the list beside an open page: the page it is filtered to (changes.js),
    after the way back and the tree, which stand on it ("The shell") */
-.page-here{flex:none;display:flex;align-items:center;gap:7px;min-width:0;margin:4px 16px 8px 12px;padding:9px 12px 9px 78px;border:1px solid var(--line);border-radius:var(--r-card);font-size:13px;line-height:20px;color:var(--muted)}
+.page-here{flex:none;display:flex;align-items:center;gap:7px;min-width:0;margin:4px 16px 8px 12px;padding:9px 12px 9px 42px;border:1px solid var(--line);border-radius:var(--r-card);font-size:13px;line-height:20px;color:var(--muted)}
 .page-here[hidden]{display:none}
+/* Vibegarden's own icon (favicon.svg), after the way back, in the viewer's theme rather than the system's */
+.garden-mark{flex:none;width:20px;height:20px;margin-right:1px;fill:var(--green)}
+.garden-mark path{fill:none;stroke:#6b5238;stroke-width:2.6;stroke-linecap:round}
+:root[data-theme=night] .garden-mark path{stroke:#e3dccb}
+.garden-mark .open{fill:none;stroke:var(--green);stroke-width:2}
+.garden-mark .top{fill:var(--leaf)}
 /* A page, named by its address (pageMark, core.js): a leaf as tall as the words beside it */
 .page-mark{flex:none;width:1.1em;height:1.1em;margin-right:.4em;vertical-align:-.17em;fill:#4f9460}
 .page-mark .lit{fill:#8cc47a}
@@ -438,7 +435,7 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 .coming-words{height:38px;margin:0 0 10px auto;border-radius:17px 17px 5px 17px}
 .coming-line{height:10px;margin-bottom:8px}
 .coming-chip{height:26px;border-radius:999px}
-.change-chips > .coming-chip{display:inline-block}
+.change-chips .coming-chip{display:inline-block}
 .change-coming{--in:30px;margin-top:16px}
 .change-day + .change-coming{margin-top:0}
 .change.arrived{animation:changed-in .3s ease-out}
@@ -470,9 +467,11 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 .change-card{margin-left:var(--in);padding:10px 12px;border:1px solid var(--line-2);border-radius:5px 15px 15px 15px;background:var(--field)}
 .change.follows .change-card{border-radius:15px}
 .change-card > .change-head{margin-bottom:8px}
-.change-foot{display:flex;align-items:flex-end;justify-content:space-between;gap:10px}
+.change-foot{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:2px 10px}
+/* Its counts stay on one line: where the time doesn't fit beside them it goes under */
+.change-foot > .change-chips:has(.change-count){flex:none;max-width:100%}
 /* When, and in the same place while it is pointed at (or always, where nothing can point): its commit */
-.change-when{display:grid;flex:none;justify-items:end;align-items:center}
+.change-when{display:grid;flex:none;margin-left:auto;justify-items:end;align-items:center}
 .change-when > *{grid-area:1/1}
 /* Over the time: faded out, it would still take the click */
 .change-acts{position:relative;z-index:1;display:flex;gap:2px;margin-right:-6px}
@@ -516,8 +515,12 @@ button.change-chip:active{transform:scale(.97)}
 /* The newest: its page, as it is now, under what a click on it does */
 .change.last .change-label:not(.prompt-words){font-size:14.5px;font-weight:550}
 .change-picture{position:relative;display:block;width:100%;aspect-ratio:16/9;margin:0 0 9px;padding:0;border:1px solid var(--line);border-radius:9px;background:var(--frame);overflow:hidden}
-.change-picture img{display:block;width:100%;height:100%;object-fit:cover;object-position:top;transition:scale .5s var(--ease-out)}
+.change-picture img{display:block;width:100%;height:100%;object-fit:cover;object-position:top}
 .change-see-both{position:absolute;left:8px;bottom:8px;padding:6px 12px;border-radius:999px;background:var(--accent);color:var(--on-ink);font-size:12.5px;font-weight:600;box-shadow:0 6px 16px -8px var(--shade)}
+.change-picture > *{transition:scale .5s var(--ease-out),opacity .2s ease}
+.change-picture.coming-in > *{opacity:0}
+/* Shown already: a click lets go of it (pickRow, changes.js) */
+@media(min-width:681px){.change.on .change-see-both{opacity:0}}
 @media(hover:hover){.change-picture:hover img{scale:1.03}}
 /* The rest of a change, once opened */
 .change-who{margin:0;font-size:11.5px;color:var(--muted)}
@@ -560,15 +563,22 @@ button.change-chip:active{transform:scale(.97)}
 .last-change.quiet .last-page{color:var(--ink);font-weight:500;text-decoration:none}
 @media(hover:hover){.last-change.quiet:hover{background:var(--hover)}}
 .app:is([data-mode=replay],[data-tree-moving]) .last-change{display:none}
-/* Over Before and After: which change this is */
-.changed-by{display:grid;grid-template-columns:26px minmax(0,1fr) auto;column-gap:10px;margin:0 0 14px}
+/* Over Before and After: which change this is, and under it the line its pages have between them */
+.changed-by{display:grid;grid-template-columns:26px minmax(0,1fr) auto;column-gap:12px;margin:0 0 24px;padding-bottom:20px;border-bottom:1px solid var(--line)}
 .changed-by > .maker{grid-area:1/1/4/2;width:26px;height:26px;font-size:12.5px}
 .changed-by .maker svg{width:16px;height:16px}
 .changed-by p{margin:0}
 .changed-who{display:flex;align-items:baseline;gap:8px;font-size:13px}
 .changed-who .ago{font-size:12px;color:var(--muted)}
 .changed-words{max-width:80ch;font-size:14px;line-height:1.45;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
-.changed-by .change-chips{margin-top:8px}
+/* Its pages, a line for each thing that happened to them, the names in a column */
+.changed-by .change-chips{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px;margin-top:8px}
+.chip-set{display:grid;grid-column:1/-1;grid-template-columns:subgrid}
+.chip-set-name{margin-right:4px;color:var(--muted);font-size:12px;line-height:28px}
+.chip-row{display:flex;flex-wrap:wrap;gap:4px;min-width:0}
+/* No name before them: the words themselves start where the change's do */
+.chip-row:only-child{grid-column:1/-1;margin-left:-10px}
+.chip-row .change-chip{min-height:28px;padding:4px 10px}
 /* The box for the next prompt (send.js): edits pinned on pages, what is typed,
    where it goes, and over it what was sent */
 .compose{flex:none;margin:0 8px 8px;padding:8px 8px 6px 12px;border:1px solid var(--line);border-radius:12px;background:var(--field)}
@@ -639,7 +649,10 @@ button.change-chip:active{transform:scale(.97)}
 .url{flex:1;min-width:0;font:12px ui-monospace,Menlo,monospace;color:var(--muted);background:var(--field);border:1px solid var(--line-2);border-radius:999px;padding:3px 12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .view{position:relative;flex:1;min-height:0;overflow:hidden}
 .frame{position:absolute;inset:0;background:var(--frame)}
-.app[data-mode=replay] .frame{view-transition-name:vt-frame}
+.app[data-mode=replay] .frame:not(.leaving){view-transition-name:vt-frame}
+/* The page before, over the next until that one is there (showFrame, page.js) */
+.frame.leaving{z-index:1;pointer-events:none}
+.frame.leaving.gone{opacity:0;transition:opacity .2s ease}
 .frame :is(img,video){display:block;width:100%;height:100%;object-fit:contain;object-position:top center;background:transparent;filter:drop-shadow(0 0 .6px var(--line)) drop-shadow(0 8px 18px color-mix(in srgb,var(--shade) 16%,transparent))}
 .noshot{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px 24px 72px;text-align:center}
 .noshot code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--muted)}
@@ -675,10 +688,18 @@ button.change-chip:active{transform:scale(.97)}
 /* The picture stays under the app until the app has faded in over it: gone at
    once, the empty frame shows through as a flash of white */
 .frame.live-on > :not(.live){visibility:hidden;transition:visibility 0s .3s}
+/* Given a moment, the app comes in with nothing before it (frameHold, frame.js);
+   past that its picture comes in */
+.frame > :is(img,.noshot,.sketch-note){transition:opacity .25s ease}
+.frame.live-hold > :not(.live){opacity:0;visibility:hidden;transition:none}
+/* Under the page before, it is all there as that one goes */
+.frame.under > *,.frame.under .live iframe{transition:none}
 /* The saves line shows for a while over the app, then stays as the Live marker's tooltip */
 /* Edit page holds the app still: the layer over it takes the pointer */
 .live-mark{flex:none;display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:600;letter-spacing:.04em;color:var(--accent)}
 .live-mark::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;box-shadow:0 0 0 3px color-mix(in srgb,currentColor 22%,transparent)}
+.live-mark{transition:opacity .2s ease}
+.live-mark.coming-on{opacity:.45}
 .live-mark[hidden]{display:none}
 @media(prefers-reduced-motion:reduce){.frame .live iframe,.frame.live-on > :not(.live){transition:none}}
 /* A row: glyph, then the title with its kind under it, then the result,
@@ -795,7 +816,6 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 .next strong{font-weight:600}
 .noshot .next{max-width:40ch;margin:0;color:var(--ink-2)}
 .empty{color:var(--muted);font-size:13px;margin:12px 0}
-.fade-in{animation:fadeIn .28s var(--ease-out)}
 @keyframes fadeIn{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
 /* Morphs (view transitions) */
 ::view-transition{pointer-events:none}
@@ -1000,58 +1020,18 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 /* Day and night. Every colour is a registered custom property, so :root can
    blend them; theme.js blends the canvas over the same time and easing.
    data-theme is set before first paint (index.html) */
-@property --paper{syntax:"<color>";inherits:true;initial-value:#f8f6f1}
-@property --paper-2{syntax:"<color>";inherits:true;initial-value:#f4f0e6}
-@property --panel{syntax:"<color>";inherits:true;initial-value:#f6f2e8}
-@property --ink{syntax:"<color>";inherits:true;initial-value:#1f2a23}
-@property --muted{syntax:"<color>";inherits:true;initial-value:#5a645b}
-@property --line{syntax:"<color>";inherits:true;initial-value:#cfc8b6}
-@property --green{syntax:"<color>";inherits:true;initial-value:#3f6d4b}
-@property --accent{syntax:"<color>";inherits:true;initial-value:#4d55a7}
-@property --red{syntax:"<color>";inherits:true;initial-value:#a8604e}
-@property --red-ink{syntax:"<color>";inherits:true;initial-value:#94503f}
-@property --accent-soft{syntax:"<color>";inherits:true;initial-value:#aab3f2}
-@property --field{syntax:"<color>";inherits:true;initial-value:#fbf8f1}
-@property --moss{syntax:"<color>";inherits:true;initial-value:#33402f}
-@property --chip{syntax:"<color>";inherits:true;initial-value:#e4dfcf}
-@property --chip-hover{syntax:"<color>";inherits:true;initial-value:#dcd6c3}
-@property --chip-2{syntax:"<color>";inherits:true;initial-value:#e4e0cf}
-@property --glow{syntax:"<color>";inherits:true;initial-value:#f7f3e9}
-@property --shade{syntax:"<color>";inherits:true;initial-value:#1f2a23}
-@property --mark{syntax:"<color>";inherits:true;initial-value:#dce1fb}
-@property --on-ink{syntax:"<color>";inherits:true;initial-value:#f6f1e4}
-@property --on-ink-accent{syntax:"<color>";inherits:true;initial-value:#c9cefb}
-@property --on-ink-muted{syntax:"<color>";inherits:true;initial-value:#c9c6b8}
-@property --hover{syntax:"<color>";inherits:true;initial-value:#e8e4d6}
-@property --hover-2{syntax:"<color>";inherits:true;initial-value:#e9e5d7}
-@property --hover-3{syntax:"<color>";inherits:true;initial-value:#e6e2d4}
-@property --glide{syntax:"<color>";inherits:true;initial-value:#e2e3f1}
-@property --line-2{syntax:"<color>";inherits:true;initial-value:#e3dccb}
-@property --line-3{syntax:"<color>";inherits:true;initial-value:#eee7d7}
-@property --line-4{syntax:"<color>";inherits:true;initial-value:#e1dbcc}
-@property --rail{syntax:"<color>";inherits:true;initial-value:#d8d0bc}
-@property --tick{syntax:"<color>";inherits:true;initial-value:#b9b09a}
-@property --chrome{syntax:"<color>";inherits:true;initial-value:#f1ece0}
-@property --frame{syntax:"<color>";inherits:true;initial-value:#fdfbf6}
-@property --card{syntax:"<color>";inherits:true;initial-value:#ffffff}
-@property --broke-line{syntax:"<color>";inherits:true;initial-value:#e6c9bf}
-@property --broke-bg{syntax:"<color>";inherits:true;initial-value:#f7ebe5}
-@property --ink-2{syntax:"<color>";inherits:true;initial-value:#3c463e}
-@property --leaf{syntax:"<color>";inherits:true;initial-value:#4f7a4e}
-@property --pending{syntax:"<color>";inherits:true;initial-value:#e1e6d0}
-@property --pending-ink{syntax:"<color>";inherits:true;initial-value:#4d574e}
-@property --done-bg{syntax:"<color>";inherits:true;initial-value:#e4ecd9}
-@property --done-line{syntax:"<color>";inherits:true;initial-value:#b9cba8}
-@property --amber-ink{syntax:"<color>";inherits:true;initial-value:#805013}
-@property --green-ink{syntax:"<color>";inherits:true;initial-value:#365d3a}
-:root{color-scheme:light;--theme-ease:cubic-bezier(.5,0,.5,1);--chevron:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2333402f' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");--paper:#f8f6f1;--paper-2:#f4f0e6;--panel:#f6f2e8;--ink:#1f2a23;--muted:#5a645b;--line:#cfc8b6;--green:#3f6d4b;--accent:#4d55a7;--red:#a8604e;--red-ink:#94503f;--accent-soft:#aab3f2;--field:#fbf8f1;--moss:#33402f;--chip:#e4dfcf;--chip-hover:#dcd6c3;--chip-2:#e4e0cf;--glow:#fefdfb;--shade:#1f2a23;--mark:#dce1fb;--on-ink:#f6f1e4;--on-ink-accent:#c9cefb;--on-ink-muted:#c9c6b8;--hover:#e8e4d6;--hover-2:#e9e5d7;--hover-3:#e6e2d4;--glide:#e2e3f1;--line-2:#e3dccb;--line-3:#eee7d7;--line-4:#e1dbcc;--rail:#d8d0bc;--tick:#b9b09a;--chrome:#f1ece0;--frame:#fdfbf6;--card:#ffffff;--broke-line:#e6c9bf;--broke-bg:#f7ebe5;--ink-2:#3c463e;--leaf:#4f7a4e;--pending:#e1e6d0;--pending-ink:#4d574e;--done-bg:#e4ecd9;--done-line:#b9cba8;--amber-ink:#805013;--green-ink:#365d3a;transition:--paper .5s var(--theme-ease),--paper-2 .5s var(--theme-ease),--panel .5s var(--theme-ease),--ink .01s linear .25s,--muted .01s linear .25s,--line .5s var(--theme-ease),--green .5s var(--theme-ease),--accent .5s var(--theme-ease),--red .5s var(--theme-ease),--red-ink .5s var(--theme-ease),--accent-soft .5s var(--theme-ease),--field .5s var(--theme-ease),--moss .5s var(--theme-ease),--chip .5s var(--theme-ease),--chip-hover .5s var(--theme-ease),--chip-2 .5s var(--theme-ease),--glow .5s var(--theme-ease),--shade .5s var(--theme-ease),--mark .5s var(--theme-ease),--on-ink .5s var(--theme-ease),--on-ink-accent .5s var(--theme-ease),--on-ink-muted .5s var(--theme-ease),--hover .5s var(--theme-ease),--hover-2 .5s var(--theme-ease),--hover-3 .5s var(--theme-ease),--glide .5s var(--theme-ease),--line-2 .5s var(--theme-ease),--line-3 .5s var(--theme-ease),--line-4 .5s var(--theme-ease),--rail .5s var(--theme-ease),--tick .5s var(--theme-ease),--chrome .5s var(--theme-ease),--frame .5s var(--theme-ease),--card .5s var(--theme-ease),--broke-line .5s var(--theme-ease),--broke-bg .5s var(--theme-ease),--ink-2 .01s linear .25s,--leaf .5s var(--theme-ease),--pending .5s var(--theme-ease),--pending-ink .5s var(--theme-ease),--done-bg .5s var(--theme-ease),--done-line .5s var(--theme-ease),--amber-ink .5s var(--theme-ease),--green-ink .5s var(--theme-ease),--tube-cobalt .5s var(--theme-ease),--tube-brown .5s var(--theme-ease),--tube-navy .5s var(--theme-ease),--tube-magenta .5s var(--theme-ease),--tube-sky .5s var(--theme-ease),--tube-purple .5s var(--theme-ease),--tube-amber .5s var(--theme-ease),--tube-pink .5s var(--theme-ease),--tube-home .5s var(--theme-ease),--s-bg .5s var(--theme-ease),--s-raised .5s var(--theme-ease),--s-sunken .5s var(--theme-ease),--s-hover .5s var(--theme-ease),--s-line .5s var(--theme-ease),--s-line-2 .5s var(--theme-ease),--s-tick .5s var(--theme-ease),--s-ink .01s linear .25s,--s-ink-2 .01s linear .25s,--s-muted .01s linear .25s}
+:root{color-scheme:light;--theme-ease:cubic-bezier(.5,0,.5,1);--chevron:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2333402f' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");--paper:#f8f6f1;--paper-2:#f4f0e6;--panel:#f6f2e8;--ink:#1f2a23;--muted:#5a645b;--line:#cfc8b6;--green:#3f6d4b;--accent:#4d55a7;--red:#a8604e;--red-ink:#94503f;--accent-soft:#aab3f2;--field:#fbf8f1;--moss:#33402f;--chip:#e4dfcf;--chip-hover:#dcd6c3;--chip-2:#e4e0cf;--glow:#fefdfb;--shade:#1f2a23;--mark:#dce1fb;--on-ink:#f6f1e4;--on-ink-accent:#c9cefb;--on-ink-muted:#c9c6b8;--hover:#e8e4d6;--hover-2:#e9e5d7;--hover-3:#e6e2d4;--glide:#e2e3f1;--line-2:#e3dccb;--line-3:#eee7d7;--line-4:#e1dbcc;--rail:#d8d0bc;--tick:#b9b09a;--chrome:#f1ece0;--frame:#fdfbf6;--card:#ffffff;--broke-line:#e6c9bf;--broke-bg:#f7ebe5;--ink-2:#3c463e;--leaf:#4f7a4e;--pending:#e1e6d0;--pending-ink:#4d574e;--done-bg:#e4ecd9;--done-line:#b9cba8;--amber-ink:#805013;--green-ink:#365d3a}
 :root[data-theme=night]{color-scheme:dark;--chevron:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23c9d4c0' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");--paper:#141816;--paper-2:#161e19;--panel:#19221c;--ink:#e3e8de;--muted:#95a197;--line:#2e3a32;--green:#7fbf8e;--accent:#aab4ff;--red:#e0866f;--red-ink:#f09a84;--accent-soft:#b6bfff;--field:#1d2620;--moss:#c9d4c0;--chip:#29342c;--chip-hover:#33402f;--chip-2:#2b362e;--glow:#1b201d;--shade:#000000;--mark:#41496e;--on-ink:#131a16;--on-ink-accent:#3f4890;--on-ink-muted:#4f5b52;--hover:#25302a;--hover-2:#24302a;--hover-3:#26312a;--glide:#323853;--line-2:#2c3830;--line-3:#27322b;--line-4:#2a352d;--rail:#3a463e;--tick:#6f7c71;--chrome:#151d18;--frame:#131a16;--card:#1b241e;--broke-line:#6b3a30;--broke-bg:#2c1c18;--ink-2:#c3ccc1;--leaf:#6fae6c;--pending:#3c4a3f;--pending-ink:#a9b3a8;--done-bg:#1f3324;--done-line:#3c5c43;--amber-ink:#e0a95a;--green-ink:#8fc79a}
 :root[data-theme=night] .find{--search-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' fill='none' stroke='%2395a197' stroke-width='1.6' stroke-linecap='round'%3E%3Ccircle cx='6' cy='6' r='4.6'/%3E%3Cpath d='m9.6 9.6 3.2 3.2'/%3E%3C/svg%3E")}
-/* Text colours (--ink, --muted) switch in one step halfway through a switch
-   between day and night, while the paper and panels fade: faded together,
-   text and its ground meet in the same grey halfway, and labels vanish */
+/* A switch between day and night opens the page as it is over the page as it
+   was, out from its button (setTheme in theme.js): nothing moves to its new
+   colour by itself meanwhile */
+:root[data-theming]{view-transition-name:root}
+:root[data-theming] *,:root[data-theming] *::before,:root[data-theming] *::after{transition:none!important;view-transition-name:none!important}
+:root[data-theming]::view-transition-old(root){animation:none;mix-blend-mode:normal}
+:root[data-theming]::view-transition-new(root){animation:turn-in .5s cubic-bezier(.45,0,.25,1) both;mix-blend-mode:normal}
+@keyframes turn-in{from{clip-path:circle(0 at var(--turn-at))}to{clip-path:circle(var(--turn-r) at var(--turn-at))}}
 /* The paper's grain lightens the night instead of darkening it */
-.app::after{transition:opacity .5s var(--theme-ease)}
 :root[data-theme=night] .app::after{mix-blend-mode:screen;opacity:.05}
 /* The toggles, at the right end of the footer: a sun by day, a moon at night, and in season a star for Christmas (festive.js) */
 .looks{position:absolute;right:10px;top:50%;translate:0 -50%;display:flex}
@@ -1414,11 +1394,11 @@ button.dev-user-head{cursor:pointer}
 @media (prefers-reduced-motion:reduce){.mend,.mend.above{transition:none;translate:0 0;scale:1}.mend-say.waiting::before{animation:none;opacity:1}}
 
 /* Historical HTML, at matching viewport sizes */
-.frame.changed-page{overflow:auto;padding:16px;box-sizing:border-box}
+.frame.changed-page{overflow:auto;padding:clamp(16px,1.7vw,28px);box-sizing:border-box}
 .changed-message{margin:0 0 12px;color:var(--muted);font-size:13px}
 .changed-do{margin:0 0 14px}
 .changed-do .changed-message{margin:0}
-.changed-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.changed-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(12px,1.4vw,24px)}
 .changed-grid.one{grid-template-columns:minmax(0,1fr)}
 .changed-grid[hidden]{display:none}
 .changed-which{flex:none}
@@ -1433,7 +1413,7 @@ button.dev-user-head{cursor:pointer}
 /* Every page of a change, one under another (whole-change.js) */
 .changed-note:empty,.changed-part > .changed-message:empty{display:none}
 .changed-part + .changed-part{margin-top:28px;padding-top:24px;border-top:1px solid var(--line)}
-.changed-name{display:flex;align-items:baseline;gap:8px;margin:0 0 8px;font-size:15px;line-height:1.4}
+.changed-name{display:flex;align-items:baseline;gap:8px;margin:0 0 10px;font-size:15px;line-height:1.4}
 .changed-name[hidden]{display:none}
 /* The names of pages shown once, along one line */
 .changed-name:has(+ .changed-shared):not([hidden]),.changed-name:not([hidden]) + .changed-shared,.changed-name:not([hidden]) + .changed-shared > .changed-name{display:inline-flex;flex-wrap:wrap;column-gap:8px;margin-right:18px}
@@ -1441,14 +1421,18 @@ button.dev-user-head{cursor:pointer}
 .changed-name button{padding:0;border:0;background:transparent;color:var(--ink);font:inherit;font-weight:650;text-align:left;cursor:pointer}
 .changed-name code{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-size:12px;font-weight:400}
 @media(hover:hover){.changed-name button:hover{text-decoration:underline;text-decoration-color:var(--tick);text-underline-offset:3px}}
-.changed-window{position:relative;width:100%;overflow:hidden;aspect-ratio:1280/800;background:white;border-radius:5px}
+.changed-window{position:relative;width:100%;overflow:hidden;aspect-ratio:1280/800;background:white;border-radius:5px;transition:background-color 0s .25s}
 .changed-side.waiting .changed-window{background:var(--chip);animation:changed-wait 1.8s ease-in-out infinite alternate}
 @keyframes changed-wait{to{opacity:.45}}
 .changed-window.absent{display:grid;place-items:center;background:transparent;box-shadow:inset 0 0 0 1px var(--line)}
 .changed-window.absent p{margin:0;padding:12px;color:var(--muted);font-size:13px;text-align:center}
 /* A page comes in over the grey it was awaited on, and the outlines after */
 .changed-window iframe{transition:opacity .25s ease-out}
-.changed-window.arriving{background:var(--chip)}
+/* All of it comes in at once, in its place (renderChangedPage, visual.js) */
+.changed-page > :not(.changed-by,.changed-views){transition:opacity .2s ease}
+.changed-page.settling > :not(.changed-by,.changed-views){opacity:0;transition:none}
+.changed-page.settling .changed-window,.changed-page.settling .changed-window iframe{transition:none}
+.changed-window.arriving{background:var(--chip);transition:none}
 .changed-window.arriving iframe{opacity:0}
 @keyframes changed-in{from{opacity:0}}
 @media(prefers-reduced-motion:reduce){.changed-side.waiting .changed-window,.changed-veil,.changed-mark{animation:none!important}.changed-mark,.changed-hole,.changed-veil,.changed-window iframe{transition:none}}
@@ -1472,8 +1456,9 @@ button.dev-user-head{cursor:pointer}
 /* The part it is in, quietly; and the places of the line pointed at alone */
 .changed-around{position:absolute;left:var(--l);top:var(--t);right:var(--r);bottom:var(--b);border-radius:7px;outline:1px dashed color-mix(in srgb,var(--lift) 60%,transparent)}
 .changed-mark,.changed-hole,.changed-veil{transition:opacity .15s ease}
-/* Every change at once, each in its colour: a plain ring, the glow for the one pointed at */
-.changed-mark.own:not(.lit){box-shadow:0 0 0 2px var(--lift),0 0 0 3.5px #fffffff0;animation-name:changed-in}
+/* Every change at once, each in its colour: a plain ring and a light tint. The one pointed at has
+   the glow and no tint, so its own colours are seen */
+.changed-mark.own:not(.lit){background:color-mix(in srgb,var(--lift) 14%,transparent);box-shadow:0 0 0 2px var(--lift),0 0 0 3.5px #fffffff0;animation-name:changed-in}
 .changed-mark.quiet,.changed-hole.quiet,.pointing .changed-mark:not(.lit),.pointing .changed-hole:not(.lit),.changed-marks.clear .changed-veil{opacity:0}
 .pointing .changed-mark.lit,.pointing .changed-hole.lit,.pointing .changed-marks.clear .changed-veil{opacity:1}
 /* A place too small to see, larger, in a glass beside it while it or its line is pointed at. The
@@ -1504,15 +1489,6 @@ button.dev-user-head{cursor:pointer}
 .changed-group .changed-line.placed:not(.rule-line)::before{left:10px;top:calc(5px + .7em - 4.5px)}
 .changed-group .changed-line:not(.rule-line):is(:hover,.lit){border-color:var(--lift);background:color-mix(in srgb,var(--lift) 9%,transparent)}
 .changed-loose{margin:10px 0 0;font-size:12px}
-/* The number a change has, on its line and at the corner of its places; in a small one, beside it */
-.changed-n{display:grid;place-items:center;box-sizing:border-box;min-width:17px;height:17px;padding:0 4px;border-radius:6px;background:var(--lift);color:#fff;font:700 10.5px/1 var(--sans);font-variant-numeric:tabular-nums}
-.changed-group .changed-line.numbered:not(.rule-line){display:flex;align-items:flex-start;gap:8px;padding-left:7px}
-.changed-group .changed-line.numbered:not(.rule-line)::before{content:none}
-.changed-line > .changed-n{flex:none}
-.changed-mark > .changed-n{position:absolute;z-index:1;left:calc(-9px + var(--shift,0px));top:-9px;box-shadow:0 0 0 1.5px #fffffff0}
-.changed-mark.at-left > .changed-n{left:var(--shift,0px)}
-.changed-mark.at-top > .changed-n{top:0}
-.changed-mark.small > .changed-n{left:calc(100% + 4px);top:calc(50% - 8.5px)}
 /* Before and after, three ways (compare.js). The names at the two outer ends, After's mirrored; one under the other, both at the left */
 @media(min-width:681px){.changed-side ~ .changed-side > figcaption{flex-direction:row-reverse}}
 .changed-views{display:flex;justify-self:end;align-self:start;width:max-content}
@@ -1548,6 +1524,10 @@ button.dev-user-head{cursor:pointer}
   & > .changed-side ~ .changed-side > figcaption{flex-direction:row-reverse}
   & > .changed-side.waiting ~ .changed-side:not(.waiting){z-index:1}
   & > .changed-side:not(.waiting):has(~ .changed-side.waiting){z-index:1}
+  /* A page that came or went: the empty frame has the page's own shape, its words where the page's top is seen, and waits for the page */
+  & .changed-window.absent{aspect-ratio:var(--shape,1280/800);align-items:start}
+  & .changed-window.absent p{margin-top:min(26%,30vh)}
+  &:has(> .waiting) .changed-window.absent{opacity:0}
 }
 /* Small enough to be seen whole: as wide as leaves a page of the usual shape, or a little taller, room under the words, on a ground its edges show against */
 @media(min-width:681px){.changed-page:is([data-view=slider],[data-view=morph]) .changed-grid:not(.one,.apart){--wide:clamp(520px,(100dvh - 390px)*1.5,960px);padding:14px max(20px,(100% - var(--wide))/2) 20px;border-radius:var(--r-card);background:var(--s-sunken)}}
@@ -1557,6 +1537,9 @@ button.dev-user-head{cursor:pointer}
   & .changed-window{clip-path:inset(0 calc(100% - var(--cut)) 0 0);touch-action:pan-y;cursor:ew-resize;user-select:none;-webkit-user-select:none}
   & > .changed-side ~ .changed-side .changed-window{clip-path:inset(0 0 0 var(--cut))}
   & > .changed-divide{display:block;grid-area:3/1/4/2;position:relative;z-index:2;pointer-events:none}
+  /* An empty frame's words, in the middle of what is uncovered of it */
+  & .changed-window.absent p{margin-right:calc(100% - var(--cut));white-space:nowrap}
+  & > .changed-side ~ .changed-side .changed-window.absent p{margin-right:0;margin-left:var(--cut)}
 }
 .changed-divide-line{position:absolute;top:0;bottom:0;left:var(--cut);width:2px;margin-left:-1px;background:var(--green);box-shadow:0 0 0 1px #ffffffd9}
 /* One capsule on the line: the handle in its middle, and a half each way with that side's count, both as wide whatever they say */
@@ -1580,6 +1563,14 @@ button.dev-user-head{cursor:pointer}
   &[data-at=after] > .changed-side:has(~ .changed-side) .changed-window{opacity:0}
   &[data-at=fading] > .changed-side ~ .changed-side .changed-window{opacity:var(--fade)}
   &[data-at=moving] .changed-window{opacity:0}
+  /* Into nothing, or out of it: the page itself grows smaller as it goes */
+  &.lone[data-at=fading] > .changed-side:has(~ .changed-side) .changed-window{opacity:calc(1 - var(--fade))}
+  &.lone .changed-window:not(.absent){transform-origin:50% min(50%,34vh)}
+  &.lone[data-at=fading] > .changed-side:has(~ .changed-side) .changed-window:not(.absent){transform:scale(calc(1 - .1*var(--fade)))}
+  &.lone[data-at=fading] > .changed-side ~ .changed-side .changed-window:not(.absent){transform:scale(calc(.9 + .1*var(--fade)))}
+  /* Its words only where the page is nearly gone, never over the page's own */
+  &.lone[data-at=fading] > .changed-side:has(~ .changed-side) .absent p{opacity:clamp(0,1 - 3*var(--fade),1)}
+  &.lone[data-at=fading] > .changed-side ~ .changed-side .absent p{opacity:clamp(0,3*var(--fade) - 2,1)}
   &[data-at=before] > .changed-side ~ .changed-side > .changed-window,&[data-at=after] > .changed-side:has(~ .changed-side) > .changed-window{pointer-events:none}
   & .changed-window{cursor:pointer}
   & > .changed-turn{display:block;grid-area:3/1/4/2;align-self:start;position:relative;overflow:hidden;border-radius:5px;opacity:0;pointer-events:none}
@@ -1720,7 +1711,7 @@ button.dev-user-head{cursor:pointer}
 .changed-line.rule-line.lit::before{--c:var(--term-fg)}
 .changed-line.rule-line.lit :is(b,.rule-was){color:inherit}
 .changed-rules .changed-line.rule-line.lit b{color:var(--term-fg)}
-@media(max-width:680px){.changed-window.absent{aspect-ratio:auto}.changed-side:has(.absent) > .changed-message{display:none}.changed-grid{grid-template-columns:minmax(0,1fr)}.frame.changed-page{padding:10px}}
+@media(max-width:680px){.changed-window.absent{aspect-ratio:auto}.changed-side:has(.absent) > .changed-message{display:none}.changed-grid{grid-template-columns:minmax(0,1fr)}.frame.changed-page{padding:14px}}
 
 /* Logic examples and their revision history, inside the Changes sheet */
 .logic-panel{min-width:0;margin-top:12px;padding-top:3px;border-top:1px solid var(--line)}
@@ -1785,16 +1776,6 @@ button.dev-user-head{cursor:pointer}
    and chosen rows are ink on grey.
    One scale of corners: 8 a chip, 10 a control, 14 a card, 18 a bubble and
    the prompt box, 16 the pane */
-@property --s-bg{syntax:"<color>";inherits:true;initial-value:#f4f3ef}
-@property --s-raised{syntax:"<color>";inherits:true;initial-value:#ffffff}
-@property --s-sunken{syntax:"<color>";inherits:true;initial-value:#ecebe6}
-@property --s-hover{syntax:"<color>";inherits:true;initial-value:#e6e4de}
-@property --s-line{syntax:"<color>";inherits:true;initial-value:#e0ded7}
-@property --s-line-2{syntax:"<color>";inherits:true;initial-value:#e9e7e1}
-@property --s-tick{syntax:"<color>";inherits:true;initial-value:#c2bfb6}
-@property --s-ink{syntax:"<color>";inherits:true;initial-value:#1a1a18}
-@property --s-ink-2{syntax:"<color>";inherits:true;initial-value:#3b3a36}
-@property --s-muted{syntax:"<color>";inherits:true;initial-value:#64635d}
 :root{--ui:-apple-system,BlinkMacSystemFont,"Inter","Segoe UI",ui-sans-serif,system-ui,sans-serif;--r-chip:8px;--r-ctl:10px;--r-card:14px;--r-bubble:18px;--r-pane:16px;
   --s-bg:#f4f3ef;--s-raised:#ffffff;--s-sunken:#ecebe6;--s-hover:#e6e4de;--s-line:#e0ded7;--s-line-2:#e9e7e1;--s-tick:#c2bfb6;--s-ink:#1a1a18;--s-ink-2:#3b3a36;--s-muted:#64635d}
 :root[data-theme=night]{--s-bg:#0f1110;--s-raised:#191c1a;--s-sunken:#212422;--s-hover:#282c29;--s-line:#262a27;--s-line-2:#1e211f;--s-tick:#4a504c;--s-ink:#edefec;--s-ink-2:#c6cbc6;--s-muted:#949a95}
@@ -1816,12 +1797,14 @@ body{background:var(--s-bg)}
 .panel .close{border-radius:var(--r-chip)}
 .maker{border-radius:7px;background:var(--s-sunken);color:var(--s-ink)}
 .maker.known{background:var(--s-sunken)}
-.change .prompt-words{padding:10px 14px;border-radius:var(--r-bubble);background:var(--s-sunken);color:var(--s-ink);font-size:14px;line-height:1.5}
+/* Its room over and under is a border: a line past the last one shown would be drawn in padding */
+.change .prompt-words{padding:0 14px;border-block:10px solid transparent;border-radius:var(--r-bubble);background:var(--s-sunken);color:var(--s-ink);font-size:14px;line-height:1.5}
 .coming-words{border-radius:var(--r-bubble)}
 .change-card,.change.follows .change-card{padding:12px 14px;border-color:var(--s-line);border-radius:var(--r-card)}
 .change > .story-more{border-radius:0 0 var(--r-card) var(--r-card)}
 .change-chip,.coming-chip{border-radius:var(--r-chip)}
 .change-chip{background:var(--s-sunken);color:var(--s-ink);font-weight:500}
+.chip-row .change-chip:not([aria-current]){background:transparent}
 .change-chip svg{color:var(--s-muted)}
 .change-chip[aria-current],.story-item[aria-current] .change-chip.story-see{background:var(--s-ink);color:var(--s-bg)}
 .change-chip[aria-current] svg{color:inherit}
@@ -1831,7 +1814,7 @@ body{background:var(--s-bg)}
 .logic-filter{border-radius:var(--r-chip)}
 @media(hover:hover){
   .change .prompt-words:hover{background:var(--s-hover)}
-  button.change-chip:not([aria-current]):hover{background:var(--s-hover)}
+  button.change-chip:not([aria-current]):hover,.chip-row button.change-chip:not([aria-current]):hover{background:var(--s-hover)}
 }
 .compose{margin:0 12px 12px;padding:12px 10px 10px 16px;border-radius:var(--r-bubble);box-shadow:0 1px 2px color-mix(in srgb,var(--shade) 5%,transparent),0 8px 24px -18px color-mix(in srgb,var(--shade) 30%,transparent);transition:border-color .15s ease}
 .compose:focus-within{border-color:var(--s-tick)}
@@ -1876,7 +1859,7 @@ body{background:var(--s-bg)}
   .app[data-mode=tree] .stage{clip-path:inset(var(--bar) var(--gut) var(--gut) var(--col) round var(--r-pane))}
   /* The bar over the column: the app's name, a button, and at its right the
      timeline and the column's own button (shell.js) */
-  .topbar{display:flex;position:absolute;z-index:8;top:0;left:0;width:var(--list);height:var(--bar);align-items:center;justify-content:space-between;gap:8px;padding:0 10px 0 8px}
+  .topbar{display:flex;position:absolute;z-index:8;top:0;left:0;width:var(--list);height:var(--bar);align-items:center;justify-content:space-between;gap:8px;--bar-lead:8px;padding:0 10px 0 var(--bar-lead)}
   .topbar button{display:inline-flex;align-items:center;border:0;background:transparent;color:var(--ink);transition:background-color .15s ease,color .15s ease,transform .16s var(--ease-out)}
   .topbar button:active{transform:scale(.96)}
   .topbar-name{gap:7px;min-width:0;height:34px;padding:0 10px;border-radius:var(--r-ctl);font-size:15px;font-weight:600;letter-spacing:-.01em;text-align:left}
@@ -1946,34 +1929,36 @@ body{background:var(--s-bg)}
      page all sit in the bar, and the page fills the pane under it. The
      window's own box goes, so its parts take their places in the bar's row */
   .replay{bottom:var(--gut);grid-template-columns:auto minmax(0,1fr) minmax(220px,460px) minmax(230px,1fr);grid-template-rows:auto auto minmax(0,1fr);gap:0 10px}
-  /* With the column folded away, or over an open group, the way back sits at the bar's far left,
-     before the app's name: the arrow, then on an open page the tree in its button. The bar leaves room for them and lets a click through where it has
+  /* With the column folded away, or over an open group, the way back's arrow sits at the bar's far left,
+     before the app's name. The bar leaves room for it and lets a click through where it has
      nothing of its own */
-  .replay{grid-template-columns:34px minmax(0,1fr) minmax(220px,460px) minmax(230px,1fr)}
-  .replay > .timeline{position:absolute;top:0;left:calc(var(--gut) + 32px - var(--col));gap:0}
+  /* The tree, in its button, stands before the page's title, over the pane. Its
+     place doesn't wait for the page to be open: the tree's flight is measured
+     before (placeTreeDock), so with the column folded away it counts the room
+     the arrow is about to take from the bar */
+  .replay > .timeline{position:absolute;top:0;left:calc(var(--head) - var(--col) + 8px);gap:0}
+  .app[data-column-closed][data-mode=tree]:not([data-way-back]) .replay > .timeline{left:calc(var(--head) - var(--col) + 42px)}
   .back-arrow{left:var(--gut);width:32px;height:34px;color:var(--s-ink-2)}
   /* The name is pushed along as the way back comes in, at the pace of the tree's own flight */
   .topbar{transition:padding-left var(--tree-motion,.42s) var(--sheet),width var(--tree-motion,.42s) var(--sheet)}
-  .app[data-way-back] .topbar{padding-left:calc(var(--gut) + 32px)}
-  .app[data-mode=replay] .topbar{pointer-events:none;padding-left:calc(var(--gut) + 32px + 34px - 4px)}
+  .app[data-way-back] .topbar{--bar-lead:42px}
+  .app[data-mode=replay] .topbar{pointer-events:none}
   .app[data-way-back]:not([data-column-closed]) .topbar{width:calc(var(--list) + 38px)}
   /* With the column beside an open page, the way back stands on the line that
-     names the page, over the list (.page-here): the arrow, the tree, then its
-     words. The bar keeps the app's name alone. The tree is drawn under the
-     column (the stage), which has no ground of its own then and lets a click
-     through to the tree's button. The place doesn't wait for the page to be
-     open: the tree's flight is measured before (placeTreeDock) */
-  .app:not([data-column-closed]) .replay > .timeline{top:calc(var(--bar) + 7px - var(--top-gap));left:calc(48px - var(--col))}
+     names the page, over the list (.page-here): the arrow, Vibegarden's
+     icon, then its words. The bar keeps the app's name alone */
   .app[data-mode=replay]:not([data-column-closed]) .back-arrow{left:16px;top:calc(var(--bar) + 7px)}
-  .app[data-mode=replay]:not([data-column-closed]) .topbar{width:var(--list);padding-left:8px}
-  .app:not([data-column-closed]) .replay{grid-template-columns:0 minmax(0,1fr) minmax(220px,460px) minmax(230px,1fr)}
+  .app[data-mode=replay]:not([data-column-closed]) .topbar{width:var(--list);--bar-lead:8px}
+  .app:not([data-column-closed]) .replay{grid-template-columns:0 minmax(36px,1fr) minmax(120px,460px) minmax(230px,1fr)}
   .app[data-mode=replay] #changesPanel{background:transparent;pointer-events:none}
   .app[data-mode=replay] #changesPanel > :not(.page-here){pointer-events:auto}
   .app[data-mode=replay] .page-here code{pointer-events:auto}
   /* The timeline opens under that line, not over the way back */
   .app[data-mode=replay]:not([data-column-closed]) .layover{top:calc(var(--bar) + 50px)}
   .app[data-mode=replay] .topbar > *{pointer-events:auto}
-  .replay-head{grid-area:1/2;min-height:34px;margin:0 0 var(--top-gap)!important;padding-right:0}
+  .replay-head{grid-area:1/2;min-height:34px;margin:0 0 var(--top-gap)!important;padding:0 0 0 36px}
+  /* With no address to show, the title has its room too */
+  .app[data-no-address] .replay-head{grid-column:2/4}
   .screen{display:contents}
   .chrome{grid-area:1/3;min-width:0;margin-bottom:var(--top-gap);padding:0;border:0;background:transparent}
   .notes-pill{position:relative;grid-area:3/1/4/-1;align-self:end;justify-self:center;left:auto;bottom:auto;translate:none;margin:0 12px 18px}
@@ -1994,12 +1979,12 @@ body{background:var(--s-bg)}
   .app[data-column-closed] .topbar{width:max-content;max-width:var(--list);padding-right:6px}
   /* With the column folded away the pane starts at the bar's left, under the
      app's name: an open page's part of the bar begins after it (--head) */
-  .app[data-column-closed] .replay{grid-template-columns:calc(var(--head) - var(--col)) minmax(0,1fr) minmax(120px,460px) minmax(230px,1fr)}
+  .app[data-column-closed] .replay{grid-template-columns:calc(var(--head) - var(--col)) minmax(36px,1fr) minmax(120px,460px) minmax(230px,1fr)}
 }
 /* Little room for all of it, as in a builder's preview beside its chat: the
    address says which page it is, and the coat whose view */
 @media(680px < width < 1000px){
-  .app[data-column-closed] .replay{grid-template-columns:calc(var(--head) - var(--col)) 0 minmax(0,1fr) 230px;column-gap:6px}
+  .app[data-column-closed] .replay{grid-template-columns:calc(var(--head) - var(--col)) 36px minmax(0,1fr) 230px;column-gap:6px}
   .app[data-column-closed] .replay-head{overflow:hidden}
   .app[data-mode=replay][data-column-closed] .topbar-who > span:last-child{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 }
@@ -2105,6 +2090,7 @@ button.stop-on{padding:0;border:0;border-radius:999px;background:none;font-famil
 @media(prefers-reduced-motion:reduce){.dev-step.running .dev-name-text .dev-state{animation:none}}
 /* A person who made a change is a farmer of their own (farmerOf in changes.js): the badge is their tint, the face fills it */
 .maker.farmer{border-radius:50%;background:var(--tint,var(--s-sunken));overflow:hidden;width:34px;height:34px;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 9%,transparent)}
+.last-change:has(> .maker.farmer){grid-template-columns:44px minmax(0,1fr)}
 .last-change > .maker.farmer{width:44px;height:44px}
 .changed-by:has(> .maker.farmer){grid-template-columns:38px minmax(0,1fr) auto}
 .changed-by > .maker.farmer{width:38px;height:38px}
@@ -2117,12 +2103,6 @@ button.stop-on{padding:0;border:0;border-radius:999px;background:none;font-famil
 /* Arriving by a link or a refresh: the page moves at once (setMode in panels.js) */
 .app[data-arriving] *,.app[data-arriving] *::before,.app[data-arriving] *::after{transition:none!important}
 .app[data-landing] :is(.stage,.points,.signs,.tapes,.demo-bar){visibility:hidden}
-@keyframes arrive-in{from{opacity:0;filter:blur(14px)}to{opacity:1;filter:blur(0)}}
-/* As strong as the rule that shows an open page (.app[data-mode=replay] .replay),
-   or the page shows, goes, and comes in again */
-.app .replay.arrive-wait{opacity:0}
-.replay.arrive{animation:arrive-in .6s var(--ease-out) both}
-@media(prefers-reduced-motion:reduce){.replay.arrive{animation:none}}
 @media(prefers-reduced-motion:reduce){.topbar,.app .back-arrow{transition:none}}
 /* The time machine's reel, under the tree: every stop in a place of its own, a node on the one shown */
 .time-slider{position:absolute;z-index:6;left:var(--free-x,50%);bottom:calc(var(--gut,16px) + 8px);translate:-50% 0;--stops:1;width:min(max(520px,64px * var(--stops)),calc(var(--free-w,100%) - 160px));animation:time-in .45s var(--sheet) backwards}
@@ -2230,3 +2210,54 @@ button.stop-on{padding:0;border:0;border-radius:999px;background:none;font-famil
 .app[data-mode=replay] :is(.room-tip,.room-edge){display:none}
 @media(max-width:680px){.room-tip{left:0;right:0;top:58px;width:calc(100% - 20px);max-width:340px;margin-inline:auto}}
 @media(prefers-reduced-motion:reduce){.room-tip,.room-tip.going,.room-tip *,.room-edge{animation:none!important}.room-edge{opacity:.8}}
+/* ---- Room for each size of screen ------------------------------------------------------------ */
+/* A tablet, or a window beside another: the bar has no room for a trail's
+   width at each side of search, so search takes what is free there */
+@media(680px < width < 1200px){
+  .app[data-mode=tree]:not(:has(.trail.on)) .find{left:calc(var(--head) + 14px)}
+  .app[data-mode=tree]:not(:has(.summary .line:not(:empty,[hidden]))) .find{right:calc(var(--gut) + 96px)}
+  /* Over an open page it lies over the address while it is used */
+  .app[data-mode=replay][data-search-open] .find{left:calc(var(--head) + 14px);right:calc(var(--gut) + 48px)}
+  .app[data-mode=replay][data-search-open] .search-box{width:min(420px,100%)}
+  /* Two captions share the width: what each side is and its version, without the change's words, which stand over them */
+  .changed-side .changed-of{display:none}
+}
+/* An open page's part of the bar on a tablet: the address has the room, up to search and the looks */
+@media(680px < width < 1000px){
+  .app[data-mode=replay]:not([data-search-open],:has(.summary .line:not(:empty,[hidden]))){
+    & .find{right:calc(var(--gut) + 44px)}
+    & .replay{grid-template-columns:0 36px minmax(0,1fr) 88px;column-gap:6px}
+    &[data-column-closed] .replay{grid-template-columns:calc(var(--head) - var(--col)) 36px minmax(0,1fr) 88px}
+    & .replay-head{overflow:hidden}
+  }
+}
+/* The last of a page's pictures scrolls clear of the button over its corner */
+@media(width > 680px){.app:has(.dev-bubble) .frame.changed-page{padding-bottom:72px}}
+/* Nothing can point, so the time and the commit stand side by side: in the narrow column the commit is its mark alone */
+@media(hover:none) and (680px < width < 1100px){.change-see code{display:none}}
+@media(max-width:680px){
+  /* The buttons of a change start under its maker, for the whole width */
+  .changed-by > .change-chips{grid-column:1/-1}
+  .chip-row .change-chip{min-height:34px}
+  .chip-set-name{line-height:34px}
+  .changed-side .changed-of{display:none}
+  .changed-name button{padding-block:5px}
+  /* With nothing to say over the dock, its line goes and the looks stand in the dock itself */
+  .app[data-dock]:not(:has(.trail.on)):not(:has(.summary .line:not(:empty,[hidden]))):not(:has(.traffic-controls button:not([hidden]))){
+    & .summary{height:0;min-height:0;padding:0;border:0;background:none}
+    & .looks{top:0;height:var(--dock);translate:none;align-items:center}
+    & .dev-bubble{--dev-size:36px;right:10px;bottom:calc((var(--dock) - var(--dev-size)) / 2)}
+    &:has(.dev-bubble) .looks{right:54px}
+  }
+  .summary{min-height:40px}
+  .theme{width:36px;height:36px}
+  #historyPanel:not(.as-timeline) .panel-body{padding-inline:12px}
+  #historyPanel .story-bar{padding-inline:16px 12px}
+  .last-fold{right:4px;top:4px;width:32px;height:32px}
+  .last-top{padding-right:26px}
+  .sizes button{width:30px;height:26px}
+  .chrome .point{height:30px}
+  .send-go,.compose-to select{min-height:34px}
+}
+/* A finger needs more than a line of small text to hit */
+@media(pointer:coarse){button.stop-on{position:relative}button.stop-on::before{content:"";position:absolute;inset:-12px -8px}}

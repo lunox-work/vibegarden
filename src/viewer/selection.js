@@ -2,15 +2,18 @@
 // Choosing a page opens it: its picture in the main view, its changes beside it.
 // page: one in no tree today, opened from Changes (removedPage, ready.js)
 function choose(id, { during = null, change = null, page = null } = {}) {
-  // The tree owns its enter animation. Moving between open pages uses the
-  // frame's view transition.
-  const transition = mode === "tree" ? (run) => run() : morph;
-  transition(() => { during?.(); go(id, change, page); });
+  // The tree owns its enter animation. From one open page to another, the
+  // first stays until the next has something to show (showFrame, page.js)
+  during?.();
+  go(id, change, page);
 }
 function go(id, change = null, page = null) {
   // A page off the open stone: back on the whole tree to open it
   if (bedOpen && model && (page || !inOpenBed(model.info.get(id)))) dropBed({ cam: true });
   if (!model || model.empty || !(page || model.byId.has(id))) return;
+  // From the tree there is no page on screen: the last one is still in its
+  // frame. In the step it is left in (another journey's view of it), it is
+  if (mode === "tree" && performance.now() - leftPageAt > 50) $("view").replaceChildren();
   replay = buildReplay(id, page);
   if (change) replay.change = change;
   select(page ? null : id);
@@ -21,7 +24,7 @@ function go(id, change = null, page = null) {
   renderHistory();
   renderChanges({ fly: false });
   // The card clicked stays in view, as the list makes room for the line over it
-  if (page?.whole) { changesFoot?.leave(); changeRow(change.id)?.scrollIntoView({ block: "nearest" }); }
+  if (inChange()) { changesFoot?.leave(); changeRow(change.id)?.scrollIntoView({ block: "nearest" }); }
 }
 function select(id) {
   const prevPage = selectedPage();
@@ -160,7 +163,7 @@ function renderTrail() {
   const key = JSON.stringify([!!person, pickers, open, docked, role, roles.map((r) => [r.name, journeyUser(r), journeyState(r), r.status, r.reason]), near?.key, near?.name]);
   trail.classList.toggle("on", showTrail);
   trail.inert = !showTrail;
-  app.toggleAttribute("data-way-back", open || !!near);
+  if (app.hasAttribute("data-way-back") !== (open || !!near)) { app.toggleAttribute("data-way-back", open || !!near); placeHead(); }
   back.inert = !open && !near;
   if (key !== trailKey) {
     trailKey = key;

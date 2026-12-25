@@ -249,7 +249,8 @@ function markStops(loading = null) {
     const why = stop.newest || on ? null : timeBroken.get(c.id) ?? stop.why ?? null, building = !why && !on && (stop.state === "building" || timeBuilding.has(c.id) || loading === c.id);
     const day = dayText(c.at), name = stop.newest ? (live ? STOP_WORDS.live : STOP_WORDS.latest) : stop.first ? STOP_WORDS.first : null;
     const waits = building || (stop.newest && stop.state === "building");
-    mark.lastChild.textContent = [name, waits ? STOP_WORDS.building : null, on && !stop.newest ? `${STOP_WORDS.viewing} ${day}` : day].filter(Boolean).join(" · ");
+    const words = [name, waits ? STOP_WORDS.building : null, on && !stop.newest ? `${STOP_WORDS.viewing} ${day}` : day].filter(Boolean).join(" · ");
+    if (mark.lastChild.textContent !== words) mark.lastChild.textContent = words;
     mark.title = why ?? new Date(c.at).toLocaleDateString(undefined, { dateStyle: "long" });
     for (const [name, is] of [["is-live", live], ["is-on", on], ["is-building", waits], ["is-ready", timeReady.has(c.id) && !on], ["is-broken", !!why]]) mark.classList.toggle(name, is);
     const head = li.querySelector(".change-head");
@@ -324,15 +325,17 @@ function chatRows(changes, fill) {
 let changesDay = null, changesHere = null;
 const changesHint = (here) => (LIVE?.visual ? (!here && changesHeld.stops && LIVE.timeUrl ? "Click a change to see its pages before and after, or its date to see the app then." : "Click a change to see its pages before and after.") : !here && changesHeld.stops && LIVE?.timeUrl ? "Click a change to see the app then, and its pages." : "Click a change to see its pages.");
 // The open page the list is filtered to, past a phone (there an open page has its own sheet, page-history.js)
-const changesPage = () => (!narrow() && mode === "replay" ? replay?.target.path ?? null : null);
-// Over the list while a page is open: which page that is, or which change with
-// all of its pages (whole-change.js), as text to read
+// and not while a change is looked through page by page, which is still in the app's list (inChange, whole-change.js)
+const changesPage = () => (!narrow() && mode === "replay" && !inChange() ? replay?.target.path ?? null : null);
+// Over the list while a page is open: which page that is, or which change is
+// looked through (inChange, whole-change.js), as text to read
 function markPageHere(here) {
-  const line = $("pageHere"), code = line.querySelector("code"), whole = !narrow() && wholeShown(), c = whole && changeById(whole.id);
+  const line = $("pageHere"), code = line.querySelector("code"), whole = !narrow() && inChange(), c = whole && changeById(whole.id);
   const name = here ?? (c ? (c.kind === "prompt" ? c.text : c.label) : "");
   line.hidden = !here && !whole;
   line.classList.toggle("of-change", !!whole);
-  line.firstElementChild.textContent = whole ? WHOLE_WORDS.line : "In page";
+  const word = line.querySelector("span"), words = whole ? WHOLE_WORDS.line : "In page";
+  if (word.textContent !== words) word.textContent = words;
   if (code.textContent !== name) code.textContent = code.title = name;
   if (!line.querySelector(".page-mark")) code.before(pageMark());
 }
@@ -352,9 +355,9 @@ function pageVersion() {
   return { li, words: timeView ? `${STOP_WORDS.viewing} ${timeView.label}` : `${LIVE && !appDown ? STOP_WORDS.live : STOP_WORDS.latest} · ${dayText(li.dataset.when)}` };
 }
 function markPageVersion() {
-  // With all of a change's pages open the list is the app's: its marks say
+  // With a change looked through the list is the app's: its marks say
   // where the tree is (markTime), which a card clicked doesn't move
-  if (mode !== "replay" || wholeShown()) return;
+  if (mode !== "replay" || inChange()) return;
   const shown = pageVersion();
   for (const li of $("changesList").children) {
     const on = li === shown?.li, from = li.querySelector(".change-from"), day = from?.querySelector(".change-on:not(.page-on)");
@@ -374,6 +377,7 @@ function markChangeShown() {
   for (const li of $("changesList").children) {
     const on = !!shown && li.dataset.id === shown.id;
     li.classList.toggle("on", on);
+    li.querySelector(".change-picture")?.setAttribute("aria-pressed", String(on));
   }
 }
 // The open page's, newest first: its whole history once it is read, those of
@@ -430,7 +434,7 @@ function renderChanges({ fly = true, place = true } = {}) {
       // In a row by the same maker: one name over them all
       const stop = here ? null : stopOf(c), follows = !stop && c.kind === "commit" && before?.kind === "commit" && makerOf(before) === makerOf(c), on = due;
       due = "";
-      row(c.id, `${keys.get(c)}|${follows}|${c === last}|${on}|${here ?? ""}|${stop?.n ?? ""}`, () => {
+      row(c.id, `${keys.get(c)}|${follows}|${c === last}|${on}|${!!here}|${stop?.n ?? ""}`, () => {
         const li = el("li", "change");
         // Here in grey a moment ago: it comes in
         li.classList.toggle("arrived", was.get(c.id)?.says === "coming");
@@ -591,7 +595,7 @@ function logicCount(c, { both, face }) {
   if (!words) return null;
   const count = countOf("logic", words, both ? () => {
     // On a phone the pages would take the list's place, and the card with it
-    if (face === "visual" && LIVE?.visual && !narrow()) pickRow(c);
+    if (face === "visual" && LIVE?.visual && !narrow()) { openChange(c.id, true); openWhole(c); }
     turnChange(c.id, face === "logic" ? "visual" : "logic");
   } : null);
   if (both) { count.classList.add("change-turn"); count.setAttribute("aria-pressed", String(face === "logic")); }
@@ -634,6 +638,9 @@ function turnChange(id, to) {
 const UNSURE = "Part of a page couldn’t be seen, so a change there may be missing here.";
 // On the button of a page the change brought or took away
 const CHIP_KIND = { new: "New", gone: "Removed" };
+// What a change's buttons stand in over before and after (changedChips,
+// visual.js), a line each, in this order
+const CHIP_SETS = { visual: "Changed", new: CHIP_KIND.new, gone: CHIP_KIND.gone, logic: FACE_WORDS.logic };
 // A page it changed, as a button: a click opens it before and after. logic:
 // for what changed behind that page, which the click goes to
 function pageChip(c, path, logic = false) {
@@ -653,8 +660,7 @@ function pageChip(c, path, logic = false) {
   }
   chip.type = "button";
   chip.dataset.path = path;
-  if (LIVE?.visual) chip.innerHTML = logic ? LOGIC : VISUAL;
-  else chip.classList.add("plain");
+  chip.classList.add("plain");
   chip.classList.toggle("logic", logic);
   chip.append(name);
   if (logic) {
@@ -664,7 +670,8 @@ function pageChip(c, path, logic = false) {
     return chip;
   }
   const kind = changedKind(c, path);
-  if (kind) chip.append(el("span", "change-chip-kind", CHIP_KIND[kind]));
+  // Over before and after its line says it, once for them all (changedChips, visual.js)
+  if (kind && !LIVE?.visual) chip.append(el("span", "change-chip-kind", CHIP_KIND[kind]));
   chip.title = `${seeWords()}: ${path}`;
   chip.setAttribute("aria-label", `${n?.label ?? path}${kind ? `, ${CHANGED_WORDS.kind[kind].toLowerCase()}` : ""}: ${seeWords().toLowerCase()}`);
   // In the journey open when it is clicked, not when the list was drawn. The one open brings back all of the change's
@@ -683,9 +690,11 @@ function pageChip(c, path, logic = false) {
 function chipOrder(c) {
   // Those that are only named, then those on their way, after those that open
   const named = (path) => ({ open: 0, coming: 2 })[changedPageState(c, path)] ?? 1;
+  // Those it changed, those it brought, those it took away: a line each over before and after
+  const kinds = (path) => ({ new: 1, gone: 2 })[changedKind(c, path)] ?? 0;
   // Where the pages only say what they all do, one of them stands for it
   const own = new Set(ownPages(c)), first = (path) => Number(!own.has(path));
-  return shownPages(c).sort((a, b) => named(a) - named(b) || first(a) - first(b));
+  return shownPages(c).sort((a, b) => named(a) - named(b) || kinds(a) - kinds(b) || first(a) - first(b));
 }
 
 // A page the change took out of the app has no picture of today: its picture is from the version
@@ -711,33 +720,48 @@ function goneShot(c, path) {
 // The last change's first page, as it is now. Today's picture is what the
 // newest change left, and no older one: so only there, and never a picture
 // taken before the change
-function lastPicture(c) {
+// Those that didn't load, until the next graph: put in again at each click,
+// one came and went, and its card jumped
+let brokenShots = { graph: null, srcs: new Set() };
+function lastShot(c) {
   // With a host, not before it has a before and after for that page: a
   // picture that opened nothing would come and go as the host looked
   const path = (LIVE?.visual ? comparedPages(c) : openPages(c))[0], n = path && changedNode(c, path), src = n && pagePeekShot(n);
   const at = n?.evidence?.find((e) => e.screenshot)?.at;
   let shot = src && !(at && Date.parse(at) < Date.parse(c.at)) ? { src, label: n.label } : null;
   if (!shot && path && !n && LIVE?.visual) shot = goneShot(c, path);
+  if (brokenShots.graph !== graph) brokenShots = { graph, srcs: new Set() };
+  return shot && !brokenShots.srcs.has(shot.src) ? { ...shot, path } : null;
+}
+let lastImg = null;
+function lastPicture(c) {
+  const shot = lastShot(c);
   if (!shot) return null;
-  const box = el("button", "change-picture"), img = el("img");
+  // Drawn again on another card, it is the same picture, in already
+  const box = el("button", "change-picture"), kept = lastImg?.getAttribute("src") === shot.src && lastImg.complete && lastImg.naturalWidth > 0, img = lastImg = kept ? lastImg : el("img");
   box.type = "button";
   box.dataset.src = shot.src;
   box.setAttribute("aria-label", `${shot.label}: ${seeWords().toLowerCase()}`);
   img.alt = "";
-  img.decoding = "async";
-  img.src = shot.src;
-  img.onerror = () => box.remove();
+  img.onerror = () => { brokenShots.srcs.add(shot.src); box.remove(); };
+  if (!kept) {
+    // It comes in with its words, once it is there
+    box.classList.add("coming-in");
+    img.onload = () => box.classList.remove("coming-in");
+    img.src = shot.src;
+  }
   box.append(img, el("span", "change-see-both", seeWords()));
-  box.onclick = () => { if (LIVE?.visual) pickRow(c); else openChangedPage(changedNode(c, path) ?? n, c); };
+  box.onclick = () => { if (LIVE?.visual) pickRow(c); else openChangedPage(changedNode(c, shot.path), c); };
   return box;
 }
 // The garden took it again, or took it at all
 function renderLastPicture() {
   const li = $("changesList").querySelector(".change.last"), c = newestOpen();
   if (!li || !c || changeFace(c).face === "logic") return;
-  const was = li.querySelector(".change-picture"), now = lastPicture(c);
-  if (was?.dataset.src === now?.dataset.src) return;
+  const was = li.querySelector(".change-picture");
+  if (was?.dataset.src === lastShot(c)?.src) return;
   if (was) was.remove();
+  const now = lastPicture(c);
   // Over the foot, where fillChange puts it: never in the row of the page buttons
   if (now) li.querySelector(".change-foot").before(now);
   changesToFoot();
@@ -783,10 +807,13 @@ function fillChange(li, c) {
   return li;
 }
 // A row clicked: its card opens, and in the tree's place every page it changed
-// before and after (whole-change.js). With no host to compare them the tree
-// goes to that change, and clicked again there the card folds
+// before and after (whole-change.js). The one looked through, clicked again, is
+// let go of: its card folds and the tree is back. (Not on a phone, where the
+// list is over its pages and a click goes back to them.) With no host to compare
+// them the tree goes to that change, and clicked again there the card folds
 function pickRow(c) {
   if (LIVE?.visual) {
+    if (!narrow() && inChange()?.id === c.id) { toTree(); openChange(null); changeRow(c.id)?.querySelector(".change-head").focus(); return; }
     // On a phone its pages take the list's place: with none, what it has is on its card, which opens and folds there
     const stays = narrow() && !shownPages(c).length;
     openChange(stays && changeOpen === c.id ? null : c.id, true);
@@ -797,11 +824,11 @@ function pickRow(c) {
   openChange(there && changeOpen === c.id ? null : c.id, true);
   if (!there) timeChoose(c.id);
 }
-// One open at a time
+// One open at a time. One open already stays as it is drawn
 function openChange(id, focus = false) {
   const was = changeOpen;
   changeOpen = id;
-  for (const x of new Set([was, id])) if (x) refillChange(x);
+  if (was !== id) for (const x of [was, id]) if (x) refillChange(x);
   if (focus) changeRow(id ?? was)?.querySelector(".change-head").focus();
 }
 const changeRow = (id) => [...$("changesList").children].find((x) => x.dataset.id === id);
@@ -837,11 +864,12 @@ function lightChangedPage(path) {
   const n = path ? model.branches.find((b) => b.page.path === path && !b.page.absent && b.page.role === role) : null;
   setHotSection(n ?? null);
 }
-function openChangedPage(n, change, logic = false) {
+// within: come to from the change itself, one of its pages after another
+function openChangedPage(n, change, logic = false, within = mode === "replay" && replay?.change?.id === change.id) {
   lightChangedPage(null);
   if (narrow()) openPanel("changesPanel", false);
   if (n.role && n.role !== role) setRole(n.role);
-  choose(n.id, LIVE?.visual ? { change: { id: change.id, path: n.path, role: n.role, ...(logic ? { logic } : {}) }, ...(n.removed ? { page: n } : {}) } : {});
+  choose(n.id, LIVE?.visual ? { change: { id: change.id, path: n.path, role: n.role, within, ...(logic ? { logic } : {}) }, ...(n.removed ? { page: n } : {}) } : {});
 }
 
 // A page's logic changes: over its two pictures, gone to

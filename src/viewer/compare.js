@@ -89,11 +89,17 @@ function cmpChoose(frame, view) {
   cmpMark(frame);
   for (const grid of frame.querySelectorAll(".changed-grid.both")) cmpShow(grid);
 }
-// A comparison with both its pages in. query: what it was asked with
+// A comparison with both its pages in. query: what it was asked with, or null
+// for a page that came or went: beside the page is an empty frame, as large as
+// it when one lies over the other
 function cmpReady(grid, query) {
   const frame = grid.closest(".changed-page");
   grid.classList.add("both");
   grid.cmpQuery = query;
+  if (!query) {
+    grid.classList.add("lone");
+    grid.style.setProperty("--shape", grid.querySelector(".changed-window:not(.absent)").style.aspectRatio);
+  }
   frame.querySelector(".changed-views")?.removeAttribute("hidden");
   cmpShow(grid);
 }
@@ -180,7 +186,8 @@ function cmpSlider(grid) {
 // Rests on each of the two pages, the real ones, and between them is drawn
 // from a picture of each: what is on both goes from its place on the first to
 // its place on the second (movesBetween, src/change-match.mjs), and the rest
-// fades. With no pictures to be had the one page fades into the other
+// fades. With no pictures to be had the one page fades into the other, and one
+// that came or went comes out of nothing or goes into it
 const CMP_REST = 1100, CMP_TURN = 1400;
 const cmpLerp = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
 // Where a box of one page is once the box round it has gone from `from` to `to`
@@ -197,16 +204,19 @@ function cmpTiles(moves) {
   }
   return root;
 }
-// The ground a box stands on: the commonest colour just outside its sides
-function cmpGround({ data, width, height }, [x, y, w, h]) {
-  const count = new Map();
+// The ground a box stands on: the commonest colour just outside its sides. One
+// that fills the picture has nothing outside it: the colour just inside, never a
+// white that is on neither page
+function cmpGround(pixels, [x, y, w, h]) {
+  const { data, width, height } = pixels, count = new Map();
   for (const [px, py] of [[x - 3, y + h / 2], [x + w + 2, y + h / 2], [x + w / 2, y - 3], [x + w / 2, y + h + 2], [x - 3, y - 3], [x + w + 2, y + h + 2]]) {
     const [i, j] = [Math.round(px), Math.round(py)];
     if (i < 0 || j < 0 || i >= width || j >= height) continue;
     const at = (j * width + i) * 4, key = `${data[at]},${data[at + 1]},${data[at + 2]}`;
     count.set(key, (count.get(key) ?? 0) + 1);
   }
-  return ([...count].sort((p, q) => q[1] - p[1])[0]?.[0] ?? "255,255,255").split(",").map(Number);
+  if (!count.size) return w > 12 && h > 12 ? cmpGround(pixels, cmpInner([x, y, w, h])) : [255, 255, 255];
+  return [...count].sort((p, q) => q[1] - p[1])[0][0].split(",").map(Number);
 }
 // One whose size changed: stretched, as a chart or a card's border is, or kept as
 // it was from one of its edges or its middle, as the words in a wider link are.
@@ -367,8 +377,8 @@ function cmpMorph(grid) {
     if (state !== "none") return;
     state = "coming";
     waiting();
-    // None to be had: faded, as it says at the top
-    scene = await cmpScene(grid.cmpQuery).catch(() => null);
+    // None to be had, or to ask for: faded, as it says at the top
+    scene = grid.cmpQuery ? await cmpScene(grid.cmpQuery).catch(() => null) : null;
     state = scene ? "ready" : "faded";
     rest = performance.now() + CMP_REST / 2;
     waiting();

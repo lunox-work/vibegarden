@@ -171,7 +171,7 @@ function drawTimeSlider() {
   const busy = !!id && !broken && !ready && (building || timeAsking || timeSettling);
   markStops(busy ? id : null);
   // Beside an open page the list says which version of the page is shown (changes.js)
-  if (mode === "replay" && !wholeShown()) markPageVersion();
+  if (mode === "replay" && !inChange()) markPageVersion();
   else for (const li of $("changesList").children) li.classList.toggle("at-time", on && li.dataset.id === id);
   if (!on) return;
   drawTimeReel(i);

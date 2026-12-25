@@ -356,7 +356,8 @@ test("with the app down an open page is its saved picture and says so: no live f
   // Back on the tree the frame is let go of
   await page.keyboard.press("Escape");
   await page.waitForFunction(() => document.querySelector(".app").dataset.mode === "tree");
-  assert.equal(await page.locator(".live iframe").count(), 0);
+  // once the page has faded: sooner, its picture would show through
+  await page.waitForFunction(() => !document.querySelector(".live iframe"), null, { timeout: 2000 });
   assert.deepEqual(errors, []);
 });
 

@@ -2,7 +2,8 @@
 // A change's card clicked in Changes: in the tree's place, each page it
 // changed before and after, one under another in the order of the card's own
 // buttons. One of those buttons narrows it to that page (visual.js), and the
-// same button again brings them all back. The list beside it stays the app's.
+// same button again brings them all back. The list beside it stays the app's
+// all the while (inChange).
 // It is held as an open page is (`replay`, page.js), of no page: its target
 // has no path, and its change has parts, a comparison each. One is asked for
 // as it comes near, a few at a time: a change may touch every page there is
@@ -12,6 +13,11 @@ const WHOLE_WORDS = {
 };
 const WHOLE_AT_ONCE = 2;
 const wholeShown = () => (mode === "replay" && replay?.change?.whole ? replay.change : null);
+// The change being looked through: all of its pages, or one of them come to by
+// its button (within, openChangedPage in changes.js). The list beside it stays
+// the app's from page to page, this change marked in it; on a phone an open
+// page has a list of its own
+const inChange = () => (mode === "replay" && (replay?.change?.whole || (replay?.change?.within && !narrow())) ? replay.change : null);
 // behind: only what changed on none of its pages, the pages put away until it
 // is asked for again
 function openWhole(c, behind = false) {
@@ -56,6 +62,8 @@ function askWhole(change) {
     change.going++;
     part.ask().then(() => { change.going--; wholeShared(change); askWhole(change); });
   }
+  // Those in view are in, or there are none to wait for
+  if (!change.going) change.settle?.();
 }
 // What a frozen page shows, to tell whether another shows the same: its main
 // content, with any heading or dialog outside it. A menu around it marks the
@@ -159,6 +167,7 @@ function wholeAgain() {
   const known = new Set(were.values());
   for (const part of change.parts) if (!known.has(part)) change.near.observe(part.frame);
   wholeShared(change);
+  if (!change.parts.length) change.settle?.();
   const some = change.parts.length > 0, coming = paths.some((path) => changedPageState(c, path) === "coming") || (!some && changeState(c) === "coming");
   change.note.textContent = coming ? (some ? WHOLE_WORDS.more : WHOLE_WORDS.wait) : some ? ""
     : stopOf(c)?.why ?? (!changedPages(c).length ? WHOLE_WORDS.pages : !touchedPages(c).length ? WHOLE_WORDS.same : WHOLE_WORDS.none);

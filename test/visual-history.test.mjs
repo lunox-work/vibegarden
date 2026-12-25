@@ -359,6 +359,8 @@ async function viewer(t, answers, comparisons, { changes, live, demo = null } = 
 }
 // One page of a change before and after, on its own: past the list, whose card opens them all
 const openChanged = (page, id, path = null) => page.evaluate(([id, path]) => vibegardenTest.openChanged(id, path ?? undefined), [id, path]);
+// The page left stays a moment under the one opened (showFrame, page.js)
+const alone = (page) => page.waitForFunction(() => !document.querySelector("#view > .leaving"));
 const openFirst = async (page, role) => {
   await page.evaluate((r) => vibegardenTest.setRole(r), role);
   if (!(await page.locator("#changesPanel").evaluate((p) => p.classList.contains("open")))) await page.locator("#changesToggle").click();
@@ -382,6 +384,7 @@ test("a changed page stopped at a sign-in offers one, says how it goes, and show
   assert.equal(asked.visual, 1);
   await say({ done: 1, total: 2, opened: [change], waiting: [] });
   await frame.getByText("No visible changes in this view.").waitFor();
+  await alone(page);
   assert.equal(await frame.locator(".changed-do").count(), 0);
   assert.equal(await frame.getByText(/^Opened with Member’s sign-in\.$/).count(), 2);
 });
@@ -480,6 +483,7 @@ test("a page with nothing to outline is left out of its change, and one that cha
   assert.equal(await page.evaluate(() => vibegardenTest.role), other);
   // Known only once it was opened: the page alone, no before and after
   await page.locator(".changed-page").getByText("No visible changes: this page looks the same before and after.").waitFor();
+  await alone(page);
   assert.equal(await page.locator(".changed-side").count(), 1);
 });
 
@@ -513,6 +517,7 @@ test("a page that came or went with a change says so on its button and over its 
   const row = (c) => page.locator(`#changesList .change[data-id="${c.id}"]`), frame = page.locator(".changed-page");
   await openChanged(page, second.id, "/old-plans");
   assert.equal(await page.locator(".changed-by").getByRole("button", { name: "/old-plans, page removed: see before and after" }).count(), 1);
+  assert.deepEqual(await page.locator(".changed-by .chip-set", { has: page.locator('[data-path="/old-plans"]') }).locator(".chip-set-name").allInnerTexts(), ["Removed"], "what happened to them, said once for the line");
   await frame.getByText("Page removed", { exact: true }).waitFor();
   assert.equal(await frame.locator(".changed-side").last().locator(".absent").innerText(), "No longer a page");
   assert.equal(await frame.locator("iframe").count(), 1);
@@ -635,9 +640,10 @@ test("before and after stand side by side, under a divider, or as one that turns
   await menu.waitFor({ state: "hidden" });
   assert.equal(await opener.evaluate((b) => b === document.activeElement), true, "and the comparison stays open");
   assert.notEqual(...(await at()));
-  // Each change has its number, on its line and its places
-  assert.deepEqual(await frame.locator(".changed-line .changed-n").allTextContents(), ["1", "2"]);
-  assert.deepEqual(await frame.locator(".changed-side").last().locator(".changed-mark").evaluateAll((all) => all.map((m) => [m.dataset.said, m.textContent]).sort()), [["0.0", "1"], ["0.1", "2"]]);
+  // Each change has its colour, on its line and its places
+  const lift = (all) => all.map((e) => e.style.getPropertyValue("--lift")), lines = await frame.locator(".changed-line").evaluateAll(lift);
+  assert.equal(new Set(lines).size, 2);
+  assert.deepEqual(await frame.locator(".changed-side").last().locator(".changed-mark").evaluateAll((all) => all.map((m) => [m.dataset.said, m.style.getPropertyValue("--lift")]).sort()), [["0.0", lines[0]], ["0.1", lines[1]]]);
 
   // The divider: one over the other, neither loaded again
   await frame.locator("iframe").evaluateAll((all) => all.forEach((f) => { f.mine = true; }));
@@ -675,8 +681,8 @@ test("before and after stand side by side, under a divider, or as one that turns
   await to(500);
   const red = (x) => frame.locator(".changed-turn canvas").evaluate((c, px) => [...c.getContext("2d").getImageData(px, 150, 1, 1).data].slice(0, 3).join(), x);
   assert.deepEqual([await red(200), await red(550), await red(900)], ["255,255,255", "255,0,0", "255,255,255"], "half way, and nowhere else");
-  const rings = await frame.locator(".changed-rings .changed-mark").evaluateAll((all) => all.map((m) => [m.textContent, Number(m.style.opacity || 1)]));
-  assert.deepEqual(rings, [["1", 1], ["2", 0.5]]);
+  const rings = await frame.locator(".changed-rings .changed-mark").evaluateAll((all) => all.map((m) => [m.style.getPropertyValue("--lift"), Number(m.style.opacity || 1)]));
+  assert.deepEqual(rings, [[lines[0], 1], [lines[1], 0.5]]);
   await to(1000);
   assert.equal(await grid.getAttribute("data-at"), "after");
   assert.deepEqual(await windows.evaluateAll((all) => all.map((w) => getComputedStyle(w).opacity)), ["0", "1"]);
@@ -697,20 +703,43 @@ test("before and after stand side by side, under a divider, or as one that turns
   await page.waitForFunction(() => document.querySelector('.changed-menu [data-view="morph"]')?.getAttribute("aria-checked") === "true");
 });
 
-test("with no pictures to turn, the one page fades into the other; with one page alone there is nothing to choose", async (t) => {
+test("with no pictures to turn, the one page fades into the other; one that came or went goes into an empty frame, or comes out of it", async (t) => {
   const { page } = await viewer(t, (_, query) => (query.has("moving") ? {} : TWO));
   const frame = await openFirst(page, "guest");
   await frame.getByRole("button", { name: /^Show before and after as: / }).click();
   await frame.getByRole("menuitemradio", { name: "Morph", exact: true }).click();
   await page.waitForFunction(() => document.querySelector(".changed-grid").dataset.at === "fading");
-  const { page: other } = await viewer(t, () => ({ ...TWO, kind: "new", before: { absent: true, reason: "Didn’t exist yet" }, boxes: null, groups: undefined }));
-  await other.evaluate(() => localStorage.setItem("vibegarden:compare", "slider"));
-  await other.reload();
-  const alone = await openFirst(other, "guest");
-  await alone.getByText("Didn’t exist yet").waitFor();
-  await alone.locator("iframe").waitFor();
-  assert.equal(await alone.locator(".changed-views").isVisible(), false);
-  assert.notEqual(...(await alone.locator(".changed-window").evaluateAll((all) => all.map((w) => Math.round(w.getBoundingClientRect().left)))));
+  const none = { boxes: null, groups: undefined };
+  for (const [kind, sides, words] of [["new", { before: { absent: true, reason: "Didn’t exist yet" } }, "Didn’t exist yet"], ["gone", { after: { absent: true, reason: "No longer a page" } }, "No longer a page"]]) {
+    const asks = [], { page: other } = await viewer(t, (_, query) => { asks.push(query.get("moving")); return { ...TWO, ...none, ...sides, kind }; });
+    await other.evaluate(() => localStorage.setItem("vibegarden:compare", "morph"));
+    await other.reload();
+    const alone = await openFirst(other, "guest"), windows = alone.locator(".changed-window"), range = alone.getByRole("slider", { name: "From before to after" });
+    await range.waitFor();
+    // Each end is one of the two, and half way there is half of each
+    const seen = async (at) => {
+      await range.evaluate((i, value) => { i.value = value; i.dispatchEvent(new Event("input", { bubbles: true })); }, at);
+      return windows.evaluateAll((all) => all.map((w) => Number(getComputedStyle(w).opacity)));
+    };
+    await alone.locator(".changed-window:not(.arriving) iframe").waitFor();
+    assert.deepEqual([await seen(0), await seen(500), await seen(1000)], [[1, 0], [0.5, 0.5], [0, 1]], kind);
+    assert.equal(await windows.nth(kind === "new" ? 0 : 1).innerText(), words);
+    const boxes = await windows.evaluateAll((all) => all.map((w) => { const r = w.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); }));
+    assert.deepEqual(boxes[0], boxes[1], "the frame has the page's place and shape");
+    assert.ok(!asks.includes("1"), "there are no pictures of it to ask for");
+  }
+});
+
+test("a part that fills one of the two pages leaves that page's own colour behind it as it goes, not white", async (t) => {
+  let pictures = null;
+  const { page } = await viewer(t, (_, query) => (query.has("moving") ? { pictures, moves: [{ from: [0, 0, 1280, 800], to: [400, 0, 880, 800], p: -1 }] } : TWO));
+  pictures = await page.evaluate(() => [0, 1].map(() => { const c = document.createElement("canvas"); c.width = 1280; c.height = 800; const ctx = c.getContext("2d"); ctx.fillStyle = "#020817"; ctx.fillRect(0, 0, 1280, 800); return c.toDataURL(); }));
+  const frame = await openFirst(page, "guest");
+  await frame.getByRole("button", { name: /^Show before and after as: / }).click();
+  await frame.getByRole("menuitemradio", { name: "Morph", exact: true }).click();
+  await page.waitForFunction(() => document.querySelector(".changed-grid").dataset.at === "moving");
+  await frame.getByRole("slider", { name: "From before to after" }).evaluate((i) => { i.value = 300; i.dispatchEvent(new Event("input", { bubbles: true })); });
+  assert.equal(await frame.locator(".changed-turn canvas").evaluate((c) => [...c.getContext("2d").getImageData(20, 400, 1, 1).data].slice(0, 3).join()), "2,8,23");
 });
 
 test("a place too small to see is shown larger beside it only while it or its line is pointed at", async (t) => {
@@ -832,13 +861,40 @@ test("a change's card opens every page it changed before and after, asked for as
   // One of its pages alone, and all of them again by the same button
   const whole = await hash();
   assert.match(whole, /^#change=/);
+  // The list beside it isn't touched, from page to page: the same rows, and nothing put in or taken out
+  const line = await page.locator("#pageHere").textContent();
+  await page.evaluate(() => { window.moved = []; const list = document.getElementById("changesList"); window.rows = [...list.children]; new MutationObserver((all) => moved.push(...all.flatMap((m) => [...m.addedNodes, ...m.removedNodes]).filter((n) => n.nodeType === 1).map((n) => n.className))).observe(list, { childList: true, subtree: true }); });
+  const untouched = async () => assert.deepEqual([await page.evaluate(() => [moved, rows.every((li, i) => li === document.getElementById("changesList").children[i])]), await page.locator("#pageHere").textContent(), await page.locator("#changesList .change.on").getAttribute("data-id")], [[[], true], line, first.id]);
   await one.click();
   await page.locator(".changed-page > .changed-grid iframe").nth(1).waitFor();
+  await alone(page);
   assert.equal(await parts.count(), 0);
-  assert.equal(await page.locator("#pageHere").textContent(), "In page /pricing");
+  await untouched();
+  await page.locator('.changed-by .change-chip[data-path="/blog"]').click();
+  await page.waitForFunction(() => location.hash.includes("blog"));
+  await alone(page);
+  await untouched();
+  await one.click();
+  await page.waitForFunction(() => location.hash.includes("pricing"));
+  await alone(page);
   await one.click();
   await parts.first().waitFor();
   assert.deepEqual([await names(), await hash()], [chips, whole]);
+  await untouched();
+  // Back and Forward stay in it too; back to live, the list is the page's
+  await page.goBack();
+  await page.waitForFunction(() => location.hash.includes("pricing"));
+  await untouched();
+  await page.goForward();
+  await parts.first().waitFor();
+  await untouched();
+  await alone(page);
+  await one.click();
+  await page.locator("#backLive").click();
+  assert.equal(await page.locator("#pageHere").textContent(), "In page /pricing");
+  await page.goBack();
+  await parts.first().waitFor();
+  await alone(page);
   // One found to look the same goes; another change takes its place; the tree is a step back
   const without = structuredClone(all);
   for (const at of Object.values(without.pages[first.id])) at["/docs"] = "same";
@@ -848,6 +904,15 @@ test("a change's card opens every page it changed before and after, asked for as
   await row(second).locator(".change-head").click();
   await page.waitForFunction(() => document.querySelectorAll(".changed-part").length === 1);
   assert.deepEqual(await names(), ["/pricing"]);
+  // The card clicked again lets go of it, from all of its pages and from one alone: the tree, and no card marked
+  for (const from of ["whole", "page"]) {
+    if (from === "page") { await one.click(); await page.waitForFunction(() => location.hash.includes("pricing")); await alone(page); }
+    await row(second).locator(".change-head").click();
+    await page.waitForFunction(() => document.querySelector(".app").dataset.mode === "tree");
+    assert.deepEqual([await page.locator("#changesList .change.on, #changesList .change.open").count(), await page.locator("#changesList .change").count()], [0, 2]);
+    await row(second).locator(".change-head").click();
+    await page.waitForFunction(() => document.querySelectorAll(".changed-part").length === 1);
+  }
   await page.locator("#back").click();
   await page.waitForFunction(() => document.querySelector(".app").dataset.mode === "tree");
   assert.equal(await page.locator("#pageHere").isVisible(), false);
@@ -883,6 +948,7 @@ test("a rule that changed is said as behind the scenes, over both pages with not
   await openChanged(page, "one");
   const frame = page.locator(".changed-page");
   await frame.getByText("This page looks the same. The change is in a rule it follows.").waitFor();
+  await alone(page);
   const rules = frame.locator(".changed-rules");
   assert.ok(await frame.evaluate((f) => f.querySelector(".changed-grid").getBoundingClientRect().bottom <= f.querySelector(".changed-rules").getBoundingClientRect().top), "under the two pages");
   assert.deepEqual([await frame.locator("iframe").count(), await frame.locator(".changed-mark, .changed-around").count()], [2, 0]);
@@ -997,17 +1063,22 @@ test("a date in Changes moves the tree, and the card opens the change wherever i
   const its = page.locator('.changed-by .change-chip.logic[data-path="/pricing"]'), looks = page.locator('.changed-by .change-chip:not(.logic)[data-path="/pricing"]');
   await its.click();
   await page.locator(".changed-page > .changed-said").getByText("Daily emails limit").first().waitFor();
+  await alone(page);
   assert.deepEqual([await its.getAttribute("aria-current"), await looks.getAttribute("aria-current")], ["page", null]);
   await looks.click();
+  await alone(page);
   assert.deepEqual([await its.getAttribute("aria-current"), await looks.getAttribute("aria-current")], [null, "page"]);
-  // From a page alone it goes there too, and the card brings back the whole change
+  // From a page alone it goes there too, and the page's button brings back the whole change
   await loose.click();
   await page.locator('.changed-by .change-chip.logic[aria-current]', { hasText: "Behind the scenes" }).waitFor();
   assert.equal(await parts.first().isVisible(), false);
-  await row(first).locator(".change-head").click();
+  await alone(page);
+  await loose.click();
   await parts.first().waitFor();
+  await alone(page);
   await looks.click();
   await page.locator(".changed-page > .changed-grid").waitFor();
+  await alone(page);
   await looks.click();
   await page.locator(".changed-part").first().waitFor();
 });

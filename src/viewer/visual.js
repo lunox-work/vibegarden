@@ -72,7 +72,7 @@ function changedActions(change, sides) {
     const r = journeyOrder(graph.roles).find((x) => x.kind !== "context" && x.name !== "guest" && !!pageIn(graph, x.name, change.path));
     if (!r) return null;
     const n = pageIn(graph, r.name, change.path);
-    box.append(button(`Open as ${journeyUser(r)}`, () => openChangedPage(n, change)));
+    box.append(button(`Open as ${journeyUser(r)}`, () => openChangedPage(n, change, false, !!inChange())));
     return box;
   }
   if (stopped.length && LIVE?.mend) {
@@ -121,8 +121,13 @@ function renderChangedPage() {
   if (view.firstElementChild === change.frame) return;
   changedLeave();
   const asking = changedAsk = new AbortController();
-  const frame = el("div", "frame changed-page");
+  const frame = el("div", "frame changed-page settling");
   change.frame = frame;
+  // Its words, its lines and both pages come in together, where they stay.
+  // One slow to answer shows how far it is, after a moment
+  let settle;
+  frame.comes = within(new Promise((done) => { settle = done; }), CHANGED_HOLD_MS).then(() => frame.classList.remove("settling"));
+  change.settle = () => pagesIn(frame).then(settle);
   showFrame(frame, view.firstElementChild);
   markLive();
   frame.append(...[changedBy(change)].filter(Boolean));
@@ -131,9 +136,12 @@ function renderChangedPage() {
   // Moving quickly from change to change asks only where the person stops
   const quick = performance.now() - changedAsked < 700;
   changedAsked = performance.now();
-  const ask = compareIn(change, frame, asking);
+  const compare = compareIn(change, frame, asking), ask = () => compare().then(change.settle);
   if (quick) setTimeout(ask, 260); else ask();
 }
+const CHANGED_HOLD_MS = 600;
+// Once every page put in box has loaded
+const pagesIn = (box) => Promise.all([...box.querySelectorAll(".changed-window.arriving iframe")].map((page) => new Promise((done) => page.addEventListener("load", done, { once: true }))));
 // One page before and after a change, drawn in frame: the two empty at once,
 // and what is returned asks for them. whole: one among the change's others,
 // whose head says the change for them all
@@ -159,8 +167,9 @@ function compareIn(change, frame, asking, { whole = false } = {}) {
     const figure = changeSide(name === "before" ? "Before" : "After", side, viewport, user, change.role !== "guest", captioned);
     figures[name].replaceWith(figure);
     figures[name] = figure;
-    // An empty frame has nothing to lie over the other
-    grid.classList.toggle("apart", !!grid.querySelector(".changed-window.absent"));
+    // One that didn't open has nothing to lie over the other. A page that
+    // came or went has: nothing itself (compare.js)
+    grid.classList.toggle("apart", !!grid.querySelector(".changed-window.unopened"));
   };
   const query = new URLSearchParams({ id: change.id, path: change.path, role: change.role });
   let cameOrWent;
@@ -222,7 +231,9 @@ function compareIn(change, frame, asking, { whole = false } = {}) {
         surfaces[name] = figures[name].querySelector(".changed-window:not([aria-hidden], .absent)");
         both &&= !!surfaces[name];
       }
-      if (!both) grid.classList.add("apart");
+      // The page on one side, and on the other that it isn't there
+      const lone = !failed.length && !!before.absent !== !!after.absent;
+      if (!both && !lone) grid.classList.add("apart");
       // With no lines for them, the places alone
       const areas = (boxes ?? []).map(({ x, y, w, h }) => [x, y, w, h]);
       if (whole) change.looks = comparisonLooks(body, (name) => figures[name].querySelector("iframe")?.srcdoc);
@@ -242,7 +253,7 @@ function compareIn(change, frame, asking, { whole = false } = {}) {
         behind.append(rulesPanel(rules, frame));
         (grid.parentElement.querySelector(":scope > .changed-loose") ?? grid).after(behind);
       }
-      if (both) cmpReady(grid, query);
+      if (both || lone) cmpReady(grid, both ? query : null);
       // The lines say where to go; with none, to the first place
       if (change.logic) showLogic(frame);
       else if (!groups && !whole) showFirstMark(frame);
@@ -364,8 +375,8 @@ function changedByAgain() {
     which.after(...[...sideCaption(which.textContent, null, change).children].slice(1));
   }
 }
-// A button for each page that looks different, then one for each with a logic
-// change and one for those on no page, by their icons. The pages in their own
+// A button for each page that looks different, by what happened to it, then one
+// for each with a logic change and one for those on no page. The pages in their own
 // order, this one marked where it stands, so a chip stays put as one after
 // another is opened, every one of them however many. null where there is nowhere
 // else to go
@@ -376,23 +387,38 @@ function changedChips(c, path) {
   const onLogic = logic.includes(path) && (!!replay?.change?.logic || !visual.includes(path));
   const loose = visual.length + logic.length > 0 && pagelessRules(c).length > 0;
   if (visual.length + logic.length + Number(loose) < (path ? 2 : 1)) return null;
+  const sets = new Map(), add = (name, chip) => sets.set(name, [...sets.get(name) ?? [], chip]);
   for (const [kind, paths, here] of [["visual", visual, !onLogic], ["logic", logic, onLogic]]) {
     for (const other of paths) {
       const chip = pageChip(c, other, kind === "logic");
       if (here && other === path) chip.setAttribute("aria-current", "page");
-      chips.append(chip);
+      add(kind === "logic" ? kind : changedKind(c, other) ?? kind, chip);
     }
   }
   if (loose) {
     const chip = el("button", "change-chip logic");
     chip.type = "button";
-    chip.innerHTML = LOGIC;
     chip.append(el("span", "change-chip-name", RULES_FROM));
     chip.title = `${FACE_WORDS.logic} on no page`;
     const whole = wholeShown();
     if (whole?.id === c.id && whole.behind) chip.setAttribute("aria-current", "true");
     chip.onclick = () => openWhole(c, !chip.hasAttribute("aria-current"));
-    chips.append(chip);
+    add("logic", chip);
+  }
+  for (const [name, said] of Object.entries(CHIP_SETS)) {
+    if (!sets.has(name)) continue;
+    const set = el("div", "chip-set"), row = el("div", "chip-row");
+    row.append(...sets.get(name));
+    // Pages it only changed, and nothing else to tell them from: no name
+    if (sets.size > 1 || name !== "visual") {
+      const label = el("span", "chip-set-name", said);
+      label.setAttribute("aria-hidden", "true");
+      set.setAttribute("role", "group");
+      set.setAttribute("aria-label", said);
+      set.append(label);
+    }
+    set.append(row);
+    chips.append(set);
   }
   return chips;
 }
@@ -408,7 +434,7 @@ function changedChipsAgain() {
   const was = by.querySelector(".change-chips"), now = changedChips(c, change.path);
   if (!was || !now) { was?.remove(); if (now) by.append(now); return; }
   if (now.innerHTML === was.innerHTML) return;
-  const at = [...was.children].indexOf(document.activeElement);
+  const at = [...was.querySelectorAll("button")].indexOf(document.activeElement);
   was.replaceWith(now);
-  if (at >= 0) now.children[at]?.focus({ preventScroll: true });
+  if (at >= 0) now.querySelectorAll("button")[at]?.focus({ preventScroll: true });
 }
