@@ -202,7 +202,7 @@ function storyChange(li, c) {
   from.append(makerMark(makerOf(c)), el("b", null, makerOf(c)), ...dayMark(li));
   if (made) card.append(el("span", "story-name", HISTORY_WORDS.created));
   if (!prompt) card.append(words);
-  if (open) { const see = el("span", "change-chip story-see"); see.innerHTML = SPLIT; where.append(see); }
+  if (open) { const see = el("span", "change-chip story-see"); see.innerHTML = VISUAL; where.append(see); }
   const said = storyWhere(c) ?? (open ? HISTORY_WORDS.both : null);
   if (said) where.append(el("span", "story-in", said));
   foot.append(where, changeTime(c));

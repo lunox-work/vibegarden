@@ -16,11 +16,13 @@ It starts with five changes from your app's history, the first at the top and th
 | 2 | halfway between 3 and 1 |
 | 1, **Live** | the latest one that touched a page (**Latest** in a saved file, or while your app is stopped) |
 
-Each is a prompt you typed to Claude Code, or a commit no prompt made (one built in Lovable, a hand edit) by its subject, under whoever made it, with a button for every page that looks different after it. Halfway is counted in changes, not in days. An app with fewer than five changes has fewer rows.
+Each is a prompt you typed to Claude Code, or a commit no prompt made (one built in Lovable, a hand edit) by its subject, under whoever made it, with how many pages look different after it (**4 visual**) and how many things changed behind them (**2 logic**). Halfway is counted in changes, not in days. An app with fewer than five changes has fewer rows.
 
-- **Click a change** to see every page it changed before and after, one under another, in the tree's place. The card is filled while they are shown. The arrow over the list goes back to the tree, which stays at the version it was at.
-- **Click a page** on it to see that page alone before and after, with what changed outlined, and again for all of them. A page that looks the same is left off the card, and so is one whose versions can’t be opened here.
-- **Point at a change's time** for its **Logic changes**: the card turns over to the rules, migrations and backend code it changed, each line opening on its code. The icon beside it opens the commit, where the repository is on GitHub, GitLab or Bitbucket.
+- **Click a change's date** to see the tree as that change left the app, from its pages before and after too.
+- **Click its card**, anywhere on it, to see every page it changed before and after, one under another, in the tree's place. The card is filled while they are shown. The arrow over the list goes back to the tree, which stays at the version it was at.
+- **Click a page** over them to see that page alone before and after, with what changed outlined, and again for all of them. A page with something changed behind it has a second button, by the logic icon, and **Behind the scenes** shows only what changed on none of them; click it again for the pages. A page that looks the same isn't counted as visual, and so is one whose versions can’t be opened here.
+- **Click its count of logic** and the card also turns over to the rules, migrations and code behind the pages it changed, each line opening on its code. Again turns it back.
+- **Point at a change's time** for its commit's number, which opens the commit, where the repository is on GitHub, GitLab or Bitbucket.
 - **One still on its way says Building.** Click it and it goes next.
 - **The five hold still, and what you make next is added.** Once all five are ready they are never picked again. Every prompt or commit made after that which touches a page is added at the foot as the new **Live**, and none leaves. One of those that looks the same before and after is left out; your own prompts stay. Changes to tests, docs or tooling alone are never listed. Until the five are ready, one that turns out to look the same gives its place to a change close by, the one whose code changed most of what a page shows.
 
@@ -30,7 +32,7 @@ A box at the foot takes your next prompt; sending it from the garden is coming s
 
 ## What changed, in lines
 
-Over the two pages the garden says what changed, in lines: “Button “Later” added”, “Title larger, 18 → 24 px”, “Start” → “Try it free”, each under the part of the page it is in. Click a line to go to it. In Changes the pages that only changed as several others did are behind one button. The lines come from comparing the two pages, part by part; no model writes them.
+Over the two pages the garden says what changed, in lines: “Button “Later” added”, “Title larger, 18 → 24 px”, “Start” → “Try it free”, each under the part of the page it is in. Click a line to go to it. The lines come from comparing the two pages, part by part; no model writes them.
 
 Some changes show on no page: an upload limit, a field that is now required, where a link leads. The garden reads those from the code of both revisions and says them as “From the code: Max upload size: 10 MB → 100 MB”, on the pages that use that code. It reads JavaScript and TypeScript, and leaves out what it can’t tell for sure.
 
@@ -38,13 +40,15 @@ A change that adds a database migration (in `supabase/migrations`, `prisma/migra
 
 A page that a change added or removed says **New** or **Removed**, and opens beside an empty frame. That comes from the routes of both revisions, never from how a page failed to open.
 
+Where several pages of a change showed the same content, such as one screen asking for a setting before any page opens, they stand once under all their names, saying “All 4 pages showed the same content, so it is here once.” Menus around the content don’t count; a different heading, dialog or listed change keeps a page apart.
+
 ## An open page's changes
 
 Open a page and the list is those of the changes shown that touched it, the newest at the foot, and **Live**, the page as it is now. Click one to see the page before and after it, the same view as from the tree. A page none of them touched says “No changes to this page among the ones shown.” The commits between are not listed: nothing has compared them, so each would have to start an old version of your app first.
 
 ## The app at a change
 
-Click a change's date on the line under the tree, and the garden shows the app as that change left it: the pages it had then, with their pictures. **Live** goes back. A scroll never changes the tree: over it, it zooms. It only looks: your app and its files stay as they are. Every change listed is on the line, the five from the past and those made since, with **Live** last. The second change of a day shows its time, and where there are too many to write every date, point at a dot to see its own.
+Click a change's date, on the line under the tree or in Changes, and the garden shows the app as that change left it: the pages it had then, with their pictures. **Live** goes back. A scroll never changes the tree: over it, it zooms. It only looks: your app and its files stay as they are. Every change listed is on the line, the five from the past and those made since, with **Live** last. The second change of a day shows its time, and where there are too many to write every date, point at a dot to see its own.
 
 - What you were looking at stays until the change you clicked is ready. One that can't be built says why.
 - A prompt's work is shown as of the commit it landed in.
@@ -55,14 +59,14 @@ Click a change's date on the line under the tree, and the garden shows the app a
 
 The local garden opens each changed page at both revisions, works out where they differ and keeps the result, so a comparison opens at once.
 
-- **The latest first, beside the tree.** The latest change is compared in every journey while the garden takes the tree's pictures. Once both are done it makes the other four ready, 2, 3, 4 and then 5, each one's before and after and then its tree. Every page of each is compared, the likeliest to show something first, so a page is a button only once its before and after is kept. A change made after the five is compared the same way as it lands.
+- **The latest first, beside the tree.** The latest change is compared in every journey while the garden takes the tree's pictures. Once both are done it makes the other four ready, 2, 3, 4 and then 5, each one's before and after and then its tree. Every page of each is compared, the likeliest to show something first, so a page is counted as visual only once its before and after is kept. A change made after the five is compared the same way as it lands.
 - **Kept.** What was made is used again when the garden restarts, and a new change is the only one it makes ready.
 - **The likeliest page first.** A change’s rules are read before its pages are compared, and its pages are taken with the likeliest to show something first.
 - **By version.** It opens each revision it needs once, with every page any change wants of it, in a copy of the app that stays running.
 - **As Visitor where it is the same.** A user who sees what a visitor sees (no sign-in, no demo login that gets in) is compared only on their own pages.
 - **Signed-in pages** open with a demo login made from that version's code, showing none of your data. On Supabase their lists have the same few sample rows on both sides, so a change to a card or a table row shows. A version that still stops at a sign-in opens with the one the garden has saved, or offers **Sign in**; once you have signed in, every change that stopped there opens again.
-- **A deadline.** A comparison has a minute and a half: past that it says “Opening both versions took too long, so the garden stopped.”, with **Try again**. After three revisions in a row that take too long the garden stops comparing ahead. Where another garden on the same app already compares, every page is a button, compared when you open it.
-- **Tried again.** One of the changes shown that took too long or failed is compared twice more, after the rest. Until then it says Building. Given up on, its pages are named without a button, with why in its open card.
+- **A deadline.** A comparison has a minute and a half: past that it says “Opening both versions took too long, so the garden stopped.”, with **Try again**. After three revisions in a row that take too long the garden stops comparing ahead. Where another garden on the same app already compares, a change says “4 pages”, each compared when you open it.
+- **Tried again.** One of the changes shown that took too long or failed is compared twice more, after the rest. Until then it says Building. Given up on, its pages aren't counted.
 - A history that couldn’t be read says so at the top of the list, with **Try again**.
 
 ## Old versions' packages

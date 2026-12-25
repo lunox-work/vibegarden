@@ -73,6 +73,8 @@ async function closeChanges(page) {
 const until = async (check, what) => { for (let i = 0; i < 100; i++) { if (await check()) return; await new Promise((r) => setTimeout(r, 50)); } assert.fail(`never: ${what}`); };
 
 // ---------- The ask for a sign-in, beside the last change's message ---------------------------
+// One page of a change before and after, on its own: past the list, whose card opens them all
+const openChanged = (page, id, path = null) => page.evaluate(([id, path]) => vibegardenTest.openChanged(id, path ?? undefined), [id, path]);
 test("the ask for a sign-in never stands under the last change's message, with Changes closed, at 1440, 1000 and 390", async (t) => {
   for (const [width, height] of [[1440, 900], [1000, 800], [390, 844]]) {
     const { page, errors } = await newPage(t, { viewport: { width, height }, reducedMotion: "reduce" });
@@ -113,7 +115,7 @@ test("the ask for a sign-in never stands under the last change's message, with C
 });
 
 // ---------- The list ----------------------------------------------------------------------------
-test("the history of changes: every prompt and change under its day, each with a button for every page it changed, and its commit where the time is", async (t) => {
+test("the history of changes: every prompt and change under its day, each with how many pages it changed, and its commit where the time is", async (t) => {
   const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
   await page.setContent(renderHtml(withChanges(sampleGraph()), { testHooks: true }));
   await grown(page);
@@ -130,12 +132,12 @@ test("the history of changes: every prompt and change under its day, each with a
   assert.equal(await page.locator("#changesList .coming, #changesList .change-coming").count(), 0, "none as a grey shape");
   const row = (words) => page.locator(".change").filter({ has: page.locator(".change-label", { hasText: words }) });
   const head = (words) => row(words).locator(".change-head");
-  const chips = (words) => row(words).locator(".change-chip").allInnerTexts();
+  const counts = (words) => row(words).locator(".change-count").allInnerTexts();
   // One with nothing to compare is listed in its words, with no button: a
   // dependency bump, a question, a prompt that changed code no page shows
   for (const words of ["Bump the dependencies", "Where does the pricing page", "Log each failed sign-in"]) {
     assert.equal(await row(words).count(), 1, words);
-    assert.deepEqual(await chips(words), []);
+    assert.deepEqual(await counts(words), []);
   }
   assert.match(await head("Bump the dependencies").innerText(), /No pages changed/);
   assert.equal(await row("Bump the dependencies").locator(".change-none").innerText(), "No pages changed");
@@ -155,9 +157,9 @@ test("the history of changes: every prompt and change under its day, each with a
   // (its name alone: just after midnight this is the day's first change, and says the day too)
   assert.equal(await yearly.locator(".change-from b").innerText(), "Claude Code");
   assert.equal(await yearly.locator(".maker svg").count(), 1);
-  assert.deepEqual(await chips("Show yearly prices"), ["Pricing"]);
+  assert.deepEqual(await counts("Show yearly prices"), ["1 page"]);
   assert.equal(await yearly.locator(".change-time").innerText(), "3 min ago");
-  assert.deepEqual(await chips("Let people sign up"), ["Sign up", "Verify email"]);
+  assert.deepEqual(await counts("Let people sign up"), ["2 pages"]);
   assert.equal(await row("Let people sign up").locator(".change-time").innerText(), "1 hour ago");
   assert.doesNotMatch(await row("Show reading time").locator(".change-time").innerText(), /ago/, "its day is over it already");
   assert.equal(await page.locator(".change-lines").count(), 0, "no lines of code at rest");
@@ -183,7 +185,8 @@ test("the history of changes: every prompt and change under its day, each with a
   await head("Add an archive button").click();
   // Its commit is an icon in the time's place while that is pointed at, and opens in a tab of its own
   const see = page.locator(".change.open .change-see"), opacity = (part) => page.locator(`.change.open ${part}`).evaluate((x) => Number(getComputedStyle(x).opacity));
-  assert.deepEqual([await see.getAttribute("href"), await see.getAttribute("target"), await see.getAttribute("aria-label")], ["https://github.com/sam/app/commit/c2e8a4f6b0d3e9c5a1f7b3d0e6c2a8f4b1d7e3c9", "_blank", "See the commit"]);
+  assert.deepEqual([await see.getAttribute("href"), await see.getAttribute("target"), await see.getAttribute("aria-label")], ["https://github.com/sam/app/commit/c2e8a4f6b0d3e9c5a1f7b3d0e6c2a8f4b1d7e3c9", "_blank", "See the commit c2e8a4f6"]);
+  assert.equal(await see.innerText(), "c2e8a4f6");
   await page.mouse.move(700, 5);
   await until(async () => (await opacity(".change-time")) === 1 && (await opacity(".change-acts")) === 0, "the time at rest");
   await page.locator(".change.open .change-when").hover();
@@ -202,9 +205,10 @@ test("the history of changes: every prompt and change under its day, each with a
   await page.locator("#changesPrompt").press("f");
   assert.equal(await page.locator("#changesPrompt").inputValue(), "Make the badge greenf");
 
-  // A page's button opens it at once, as it is now where there is no host
+  // An open card has its pages, and a page's button opens it at once, as it is now where there is no host
   // to compare: the column stays beside it, filtered to the changes of that
   // page, and is the app's again with the tree
+  await head("Let people sign up").click();
   await row("Let people sign up").locator(".change-chip").first().click();
   await modeIs(page, "replay");
   await page.waitForFunction(() => document.querySelector("#replayTitle").textContent === "Sign up", null, { timeout: 3000 });
@@ -217,7 +221,7 @@ test("the history of changes: every prompt and change under its day, each with a
   await page.keyboard.press("Escape");
   await modeIs(page, "tree");
   await opened(page);
-  assert.match(await page.locator(".change.open .change-label").innerText(), /^Add an archive button/, "the list as it was left");
+  assert.match(await page.locator(".change.open .change-label").innerText(), /^Let people sign up/, "the list as it was left");
 
   // Folded away, it stays folded when the history grows: a new prompt comes
   // in at the foot, and no row in hand goes
@@ -327,8 +331,8 @@ test("a page from Changes in a live garden: before and after, under the change t
   assert.equal(await page.locator("#lastChange").isVisible(), false, "no message beside the column");
   const newest = page.locator("#changesList .change").last();
   assert.match(await newest.locator(".change-label").innerText(), /^Show yearly prices/);
-  assert.match(await newest.locator(".change-chip").first().getAttribute("title") ?? "", /before and after/i);
-  await newest.locator(".change-chip").first().click();
+  assert.equal(await newest.locator(".change-count.visual").getAttribute("title"), "Pricing", "its pages by name");
+  await openChanged(page, await newest.getAttribute("data-id"));
   await modeIs(page, "replay");
   // Both frames at once, empty until the versions open
   assert.equal(await page.locator(".changed-side.waiting").count(), 2);
@@ -358,7 +362,7 @@ test("a page from Changes in a live garden: before and after, under the change t
 
   // One that changed two pages: from one to the other
   await opened(page);
-  await page.locator(".change").filter({ hasText: "Let people sign up" }).locator(".change-chip").first().click();
+  await openChanged(page, await page.locator("#changesList .change").filter({ hasText: "Let people sign up" }).getAttribute("data-id"));
   await page.waitForFunction(() => document.querySelector("#replayTitle").textContent === "Sign up", null, { timeout: 3000 });
   const other = page.locator(".changed-by .change-chip");
   assert.equal(await other.first().getAttribute("aria-current"), "page");
@@ -398,7 +402,7 @@ test("Changes while the history is read: open from the first frame with one line
   await feed(page, said("k1", changes));
   assert.equal(await rows(), changes.length);
   assert.equal(await page.locator("#changesList > li.change-coming").count(), 0, "the grey goes once they are in");
-  assert.equal(await hint(), "Click a page to open it.");
+  assert.equal(await hint(), "Click a change to see its pages.");
   assert.equal(await page.evaluate(() => vibegardenTest.free.x0), x0, "the tree keeps its room");
   // A restarted dev server reads the history again: its first word has none yet
   await feed(page, said("k2", [], { more: true, reading: true }));
@@ -467,7 +471,7 @@ test("the five are the list: a new change takes the last place and moves nothing
   await grown(page);
   await opened(page);
   const marks = () => page.locator("#changesList .stop-on").evaluateAll((all) => all.map((m) => `${m.dataset.n} ${m.lastChild.textContent.replace(/ · [^·]*$/, "")}`));
-  const chips = () => page.locator("#changesList .change").evaluateAll((all) => all.map((li) => li.querySelectorAll("button.change-chip").length));
+  const chips = () => page.locator("#changesList .change").evaluateAll((all) => all.map((li) => Number.parseInt(li.querySelector(".change-count.visual")?.textContent ?? "0", 10)));
   // All five from the first word, in their words, their pages on their way
   assert.deepEqual(await ids(page), list.map((c) => c.id).reverse());
   assert.deepEqual([(await marks())[0], (await marks()).at(-1)], ["5 First · Building", "1 Live · Building"]);
@@ -507,7 +511,7 @@ test("one of the five whose comparison came late or failed never says it looks t
   await page.setContent(renderHtml(sampleGraph(), { testHooks: true, live: { changes: said("k0", list, { stops: stops({ state: "building" }) }), visual: { url: VISUAL_URL, token: "tok", comparisons } } }));
   await grown(page);
   await opened(page);
-  const row = (i) => page.locator(`#changesList .change[data-id="${list[i].id}"]`), chips = async () => Promise.all([4, 3, 2, 1, 0].map((i) => row(i).locator("button.change-chip").count()));
+  const row = (i) => page.locator(`#changesList .change[data-id="${list[i].id}"]`), chips = async () => Promise.all([4, 3, 2, 1, 0].map((i) => row(i).locator(".change-count.visual").allInnerTexts().then(([words]) => Number.parseInt(words ?? "0", 10))));
   assert.deepEqual(await chips(), [2, 0, 0, 0, 1]);
   assert.equal(await row(3).locator(".coming-chip").count(), 1);
   await feed(page, said("k1", list, { stops: stops() }));
@@ -596,6 +600,7 @@ test("a saved garden lists its five, with the whole history kept for its pages' 
   await page.locator("#changesList .change-head").first().click();
   assert.equal(await page.locator("#changesList .change-head").first().getAttribute("aria-expanded"), "false");
   // Beside a page, every change of it
+  await page.locator("#changesList .change-head").first().click();
   await page.locator("#changesList button.change-chip").first().click();
   await modeIs(page, "replay");
   await until(async () => (await ids(page)).length === 30, "the page's whole history");
@@ -661,8 +666,7 @@ test("a change the host still means to look at is grey; one with nothing to show
   // Its only page has no before and after: not listed
   assert.equal(await row(first).count(), 0);
   // One page opens: listed with it alone, and nothing said of the other, at rest or opened
-  assert.equal(await row(two).locator("button.change-chip").count(), 1);
-  assert.equal(await row(two).locator(".change-chip").count(), 1);
+  assert.equal(await row(two).locator(".change-count.visual").innerText(), "1 visual");
   assert.doesNotMatch(await row(two).innerText(), /Sign up|No before and after/);
   await row(two).locator(".change-head").click();
   await page.locator(`#changesList .change.open[data-id="${two.id}"]`).waitFor();
@@ -671,12 +675,13 @@ test("a change the host still means to look at is grey; one with nothing to show
   assert.equal(await row(old).count(), 0);
   // The host looks at it: a button
   await hears(compared({ pages: { ...pages, [settings.id]: everyone({ "/settings": "ready" }) }, planned: [] }));
-  await row(settings).locator("button.change-chip").first().waitFor({ timeout: 3000 });
+  await row(settings).locator(".change-count.visual").waitFor({ timeout: 3000 });
   assert.equal(await page.locator("#changesList .coming").count(), 0);
   assert.equal(await row(settings).evaluate((li) => li.classList.contains("arrived")), true, "it comes in where its grey stood");
   // Another process holds the comparisons: a page is compared as it is opened
   await hears(compared({ planned: [], asOpened: true }));
-  await row(old).getByRole("button", { name: /^\/old-plans: see before and after$/ }).click();
+  assert.equal(await row(old).locator(".change-count.visual").innerText(), "1 page", "nobody has seen it differ yet");
+  await row(old).locator(".change-count.visual").click();
   await page.locator(".changed-page").getByText("Page removed", { exact: true }).waitFor();
   // The change clicked before asked for its own page
   assert.deepEqual(asked.filter(([id]) => id === old.id), [[old.id, "/old-plans", "guest"]]);
@@ -687,6 +692,7 @@ test("a change the host still means to look at is grey; one with nothing to show
   await saved.page.setContent(renderHtml({ ...graph, changes: list }, { testHooks: true }));
   await grown(saved.page);
   await opened(saved.page);
+  await saved.page.locator(`#changesList .change[data-id="${old.id}"] .change-head`).click();
   const chip = saved.page.locator(`#changesList .change[data-id="${old.id}"] .change-chip`);
   assert.equal(await chip.evaluate((x) => x.tagName), "SPAN");
   assert.equal(await chip.innerText(), "/old-plans");
@@ -749,13 +755,12 @@ test("the newest change's picture stands over its row of pages, and only once a 
   assert.equal(await grey.count(), 1);
   assert.equal(await row.count(), 0);
   assert.equal(await page.locator(".change-picture").count(), 0);
-  // The host has it: the picture, over the row its page's button is in
+  // The host has it: the picture, over the row its count is in
   await hears(compared({ planned: [], pages: { [newest.id]: { member: { "/pricing": "ready" }, guest: { "/pricing": "ready" } } } }));
   await row.locator(".change-picture").waitFor({ timeout: 3000 });
   assert.equal(await row.locator(".change-picture").evaluate((p) => p.nextElementSibling.className), "change-foot");
   assert.equal(await row.locator(".change-foot .change-picture").count(), 0);
-  assert.equal(await row.locator(".change-foot .change-chip-name").innerText(), "Pricing");
-  assert.ok(await row.locator(".change-foot .change-chip-name").evaluate((n) => n.getBoundingClientRect().width > 30), "the page's button keeps its name");
+  assert.equal(await row.locator(".change-foot .change-count.visual").innerText(), "1 visual");
   // Its one page can't be compared: nothing to show, so it leaves the list
   await hears(compared({ planned: [], pages: { [newest.id]: { member: { "/pricing": "none" }, guest: { "/pricing": "none" } } }, why: { [newest.id]: { member: { "/pricing": "The browser couldn’t open this page." } } } }));
   await until(async () => await row.count() === 0, "the change goes");
@@ -785,7 +790,7 @@ test("in a journey compared as Visitor, a change Visitor's page shows is listed,
   await page.evaluate(() => vibegardenTest.setRole("member"));
   await opened(page);
   const row = page.locator(`#changesList .change[data-id="${newest.id}"]`);
-  await row.locator("button.change-chip").first().click();
+  await openChanged(page, newest.id);
   // The page stands before it has asked for its two versions: they are there
   // once it has
   await page.waitForFunction(() => document.querySelectorAll(".changed-side iframe").length === 2);
@@ -803,8 +808,7 @@ test("before and after: the two pages first under a few lines with the rest behi
   await page.setContent(renderHtml(graph, { testHooks: true, live: { changes: said("k0", changes), visual: VISUAL } }));
   await grown(page);
   await opened(page);
-  const chip = page.locator(`#changesList .change[data-id="${changes[0].id}"] button.change-chip`);
-  await chip.click();
+  await openChanged(page, changes[0].id);
   await page.waitForFunction(() => document.querySelectorAll(".changed-side iframe").length === 2, null, { timeout: 3000 });
   const lines = page.locator(".changed-said .changed-line"), seen = () => lines.evaluateAll((all) => all.filter((b) => b.getClientRects().length).map((b) => b.textContent));
   assert.deepEqual(await seen(), ["Line 1.1", "Line 1.2", "Line 1.3", "Line 1.4", "Line 2.1"], "five, in the host's order");
@@ -829,7 +833,7 @@ test("before and after: the two pages first under a few lines with the rest behi
   // Neither version opened, for one reason: said once, with no empty frames
   const why = "This version has no way to start that the garden can run.";
   body = { before: { reason: why, revision: "b4b4b4b4" }, after: { reason: why, revision: "af7eaf7e" }, viewport: { width: 1280, height: 800 }, boxes: null };
-  await page.locator(`#changesList .change[data-id="${changes.find((c) => c.pages?.includes("/settings")).id}"] button.change-chip`).click();
+  await openChanged(page, changes.find((c) => c.pages?.includes("/settings")).id);
   await page.waitForFunction((why) => document.querySelector(".changed-page > .changed-message")?.textContent === why, why, { timeout: 3000 });
   assert.equal((await page.locator(".changed-page").innerText()).split(why).length - 1, 1, "once");
   assert.equal(await page.locator(".changed-grid").isVisible(), false);
@@ -837,7 +841,7 @@ test("before and after: the two pages first under a few lines with the rest behi
   await modeIs(page, "tree");
   // One side opened: the reason over both, naming the side, and the other page shown
   body = { before: { reason: "This version showed a blank page.", retry: true, revision: "b4b4b4b4" }, after: side("af7eaf7e"), viewport: { width: 1280, height: 800 }, boxes: null };
-  await page.locator(`#changesList .change[data-id="${changes.find((c) => c.pages?.includes("/")).id}"] button.change-chip`).click();
+  await openChanged(page, changes.find((c) => c.pages?.includes("/")).id);
   await page.waitForFunction(() => document.querySelector(".changed-page > .changed-message")?.textContent === "Before: This version showed a blank page.", null, { timeout: 3000 });
   assert.equal(await page.locator(".changed-side iframe").count(), 1);
   assert.equal(await page.locator(".changed-side .changed-message", { hasText: "blank page" }).count(), 0, "not under its side as well");
@@ -879,7 +883,7 @@ test("a reload during a before and after comes back to it: the address names the
   await page.goto("http://garden.test/vibegarden/");
   await grown(page);
   await opened(page);
-  await page.locator(`#changesList .change[data-id="${changes[0].id}"] button.change-chip`).click();
+  await openChanged(page, changes[0].id);
   await modeIs(page, "replay");
   await until(async () => new URL(page.url()).hash.endsWith(`&change=${encodeURIComponent(changes[0].id)}`), "the address names the change");
   await until(async () => asked.length === 1, "asked");

@@ -232,7 +232,10 @@ function dayMark(li) {
 // built, on screen or can't be: said here again whenever that changes, the row as it is
 const STOP_WORDS = { live: "Live", latest: "Latest", first: "First", building: "Building", viewing: "Viewing" };
 function stopMark(c) {
-  const mark = el("span", "change-on stop-on");
+  const mark = el("button", "change-on stop-on");
+  mark.type = "button";
+  // The date is the tree's: it goes to that version, from the pages of a change too
+  mark.onclick = () => { if (mode !== "tree") toTree(); timeChoose(c.id); };
   mark.dataset.n = String(stopOf(c).n);
   mark.append(el("span", "stop-say"));
   return [mark];
@@ -319,7 +322,7 @@ function chatRows(changes, fill) {
   return rows;
 }
 let changesDay = null, changesHere = null;
-const changesHint = (here) => (LIVE?.visual ? "Click a change to see its pages before and after, or a page to see it alone." : [!here && changesHeld.stops && LIVE?.timeUrl ? "Click a change to see the app then." : null, "Click a page to open it."].filter(Boolean).join(" "));
+const changesHint = (here) => (LIVE?.visual ? (!here && changesHeld.stops && LIVE.timeUrl ? "Click a change to see its pages before and after, or its date to see the app then." : "Click a change to see its pages before and after.") : !here && changesHeld.stops && LIVE?.timeUrl ? "Click a change to see the app then, and its pages." : "Click a change to see its pages.");
 // The open page the list is filtered to, past a phone (there an open page has its own sheet, page-history.js)
 const changesPage = () => (!narrow() && mode === "replay" ? replay?.target.path ?? null : null);
 // Over the list while a page is open: which page that is, or which change with
@@ -365,16 +368,13 @@ function markPageVersion() {
   timeRail.classList.remove("is-loading");
   placeTimeRail();
 }
-// The change shown before and after: its card and this page's button on it lit
+// The change shown before and after: its card lit
 function markChangeShown() {
   markPageVersion();
   const shown = mode === "replay" && LIVE?.visual ? replay?.change : null;
   for (const li of $("changesList").children) {
     const on = !!shown && li.dataset.id === shown.id;
     li.classList.toggle("on", on);
-    for (const chip of li.querySelectorAll(".change-chip[data-path]")) {
-      if (on && chip.dataset.path === shown.path) chip.setAttribute("aria-current", "true"); else chip.removeAttribute("aria-current");
-    }
   }
 }
 // The open page's, newest first: its whole history once it is read, those of
@@ -394,7 +394,7 @@ function renderChanges({ fly = true, place = true } = {}) {
   const list = (here ? pageChanges(here) : entries).filter((c) => !changeLogic || c.logic?.some((item) => item.id === changeLogic));
   changesDay = dayOf(Date.now());
   const soFar = changesSoFar(list);
-  const keyOf = (c) => changeComing(c) ? `${c.id}|coming` : `${c.id}|${c.at}|${c.label ?? c.text}|${c.landed ?? ""}|${c.uncommitted ?? ""}|${c.pages ?? ""}|${c.pagesBehind ?? ""}|${c.logic?.map((item) => item.key) ?? ""}|${changedPages(c).map((path) => `${changedPageState(c, path)} ${changedKind(c, path)} ${pageForChange(path)?.label}`)}|${changedLogic(c)}|${changeLogic}|${c.url ?? ""}|${JSON.stringify([changeSaid(c), changedRules(c)])}`;
+  const keyOf = (c) => changeComing(c) ? `${c.id}|coming` : `${c.id}|${c.at}|${c.label ?? c.text}|${c.landed ?? ""}|${c.uncommitted ?? ""}|${c.pages ?? ""}|${c.pagesBehind ?? ""}|${c.logic?.map((item) => item.key) ?? ""}|${changedPages(c).map((path) => `${changedPageState(c, path)} ${changedKind(c, path)} ${pageForChange(path)?.label}`)}|${changedLogic(c)}|${changeLogic}|${c.url ?? ""}|${JSON.stringify([changeSaid(c), changedRules(c), visualWords(c), logicWords(c)])}`;
   const keys = new Map(soFar.map((c) => [c, keyOf(c)]));
   const waits = !here && !!changesHeld.stops?.length && changesHeld.stops.every((stop) => stop.state === "building");
   const none = here ? noStoryWords() : null;
@@ -531,39 +531,85 @@ function changeTime(c) {
 }
 
 // ---- Its two lists ----
-// What a change did to pages, as buttons, and what it did behind them, as
-// lines (logicList, rule-views.js): one card with one title, turned over from
-// one to the other. A change with one of the two shows that one
-const FACE_WORDS = { logic: "Logic changes", visual: "Visual changes", commit: "See the commit" };
-// Two braces round a dot half filled, as the page of SPLIT is
-const LOGIC = '<svg viewBox="0 0 20 14" aria-hidden="true"><path d="M5.5 1C4 1 3.5 1.8 3.5 3v2c0 1.2-.6 2-2 2 1.4 0 2 .8 2 2v2c0 1.2.5 2 2 2M14.5 1c1.5 0 2 .8 2 2v2c0 1.2.6 2 2 2-1.4 0-2 .8-2 2v2c0 1.2-.5 2-2 2"/><circle cx="10" cy="7" r="2.9"/><path class="full" d="M10 4.1a2.9 2.9 0 0 1 0 5.8z"/></svg>';
+// What a change did to pages, and what it did behind them, each counted at the
+// card's foot. The card opens its pages before and after wherever it is
+// clicked; the count of logic also turns it over to a line each (logicList,
+// rule-views.js), and back. A change with one of the two shows that one
+const FACE_WORDS = { logic: "Logic", example: "Behaviour", commit: "See the commit" };
+// The two kinds, drawn as a pair: one grid, one line, one part filled. An eye
+// for what is seen, and a step that leads one way or another for logic
+const VISUAL = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8Z"/><circle class="full" cx="8" cy="8" r="2"/></svg>';
+const LOGIC = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="6" width="4" height="4" rx="1.25"/><rect x="10.5" y="1.75" width="4" height="4" rx="1.25"/><rect class="full" x="10.5" y="10.25" width="4" height="4" rx="1.25"/><path d="M5.5 8H8M10.5 3.75H9.75A1.75 1.75 0 0 0 8 5.5v5a1.75 1.75 0 0 0 1.75 1.75h.75"/></svg>';
 const COMMIT = '<svg viewBox="0 0 18 12" aria-hidden="true"><circle cx="9" cy="6" r="3"/><path d="M1 6h5M12 6h5"/></svg>';
 const changeFaces = new Map();
 // An example that came out the same is no logic change; the list filtered to its behaviour shows it all the same
 const hasExample = (c) => changedLogic(c) === "open" || (!!changeLogic && hasLogic(c));
 function changeFace(c) {
-  const logic = changedRules(c).length > 0 || hasExample(c), both = logic && shownPages(c).length > 0;
+  const logic = changedRules(c).length > 0 || hasExample(c), both = logic && visualPages(c).length > 0;
   return { both, face: both ? changeFaces.get(c.id) ?? "visual" : logic ? "logic" : "visual" };
 }
-function faceButton(c, to) {
-  const button = el("button", "change-act change-turn");
-  button.type = "button";
-  button.innerHTML = to === "logic" ? LOGIC : SPLIT;
-  button.title = FACE_WORDS[to];
-  button.setAttribute("aria-label", FACE_WORDS[to]);
-  button.onclick = () => turnChange(c.id, to);
-  return button;
+// Its pages that look different: one that looks the same and only follows
+// another rule is a logic change alone
+const visualPages = (c) => shownPages(c).filter((path) => !(changedRules(c).length && ruledPage(c, path)));
+// Its pages with a logic change on them, and what is left on none of those
+const logicPages = (c) => { const on = new Set(changedRules(c).flatMap((rule) => rule.pages ?? [])); return openPages(c).filter((path) => on.has(path)); };
+const pagelessRules = (c) => { const on = new Set(logicPages(c)); return changedRules(c).filter((rule) => !rule.pages?.some((path) => on.has(path))); };
+// "4 visual" once each was seen to look different, "4 pages" while
+// the code alone says so; null with none, or none in yet
+function visualWords(c) {
+  const pages = visualPages(c).filter((path) => changedPageState(c, path) !== "coming"), seen = new Set(LIVE?.visual ? comparedPages(c) : []);
+  return !pages.length ? null : pages.every((path) => seen.has(path)) ? `${pages.length} visual` : `${pages.length} ${pages.length === 1 ? "page" : "pages"}`;
 }
-// When, and in its place while it is pointed at, its other list and its commit
+// Those that could be read, and each example that comes out otherwise. With
+// none to count, what the list is of
+function logicWords(c) {
+  const states = compared?.logic?.states ?? {};
+  const n = changedRules(c).filter((rule) => !["sql-unread", "sql-missing"].includes(rule.kind)).length + (hasLogic(c) ? c.logic.filter((item) => states[item.key] === "changed").length : 0);
+  return n ? `${n} logic` : changedRules(c).length ? FACE_WORDS.logic : hasExample(c) ? FACE_WORDS.example : null;
+}
+function countOf(kind, words, onclick) {
+  const count = el(onclick ? "button" : "span", `change-count ${kind}`);
+  count.innerHTML = kind === "logic" ? LOGIC : VISUAL;
+  count.append(el("span", null, words));
+  if (onclick) Object.assign(count, { type: "button", onclick });
+  return count;
+}
+function visualCount(c) {
+  const words = visualWords(c);
+  // None in yet: the room it will take, in grey
+  if (!words) {
+    const bar = comingBar("coming-chip", "72px");
+    bar.setAttribute("aria-hidden", "true");
+    return bar;
+  }
+  const looks = visualPages(c), names = chipOrder(c).filter((path) => looks.includes(path) && changedPageState(c, path) !== "coming").map((path) => changedNode(c, path)?.label ?? path);
+  const count = countOf("visual", words);
+  count.title = `${names.slice(0, 5).join(", ")}${names.length > 5 ? ` and ${names.length - 5} more` : ""}`;
+  return count;
+}
+function logicCount(c, { both, face }) {
+  const words = logicWords(c);
+  if (!words) return null;
+  const count = countOf("logic", words, both ? () => {
+    // On a phone the pages would take the list's place, and the card with it
+    if (face === "visual" && LIVE?.visual && !narrow()) pickRow(c);
+    turnChange(c.id, face === "logic" ? "visual" : "logic");
+  } : null);
+  if (both) { count.classList.add("change-turn"); count.setAttribute("aria-pressed", String(face === "logic")); }
+  return count;
+}
+// When, and in its place while it is pointed at, its commit
 function changeWhen(c) {
-  const { both, face } = changeFace(c), box = el("span", "change-when"), acts = el("span", "change-acts");
+  const box = el("span", "change-when"), acts = el("span", "change-acts");
   box.append(changeTime(c));
-  if (both) acts.append(faceButton(c, face === "logic" ? "visual" : "logic"));
   if (c.url) {
     const see = el("a", "change-act change-see");
     see.innerHTML = COMMIT;
+    // Its number, as long as the one over Before and After
+    const [hash] = c.url.match(/[0-9a-f]{8}(?=[0-9a-f]*$)/i) ?? [];
+    if (hash) see.append(el("code", null, hash));
     Object.assign(see, { href: c.url, target: "_blank", rel: "noopener noreferrer", title: FACE_WORDS.commit });
-    see.setAttribute("aria-label", FACE_WORDS.commit);
+    see.setAttribute("aria-label", hash ? `${FACE_WORDS.commit} ${hash}` : FACE_WORDS.commit);
     acts.append(see);
   }
   if (acts.children.length) box.append(acts);
@@ -590,9 +636,9 @@ const CHIPS = 3;
 const UNSURE = "Part of a page couldn’t be seen, so a change there may be missing here.";
 // On the button of a page the change brought or took away
 const CHIP_KIND = { new: "New", gone: "Removed" };
-// A page it changed, as a button: a click opens it before and after
-const SPLIT = '<svg viewBox="0 0 16 12" aria-hidden="true"><rect x=".75" y=".75" width="14.5" height="10.5" rx="2"/><path d="M8 .75h5.25a2 2 0 0 1 2 2v6.5a2 2 0 0 1-2 2H8z"/></svg>';
-function pageChip(c, path) {
+// A page it changed, as a button: a click opens it before and after. logic:
+// for what changed behind that page, which the click goes to
+function pageChip(c, path, logic = false) {
   const n = changedNode(c, path), state = changedPageState(c, path);
   // Its before and after on its way: the room its button will take, in grey
   if (state === "coming") {
@@ -609,15 +655,27 @@ function pageChip(c, path) {
   }
   chip.type = "button";
   chip.dataset.path = path;
-  if (LIVE?.visual) chip.innerHTML = SPLIT;
+  if (LIVE?.visual) chip.innerHTML = logic ? LOGIC : VISUAL;
   else chip.classList.add("plain");
+  chip.classList.toggle("logic", logic);
   chip.append(name);
+  if (logic) {
+    chip.title = `${FACE_WORDS.logic}: ${path}`;
+    chip.setAttribute("aria-label", `${n?.label ?? path}: ${FACE_WORDS.logic.toLowerCase()}`);
+    chip.onclick = () => { if (chip.hasAttribute("aria-current") && openPages(c).length > 1) openWhole(c); else openChangedLogic(c, path); };
+    return chip;
+  }
   const kind = changedKind(c, path);
   if (kind) chip.append(el("span", "change-chip-kind", CHIP_KIND[kind]));
   chip.title = `${seeWords()}: ${path}`;
   chip.setAttribute("aria-label", `${n?.label ?? path}${kind ? `, ${CHANGED_WORDS.kind[kind].toLowerCase()}` : ""}: ${seeWords().toLowerCase()}`);
   // In the journey open when it is clicked, not when the list was drawn. The one open brings back all of the change's
-  chip.onclick = () => { if (changeIsOpen(c, path) && openPages(c).length > 1) openWhole(c); else openChangedPage(changedNode(c, path) ?? removedPage(c, path) ?? n, c); };
+  chip.onclick = () => {
+    if (!changeIsOpen(c, path)) openChangedPage(changedNode(c, path) ?? removedPage(c, path) ?? n, c);
+    // From what is behind the page to the page itself
+    else if (replay.change.logic) { replay.change.logic = false; changedChipsAgain(); replay.change.frame?.scrollTo({ top: 0 }); }
+    else if (openPages(c).length > 1) openWhole(c);
+  };
   chip.onpointerenter = () => lightChangedPage(path);
   chip.onpointerleave = () => lightChangedPage(null);
   return chip;
@@ -630,29 +688,6 @@ function chipOrder(c) {
   // Where the pages only say what they all do, one of them stands for it
   const own = new Set(ownPages(c)), first = (path) => Number(!own.has(path));
   return shownPages(c).sort((a, b) => named(a) - named(b) || first(a) - first(b));
-}
-function pageChips(c, open) {
-  const own = new Set(ownPages(c)), box = el("div", "change-chips");
-  const here = changesPage(), paths = chipOrder(c), most = Math.min(CHIPS, Math.max(1, own.size));
-  const few = open || paths.length <= (own.size === paths.length ? CHIPS + 1 : 1) ? paths : paths.slice(0, most);
-  // Beside an open page, that page's button is among the few: in the last place when it stands further on
-  const shown = few.length < paths.length && paths.includes(here) && !few.includes(here) ? [...few.slice(0, -1), here] : few;
-  for (const path of shown) box.append(pageChip(c, path));
-  if (shown.length < paths.length) {
-    const more = el("button", "change-chip change-more", `${paths.length - shown.length} more ${paths.length - shown.length === 1 ? "page" : "pages"}`);
-    more.type = "button";
-    more.onclick = () => openChange(c.id, true);
-    box.append(more);
-  }
-  return box;
-}
-
-// One with no page to open, and an example that comes out otherwise
-function logicChip(c) {
-  const chip = el("button", "change-chip plain", "Behaviour");
-  chip.type = "button";
-  chip.onclick = () => { openChange(c.id, true); };
-  return chip;
 }
 
 // A page the change took out of the app has no picture of today: its picture is from the version
@@ -695,7 +730,7 @@ function lastPicture(c) {
   img.src = shot.src;
   img.onerror = () => box.remove();
   box.append(img, el("span", "change-see-both", seeWords()));
-  box.onclick = () => openChangedPage(changedNode(c, path) ?? removedPage(c, path) ?? n, c);
+  box.onclick = () => { if (LIVE?.visual) pickRow(c); else openChangedPage(changedNode(c, path) ?? n, c); };
   return box;
 }
 // The garden took it again, or took it at all
@@ -723,16 +758,18 @@ function fillChange(li, c) {
   // One that changed no page says so to a screen reader alone
   if (!changedPages(c).length) head.append(el("span", "sr", ". No pages changed"));
   head.onclick = () => pickRow(c);
-  li.onclick = (e) => { if (!e.target.closest("button, a, .change-logic, .logic-panel") && !String(getSelection())) pickRow(c); };
+  li.onclick = (e) => { if (!e.target.closest("button, a, .change-logic details, .logic-panel") && !String(getSelection())) pickRow(c); };
   const from = el("p", "change-from"), card = el("div", "change-card");
   from.append(makerMark(makerOf(c)), el("b", null, makerOf(c)), ...(stopOf(c) && !changesPage() ? stopMark(c) : dayMark(li)));
   const foot = el("div", "change-foot"), picture = li.classList.contains("last") ? lastPicture(c) : null;
-  // One whose only change is in a rule no page reaches has no button, and one
-  // whose only change is an example that comes out otherwise has Behaviour
   const { both, face } = changeFace(c), logic = face === "logic", example = logic && hasExample(c), runs = example && (open || both);
-  const chips = !logic && shownPages(c).length ? pageChips(c, open) : el("div", "change-chips");
-  if (example && !runs) chips.append(logicChip(c));
-  // Nothing of it is on a page: said, where its buttons would be (the head
+  const chips = el("div", "change-chips"), pages = visualPages(c).length > 0;
+  // With no host to show them together, an open card has its pages to open
+  if (pages && open && !logic && !LIVE?.visual) chips.append(...chipOrder(c).map((path) => pageChip(c, path)));
+  else if (pages) chips.append(visualCount(c));
+  const count = logicCount(c, { both, face });
+  if (count) chips.append(count);
+  // Nothing of it to count: said, where its counts would be (the head
   // says so to a screen reader)
   else if (!changedPages(c).length) { const none = el("span", "change-none", "No pages changed"); none.setAttribute("aria-hidden", "true"); chips.append(none); }
   // A prompt whose pages all look the same: listed all the same, and said
@@ -802,11 +839,19 @@ function lightChangedPage(path) {
   const n = path ? model.branches.find((b) => b.page.path === path && !b.page.absent && b.page.role === role) : null;
   setHotSection(n ?? null);
 }
-function openChangedPage(n, change) {
+function openChangedPage(n, change, logic = false) {
   lightChangedPage(null);
   if (narrow()) openPanel("changesPanel", false);
   if (n.role && n.role !== role) setRole(n.role);
-  choose(n.id, LIVE?.visual ? { change: { id: change.id, path: n.path, role: n.role }, ...(n.removed ? { page: n } : {}) } : {});
+  choose(n.id, LIVE?.visual ? { change: { id: change.id, path: n.path, role: n.role, ...(logic ? { logic } : {}) }, ...(n.removed ? { page: n } : {}) } : {});
+}
+
+// A page's logic changes: over its two pictures, gone to
+function openChangedLogic(c, path) {
+  if (!changeIsOpen(c, path)) { openChangedPage(changedNode(c, path) ?? removedPage(c, path), c, true); return; }
+  replay.change.logic = true;
+  changedChipsAgain();
+  showLogic(replay.change.frame);
 }
 
 // The list over the box for the next prompt (send.js)

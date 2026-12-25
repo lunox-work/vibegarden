@@ -35,6 +35,8 @@ async function viewer(t, answers, comparisons, changes) {
   return page;
 }
 
+// One page of a change before and after, on its own: past the list, whose card opens them all
+const openChanged = (page, id) => page.evaluate((id) => vibegardenTest.openChanged(id), id);
 test("a change's migrations are said from the migrations, in its card and over the pages that use what they changed", async (t) => {
   const { changes, roles } = withChanges(sampleGraph()), [a, b, c] = changes.filter((x) => x.pages?.length);
   const bare = (x, id) => ({ ...x, id, kind: "commit", label: `Change ${id}`, by: "Sam", pages: [], pagesBehind: [], logic: undefined, byPage: {} });
@@ -52,9 +54,7 @@ test("a change's migrations are said from the migrations, in its card and over t
   assert.equal(await card("two").locator(".rule-line").innerText(), "The database setup changed. It couldn’t be read here.");
   assert.equal(await card("three").locator(".change-logic summary").first().innerText(), "2 statements not read");
 
-  // Turned over: a line each, opening on its SQL, those not read in one fold
-  await card("one").locator(".change-when").hover();
-  await card("one").locator(".change-turn").click();
+  // Its page looks the same, so its logic is there at once: a line each, opening on its SQL, those not read in one fold
   const box = card("one").locator(".change-logic");
   await box.waitFor();
   assert.equal(await box.locator(".eyebrow").last().textContent(), "Database, from the migrations");
@@ -73,9 +73,7 @@ test("a change's migrations are said from the migrations, in its card and over t
   assert.deepEqual(await unread.locator(".rule-code-at").allInnerTexts(), [`${FILE}, line 10`, `${FILE}, line 11`]);
 
   // Over the page: its own group, nothing outlined, no tags
-  await card("one").locator(".change-when").hover();
-  await card("one").locator(".change-turn").click();
-  await card("one").locator("button.change-chip").click();
+  await openChanged(page, "one");
   const frame = page.locator(".changed-page");
   await frame.getByText("This page looks the same. The change is in a rule it follows.").waitFor();
   const group = frame.locator(".changed-rules");
