@@ -10,9 +10,13 @@ Start your dev server, then in your app's folder:
 npx vibegarden
 ```
 
-![A Vibegarden tree: the app's pages as branches](docs/images/sample-sitemap.webp)
+![A sample app as a Christmas tree: a bauble for each page, with the app's latest changes down the left](docs/images/sample-sitemap.webp)
 
 The tree opens in your browser. It comes from your routes and your git history, with no model involved. From 1 December to 6 January it is a Christmas tree; the star switch beside the sun/moon turns that off.
+
+Click a change to see every page it touched before and after, with what changed in words. Point at a line to see its place on the page:
+
+![The sample app's pricing page before and after a change by Claude Code, side by side, under a list of what changed; the line for a new Monthly and Yearly switch is pointed at, and the switch is outlined on the page](docs/images/before-after.webp)
 
 The first time you run it in a Vite or Next.js app, it also puts the garden in your app's own dev server (`vibegarden init`, below) and lists the files it changed. To leave your app as it is, run `npx vibegarden --no-init`.
 
