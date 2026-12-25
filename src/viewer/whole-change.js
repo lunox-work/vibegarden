@@ -9,18 +9,29 @@
 const WHOLE_WORDS = {
   title: "Before and after", line: "In change", wait: "Getting its pages ready…", more: "Getting the other pages ready…",
   none: "There is no before and after of this change.", pages: "No pages changed", same: "No visible changes",
+  shared: (n) => `${n === 2 ? "Both pages" : `All ${n} pages`} showed the same content, so it is here once.`,
 };
 const WHOLE_AT_ONCE = 2;
 const wholeShown = () => (mode === "replay" && replay?.change?.whole ? replay.change : null);
-function openWhole(c) {
+// behind: only what changed on none of its pages, the pages put away until it
+// is asked for again
+function openWhole(c, behind = false) {
   lightChangedPage(null);
   if (narrow()) openPanel("changesPanel", false);
-  if (wholeShown()?.id === c.id) return;
+  const shown = wholeShown();
+  if (shown?.id === c.id) {
+    if (!!shown.behind === behind) return;
+    shown.behind = behind;
+    changedChipsAgain();
+    wholeAgain();
+    shown.frame?.scrollTo({ top: 0 });
+    return;
+  }
   // One still being made ready goes before the others (want, src/host/stops.mjs)
   const stop = stopOf(c);
   if (stop?.state === "building" && stop.commit && LIVE.timeUrl) pastSaid(stop.commit, true).catch(() => {});
   const target = { id: `change:${c.id}`, type: "change", role, path: null, label: WHOLE_WORDS.title, status: "observed", evidence: [], whole: true };
-  choose(target.id, { page: target, change: { id: c.id, whole: true, role, parts: [] } });
+  choose(target.id, { page: target, change: { id: c.id, whole: true, behind, role, parts: [] } });
 }
 // Its part of the page: a comparison for each page there is one of
 function fillWhole(change, frame, asking) {
@@ -44,24 +55,77 @@ function askWhole(change) {
     const part = change.queue.shift();
     if (!part.frame.isConnected) continue;
     change.going++;
-    part.ask().then(() => { change.going--; askWhole(change); });
+    part.ask().then(() => { change.going--; wholeShared(change); askWhole(change); });
+  }
+}
+// What a frozen page shows, to tell whether another shows the same: its main
+// content, with any heading or dialog outside it. A menu around it marks the
+// page it is on, so it doesn't count; a page that names no main content is
+// taken whole. What nobody sees (ids, labels, addresses) is left out. null
+// where there is nothing to go by
+function contentOf(html) {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  for (const node of doc.querySelectorAll("script, style, link, meta, noscript")) node.remove();
+  const filled = (node) => !!node && (!!node.textContent.trim() || !!node.querySelector("img, svg, video, canvas, input"));
+  const main = [...doc.querySelectorAll("main, [role=main]")].find(filled) ?? doc.body;
+  if (!filled(main)) return null;
+  const beside = [...doc.querySelectorAll("h1, h2, dialog, [role=dialog], [role=alertdialog]")].filter((node) => !main.contains(node));
+  for (const top of [main, ...beside]) for (const node of [top, ...top.querySelectorAll("*")]) {
+    for (const { name } of [...node.attributes]) if (/^(id|for|name|title|aria-.*|data-.*)$/.test(name) || (name === "href" && node.localName === "a")) node.removeAttribute(name);
+  }
+  return [main, ...beside].map((node) => node.outerHTML.replace(/\s+/g, " ")).join("\n");
+}
+// All that a comparison says and shows, in one string: null for one with a
+// side that didn't open, which is said for each page
+function comparisonLooks({ before, after, kind, boxes, groups, rules }, htmlOf) {
+  const sides = [["before", before], ["after", after]].map(([name, side]) => {
+    if (side.absent) return "absent";
+    const html = side.html ?? htmlOf(name), content = html && contentOf(html);
+    return content ? [content, side.as, !!side.loose] : null;
+  });
+  return sides.includes(null) ? null : JSON.stringify([kind, sides, boxes, groups, rules]);
+}
+// Pages that came out the same stand once, under all their names, at the first
+// one's place: a check before every page, say, that stopped each at one screen
+function wholeShared(change) {
+  const firsts = new Map();
+  for (const part of change.parts) {
+    const first = part.looks ? firsts.get(part.looks) : null;
+    if (first) first.push(part); else firsts.set(part.looks ?? part, [part]);
+  }
+  for (const [first, ...others] of firsts.values()) {
+    const key = others.map((part) => part.path).join("\n"), was = first.frame.querySelector(":scope > .changed-shared");
+    first.frame.hidden = false;
+    for (const part of others) part.frame.hidden = true;
+    if ((was?.dataset.key ?? "") === key) continue;
+    was?.remove();
+    if (!others.length) continue;
+    const box = el("div", "changed-shared");
+    box.dataset.key = key;
+    box.append(...others.map((part) => part.name()), el("p", "changed-message", WHOLE_WORDS.shared(others.length + 1)));
+    first.frame.firstElementChild.after(box);
   }
 }
 function wholePart(change, c, path, n) {
-  const box = el("section", "changed-part"), head = el("h2", "changed-name"), go = el("button", null, n.label);
-  const part = { id: c.id, path, role: n.role, frame: box };
-  go.type = "button";
-  go.title = `${seeWords()}: ${path}`;
-  go.onclick = () => openChangedPage(changedNode(c, path) ?? removedPage(c, path) ?? n, c);
-  head.append(go);
-  if (n.label !== path) head.append(el("code", null, path));
-  box.append(head);
+  const box = el("section", "changed-part"), part = { id: c.id, path, role: n.role, frame: box };
+  part.name = () => {
+    const head = el("h2", "changed-name"), go = el("button", null, n.label);
+    go.type = "button";
+    go.title = `${seeWords()}: ${path}`;
+    go.onclick = () => openChangedPage(changedNode(c, path) ?? removedPage(c, path) ?? n, c);
+    head.append(go);
+    if (n.label !== path) head.append(el("code", null, path));
+    return head;
+  };
+  box.append(part.name());
   part.ask = compareIn(part, box, change.asking, { whole: true });
   return part;
 }
 // One tried again, in its place
 function wholeReopen(change, part) {
   for (const child of [...part.frame.children].slice(1)) child.remove();
+  part.looks = null;
+  wholeShared(change);
   part.ask = compareIn(part, part.frame, change.asking, { whole: true });
   change.queue.push(part);
   askWhole(change);
@@ -79,11 +143,15 @@ function wholeAgain() {
   placeRows(change.list, change.parts.map((part) => part.frame));
   const known = new Set(were.values());
   for (const part of change.parts) if (!known.has(part)) change.near.observe(part.frame);
+  wholeShared(change);
   const some = change.parts.length > 0, coming = paths.some((path) => changedPageState(c, path) === "coming") || (!some && changeState(c) === "coming");
   change.note.textContent = coming ? (some ? WHOLE_WORDS.more : WHOLE_WORDS.wait) : some ? ""
     : stopOf(c)?.why ?? (!changedPages(c).length ? WHOLE_WORDS.pages : !touchedPages(c).length ? WHOLE_WORDS.same : WHOLE_WORDS.none);
-  // On no page there is one of: what changed behind them, here
-  const rules = some ? [] : changedRules(c), key = JSON.stringify(rules);
+  // What changed behind no page there is one of, here
+  const rules = some ? pagelessRules(c) : changedRules(c), key = JSON.stringify(rules);
+  const alone = !!change.behind && some && rules.length > 0;
+  change.list.hidden = change.note.hidden = alone;
+  change.frame?.classList.toggle("behind-alone", alone);
   if (change.rules?.dataset.key === key || (!change.rules && !rules.length)) return;
   change.rules?.remove();
   change.rules = null;

@@ -217,6 +217,7 @@ function compareIn(change, frame, asking, { whole = false } = {}) {
       }
       // With no lines for them, the places alone
       const areas = (boxes ?? []).map(({ x, y, w, h }) => [x, y, w, h]);
+      if (whole) change.looks = comparisonLooks(body, (name) => figures[name].querySelector("iframe")?.srcdoc);
       // With lines to point at, a place is outlined only while its line is
       // hovered or chosen; with none, the outlines are all there is
       drawSaid(groups ?? [{ name: PAGE_NAME, lines: areas.map((box) => ({ before: [box], after: [box] })) }], surfaces, !!groups);
@@ -229,7 +230,8 @@ function compareIn(change, frame, asking, { whole = false } = {}) {
         if (frame.scrollTop > 0) frame.scrollTop += frame.scrollHeight - high;
       }
       // The lines say where to go; with none, to the first place
-      if (!groups && !whole) showFirstMark(frame);
+      if (change.logic) showLogic(frame);
+      else if (!groups && !whole) showFirstMark(frame);
     })
     .catch((error) => { if (asking.signal.aborted) return;
       // Neither a part nor an end for too long (askInParts): said, not waited on
@@ -326,7 +328,8 @@ function changedBy({ id, path }) {
   const words = el("p", "changed-words", c.kind === "prompt" ? c.text : c.label);
   words.title = words.textContent;
   box.append(makerMark(makerOf(c)), top, words);
-  if (shownPages(c).some((other) => other !== path)) box.append(changedChips(c, path));
+  const chips = changedChips(c, path);
+  if (chips) box.append(chips);
   return box;
 }
 // A change no list held when its comparison was opened (a reload on one
@@ -346,34 +349,58 @@ function changedByAgain() {
     which.after(...[...sideCaption(which.textContent, null, change).children].slice(1));
   }
 }
-// The pages in their own order, this one marked where it stands, so a chip
-// stays put as one after another is opened. A change to something every page
-// shows names a few, and the rest when asked (all); this page takes the last
-// place of the few when it is further on
-function changedChips(c, path, all = false) {
-  const chips = el("div", "change-chips"), paths = chipOrder(c);
-  if (path && !paths.includes(path)) paths.unshift(path);
-  const few = all || paths.length <= CHIPS + 2 ? paths.length : CHIPS + 1, at = paths.indexOf(path);
-  for (const other of at < few ? paths.slice(0, few) : [...paths.slice(0, few - 1), path]) {
-    const chip = pageChip(c, other);
-    if (other === path) chip.setAttribute("aria-current", "page");
-    chips.append(chip);
-  }
-  if (all) chips.dataset.all = "";
-  if (few < paths.length) {
-    const more = el("button", "change-chip change-more", `${paths.length - few} more pages`);
+// A button for each page that looks different, then one for each with a logic
+// change and one for those on no page, by their icons. The pages in their own
+// order, this one marked where it stands, so a chip stays put as one after
+// another is opened. Of many of a kind a few, and the rest when asked (all, the
+// kinds asked for); this page takes the last place of the few when it is
+// further on. null where there is nowhere else to go
+function changedChips(c, path, all = "") {
+  const chips = el("div", "change-chips"), order = chipOrder(c), looks = visualPages(c), behind = logicPages(c);
+  const visual = order.filter((other) => looks.includes(other)), logic = order.filter((other) => behind.includes(other));
+  if (path && !visual.includes(path) && !logic.includes(path)) visual.unshift(path);
+  const onLogic = logic.includes(path) && (!!replay?.change?.logic || !visual.includes(path));
+  const loose = visual.length + logic.length > 0 && pagelessRules(c).length > 0;
+  if (visual.length + logic.length + Number(loose) < (path ? 2 : 1)) return null;
+  for (const [kind, paths, here] of [["visual", visual, !onLogic], ["logic", logic, onLogic]]) {
+    const few = all.includes(kind) || paths.length <= CHIPS + 2 ? paths.length : CHIPS + 1, at = here ? paths.indexOf(path) : -1;
+    for (const other of at < few ? paths.slice(0, few) : [...paths.slice(0, few - 1), path]) {
+      const chip = pageChip(c, other, kind === "logic");
+      if (here && other === path) chip.setAttribute("aria-current", "page");
+      chips.append(chip);
+    }
+    if (few === paths.length) continue;
+    const more = el("button", "change-chip change-more", `${paths.length - few} more pages`), place = chips.children.length;
+    if (kind === "logic") more.setAttribute("aria-label", `${more.textContent} with logic changes`);
     more.type = "button";
-    more.onclick = () => { const whole = changedChips(c, path, true); chips.replaceWith(whole); whole.children[few].focus(); };
+    more.onclick = () => { const whole = changedChips(c, path, `${all} ${kind}`); chips.replaceWith(whole); whole.children[place].focus(); };
     chips.append(more);
   }
+  if (loose) {
+    const chip = el("button", "change-chip logic");
+    chip.type = "button";
+    chip.innerHTML = LOGIC;
+    chip.append(el("span", "change-chip-name", RULES_FROM));
+    chip.title = `${FACE_WORDS.logic} on no page`;
+    const whole = wholeShown();
+    if (whole?.id === c.id && whole.behind) chip.setAttribute("aria-current", "true");
+    chip.onclick = () => openWhole(c, !chip.hasAttribute("aria-current"));
+    chips.append(chip);
+  }
+  chips.dataset.all = all;
   return chips;
+}
+// What changed behind a page: brought into view
+function showLogic(frame) {
+  const rules = frame?.querySelector(".changed-rules");
+  if (rules) bringIntoView(frame, rules);
 }
 // More of its pages can be opened now
 function changedChipsAgain() {
-  const change = replay?.change, was = change?.frame?.querySelector(".changed-by .change-chips");
-  const c = was && changeById(change.id);
+  const change = replay?.change, by = change?.frame?.querySelector(".changed-by"), c = by && changeById(change.id);
   if (!c) return;
-  const now = changedChips(c, change.path, "all" in was.dataset);
+  const was = by.querySelector(".change-chips"), now = changedChips(c, change.path, was?.dataset.all);
+  if (!was || !now) { was?.remove(); if (now) by.append(now); return; }
   if (now.innerHTML === was.innerHTML) return;
   const at = [...was.children].indexOf(document.activeElement);
   was.replaceWith(now);

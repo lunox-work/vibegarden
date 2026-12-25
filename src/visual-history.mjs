@@ -546,7 +546,10 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
       const pixels = pair && pixelsBoth(...pair);
       if (pixels) {
         const areas = areasOf(pixels), parts = areas.length ? await Promise.all([store.parts(a), store.parts(b)]) : [null];
-        await store.setBoxes(a, b, areas, parts.includes(null) ? [] : changesBetween(...parts, { pixels, areas }));
+        const known = !parts.includes(null), groups = known ? changesBetween(...parts, { pixels, areas }) : [];
+        // Nothing there is a change: an edge the browser smoothed otherwise
+        if (known && !groups.length) areas.length = 0;
+        await store.setBoxes(a, b, areas, groups);
         log.count("outlines");
         row.done(said(areas.length ? `${areas.length} area${areas.length === 1 ? "" : "s"} differ${areas.length === 1 ? "s" : ""}` : "nothing differs"));
       } else {

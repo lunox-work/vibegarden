@@ -396,7 +396,7 @@ test("one left while it is being built and come back to, or clicked twice, is go
   // The other was left: ready, and nothing moves
   await row(3).locator(".stop-on.is-ready").waitFor();
   assert.equal(await at(), 2);
-  await row(3).locator(".change-head").click();
+  await row(3).locator(".stop-on").click();
   await viewing(3);
   assert.deepEqual(errors, []);
 });

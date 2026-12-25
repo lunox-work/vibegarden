@@ -4,7 +4,10 @@ Status: built 16 and 17 December 2026, released in 0.6.2.
 Since then (17 December 2026): `src/change-html.mjs` is `src/visual-history.mjs` and the viewer's `change-html.js` is `visual.js`, the names the visual history goes by, and the changes on the person's screen are read before the rest.
 Since then (17 December 2026): a rule is shown [before and after](2026-12-17-logic-before-after-design.md), as a dashed tag on its field or link where that is certain, else two cards, with its code; still never an outline.
 Since then (24 December 2026): a line with a place on the two pages has that outline before it, small and grey, in its colour while the line is pointed at or chosen (for a rule, its four corners), and the hint says to hover.
+Since then (24 December 2026): "Looks different here" is gone. A place no line explains is looked into (`src/change-reasons.mjs`): rarer styles, words styled in their line, what `::before` and `::after` draw, where it stands and its size, then what the pictures show. A place where only the smoothing of an edge differs is no change.
+Since then (24 December 2026): one that moved in a part that stayed where it was, such as a heading in its table cell, says how far, where it only looked different.
 Since then (24 December 2026): the card of a change says none of these lines, at rest or opened, nor its files or its commit's number; they are over the two pages. The commit is an icon in the time's place while that is pointed at.
+Since then (24 December 2026): a place of at most 40 px is shown five times larger in a glass beside it, at once where nothing larger changed, else with its line. A reason seen only at places that small marks each of them, and not the whole part.
 
 A change opens as Before and After with boxes over what differs. The boxes don't say what happened, a page that is new is left out, and a rule the page doesn't print (an upload limit) never shows. This design gives every change a kind and says it in a line:
 
@@ -60,11 +63,11 @@ A request for data that has had no answer when the page is frozen marks that sid
 
 ### What is kept of a page
 
-When a page is frozen, in the same turn, its elements are written down beside its HTML: what each is (a button, a title, a landmark), accessible name, own text, place and size, parent, and the styles a person can see (font, colour, background, border, spacing, opacity). A wrapper with no look of its own isn't one. They are kept by content like the rest of `compare/`. The store's version goes up, so every page is taken once more.
+When a page is frozen, in the same turn, its elements are written down beside its HTML: what each is (a button, a title, a landmark), accessible name, own text, place and size, parent, and the styles a person can see (font, colour, background, border, spacing, opacity). A wrapper with no look of its own isn't one, and nor are words, a control or a picture that something solid lies over, which the browser is asked at nine points; below the first screen it can't tell, and the part is kept. A box all of whose parts are covered goes with them, and one fixed to the window isn't cut by what it stands in. They are kept by content like the rest of `compare/`. The store's version goes up, so every page is taken once more.
 
 ### Which element is which
 
-The two trees are matched from the top down, each element's children against its counterpart's. Two are the same where they share an id or test id, else the same kind and words, else the same words as another kind (a text that became a link), else the same kind and the closest words and shape, in page order. Two with no word in common are the same only in the same place between their neighbours. One left over is looked for once more on the whole page, by its words, so something that went into another part moved. Ties go to the first, so a run never differs from the last.
+The two trees are matched from the top down, each element's children against its counterpart's. Two are the same where they share an id or test id, else the same kind and words, else the same words as another kind (a text that became a link), else the same kind and the closest words and shape, in page order. Two with no word in common are the same only in the same place between their neighbours. One left over is looked for once more on the whole page, by its words, so something that went into another part moved. Where a layout was put round what was there or taken from round it, what is still left over is told by where it stands: a box that became a landmark round the same words, and one of the same kind, words and size close by (an icon button), or that went along with what is matched nearest to it. A frame nobody can see, with no look but the colour it stands on, isn't said to be added or removed. Ties go to the first, so a run never differs from the last.
 
 What matched is compared, and what didn't was added or removed. Something that only sits lower because of what is above it isn't a change. The two pictures have the last word: a style that differs where the element looks the same at its own place is not said.
 
@@ -72,9 +75,10 @@ What matched is compared, and what didn't was added or removed. Something that o
 |---|---|
 | Added, removed | "Button added", "'Trial' removed" |
 | Words | "'Start' → 'Try it free'" |
-| Size | "Title larger, 18 → 24 px" |
+| Size | "Title larger, 18 → 24 px", and the width of a sidebar, which is whatever container stands down one edge of the page and takes less than half of it: "Wider, 200 → 240 px" |
 | Colour | "Button colour changed" |
 | Space, border, shape | "More space around it", "Corners rounder" |
+| Place in a part that stayed where it was | "Moved 12 px left" |
 | Order among its neighbours | "Moved up", the fewest that can have moved |
 | A text that is now a link or button, or no longer one | "Now a link" |
 | More than three styles at once | "Restyled" |
@@ -90,7 +94,7 @@ Changes are grouped by the nearest part a person would point at: a landmark, sec
 - A container shows five lines, then "4 more".
 - **Redesigned:** where more than half of what a container had has no counterpart, and something else came, it says that and lists nothing. A long list there would be noise. More of the same part isn't a redesign, and nor are new words in the same places.
 - **On many pages:** a container with the same changes on several pages, such as a header, is one line in the card, "Header, on 12 pages". Pages with nothing else to show are folded under it.
-- **Differs, but no element says why:** it says "Looks different here" over that place, told from the pixels of each element at its own place where nothing that moved or changed is over it. A difference is never hidden because it has no name.
+- **Differs, but no line says why:** the place is told from the pixels of each element at its own place where nothing that moved or changed is over it, and gets a reason: a style, a painted shape, its place or size, else what the pictures show ("Shape added, 64 × 64 px"). A difference is never hidden for want of a name; only an edge smoothed otherwise, with the same shape, place and colour, is none.
 
 ## Part 3: what the app does differently
 

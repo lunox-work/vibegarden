@@ -9,7 +9,9 @@
 // Runs in the page, in the same turn as the copy. Self-contained: its source
 // text is sent. Returns { styles, parts }: parts in page order, the first the
 // page itself, each { k: kind, p: parent, b: [x, y, w, h], s: style, x?: its
-// words, n?: its label, id?, i?: a picture's address, l?: a field's <label> }
+// words, n?: its label, id?, i?: a picture's address, l?: a field's <label>,
+// t?: words in its line with a style of their own, e?: what ::before and
+// ::after draw in it }. A style's m, where it has any, is what is rarer
 export function partsIn({ width, tallest }) {
   const LAND = { HEADER: "header", NAV: "nav", FOOTER: "footer", MAIN: "main", ASIDE: "aside", SECTION: "section", ARTICLE: "article", FORM: "form", DIALOG: "dialog", LI: "item", TABLE: "table", TR: "row" };
   const ROLE = { banner: "header", navigation: "nav", contentinfo: "footer", main: "main", complementary: "aside", region: "section", form: "form", search: "form", dialog: "dialog", alertdialog: "dialog", listitem: "item", table: "table", row: "row", button: "button", tab: "button", switch: "field", checkbox: "field", radio: "field", combobox: "field", textbox: "field", searchbox: "field", slider: "field", link: "link", heading: "heading", img: "picture" };
@@ -29,6 +31,15 @@ export function partsIn({ width, tallest }) {
       b: border, bc: sides.filter((_, n) => border[n]).map((s) => css[`border${s}Color`]).join(" "), r: px(css.borderTopLeftRadius), h: css.boxShadow === "none" || css.boxShadow.split(/,(?![^(]*\))/).every((one) => /rgba\([^)]*, 0\)/.test(one)) ? "" : css.boxShadow,
       o: Math.round(css.opacity * 100) / 100, d: sides.map((s) => px(css[`padding${s}`])),
     };
+    const cut = css.overflowX !== "visible" && style.r > 0, rare = {
+      italic: css.fontStyle === "normal" ? "" : "italic", letters: px(css.letterSpacing), lines: px(css.lineHeight), align: /^(?:start|left|-webkit-auto)$/.test(css.textAlign) ? "" : css.textAlign,
+      // One only shifted is told by where it stands
+      turn: [css.transform.replace(/^matrix\(1, 0, 0, 1, .*\)$/, ""), css.rotate, css.scale].filter((v) => v && v !== "none").join(" "), filter: [css.filter, css.backdropFilter, css.mixBlendMode].filter((v) => v && v !== "none" && v !== "normal").join(" "),
+      outline: css.outlineStyle === "none" || !px(css.outlineWidth) || clear(css.outlineColor) ? "" : `${css.outlineWidth} ${css.outlineStyle} ${css.outlineColor}`,
+      glow: css.textShadow === "none" ? "" : css.textShadow, shape: [css.clipPath, css.maskImage].filter((v) => v && v !== "none").join(" "), cut: cut ? 1 : 0,
+    };
+    for (const key of Object.keys(rare)) if (!rare[key]) delete rare[key];
+    if (Object.keys(rare).length) style.m = rare;
     const key = JSON.stringify(style);
     if (!numbers.has(key)) { numbers.set(key, styles.length); styles.push(style); }
     return numbers.get(key);
@@ -48,6 +59,28 @@ export function partsIn({ width, tallest }) {
     }
     return own ? squash(text) : "";
   }
+  // Words in the line that don't look like the rest of it
+  function runsOf(el, css) {
+    const look = (c) => [c.color, Number(c.fontWeight) || 400, c.fontStyle === "normal" ? "" : "italic", c.textDecorationLine === "none" ? "" : c.textDecorationLine, clear(c.backgroundColor) ? "" : c.backgroundColor, px(c.fontSize)];
+    const own = look(css).join(), runs = [];
+    for (const node of el.querySelectorAll("*")) {
+      const words = squash([...node.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("")).slice(0, 80);
+      if (!words || runs.length >= 20 || !inLine(node)) continue;
+      const its = look(getComputedStyle(node));
+      if (its.join() !== own) runs.push([words, ...its]);
+    }
+    return runs;
+  }
+  // What CSS alone draws in an element
+  function shapesOf(el) {
+    return ["::before", "::after"].flatMap((which) => {
+      const css = getComputedStyle(el, which);
+      if (/^(?:none|normal|)$/.test(css.content) || css.display === "none" || css.visibility === "hidden" || Number(css.opacity) === 0) return [];
+      const words = squash(/^"(.*)"$/s.exec(css.content)?.[1] ?? ""), w = px(css.width), h = px(css.height), drawn = looks(css) || /^url/.test(css.content);
+      if (!words && !(drawn && (w || h || [css.borderTopWidth, css.borderLeftWidth].some((n) => px(n))))) return [];
+      return [{ on: which.slice(2), ...(words ? { x: words } : {}), w, h, at: [css.left, css.top].map(px), s: styleOf(css) }];
+    });
+  }
   const idOf = (el) => {
     const given = el.getAttribute("data-testid") || el.getAttribute("data-test-id") || el.getAttribute("data-test");
     // An id a library numbered is another on the next page
@@ -56,12 +89,34 @@ export function partsIn({ width, tallest }) {
   const labelOf = (el) => squash(el.getAttribute("aria-label") || el.getAttribute("alt") || el.getAttribute("title")
     || (el.getAttribute("aria-labelledby") ?? "").split(/\s+/).map((id) => (id && document.getElementById(id)?.textContent) || "").join(" ")).slice(0, 80);
 
+  // Whether something solid lies over all of it: asked of the browser at a few
+  // points of its own shape. Below the window, or where it takes no pointer,
+  // the browser can't tell, and it counts as seen
+  const solid = (el) => {
+    const css = getComputedStyle(el);
+    if (!/^rgb\(|^(?:color|oklch|oklab|lch|lab)\([^/]*\)$/.test(css.backgroundColor)) return false;
+    for (let at = el; at; at = at.parentElement) if (Number(getComputedStyle(at).opacity) < 1) return false;
+    return true;
+  };
+  function covered(el, x0, y0, x1, y1) {
+    let hidden = 0;
+    for (const i of [0.1, 0.5, 0.9]) for (const j of [0.1, 0.5, 0.9]) {
+      const stack = document.elementsFromPoint(x0 + (x1 - x0) * i - scrollX, y0 + (y1 - y0) * j - scrollY), at = stack.findIndex((one) => el.contains(one));
+      if (at < 0) continue;
+      if (!stack.slice(0, at).some(solid)) return false;
+      hidden++;
+    }
+    return hidden > 0;
+  }
+
   // clip: what of the page can be seen here. line: inside words already taken
   function take(el, parent, clip, line) {
     const tag = el.tagName.toUpperCase();
     if (SKIP.has(tag)) return;
     const css = getComputedStyle(el);
     if (css.display === "none" || Number(css.opacity) === 0) return;
+    // One fixed to the window isn't cut by what it stands in
+    if (css.position === "fixed" && !el.offsetParent) clip = [0, 0, width, tallest];
     const rect = el.getBoundingClientRect(), contents = css.display === "contents";
     const x0 = Math.max(rect.left + scrollX, clip[0]), y0 = Math.max(rect.top + scrollY, clip[1]), x1 = Math.min(rect.right + scrollX, clip[2]), y1 = Math.min(rect.bottom + scrollY, clip[3]);
     const seen = !contents && x1 - x0 > 1 && y1 - y0 > 1 && css.visibility !== "hidden" && !/^rect\(0px,? 0px,? 0px,? 0px\)$/.test(css.clip);
@@ -90,6 +145,8 @@ export function partsIn({ width, tallest }) {
     // Set in a line of words already taken, or in a button's label
     if (line && kind !== "picture" && kind !== "link") kind = null;
     let at = parent;
+    // A field is left: its look is often a shape drawn over it
+    if (seen && ["button", "link", "heading", "text", "picture"].includes(kind) && covered(el, x0, y0, x1, y1)) return;
     if (kind && seen) {
       at = parts.length;
       const label = labelOf(el), id = idOf(el), part = { k: kind, p: parent, b: [x0, y0, x1 - x0, y1 - y0].map((n) => Math.round(n * 10) / 10), s: styleOf(css) };
@@ -104,11 +161,17 @@ export function partsIn({ width, tallest }) {
         const words = squash([...el.labels].map(own).join(" ")).slice(0, 80);
         if (words) part.l = words;
       }
+      if (words && !whole) { const runs = runsOf(el, css); if (runs.length) part.t = runs; }
       parts.push(part);
     }
     if (whole) return;
+    // Of an element that is no part, it is drawn in the part round it
+    const shapes = shapesOf(el), into = parts[at];
+    if (shapes.length && (into.e?.length ?? 0) < 40) (into.e ??= []).push(...shapes);
     const root = el.shadowRoot ?? el;
     for (const child of root.children) take(child, at, within, line || held || (!!text && inLine(child)));
+    // A box with nothing left in it that shows, under another
+    if (at !== parent && at === parts.length - 1 && kind !== "field" && covered(el, x0, y0, x1, y1)) parts.pop();
   }
   const page = document.documentElement, body = document.body;
   parts.push({ k: "page", p: -1, b: [0, 0, width, Math.min(tallest, page.scrollHeight)], s: styleOf(getComputedStyle(body)) });

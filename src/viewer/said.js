@@ -7,6 +7,8 @@
 // (docs/specs/2026-12-16-named-changes-design.md). The rules a change made
 // another stand beside them, read from the code (rule-views.js)
 const SAID_FIRST = 5, SAID_WIDE = 3, SAID_MANY = 12;
+// A place this small on the page, in its pixels, is shown larger beside it
+const CLOSE = { most: 40, zoom: 5, each: 2 };
 const calm = () => matchMedia("(prefers-reduced-motion:reduce)").matches;
 // A pane scrolled so that a part of it is in view, a quarter down
 const bringIntoView = (frame, part) => { const pane = frame.closest(".changed-page") ?? frame; pane.scrollTo({ top: pane.scrollTop + part.getBoundingClientRect().top - pane.getBoundingClientRect().top - pane.clientHeight / 4, behavior: calm() ? "auto" : "smooth" }); };
@@ -20,9 +22,29 @@ const bringIntoView = (frame, part) => { const pane = frame.closest(".changed-pa
 // them only while it is pointed at
 let saidVeils = 0;
 const svgEl = (name, attributes = {}) => { const e = document.createElementNS("http://www.w3.org/2000/svg", name); for (const [k, v] of Object.entries(attributes)) e.setAttribute(k, v); return e; };
+// A place too small to see at the size the pages are shown: the page again,
+// larger, in a round glass beside it. Its page comes with the first look
+function closeUp(page, [x, y, w, h], width, height) {
+  const glass = el("span", "changed-close"), across = (x + w / 2) / width, down = (y + h / 2) / height, { zoom } = CLOSE;
+  glass.style.cssText = `--x:${across * 100}%;--y:${down * 100}%`;
+  if (across > 0.5) glass.classList.add("left");
+  glass.fill = () => {
+    if (glass.firstChild) return;
+    const again = el("iframe"), from = page.querySelector("iframe");
+    again.setAttribute("sandbox", "");
+    again.tabIndex = -1;
+    again.srcdoc = from.srcdoc;
+    again.style.cssText = `width:${width}px;height:${height}px;transform:translate(${-(x + w / 2) * zoom}px,${-(y + h / 2) * zoom}px) scale(${zoom})`;
+    glass.append(again);
+  };
+  return glass;
+}
+const tiny = ([, , w, h]) => Math.max(w, h) <= CLOSE.most;
 // quiet: every place waits for its line to be pointed at or chosen
 function drawSaid(groups, windows, quiet = false) {
   const layers = [];
+  // Nothing larger to see: the first line's places are shown larger at once
+  const all = groups.flatMap((group) => group.lines), small = all.length > 0 && all.every((line) => [...line.before, ...line.after].every(tiny));
   for (const side of ["before", "after"]) {
     const page = windows[side]?.querySelector(".changed-surface");
     if (!page) continue;
@@ -35,12 +57,21 @@ function drawSaid(groups, windows, quiet = false) {
     const place = (part, [x, y, w, h]) => { for (const [k, v] of Object.entries({ "--l": x / width, "--t": y / height, "--r": 1 - (x + w) / width, "--b": 1 - (y + h) / height })) part.style.setProperty(k, `${v * 100}%`); return part; };
     for (const [g, group] of groups.entries()) {
       if (!quiet && group[side] && group.name !== PAGE_NAME) layer.append(place(el("span", "changed-around"), group[side]));
-      for (const [l, line] of group.lines.entries()) for (const box of line[side]) {
-        const how = quiet || line[side].length > SAID_MANY || box[2] * box[3] > 0.4 * width * height ? " quiet" : "";
-        const mark = place(el("span", `changed-mark${how}`), box), hole = place(svgEl("rect", { class: `changed-hole${how}` }), box);
-        mark.dataset.said = hole.dataset.said = `${g}.${l}`;
-        mask.append(hole);
-        layer.append(mark);
+      for (const [l, line] of group.lines.entries()) {
+        const key = `${g}.${l}`;
+        for (const box of line[side]) {
+          const how = quiet || line[side].length > SAID_MANY || box[2] * box[3] > 0.4 * width * height ? " quiet" : "";
+          const mark = place(el("span", `changed-mark${how}`), box), hole = place(svgEl("rect", { class: `changed-hole${how}` }), box);
+          mark.dataset.said = hole.dataset.said = key;
+          mask.append(hole);
+          layer.append(mark);
+        }
+        if (line[side].every(tiny)) for (const box of line[side].slice(0, CLOSE.each)) {
+          const glass = closeUp(page, box, width, height);
+          glass.dataset.said = key;
+          if (small && key === "0.0") { glass.classList.add("first"); glass.fill(); }
+          layer.append(glass);
+        }
       }
     }
     windows[side].append(layer);
@@ -63,7 +94,7 @@ function saidPanel(groups, frame) {
   const light = (key) => {
     if (lit) for (const part of [buttons.get(lit), ...placesOf(lit)]) part.classList.remove("lit");
     lit = key;
-    if (key) for (const part of [buttons.get(key), ...placesOf(key)]) part.classList.add("lit");
+    if (key) for (const part of [buttons.get(key), ...placesOf(key)]) { part.fill?.(); part.classList.add("lit"); }
     frame.classList.toggle("pointing", !!key && marksOf(key).length > 0);
   };
   function lineButton({ text }, key) {

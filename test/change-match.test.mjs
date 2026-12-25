@@ -65,6 +65,22 @@ test("says more room between two, and not that of those below it", () => {
   assert.deepEqual(said(groups), ["Sign up: “Line 1”: more space above"]);
 });
 
+test("says how far one moved in a part that stayed where it was", () => {
+  // Each heading alone in its cell, as in a table: no neighbour to measure from
+  const table = (by, more = {}) => page(["table", [0, 0, 600, 400], { n: "Users" }, [["row", [0, 0, 600, 40], {}, ["Username", "Email", "Role"].map((x, i) => ["box", [i * 200, 0, 200, 40], { g: "white" }, [["button", [i * 200 + 20 + (i < 2 ? by : 0), 4, 100, 32], { x, ...more }]]])]]]);
+  const groups = changesBetween(table(0), table(-12));
+  assert.deepEqual(said(groups), ["Users: Button “Username” and 1 more moved 12 px left"]);
+  assert.deepEqual(groups[0].lines[0].after, [[8, 4, 100, 32], [208, 4, 100, 32]]);
+  // Beside others that stayed, and all of them together
+  const at = (...ys) => form(...ys.map((y, i) => text(`Line ${i}`, y)));
+  assert.deepEqual(said(changesBetween(at(50, 100, 150), at(50, 108, 150))), ["Sign up: “Line 1” moved 8 px down"]);
+  const box = (x) => page(["box", [0, 0, 400, 200], { g: "white" }, [["text", [x, 20, 100, 20], { x: "One" }], ["text", [x, 50, 100, 20], { x: "Two" }]]]);
+  assert.deepEqual(said(changesBetween(box(20), box(36))), ["Page: “One” and 1 more moved 16 px right"]);
+  // Nobody saw it move
+  const blank = pixels([], []);
+  assert.deepEqual(said(changesBetween(table(0), table(-12), { pixels: blank })), []);
+});
+
 test("says which moved among its neighbours, the fewest that can have", () => {
   const list = (...names) => form(...names.map((name, i) => text(name, 50 + i * 30)));
   assert.deepEqual(said(changesBetween(list("One", "Two", "Three", "Four"), list("Four", "One", "Two", "Three"))), ["Sign up: “Four” moved up"]);
@@ -75,6 +91,41 @@ test("says which moved among its neighbours, the fewest that can have", () => {
 test("a box put round what was there adds the box alone", () => {
   const inner = [text("Monthly", 60), text("9 a month", 90)];
   assert.deepEqual(said(changesBetween(form(...inner), form(["box", [10, 50, 380, 80], { b: [1, 1, 1, 1], bc: "grey" }, inner]))), ["Sign up: Box added"]);
+});
+
+test("a layout put round what was there takes nothing out and adds nothing back", () => {
+  const icon = (x) => ["button", [x, 14, 36, 36], {}, [["picture", [x + 8, 22, 20, 20]]]], initials = ["button", [1216, 16, 32, 32], { x: "AB" }];
+  const menu = (w) => ["nav", [0, 64, w, 360], {}, [["link", [0, 64, w, 48], { x: "Home" }], ["link", [0, 116, w, 48], { x: "Help" }]]];
+  const side = (kind, w) => [kind, [0, 0, w, 800], { b: [0, 2, 0, 0], bc: "grey" }, [menu(w), ["button", [w - 18, 400, 36, 36]]]];
+  const rest = [["heading", [288, 92, 147, 36], { x: "Plans" }], icon(1100), icon(1164), initials];
+  const before = page(side("box", 200), ...rest), after = page(side("aside", 220), ["main", [220, 0, 1060, 800], {}, rest]);
+  assert.deepEqual(said(changesBetween(before, after)), ["Sidebar: Wider, 200 → 220 px"]);
+  assert.deepEqual(said(changesBetween(after, before)).filter((line) => /added|removed/.test(line)), [], "nor the other way round");
+});
+
+test("a sidebar's width is said whatever it is made of, once, and no other box's", () => {
+  const side = (kind, w) => [kind, [0, 0, w, 800], { b: [0, 2, 0, 0], bc: "grey" }, [["nav", [0, 0, w, 800], {}, [["link", [0, 64, 90, 48], { x: "Home" }], ["link", [0, 116, 90, 48], { x: "Help" }]]]]];
+  const card = (x) => ["section", [x, 100, 1270 - x, 300], { g: "gold" }, [["heading", [300, 110, 200, 30], { x: "Offers" }], ["text", [300, 150, 200, 20], { x: "Up" }]]];
+  for (const kind of ["box", "nav", "aside"]) {
+    const lines = said(changesBetween(page(side(kind, 200), card(250)), page(side(kind, 250), card(290))));
+    assert.equal(lines.filter((line) => /wider, 200 → 250 px/i.test(line)).length, 1, `${kind}: ${lines}`);
+    assert.equal(lines.filter((line) => /narrower/i.test(line)).length, 0);
+  }
+  const callout = (w) => page(["aside", [0, 100, w, 90], { g: "gold" }, [text("Note", 110), text("More", 140)]]);
+  assert.deepEqual(said(changesBetween(callout(300), callout(340))), []);
+});
+
+test("an icon button that went down with what it stands by is the same one", () => {
+  const top = (y) => [["heading", [20, y, 300, 30], { x: "Plans" }], ["button", [340, y, 32, 32]]];
+  const lines = said(changesBetween(page(...top(10)), page(["header", [0, 0, 1250, 90], { g: "gold" }, [text("Sale", 40)]], ["main", [0, 90, 1250, 700], {}, top(100)])));
+  assert.deepEqual(lines, ["Page: Header added"]);
+});
+
+test("a button with no words that came somewhere else is still said", () => {
+  const icon = (x) => ["button", [x, 14, 36, 36]], heading = ["heading", [288, 92, 147, 36], { x: "Plans" }];
+  const lines = said(changesBetween(page(icon(100), heading), page(["main", [0, 0, 1250, 800], {}, [icon(900), heading]])));
+  assert.equal(lines.filter((line) => line.endsWith("Button removed")).length, 1);
+  assert.equal(lines.filter((line) => line.endsWith("Button added")).length, 1);
 });
 
 test("words that became a link or stopped being one stay the same words", () => {
@@ -130,15 +181,33 @@ test("a style nobody can see isn't said, and a picture is judged by what it show
   assert.deepEqual(said(changesBetween(drawing("a"), drawing("a"), { pixels: other })).filter((s) => /Picture/.test(s)), []);
 });
 
-test("what differs with no name for it is said to look different, never left out", () => {
+test("what no style explains is said from the pictures, never only that it looks different", () => {
   // A shape drawn before the box: no part, and no style of one
   const box = page(["form", [0, 0, 400, 300], { g: "white" }, [["heading", [20, 10, 300, 30], { x: "Sign up" }], text("Hello", 60)]]);
   const groups = changesBetween(box, box, { pixels: pixels([], [[200, 150, 64, 64, 40]]), areas });
-  assert.deepEqual(said(groups), ["Sign up: Looks different here"]);
+  assert.deepEqual(said(groups), ["Sign up: Shape added, 64 × 64 px"]);
   const [[x, y, w, h]] = groups[0].lines[0].after;
   assert.ok(x <= 200 && y <= 152 && x + w >= 264 && y + h >= 208, `${[x, y, w, h]}`);
-  // Nothing at all found: the places themselves
-  assert.deepEqual(changesBetween(page(), page(), { areas }), [{ name: "Page", before: null, after: null, lines: [{ text: "Looks different here", before: [[8, 8, 16, 16]], after: [[8, 8, 16, 16]] }] }]);
+  // No part there: of the page
+  assert.deepEqual(changesBetween(page(), page(), { areas }), [{ name: "Page", before: [0, 0, 1280, 800], after: [0, 0, 1280, 800], lines: [{ text: "Drawn otherwise, 16 × 16 px", before: [[8, 8, 16, 16]], after: [[8, 8, 16, 16]] }] }]);
+});
+
+test("a reason seen only at places too small to see marks each of them, not the whole part", () => {
+  const table = (m) => { const p = page(["box", [100, 100, 600, 300], { r: 8, b: [1, 1, 1, 1] }, [["table", [101, 101, 598, 298], {}, [["row", [101, 101, 598, 40], {}, [text("Name", 110)]]]]]]); if (m) { const box = p.parts[1]; p.styles.push({ ...p.styles[box.s], m }); box.s = p.styles.length - 1; } return p; };
+  const corners = [{ x: 96, y: 96, w: 8, h: 8 }, { x: 96, y: 392, w: 8, h: 8 }], line = (areas) => changesBetween(table(), table({ cut: 1 }), { areas })[0].lines;
+  const [one, ...more] = line(corners);
+  assert.equal(more.length, 0);
+  assert.match(one.text, /corners rounder$/i);
+  assert.deepEqual([one.before, one.after], [[[96, 96, 8, 8], [96, 392, 8, 8]], [[96, 96, 8, 8], [96, 392, 8, 8]]]);
+  // With somewhere larger among them, the part
+  assert.deepEqual(line([...corners, { x: 96, y: 200, w: 8, h: 120 }])[0].after, [[100, 100, 600, 300]]);
+});
+
+test("a shadow is said though it falls outside its part, and an item's own words are read", () => {
+  const under = [[20, 141, 120, 3, 225]], one = (h) => form(text("Hello", 60), button({ h }));
+  assert.deepEqual(said(changesBetween(one(""), one("0 1px 2px black"), { pixels: pixels([], under) })), ["Sign up: Button shadow added"]);
+  const item = (x) => form(["item", [20, 60, 300, 20], { x }]);
+  assert.deepEqual(said(changesBetween(item("3 seats"), item("3 seats, 1 free"))), ["Sign up: “3 seats” → “3 seats, 1 free”"]);
 });
 
 test("a header that changed says the same on every page", () => {
@@ -162,8 +231,45 @@ test("a font is said to have changed only where both pages were drawn in their o
   const pixels = { a, b, width, height }, before = page(text("Trial", 50)), after = page(text("Trial", 50, { f: "Brand" }));
   assert.deepEqual(said(changesBetween(before, after, { pixels })), ["Page: “Trial”: font changed"]);
   // One side's fonts didn't load (nofonts, change-capture.mjs): it is drawn in
-  // another font whatever the change did, so nothing is said of fonts. What
-  // the pictures show is still said
-  assert.deepEqual(said(changesBetween({ ...before, nofonts: true }, after, { pixels })), ["Page: Looks different here"]);
-  assert.deepEqual(said(changesBetween(before, { ...after, nofonts: true }, { pixels })), ["Page: Looks different here"]);
+  // another font whatever the change did, and that is what is said
+  assert.deepEqual(said(changesBetween({ ...before, nofonts: true }, after, { pixels })), ["Page: “Trial”: drawn without its own font on one side"]);
+  assert.deepEqual(said(changesBetween(before, { ...after, nofonts: true }, { pixels })), ["Page: “Trial”: drawn without its own font on one side"]);
+});
+
+// ---- Why a place looks different (change-reasons.mjs) ----
+test("a shape only CSS paints is said: added, removed, and what of it changed", () => {
+  const at = [{ x: 200, y: 152, w: 64, h: 64 }], look = pixels([], [[200, 152, 64, 64, 40]]);
+  const box = (e) => { const p = page(["form", [0, 0, 400, 300], { g: "white" }, [["heading", [20, 10, 300, 30], { x: "Sign up" }], text("Hello", 60)]]); if (e) p.parts[1].e = [{ on: "before", w: 64, h: 64, at: [200, 152], s: 0, ...e }]; return p; };
+  const one = (a, b, px = look) => said(changesBetween(box(a), box(b), { pixels: px, areas: at }));
+  assert.deepEqual(one(null, {}), ["Sign up: Painted shape added"]);
+  assert.deepEqual(one({}, null), ["Sign up: Painted shape removed"]);
+  assert.deepEqual(one({ w: 32 }, {}), ["Sign up: Painted shape wider, 32 → 64 px"]);
+  assert.deepEqual(one({ at: [190, 152] }, {}), ["Sign up: Painted shape moved 10 px right"]);
+  assert.deepEqual(one({ x: "New" }, { x: "Sale" }), ["Sign up: Painted “New” → painted “Sale”"]);
+});
+
+test("words in a line that look otherwise, and rarer styles, are said by name", () => {
+  const look = pixels([[20, 60, 100, 16, 90]], [[20, 60, 100, 16, 160]]), at = [{ x: 24, y: 64, w: 88, h: 8 }];
+  const line = (t, m) => { const p = form(text("Acmeboard", 60)), part = p.parts.at(-1); if (t) part.t = [["Acme", ...t]]; if (m) { p.styles.push({ ...p.styles[part.s], m }); part.s = p.styles.length - 1; } return p; };
+  const one = (a, b) => said(changesBetween(line(...a), line(...b), { pixels: look, areas: at }));
+  assert.deepEqual(one([["black", 400, "italic", "", "", 16]], [["black", 400, "", "", "", 16]]), ["Sign up: “Acmeboard”: “Acme” no longer italic"]);
+  assert.deepEqual(one([["gold", 400, "", "", "", 16]], []), ["Sign up: “Acmeboard”: “Acme” colour changed"]);
+  assert.deepEqual(one([], [null, { letters: 2 }]), ["Sign up: “Acmeboard”: letters further apart"]);
+});
+
+test("what is drawn in a part that stayed is said to have moved, how far", () => {
+  // Words of three strokes, unlike each other so they fit in one way
+  const strokes = (x) => [[x, 64, 6, 12, 40], [x + 11, 60, 4, 16, 40], [x + 31, 66, 9, 10, 40]];
+  const one = page(["form", [0, 0, 400, 300], {}, [["heading", [20, 10, 300, 30], { x: "Sign up" }], text("Hello", 60)]]);
+  assert.deepEqual(said(changesBetween(one, one, { pixels: pixels(strokes(40), strokes(45)), areas: [{ x: 40, y: 56, w: 56, h: 24 }] })), ["Sign up: “Hello” moved 5 px right"]);
+});
+
+test("an edge the browser smoothed otherwise is no change", () => {
+  const one = form(text("Hello", 60)), stroke = [20, 64, 79, 12, 40], at = [{ x: 96, y: 64, w: 8, h: 16 }];
+  const edge = (shade, h) => [stroke, [99, 64, 1, h, shade]];
+  assert.deepEqual(changesBetween(one, one, { pixels: pixels(edge(110, 6), edge(60, 6)), areas: at }), []);
+  // One that moved by a pixel is one
+  assert.deepEqual(said(changesBetween(one, one, { pixels: pixels([stroke], [[21, 64, 79, 12, 40]]), areas: at })), ["Sign up: “Hello” moved 1 px right"]);
+  // And so is a bar of another colour
+  assert.deepEqual(said(changesBetween(one, one, { pixels: pixels([stroke], [[20, 64, 79, 12, 90]]), areas: at })), ["Sign up: “Hello”: background colour changed, 80 × 8 px"]);
 });
