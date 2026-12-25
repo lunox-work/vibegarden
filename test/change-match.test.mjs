@@ -90,7 +90,7 @@ test("says which moved among its neighbours, the fewest that can have", () => {
 
 test("a box put round what was there adds the box alone", () => {
   const inner = [text("Monthly", 60), text("9 a month", 90)];
-  assert.deepEqual(said(changesBetween(form(...inner), form(["box", [10, 50, 380, 80], { b: [1, 1, 1, 1], bc: "grey" }, inner]))), ["Sign up: Box added"]);
+  assert.deepEqual(said(changesBetween(form(...inner), form(["box", [10, 50, 380, 80], { b: [1, 1, 1, 1], bc: "grey" }, inner]))), ["Sign up: Border added round “Monthly”"]);
 });
 
 test("a layout put round what was there takes nothing out and adds nothing back", () => {
@@ -271,5 +271,31 @@ test("an edge the browser smoothed otherwise is no change", () => {
   // One that moved by a pixel is one
   assert.deepEqual(said(changesBetween(one, one, { pixels: pixels([stroke], [[21, 64, 79, 12, 40]]), areas: at })), ["Sign up: “Hello” moved 1 px right"]);
   // And so is a bar of another colour
-  assert.deepEqual(said(changesBetween(one, one, { pixels: pixels([stroke], [[20, 64, 79, 12, 90]]), areas: at })), ["Sign up: “Hello”: background colour changed, 80 × 8 px"]);
+  assert.deepEqual(said(changesBetween(one, one, { pixels: pixels([stroke], [[20, 64, 79, 12, 90]]), areas: at })), ["Sign up: “Hello”: background colour changed, 88 × 16 px"]);
+});
+
+test("a shape on the page itself is said beside what else changed", () => {
+  const plans = (x) => page(["section", [0, 40, 600, 300], { n: "Plans", g: "white" }, [["heading", [20, 50, 300, 30], { x: "Plans" }], button({ x })]]);
+  const one = (more) => [[30, 112, 40, 12, 90], ...more], shape = [800, 200, 200, 152, 40];
+  const at = [{ x: 24, y: 104, w: 64, h: 24 }, { x: 800, y: 200, w: 200, h: 152 }];
+  assert.deepEqual(said(changesBetween(plans("Start"), plans("Begin"), { pixels: pixels(one([]), [[30, 112, 60, 12, 90], shape]), areas: at })), ["Page: Shape added, 200 × 152 px", "Plans: “Start” → “Begin”"]);
+});
+
+test("another colour is a colour changed, and only more or less of the same is stronger or fainter", () => {
+  const card = page(["box", [20, 100, 300, 200], { g: "white", n: "Status" }, [["heading", [30, 110, 100, 20], { x: "Status" }], ["text", [60, 160, 100, 20], { x: "Server" }]]]);
+  const dot = (was, now) => {
+    const width = 1280, height = 400, drawn = (c) => { const data = new Uint8ClampedArray(width * height * 4).fill(255); for (let y = 166; y < 176; y++) for (let x = 34; x < 44; x++) data.set(c, (y * width + x) * 4); return data; };
+    return said(changesBetween(card, card, { pixels: { a: drawn(was), b: drawn(now), width, height }, areas: [{ x: 32, y: 160, w: 16, h: 16 }] }));
+  };
+  assert.deepEqual(dot([34, 197, 94], [239, 68, 68]), ["Status: Colour changed"]);
+  assert.deepEqual(dot([156, 163, 175], [34, 197, 94]), ["Status: Colour changed"]);
+  assert.deepEqual(dot([40, 40, 40], [150, 150, 150]), ["Status: Fainter"]);
+});
+
+test("an edge smoothed otherwise is no change, wherever its words stand", () => {
+  for (const y of [60, 61, 62, 63]) {
+    const one = form(text("Hello", y)), edge = (shade) => [[20, y + 4, 79, 12, 40], [99, y + 4, 1, 6, shade]], top = Math.floor((y + 4) / 8) * 8;
+    assert.deepEqual(changesBetween(one, one, { pixels: pixels(edge(110), edge(60)), areas: [{ x: 96, y: top, w: 8, h: 16 }] }), [], `at ${y}`);
+    assert.deepEqual(changesBetween(one, one, { pixels: pixels(edge(110), edge(60)), areas: [{ x: 96, y: 64, w: 8, h: 8 }] }), [], `one square, at ${y}`);
+  }
 });

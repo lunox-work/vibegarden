@@ -333,7 +333,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
     if (job.lost) {
       // Sent elsewhere in this journey, as its browser saw: that is why
       const to = sentFrom(graph, path, role), reason = to ? sentWords(r ?? { name: role }, to) : NO_ADDRESS;
-      job.versions = [{ reason }, { reason }];
+      job.versions = [job.kind === "new" ? ABSENT.new : { reason }, job.kind === "gone" ? ABSENT.gone : { reason }];
     }
     else {
       const [before, after] = await versionsOf(entry.recipe);
@@ -518,11 +518,12 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   // Two versions with nothing to outline, so no before and after: "same", or
   // "unsure" where a change may be in what wasn't seen (data that didn't load,
   // a part out of the picture, two that couldn't be compared). Else null
+  const beyond = ([a, b]) => !!a.html && !!b.html && (a.past ?? "") !== (b.past ?? "");
   function alike([a, b]) {
     if (!a.html || !b.html) return null;
     const boxes = store.boxes(a.html, b.html);
     if (boxes?.length) return null;
-    return !boxes || a.partial || b.partial || (a.html !== b.html && (a.cut || b.cut)) ? "unsure" : "same";
+    return !boxes || a.partial || b.partial || beyond([a, b]) || (a.html !== b.html && (a.cut || b.cut)) ? "unsure" : "same";
   }
   // A kept page as HTML, or null once its files are gone
   const pageOf = (hash) => store.html(hash).catch(async (error) => { if (error.code !== "ENOENT") throw error; await store.drop(hash); return null; });
@@ -693,7 +694,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   }
 
   // ---- What was found, for every open page ----
-  const standing = (job, sides) => (job.kind && sides.some((s) => s.html) ? job.kind : opened(sides) === 2 ? (alike(sides) ? (job.rules.length ? "rule" : alike(sides)) : "ready") : job.who && sides.every((s) => s.html || s.signin || s.absent) ? "signin" : "none");
+  const standing = (job, sides) => (job.kind && (job.lost || sides.some((s) => s.html)) ? job.kind : opened(sides) === 2 ? (alike(sides) ? (job.rules.length ? "rule" : alike(sides)) : "ready") : job.who && sides.every((s) => s.html || s.signin || s.absent) ? "signin" : "none");
   // Which of a change's lines a page has: one that several say the same is one
   function linesFor(said, { id }, [a, b]) {
     const groups = store.groups(a.html, b.html) ?? [];
@@ -706,6 +707,8 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   }
   // Where a comparison stands now that it was made. One with a side that may
   // open on another try isn't said to have none: it keeps its button
+  // unseen: the changes with something on a page that is in no picture of it
+  const unseen = new Set();
   const unopened = new Set(), unopenedKey = (job) => `${job.id} ${job.role} ${job.path}`;
   function leave(job) {
     unopened.add(unopenedKey(job));
@@ -718,6 +721,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
       return;
     }
     unopened.delete(unopenedKey(job));
+    if (beyond(sides)) unseen.add(job.id);
     const state = standing(job, sides), at = (all) => ((all[job.id] ??= {})[job.role] ??= {});
     at(settled)[job.path] = state;
     delete why[job.id]?.[job.role]?.[job.path];
@@ -1347,7 +1351,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   // only reformats code, or every page of it looks the same. Not one whose
   // versions couldn't be opened, now or for good
   function unmoved(entry) {
-    if (!finished.has(entry.id) || shows(entry) || whole[entry.id] || ["late", "failed"].includes(ahead[entry.id]?.state)) return false;
+    if (!finished.has(entry.id) || shows(entry) || unseen.has(entry.id) || whole[entry.id] || ["late", "failed"].includes(ahead[entry.id]?.state)) return false;
     const states = Object.values(settled[entry.id] ?? {}).flatMap((at) => Object.values(at));
     return states.every((state) => ["same", "unsure"].includes(state)) && ![...unopened].some((key) => key.startsWith(`${entry.id} `));
   }

@@ -45,8 +45,8 @@ test("a constant from another file counts where it is used", () => {
   assert.deepEqual(rules.map(({ file, kind, name, before, after }) => ({ file, kind, name, before, after })), [{ file: "upload.tsx", kind: "limit", name: "Max files", before: "3", after: "10" }]);
   // Its code is where it is written, in the other file
   assert.deepEqual(rules[0].code.after, { file: "limits.ts", line: 1, text: "export const MAX_FILES = 10;", mark: [25, 27] });
-  assert.equal(constantsChanged("limits.ts", side(before), side(after)), true);
-  assert.equal(constantsChanged("limits.ts", side(before), side(before)), false);
+  assert.equal(constantsChanged("limits.ts", side(before), side(after)).length > 0, true);
+  assert.equal(constantsChanged("limits.ts", side(before), side(before)), null);
 });
 
 test("a validator's limits, a form field's rules and where things lead", () => {
@@ -74,11 +74,86 @@ test("nobody meets a cache's age, an animation's length or the width of a screen
 
 test("two that can't be told apart are left out", () => {
   const two = (a, b) => `function add(items) { if (items.length > ${a}) warn(); if (items.length > ${b}) stop(); }`;
-  assert.deepEqual(said(two(5, 10), two(5, 20)), []);
-  const links = (a, b) => `const Menu = () => <nav><a href="/a">More</a><a href="${a}">More</a></nav>;`;
-  assert.deepEqual(said(links("/b"), links("/c")), []);
-  // Nor one that came, or one that went
-  assert.deepEqual(said("function add(items) {}", "function add(items) { if (items.length > 5) return; }"), []);
+  assert.deepEqual(said(two(5, 10), two(6, 20)), []);
+  // But one that is as it was leaves the other to be told
+  assert.deepEqual(said(two(5, 10), two(5, 20)), ["Items limit: 10 → 20"]);
+  const links = (a, b) => `const Menu = () => <nav><a href="${a}">More</a><a href="${b}">More</a></nav>;`;
+  assert.deepEqual(said(links("/a", "/b"), links("/c", "/d")), []);
+  assert.deepEqual(said(links("/a", "/b"), links("/a", "/c")), ["Link “More” leads to: /b → /c"]);
+});
+
+test("a limit that came or went is said where it stops somebody, and not where it may live on elsewhere", () => {
+  const add = (body, more = "") => `${more}export function Team({ members }) { ${body} save(); }`;
+  const full = "if (members.length >= 5) return;";
+  assert.deepEqual(said(add(""), add(full)), ["Members limit: none → 5"]);
+  assert.deepEqual(said(add(full), add("")), ["Members limit: 5 → none"]);
+  assert.deepEqual(said(add(""), add("const off = <Button disabled={members.length >= 5} />;")), ["Members limit: none → 5"]);
+  // Only its one side has code to show
+  const [came] = rulesBetween(["a.tsx"], side({ "a.tsx": add("") }), side({ "a.tsx": add(full) }));
+  assert.deepEqual([came.code.before, came.code.after.text.slice(...came.code.after.mark)], [undefined, "5"]);
+  // What only picks what to draw, and a question whether there is any
+  assert.deepEqual(said(add(""), add("const more = members.length > 5 ? <All /> : null;")), []);
+  assert.deepEqual(said(add(""), add("if (members.length > 5) return <All />;")), []);
+  assert.deepEqual(said(add(""), add("if (members.length < 1) return;")), []);
+  // In a function, or a file, that is new or gone
+  assert.deepEqual(said("export const a = 1;", add(full)), []);
+  assert.deepEqual(said({ "a.tsx": add(full) }, {}), []);
+  // Handed to a call, asked of another name, of a limit only the app knows,
+  // or moved within the file or to another
+  assert.deepEqual(said(add(full), add("if (tooBig(members)) return;")), []);
+  assert.deepEqual(said(add(full), add("if (isFull) return;")), []);
+  assert.deepEqual(said(add("if (members.length >= plan.seats) return;"), add(full)), []);
+  assert.deepEqual(said(add(full, "function check(members) { }"), add("", `function check(members) { ${full} }`)), []);
+  assert.deepEqual(said({ "a.tsx": add(full), "b.ts": "export function check(members) { }" }, { "a.tsx": add(""), "b.ts": `export function check(members) { ${full} }` }), []);
+});
+
+test("a limit is the same one though its boundary moved, or what holds it was renamed", () => {
+  const team = (test, { name = "Team", of = "members" } = {}) => `export function ${name}({ ${of} }) { if (${of}.length ${test}) return; }`;
+  assert.deepEqual(said(team("> 5"), team(">= 5")), ["Members limit: more than 5 → 5 or more"]);
+  assert.deepEqual(said(team("> 5"), team(">= 10")), ["Members limit: more than 5 → 10 or more"]);
+  assert.deepEqual(said(team("> 1"), team("> 3")), ["Members limit: 1 → 3"]);
+  // The same numbers, asked the other way round
+  assert.deepEqual(said(team("> 5"), team("<= 5")), []);
+  assert.deepEqual(said(team("> 5"), team(">= 6")), []);
+  assert.deepEqual(said(team("> 5"), team("> 10", { name: "TeamPage" })), ["Members limit: 5 → 10"]);
+  assert.deepEqual(said(team("> 5"), team("> 5", { name: "TeamPage" })), []);
+  assert.deepEqual(said(team("> 5"), team("> 10", { of: "people" })), ["People length limit: 5 → 10"]);
+  assert.deepEqual(said(team("> 5"), team("> 5", { of: "people" })), []);
+  // The least and the most of one thing
+  const range = (a, b) => `function save(age) { if (age < ${a} || age > ${b}) return; }`;
+  assert.deepEqual(said(range(18, 65), range(21, 70)), ["Age limit: 18 → 21", "Age limit: 65 → 70"]);
+});
+
+test("what a schema asks: the least it takes, whether it has to be there, and what it may be", () => {
+  const schema = (of) => `const user = z.object({ password: ${of} });`;
+  assert.deepEqual(said(schema("z.string()"), schema("z.string().min(8)")), ["Password min length: none → 8"]);
+  assert.deepEqual(said(schema("z.string().min(8)"), schema("z.string()")), ["Password min length: 8 → none"]);
+  assert.deepEqual(said(schema("z.array(z.string())"), schema("z.array(z.string()).min(2)")), ["Password min items: none → 2"]);
+  assert.deepEqual(said(schema("z.string().optional()"), schema("z.string()")), ["Password: optional → required"]);
+  assert.deepEqual(said(schema('z.enum(["a", "b"])'), schema('z.enum(["a", "b", "c"])')), ["Password choices: a, b → a, b, c"]);
+  assert.deepEqual(said(schema("z.string().nonempty()"), schema("z.string().min(8)")), ["Password min length: 1 → 8"]);
+});
+
+test("who is let in is a rule: a role that is another, one more, and a check that came or went", () => {
+  const page = (body, more = "") => `${more}export function Admin({ user }) { ${body} return <Panel />; }`;
+  const only = (...roles) => `if (${roles.map((role) => `user.role !== "${role}"`).join(" && ")}) return null;`;
+  assert.deepEqual(said(page(only("admin")), page(only("editor"))), ["User role checked: admin → editor"]);
+  assert.deepEqual(said(page(only("admin")), page(only("admin", "editor"))), ["User role checked: admin → admin, editor"]);
+  assert.deepEqual(said(page(only("admin", "editor")), page('if (!["editor", "admin"].includes(user.role)) return null;')), [], "the same, written otherwise");
+  assert.deepEqual(said(page(only("admin")), page("")), ["User role checked: admin → none"]);
+  assert.deepEqual(said(page(""), page(only("admin"))), ["User role checked: none → admin"]);
+  assert.deepEqual(said(page('if (!hasRole("admin")) return null;'), page('if (!hasRole("editor")) return null;')), ["Role checked: admin → editor"]);
+  const gate = (role) => `const App = () => <RequireRole role="${role}"><Panel /></RequireRole>;`;
+  assert.deepEqual(said(gate("admin"), gate("editor")), ["Panel role checked: admin → editor"], "by what it stands round");
+  // Never said to be gone where another name may ask it
+  assert.deepEqual(said(page(only("admin")), page("if (!isAdmin) return null;")), []);
+  assert.deepEqual(said(page(only("admin")), page("if (!allowed(user)) return null;")), []);
+  // Who says a line of a chat, a part of a page, a thing's own role
+  const other = (of, value) => `const Line = ({ message, repo }) => (${of} === "${value}" ? <A /> : <B />);`;
+  assert.deepEqual(said(other("message.role", "user"), other("message.role", "assistant")), []);
+  assert.deepEqual(said(other("repo.role", "source"), other("repo.role", "fork")), []);
+  const aria = (role) => `const App = () => <div role="${role}"><Tab role="${role}" /></div>;`;
+  assert.deepEqual(said(aria("button"), aria("link")), []);
 });
 
 test("a file that isn't there, or can't be read as code, has no rules", () => {
@@ -126,4 +201,45 @@ test("each rule has the lines that hold it in each version, and what it is on th
   assert.deepEqual(by["Button “Pricing” leads to"].match.after, { k: "button", x: "Pricing" });
   assert.deepEqual(by["Save leads to"].match.after, { page: true });
   assert.equal(by["Save leads to"].code.after.text.slice(...by["Save leads to"].code.after.mark), '"/thanks"');
+});
+
+test("who may, whether someone must be signed in, and whether they are asked first", () => {
+  const gate = (test) => `export default function Panel() { const { user } = useAuth(); if (${test}) return <Navigate to="/login" />; return <main />; }`;
+  assert.deepEqual(said(gate('user.role !== "admin"'), gate('user.role !== "editor"')), ["User role checked: admin → editor"]);
+  const list = (button) => `export function Row({ project }) { const { user } = useAuth(); return <li>{project.name}${button}</li>; }`;
+  assert.deepEqual(said(list("<button onClick={remove}>Delete</button>"), list('{user.role === "admin" && <button onClick={remove}>Delete</button>}')), ["“Delete” shown to: everyone → admin"]);
+  const remove = (ask) => `export function Row({ id }) { const handleDelete = async () => { ${ask}await api.remove(id); }; return <button onClick={handleDelete}>Delete</button>; }`;
+  assert.deepEqual(said(remove(""), remove('if (!window.confirm("Delete it?")) return; ')), ["Delete asks first: no → yes"]);
+});
+
+test("a field that must be filled in, and what a format takes", () => {
+  const schema = (field) => `const profile = z.object({ name: z.string(), site: ${field} });`;
+  assert.deepEqual(said(schema("z.string().optional()"), schema("z.string()")), ["Site: optional → required"]);
+  assert.deepEqual(said(schema("z.string()"), schema("z.string().url()")), ["Site format: any → url"]);
+  const send = (test) => `export function Form() { const [title, setTitle] = useState(""); const submit = () => { if (${test}) { toast.error("Title is required"); return; } save(title); }; return <button onClick={submit}>Save</button>; }`;
+  assert.deepEqual(said(send("false"), send("!title.trim()")), ["Title: optional → required"]);
+});
+
+test("a limit each plan has of its own is said for that plan", () => {
+  const plans = (n) => `const LIMITS = { free: 3, pro: ${n} }; export function add(plan, projects) { if (projects.length >= LIMITS[plan]) throw new Error("Too many"); }`;
+  assert.deepEqual(said(plans(20), plans(50)), ["Pro projects limit: 20 → 50"]);
+});
+
+test("where a button and a saved form lead, and nothing where only the names in the code changed", () => {
+  const go = (to) => `export function Start() { const navigate = useNavigate(); return <button onClick={() => navigate("${to}")}>Get started</button>; }`;
+  assert.deepEqual(said(go("/signup"), go("/plans")), ["Button “Get started” leads to: /signup → /plans"]);
+  const add = (name, item) => `export function Tags() { const [${name}, setAll] = useState([]); const add = (${item}) => { if (${name}.length >= 5) return; setAll([...${name}, ${item}]); }; return <button onClick={add}>Add</button>; }`;
+  assert.deepEqual(said(add("tags", "tag"), add("labels", "label")), []);
+});
+
+test("who sees a button, who is asked for, and what holds one back, in the words of the code", () => {
+  const page = (gate) => `export function Bar({ user, name }) { return <div>${gate('<button onClick={remove}>Delete</button>')}</div>; }`;
+  const role = (test) => page((b) => `{${test} && ${b}}`);
+  assert.deepEqual(said(role('user.role === "admin"'), role('user.role === "owner"')), ["“Delete” shown to: admin → owner"]);
+  assert.deepEqual(said(role('user.role === "admin"'), role('user.role !== "guest"')), ["“Delete” shown to: admin → any but guest"]);
+  assert.deepEqual(said(page((b) => b), role('user.role === "admin"')), ["“Delete” shown to: everyone → admin"]);
+  // Held back in a way that can't be read is never "everyone"
+  assert.deepEqual(said(role("canDelete(user)"), role('user.role === "admin"')).filter((line) => /everyone/.test(line)), []);
+  const save = (off) => `export function Form() { const [name, setName] = useState(""); return <button${off} onClick={send}>Save</button>; }`;
+  assert.deepEqual(said(save(""), save(" disabled={!name}")), ["Button “Save” is off until: never → name"]);
 });

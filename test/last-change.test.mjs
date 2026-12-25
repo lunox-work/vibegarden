@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { promisify } from "node:util";
 import { scanRepository } from "../src/scan.mjs";
-import { readLastChanges, readChanges, redirectFree, whoMade, commitUrl, lastCommits } from "../src/last-change.mjs";
+import { importsReader, readLastChanges, readChanges, redirectFree, saysWords, whoMade, commitUrl, lastCommits } from "../src/last-change.mjs";
 import { createGarden } from "../src/garden.mjs";
 import { oldShape } from "./fixtures/old-shape.mjs";
 
@@ -606,4 +606,21 @@ test("a page none of whose code can move the browser needs no wait for a redirec
   // A guard in the app's frame: every page may be sent away
   await app.write("src/App.tsx", ROUTER_APP["src/App.tsx"].replace("export default", `const Guard = () => <Navigate to="/auth" />;\nexport default`));
   assert.deepEqual([...await redirectFree(await scanRepository(app.root))], []);
+});
+
+test("a shared module says something of a page where it writes out what pages show, helpers beside it or not", () => {
+  for (const [text, says] of [
+    ['export const plans = [{ name: "Growing team", price: 12 }];', true], ['export const TABS = [{ label: "Overview" }] as const;', true],
+    ['export const button = cva("px-2", {});', true], ['export const palette = { brand: "#2563eb" };', true], ['export const T = { hi: "こんにちは" };', true],
+    ['export const T = ["Save changes"];\nexport function f() { return 1; }', true],
+    ["export function each(x) { return `${x} each month`; }", false], ['export const KEY = "acme_theme"; export const API = "/api/v1";', false], ['export const ROLES = ["admin", "member"];', false],
+  ]) assert.equal(saysWords(text), says, text);
+});
+
+test("a stylesheet's own imports are followed, and a folder of texts a script loads", async () => {
+  const files = { "src/app.scss": '@use "tokens";\n@import "./theme.css";\n', "src/_tokens.scss": "", "src/theme.css": "", "src/blog.ts": 'const all = import.meta.glob("./posts/*.md");', "src/posts/a.md": "", "src/posts/deep/b.md": "", "src/disk.ts": 'readdirSync("content/news");', "content/news/c.mdx": "", "content/other/d.mdx": "" };
+  const { importsOf } = importsReader({ files: new Set(Object.keys(files)), aliases: [], read: async (f) => files[f] });
+  assert.deepEqual((await importsOf("src/app.scss")).sort(), ["src/_tokens.scss", "src/theme.css"]);
+  assert.deepEqual(await importsOf("src/blog.ts"), ["src/posts/a.md"]);
+  assert.deepEqual(await importsOf("src/disk.ts"), ["content/news/c.mdx"]);
 });

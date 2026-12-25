@@ -18,7 +18,7 @@ async function partsOf(html) {
 }
 // As an outline: kind, its words or label, what is in it
 function outline({ parts }) {
-  const of = (at) => parts.flatMap((part, i) => (part.p === at ? [[`${part.k}${part.x ? ` ${part.x}` : ""}${part.n ? ` (${part.n})` : ""}`, ...of(i)]] : []));
+  const of = (at) => parts.flatMap((part, i) => (part.p === at && !part.v ? [[`${part.k}${part.x ? ` ${part.x}` : ""}${part.n ? ` (${part.n})` : ""}`, ...of(i)]] : []));
   return of(0);
 }
 
@@ -38,10 +38,10 @@ test("the parts are what a person sees: words, controls, pictures, boxes with a 
   ]);
 });
 
-test("what something solid lies over isn't seen, and what is only partly or thinly covered is", async () => {
+test("what something solid lies over is marked as not seen, and what is only partly or thinly covered is", async () => {
   const under = (over) => `<div style="position:relative;height:40px"><button style="position:absolute;left:0;top:0;width:80px;height:30px">Under</button>${over}</div>`;
   const over = (style) => `<div style="position:absolute;left:0;top:0;height:30px;${style}"></div>`;
-  const has = async (html) => (await partsOf(html)).parts.some((part) => part.x === "Under");
+  const has = async (html) => (await partsOf(html)).parts.some((part) => part.x === "Under" && !part.v);
   assert.equal(await has(under(over("width:80px;background:#fff"))), false);
   assert.equal(await has(under(over("width:40px;background:#fff"))), true, "half of it shows");
   assert.equal(await has(under(over("width:80px;background:rgba(0,0,0,.5)"))), true, "seen through");
@@ -93,4 +93,77 @@ test("what only CSS draws and words styled in their line are taken, and say why 
   assert.deepEqual(await said("p::after{content:'New';color:red;margin-left:80px}"), ["Plans: “Acmeboard”: painted “New” added"]);
   assert.deepEqual(await said(".mark{font-style:italic;color:goldenrod}"), ["Plans: “Acmeboard”: “Acme” colour changed, now italic"]);
   assert.deepEqual(await said(".card::after{content:none}"), []);
+});
+
+test("what a person would call it: more space, fewer in a row, a column gone, a hint in another colour", async () => {
+  const side = async (body) => { const html = `<style>body{margin:0;font:16px Arial}</style>${body}`; return { parts: await partsOf(html), shot: await shotOf(browser, html) }; };
+  const said = async (before, after) => { const [a, b] = [await side(before), await side(after)], pixels = pixelsBoth(a.shot, b.shot); return changesBetween(a.parts, b.parts, { pixels, areas: areasOf(pixels) }).flatMap((g) => g.lines.map((l) => `${g.name}: ${l.text}`)); };
+  const cards = (across, more = "") => `<section><h2>Plans</h2><div style="display:grid;grid-template-columns:repeat(${across},1fr);gap:16px">${["Small", "Middle", "Large", "Huge"].map((name) => `<div style="border:1px solid #999;padding:16px"><h3>${name}</h3><p>For a team</p></div>`).join("")}</div>${more}</section>`;
+  assert.deepEqual(await said(cards(4), cards(2)), ["Plans: Boxes now 2 in a row, was 4"]);
+  const table = (names) => `<table>${["Name", "Date", "Owner"].filter((n) => names.includes(n)).length ? `<tr>${names.map((n) => `<th style="width:200px;text-align:left">${n}</th>`).join("")}</tr>${[1, 2, 3].map((row) => `<tr>${names.map((n) => `<td>${n} ${row}</td>`).join("")}</tr>`).join("")}` : ""}</table>`;
+  assert.deepEqual(await said(table(["Name", "Date", "Owner"]), table(["Name", "Owner"])), ["Table: Column “Date” removed"]);
+  const field = (colour) => `<style>input::placeholder{color:${colour}}</style><form><input placeholder="Your email" style="padding:8px"></form>`;
+  assert.deepEqual(await said(field("#9ca3af"), field("#4b5563")), ["Page: Field colour changed"]);
+  // Another way to write the same page
+  assert.deepEqual(await said("<section><ul style='list-style:none;margin:0;padding:0'><li>One</li><li>Two</li></ul></section>", "<section><div><div>One</div><div>Two</div></div></section>"), []);
+});
+
+// Its own words for each, found silent, missed or told in ten lines by probes
+// on 25 December 2026
+test("one cause is one line, and what is put round or beside something says so", async () => {
+  const side = async (body) => { const html = `<style>body{margin:0;font:16px Arial}.card{border:1px solid #ccc;padding:16px;background:#fff}td{border-bottom:1px solid #ddd;padding:8px}.sw{width:36px;height:20px;border:0;border-radius:99px}</style>${body}`; return { parts: await partsOf(html), shot: await shotOf(browser, html) }; };
+  const said = async (before, after) => { const [a, b] = [await side(before), await side(after)], pixels = pixelsBoth(a.shot, b.shot); return changesBetween(a.parts, b.parts, { pixels, areas: areasOf(pixels) }).flatMap((g) => g.lines.map((l) => `${g.name}: ${l.text}`)); };
+  const found = [], wanted = [], add = (lines, want) => { found.push(lines); wanted.push(want); };
+  const cards = (css, more = "") => `<main style="padding:24px"><div style="display:grid;grid-template-columns:repeat(3,1fr);gap:16px">${["Visitors", "Revenue", "Orders"].map((name) => `<div class="card" style="${css}"><h3>${name}</h3><p>Up from last week</p><button>Open</button>${more}</div>`).join("")}</div></main>`;
+  add(await said(cards(""), cards("padding:28px")), ["Page: Box “Visitors” and 2 more: more space inside"]);
+  add(await said(cards(""), cards("").replaceAll("Open", "See all")), ["Page: “Open” → “See all”, in 3 places"]);
+  add(await said(cards(""), cards("background:#f9fafb")), ["Page: Box “Visitors” and 2 more: colour changed"]);
+  add(await said(cards(""), cards("").replace("padding:24px", "padding:24px;max-width:1000px")), ["Page: Narrower, 1280 → 1048 px"]);
+  const top = (h) => `<header style="height:${h}px;display:flex;align-items:center;background:#eef"><b>Acme</b></header><main><p>One</p><p>Two</p></main>`;
+  add(await said(top(56), top(80)), ["Page: Header taller, 56 → 80 px"]);
+  const para = (x) => `<div class="card"><h2>Plan</h2><p>Read the ${x} before you pay.</p></div>`;
+  add(await said(para("full terms"), para('<a href="/t">full terms</a>')), ["Plan: “full terms” now a link"]);
+  const row = (x) => `<div class="card"><h2>Plan</h2><div style="${x}">Email me</div><p>Never more than one a week</p></div>`;
+  add(await said(row("padding-bottom:1px"), row("border-bottom:1px solid #999")), ["Plan: “Email me”: border added"]);
+  const people = (cell, head = "") => `<table><tr>${head}<th>Name</th><th>Role</th></tr>${["Ana", "Ben", "Cy"].map((name) => `<tr>${cell(name)}<td>${name}</td><td>Viewer</td></tr>`).join("")}</table>`;
+  add(await said(people(() => ""), people(() => '<td><input type="checkbox"></td>', "<th></th>")), ["Table: Column of fields added"]);
+  const form = (more) => `<form>${["Name", ...more, "Email"].map((x) => `<div style="margin:8px"><div>${x}</div><input style="padding:8px"></div>`).join("")}</form>`;
+  add(await said(form([]), form(["Company"])), ["Form: Field “Company” added"]);
+  const alerts = (on) => `<div class="card"><h2>Alerts</h2><div style="display:flex;justify-content:space-between"><span>Push</span><button class="sw" role="switch" aria-checked="${on}" style="background:${on ? "#111" : "#ccc"}"></button></div></div>`;
+  add(await said(alerts(false), alerts(true)), ["Alerts: Button: now on"]);
+  const list = (css) => `<h2>Why</h2><ul style="${css}"><li>Fast answers</li><li>Clear prices</li></ul>`;
+  add(await said(list("list-style:none"), list("")), ["Page: Item “Fast answers” and 1 more: bullets added"]);
+  assert.deepEqual(found, wanted);
+});
+
+// More of the same, from another round of probes the same day
+test("a change beside another is still said, and what only moved along says nothing", async () => {
+  const side = async (body) => { const html = `<style>body{margin:0;font:16px Arial}.card{border:1px solid #ccc;padding:16px;background:#fff}th,td{border-bottom:1px solid #ddd;padding:12px;text-align:left}p,h2,h3{margin:0}</style>${body}`; return { parts: await partsOf(html), shot: await shotOf(browser, html) }; };
+  const said = async (before, after) => { const [a, b] = [await side(before), await side(after)], pixels = pixelsBoth(a.shot, b.shot); return changesBetween(a.parts, b.parts, { pixels, areas: areasOf(pixels) }).flatMap((g) => g.lines.map((l) => `${g.name}: ${l.text}`)); };
+  const found = [], wanted = [], add = (lines, want) => { found.push(lines); wanted.push(want); };
+  // A card with a shadow goes down whole
+  const shaded = (more) => `<main style="padding:24px">${more}<div style="padding:24px;box-shadow:0 4px 12px rgba(0,0,0,.2)"><h3>Plan</h3><p>Free</p></div></main>`;
+  add(await said(shaded(""), shaded("<p>New note</p>")), ["Page: “New note” added"]);
+  // A header's line is its own, and none of what is under it
+  const top = (colour) => `<header style="height:56px;border-bottom:1px solid ${colour}"><b>Acme</b></header><main><p>One</p></main>`;
+  add(await said(top("#e5e7eb"), top("#6b7280")), ["Page: Header border colour changed"]);
+  // A sidebar's width hides nothing else, and it is as tall as its page
+  const app = (aside, header, more = "") => `<div style="display:flex;min-height:100vh"><aside style="width:${aside}px;background:#eef">Menu</aside><main style="flex:1"><header style="height:${header}px;background:#fee"><b>Acme</b></header><h2 style="${more}">Plans</h2><p>For a team</p></main></div>`;
+  add(await said(app(200, 60), app(260, 80)), ["Page: Sidebar wider, 200 → 260 px", "Page: Header taller, 60 → 80 px"]);
+  // Rows of a table
+  const names = ["Ana", "Ben", "Cy"], table = (cell, css = "") => `<style>td{${css}}</style><table style="width:600px"><tr><th>Name</th><th>Role</th></tr>${names.map((name) => `<tr>${cell(name)}<td>Viewer</td></tr>`).join("")}</table>`;
+  const plain = (name) => `<td>${name}</td>`;
+  add(await said(table(plain), table(plain, "padding:4px 12px")), ["Table: “Ana” and 5 more: less space inside"]);
+  add(await said(table(plain), `<table style="width:600px"><tr><th>Name</th><th>Role</th></tr><tr><td colspan="2">Nobody yet</td></tr></table>`), ["Table: Row “Ana Viewer” removed", "Table: Row “Ben Viewer” removed", "Table: Row “Cy Viewer” removed", "Table: Row “Nobody yet” added"]);
+  add(await said(table(plain), table((name) => `<td><a href="/${name}">${name}</a></td>`)), ["Table: Link “Ana” and 2 more: now a link; underlined; colour changed"]);
+  // Put round, numbered, chosen, and edited twice
+  const plans = "<h2>Plans</h2><p>Pick one that fits</p><div class=\"card\"><h3>Free</h3><p>For one person</p></div>";
+  add(await said(`<main style="padding:24px">${plans}</main>`, `<main style="padding:24px"><div class="card">${plans}</div></main>`), ["Page: Box added round “Plans”"]);
+  const steps = (tag) => `<${tag} style="${tag === "ul" ? "list-style:none" : ""}"><li>Sign up</li><li>Pay</li></${tag}>`;
+  add(await said(steps("ul"), steps("ol")), ["Page: Item “Sign up” and 1 more: numbers added"]);
+  const tabs = (on) => `<div role="tablist">${["Account", "Password"].map((name) => `<button role="tab" aria-selected="${name === on}" style="background:${name === on ? "#fff" : "#ddd"};border:0;padding:8px">${name}</button>`).join("")}</div>`;
+  add(await said(tabs("Account"), tabs("Password")), ["Page: Button “Account”: no longer chosen", "Page: Button “Password”: now chosen"]);
+  const words = (n, end) => `<p style="width:600px">Today ${n} hundred shops use Acme to plan their week, pay their people and answer their customers within ${end}.</p>`;
+  add(await said(words("four", "an hour"), words("six", "a day")), ["Page: “Today four hundred…” → “Today six hundred…” and “…within an hour.” → “…within a day.”"]);
+  assert.deepEqual(found, wanted);
 });

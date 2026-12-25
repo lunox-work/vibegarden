@@ -14,20 +14,25 @@ export const far = (x, y, least = 1) => [Math.abs(x) >= least && `${Math.abs(who
 const cameOr = (name) => (a, b) => (!a ? `${name} added` : !b ? `${name} removed` : `${name} changed`);
 const SIDE = { center: "in the middle", right: "to the right", end: "to the right", justify: "to both sides" };
 const RARE = {
+  mark: (a, b) => { const of = /^(?:decimal|lower|upper|cjk|[\w-]*(?:roman|alpha|latin))/.test(b || a) ? "numbers" : "bullets"; return !a ? `${of} added` : !b ? `${of} removed` : `${of} changed`; },
   italic: (a, b) => (b ? "now italic" : "no longer italic"),
   letters: (a = 0, b = 0) => (b > a ? "letters further apart" : "letters closer together"),
   lines: (a, b) => (a && b ? (b > a ? "lines further apart" : "lines closer together") : null),
   align: (a, b) => `words set ${SIDE[b] ?? "to the left"}`,
   turn: () => "turned or scaled otherwise",
+  under: (a, b) => "underline changed",
+  caps: (a, b) => (b === "uppercase" ? "now in capitals" : a === "uppercase" ? "no longer in capitals" : "capitals set otherwise"),
   filter: cameOr("filter"), outline: cameOr("outline"), glow: cameOr("shadow on the words"), shape: cameOr("cut-out shape"),
   cut: (a, b) => (b ? "corners rounder" : "corners squarer"),
 };
-const rare = (a, b) => Object.keys(RARE).filter((key) => a?.[key] !== b?.[key]).map((key) => RARE[key](a?.[key], b?.[key])).filter(Boolean);
+// Struck through is no underline
+export const lined = (s = "", t = "") => { const has = (u, v) => u.includes(v); return has(s, "line-through") !== has(t, "line-through") ? (has(t, "line-through") ? "struck through" : "no longer struck through") : !s === !t ? "underline changed" : t ? "underlined" : "underline removed"; };
+export const rare = (a, b) => Object.keys(RARE).filter((key) => a?.[key] !== b?.[key]).map((key) => RARE[key](a?.[key], b?.[key])).filter(Boolean);
 
 // Words in the line that look otherwise than they did
-function runs(a, b) {
+export function runs(a, b) {
   const was = new Map((a.t ?? []).map((run) => [run[0], run])), now = new Map((b.t ?? []).map((run) => [run[0], run])), said = [];
-  const plain = (part) => [part.style.c, part.style.w, part.style.m?.italic ?? "", part.style.u, "", part.style.z];
+  const plain = (part) => [part.style.c, part.style.w, part.style.m?.italic ?? "", part.style.u, "", part.style.z, 0, ""];
   for (const words of new Set([...was.keys(), ...now.keys()])) {
     // One no longer set apart has the look of the line
     if (!(a.x ?? "").includes(words) || !(b.x ?? "").includes(words)) continue;
@@ -35,9 +40,11 @@ function runs(a, b) {
     if (p[0] !== q[0]) one.push("colour changed");
     if (p[1] !== q[1]) one.push(q[1] > p[1] ? "bolder" : "lighter");
     if (p[2] !== q[2]) one.push(q[2] ? "now italic" : "no longer italic");
-    if (p[3] !== q[3]) one.push(q[3] ? "underlined" : "underline removed");
+    if (p[3] !== q[3]) one.push(lined(p[3], q[3]));
     if (p[4] !== q[4]) one.push("background changed");
     if (p[5] !== q[5]) one.push(q[5] > p[5] ? "larger" : "smaller");
+    if ((p[7] ?? "") !== (q[7] ?? "")) one.push(!p[7] ? "border added" : !q[7] ? "border removed" : "border changed");
+    if (Math.abs((p[6] ?? 0) - (q[6] ?? 0)) >= 1 && p[4] && q[4]) one.push(q[6] > p[6] ? "corners rounder" : "corners squarer");
     if (one.length) said.push(`${quoted(words)} ${one.join(", ")}`);
   }
   return said;
@@ -154,7 +161,33 @@ function overlaid({ a, b, width, height }, [x, y, w, h], was, p, q, most = 255) 
   }
   return both >= (both + one) * 0.8;
 }
-function seen(pixels, box, was, part) {
+// Whether only the edges of what is drawn were smoothed otherwise: what is
+// solid on both has its colour still, and all that differs is beside it
+function smoothed({ a, b, width, height }, [x, y, w, h], was, p, q) {
+  const dx = whole(was[0] - x), dy = whole(was[1] - y), strong = (data, at, { back, strength }) => apart(data, at, back, 0, strength * 0.75);
+  const solid = (i, j) => (i + dx >= 0 && i + dx < width && j + dy >= 0 && j + dy < height && strong(a, ((j + dy) * width + i + dx) * 4, p)) || (i >= 0 && i < width && j >= 0 && j < height && strong(b, (j * width + i) * 4, q));
+  const sums = [[0, 0, 0], [0, 0, 0]];
+  let n = 0;
+  for (let j = Math.max(0, whole(y), -dy); j < Math.min(height, y + h, height - dy); j++) for (let i = Math.max(0, whole(x), -dx); i < Math.min(width, x + w, width - dx); i++) {
+    const from = ((j + dy) * width + i + dx) * 4, to = (j * width + i) * 4;
+    if (strong(a, from, p) && strong(b, to, q)) { n++; for (let c = 0; c < 3; c++) { sums[0][c] += a[from + c]; sums[1][c] += b[to + c]; } continue; }
+    if (!apart(a, from, b, to, 16)) continue;
+    let beside = false;
+    for (let v = -1; v <= 1 && !beside; v++) for (let u = -1; u <= 1 && !beside; u++) beside = solid(i + u, j + v);
+    if (!beside) return false;
+  }
+  return n > 0 && !apart(sums[0].map((v) => v / n), 0, sums[1].map((v) => v / n), 0, 12);
+}
+// Whether one is the other's colour, only more or less of it on what is behind
+function sameHue(p, q) {
+  const [u, v] = [p, q].map(({ mean, back }) => mean.map((n, c) => n - back[c])), long = (w) => Math.hypot(...w);
+  return u.reduce((sum, n, c) => sum + n * v[c], 0) >= 0.97 * long(u) * long(v);
+}
+// A line's words with those of what is set in it
+export const fullOf = (part) => { let n = 0; const its = part.children.filter((x) => x.all); return (part.x ?? "").replace(/…/g, () => its[n++]?.all ?? "…"); };
+// A picture whose own pixels differ in no way that has a word has changed
+function seen(...at) { const said = seenAt(...at); const { k, d, with: was } = at[3]; return k === "picture" && (/^(?:drawn otherwise|background colour)/.test(said ?? "") || (d !== was?.d && /^(?:colour changed|stronger|fainter)/.test(said ?? ""))) ? "changed" : said; }
+function seenAt(pixels, box, was, part) {
   const worded = !!part.x && part.k !== "field", size = `${whole(box[2])} × ${whole(box[3])} px`;
   if (!pixels) return `drawn otherwise, ${size}`;
   const moved = (by) => `${part.k === "text" || part.k === "heading" ? "" : worded ? "words in it " : "what is in it "}moved ${far(...by)}`;
@@ -166,12 +199,13 @@ function seen(pixels, box, was, part) {
   const still = Math.abs(box[0] - was[0]) < 1 && Math.abs(box[1] - was[1]) < 1;
   // The same words or shape in the same place and colour: only its edges were
   // smoothed otherwise by the browser, which nobody changed
-  if (p.n > 4 && q.n > 4 && !apart(p.back, 0, q.back, 0, 8) && Math.abs(p.strength - q.strength) <= 16 && !apart(p.mean, 0, q.mean, 0, 12) && overlaid(pixels, box, was, p, q, Math.min(p.strength, q.strength) / 2)) return null;
+  if (p.n > 4 && q.n > 4 && !apart(p.back, 0, q.back, 0, 8) && Math.abs(p.strength - q.strength) <= 16 && smoothed(pixels, box, was, p, q) && overlaid(pixels, box, was, p, q, Math.min(p.strength, q.strength) / 2)) return null;
   if (worded) {
     // Its words as a whole, not only the squares that differ
     const [m, n] = ink(part.b, part.with.b), by = still && like(m, n, 0.85) && slid(pixels, part.b);
     if (by) return moved(by);
-    if (m.lines !== n.lines && m.lines && n.lines) return `now on ${n.lines} ${n.lines === 1 ? "line" : "lines"}, was on ${m.lines}`;
+    // Lines of ink are lines of words only where nothing is drawn round them
+    if (m.lines !== n.lines && m.lines && n.lines && !part.style.b.some(Boolean) && !part.with.style.b.some(Boolean)) return `now on ${n.lines} ${n.lines === 1 ? "line" : "lines"}, was on ${m.lines}`;
   }
   if (p.n <= 4 && q.n > 4) return worded ? "part of it now shows" : `shape added, ${q.size}`;
   if (q.n <= 4 && p.n > 4) return worded ? "part of it no longer shows" : `shape removed, ${p.size}`;
@@ -179,21 +213,27 @@ function seen(pixels, box, was, part) {
   if (by) return moved(by);
   const over = overlaid(pixels, box, was, p, q);
   if (over && apart(p.back, 0, q.back, 0, 8)) return `background colour changed, ${size}`;
+  if (over && !sameHue(p, q)) return "colour changed";
   if (over && Math.abs(p.strength - q.strength) > 16) return q.strength > p.strength ? "stronger" : "fainter";
   if (over && apart(p.mean, 0, q.mean, 0, 12)) return "colour changed";
-  return worded ? "words break into lines otherwise" : `drawn otherwise, ${size}`;
+  const [m, n] = worded ? ink(part.b, part.with.b) : [];
+  // The same words a part of a pixel further are smoothed otherwise, no more
+  if (worded && part.x === part.with.x && part.s === part.with.s && [0, 1].some((k) => { const d = Math.abs(part.b[k] - part.with.b[k]); return Math.abs(d - Math.round(d)) > 0.06; })) return null;
+  return worded && Math.max(m.lines, n.lines) > 1 && Math.max(part.b[3], part.with.b[3]) > part.style.z * 2.2 ? "words break into lines otherwise" : worded ? "words drawn otherwise" : `drawn otherwise, ${size}`;
 }
 
 // ---- The whole ----
 // box: where it differs, was: the same place before, part: the one there, or
 // null. Returns [{ part, said: [phrase], words?, was, now, boxes? }]: none only
 // where nothing but the smoothing of an edge differs
-export function reasonsAt({ A: _, B, pixels, fonts, styles, phrases }, box, was, part) {
-  const here = B.filter((x) => x.with && (meet(x.b, box, NEAR) || meet(x.with.b, was, NEAR))), said = [];
+// told: the parts a line is about already. still: only what is drawn there,
+// and never that something stands or measures otherwise
+export function reasonsAt({ A: _, B, pixels, fonts, styles, phrases, told = new Set(), still = false }, box, was, part) {
+  const here = B.filter((x) => x.with && !x.v && !x.with.v && !told.has(x) && (meet(x.b, box, NEAR) || meet(x.with.b, was, NEAR))), said = [];
   for (const x of here) {
     const a = x.with, inside = meet(x.b, box) || meet(a.b, was);
     // Words of a part that is told by what it holds, as an item is
-    if (inside && a.x !== x.x && (a.x || x.x)) { said.push({ part: x, said: [], words: [a.x ?? "", x.x ?? ""], was: a, now: x }); continue; }
+    if (inside && a.x !== x.x && (a.x || x.x) && fullOf(a) !== fullOf(x)) { said.push({ part: x, said: [], words: [fullOf(a), fullOf(x)], was: a, now: x }); continue; }
     // Beside a part, what is drawn round it
     const own = inside ? [...rare(a.style.m, x.style.m), ...runs(a, x), ...shapes(a, x, styles), ...phrases(a, x)] : phrases(a, x, false).filter((one) => /^shadow/.test(one));
     if (own.length) said.push({ part: x, said: [...new Set(own)].slice(0, 3), was: a, now: x });
@@ -207,7 +247,7 @@ export function reasonsAt({ A: _, B, pixels, fonts, styles, phrases }, box, was,
   const touched = B.filter((x) => x.p >= 0 && x.with && (meet(x.b, box) || meet(x.with.b, was) || (shifted(x) && (meet(x.b, box, 2 * NEAR) || meet(x.with.b, was, 2 * NEAR))))).sort((x, y) => area(x) - area(y));
   // One longer or wider from the same corner explains only what is past where it ended
   const past = (x) => { const b = x.b, a = x.with.b; return shifted(x) || box[0] + box[2] + NEAR > a[0] + Math.min(a[2], b[2]) && Math.abs(a[2] - b[2]) >= 1 || box[1] + box[3] + NEAR > a[1] + Math.min(a[3], b[3]) && Math.abs(a[3] - b[3]) >= 1; };
-  for (const x of new Set([inner, ...touched])) { const stands = x.with && past(x) && placed(B, x); if (stands) return [stands]; }
+  if (!still) for (const x of new Set([inner, ...touched])) { const stands = x.with && past(x) && placed(B, x); if (stands) return [stands]; }
   // Drawn in another font for want of its own, whatever the change did
   if (!fonts && inner.x) return [{ part: inner, said: ["drawn without its own font on one side"], was: inner.with, now: inner }];
   // The same picture: what differs lies over it

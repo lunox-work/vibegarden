@@ -11,7 +11,7 @@
 // too slow or failing says so (`failed`), apart from no git at all.
 import { spawn, execFile } from "node:child_process";
 import { stat } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, posix } from "node:path";
 import { promisify } from "node:util";
 import ts from "typescript";
 import { resolveImport } from "./routes/imports.mjs";
@@ -78,7 +78,8 @@ export async function originOf(dir, timeoutMs = TIMEOUT_MS) {
 }
 
 // The files each route owns, as paths relative to the app folder. The map's
-// `reached` is every file any page reaches, its own or shared
+// `reached` is every file any page reaches, its own or shared; its `words`
+// the shared modules that only hold words
 // A component file's script: a Svelte or Vue file's <script> blocks, an
 // Astro file's frontmatter (and its <script> blocks); a script file whole
 const COMPONENT = /\.(?:svelte|vue|astro)$/;
@@ -87,6 +88,37 @@ export function scriptOf(file, text) {
   const parts = [...text.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)].map((m) => m[1]);
   if (file.endsWith(".astro")) { const front = /^\s*---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1]; if (front) parts.unshift(front); }
   return parts.join("\n");
+}
+
+const PUBLIC = /["'`(]\/([\w@./ %-]+\.(?:png|jpe?g|gif|webp|avif|svg|mp4|webm|woff2?))(?=["'`)?#])/g;
+// A module that writes out what pages show (the plans, a menu, a palette, a
+// button's looks), alone or beside helpers: what it says is on the pages that
+// import it. One with nothing but helpers, addresses and keys says nothing
+// of a page's look
+const SHOWN_TEXT = /\p{L}[\p{L}\d’',.!?-]* +\p{L}|^\p{Lu}\p{Ll}+[.!?]?$|[^\x00-\x7F]*[\u0370-\u1FFF\u3040-\uD7FF]|^#[\da-f]{3,8}$|^(?:rgb|hsl|oklch)a?\(/iu, SHOWN_WORD = /^\p{Lu}\p{Ll}+[.!?]?$/u;
+const shownText = (said) => (/^[\w]+$/.test(said) ? SHOWN_WORD.test(said) : SHOWN_TEXT.test(said));
+const LOOKS = /^(?:cva|tv|clsx|cn|twMerge|cx)$/;
+export function saysWords(text) {
+  if (!text || text.length > 300_000 || !/\bexport\b/.test(text) || !/["'`]/.test(text)) return false;
+  const source = ts.createSourceFile("a.ts", text, ts.ScriptTarget.Latest, false), bare = (node) => { while (node && (ts.isAsExpression(node) || ts.isSatisfiesExpression(node) || ts.isParenthesizedExpression(node) || (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "freeze" && node.arguments.length === 1))) node = ts.isCallExpression(node) ? node.arguments[0] : node.expression; return node; };
+  // What it writes out, a function's own words aside
+  const shows = (node) => { node = bare(node); return !node || ts.isFunctionLike(node) ? false : ts.isStringLiteralLike(node) ? shownText(node.text) : ts.isPropertyAssignment(node) ? shows(node.initializer) : ts.isObjectLiteralExpression(node) ? node.properties.some(shows) : ts.isArrayLiteralExpression(node) ? node.elements.some(shows) : false; };
+  return source.statements.some((s) => {
+    const given = ts.isVariableStatement(s) ? s.declarationList.declarations.map((d) => bare(d.initializer)) : ts.isExportAssignment(s) ? [bare(s.expression)] : [];
+    return given.some((node) => node && ((ts.isCallExpression(node) && ts.isIdentifier(node.expression) && LOOKS.test(node.expression.text)) || shows(node)));
+  });
+}
+
+// The texts a script loads by their folder, as tests of a file's path
+function foldersIn(text, file) {
+  const out = [];
+  if (text.includes("import.meta.glob")) for (const [, asked] of text.matchAll(/import\.meta\.glob\w*(?:<[^>]*>)?\(\s*\[?\s*["'`]([^"'`]+)["'`]/g)) {
+    const path = asked.startsWith("/") ? asked.slice(1) : posix.join(posix.dirname(file), asked);
+    const said = path.replace(/[.+^$()|\\]/g, "\\$&").replace(/\{([^}]*)\}/g, (_, any) => `(?:${any.split(",").join("|")})`).replace(/\*\*\/|\*/g, (star) => (star === "*" ? "[^/]*" : "(?:.*/)?"));
+    try { const re = new RegExp(`^${said}$`); out.push((f) => re.test(f)); } catch { /* not one it can read */ }
+  }
+  if (/\breaddir(?:Sync)?\s*\(|\breadFile(?:Sync)?\s*\(/.test(text)) for (const [, name] of text.matchAll(/["'`]((?:\.\/)?(?:src\/)?(?:content|posts|articles|blog|docs|data|_posts)(?:\/[\w-]+)*)["'`]/g)) { const at = `${name.replace(/^\.\//, "")}/`; out.push((f) => f.startsWith(at) && /\.(?:mdx?|json|ya?ml)$/.test(f)); }
+  return out;
 }
 
 // The files a file imports that are in the app, resolved, cached per ctx
@@ -104,6 +136,18 @@ export function importsReader(ctx) {
         const target = resolveImport(file, fileName, has, ctx.aliases ?? []);
         if (target && !targets.includes(target)) targets.push(target);
       }
+      // A picture of the public folder is named by its address, not imported
+      const said = text ?? (/\.(?:css|scss|sass|less)$/.test(file) ? await ctx.read(file) : null);
+      if (said) for (const [, name] of said.matchAll(PUBLIC)) for (const target of [`public/${name}`, `static/${name}`]) if (has(target) && !targets.includes(target)) targets.push(target);
+      const add = (target) => { if (target && target !== file && has(target) && !targets.includes(target)) targets.push(target); };
+      // A stylesheet takes in others by name: @import "./theme.css", @use "tokens"
+      if (said && !text) for (const [, name] of said.matchAll(/@(?:import|use|forward)\s+(?:url\(\s*)?["']([^"':]+)["']/g)) {
+        const at = posix.join(posix.dirname(file), name), under = posix.join(posix.dirname(at), `_${posix.basename(at)}`), ends = ["", ...[".css", ".scss", ".sass", ".less"]];
+        const found = resolveImport(file, name, has, ctx.aliases ?? []) ?? ends.flatMap((end) => [`${at}${end}`, `${under}${end}`]).find(has);
+        add(found);
+      }
+      // import.meta.glob("./posts/*.md"), and a folder of texts read from disk
+      if (text) for (const folder of foldersIn(text, file)) for (const target of fileSet) if (folder(target)) add(target);
       imports.set(file, targets);
     }
     return imports.get(file);
@@ -135,6 +179,8 @@ export async function pageFiles(ctx, routes, prefix = "") {
     if (files.size) owned.set(path, [...files]);
   }
   owned.reached = new Set(reachedBy.keys());
+  owned.words = new Set();
+  for (const f of reachedBy.keys()) if (reachedBy.get(f) > 1 && /\.[cm]?[jt]s$/.test(f) && saysWords(await ctx.read(f) ?? "")) owned.words.add(f);
   // What each page reaches, its own files (own) and every file on it (seen)
   owned.reach = new Map([...reach].map(([path, { own, seen }]) => [path, { own, seen }]));
   return owned;

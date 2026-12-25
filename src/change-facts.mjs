@@ -8,6 +8,9 @@
 import ts from "typescript";
 
 const ANSWERS = { 400: "that isn’t right", 401: "sign in first", 402: "pay first", 403: "not allowed", 404: "not found", 409: "already there", 413: "too large", 422: "that isn’t right", 429: "too many requests", 503: "not available now" };
+const TRPC = { UNAUTHORIZED: 401, FORBIDDEN: 403, NOT_FOUND: 404, CONFLICT: 409, BAD_REQUEST: 400, TOO_MANY_REQUESTS: 429, PAYLOAD_TOO_LARGE: 413 };
+// One word that says enough by itself
+const REFUSES = /^(?:unauthori[sz]ed|unauthenticated|forbidden)[.!]?$/i;
 const bare = (node) => { while (node && (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isNonNullExpression(node) || ts.isAwaitExpression(node) || ts.isSatisfiesExpression(node))) node = node.expression; return node; };
 const textOf = (node) => { node = bare(node); return node && (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) ? node.text : null; };
 const codeOf = (node) => { node = bare(node); return node && ts.isNumericLiteral(node) && Object.hasOwn(ANSWERS, node.text) ? node.text : null; };
@@ -38,13 +41,15 @@ function firstName(node) {
   if (!aliases.has(source)) aliases.set(source, new Map(source.statements.flatMap((s) => (ts.isImportDeclaration(s) && s.importClause?.namedBindings && ts.isNamedImports(s.importClause.namedBindings) ? s.importClause.namedBindings.elements.filter((e) => e.propertyName).map((e) => [e.name.text, e.propertyName.text]) : []))));
   return aliases.get(source).get(name) ?? name;
 }
-const CLIENT = /^(?:db|database|prisma|tx|trx)$/i;
+const CLIENT = /^(?:db|database|prisma|tx|trx)$/i, GIVES_CLIENT = /^(?:get|use|create|make|connect)(?:db|database|prisma|drizzle)$/i;
 // What a chain of calls does to which table: [verb, table] or null
 function dataOf(chain) {
   const from = chain.findIndex((c) => c.name === "from" && c.args);
   const table = from > 0 && chain[from - 1].name !== "storage" ? textOf(chain[from].args[0]) : null;
   if (table) { const verb = chain.slice(from + 1).map((c) => (c.args ? SUPABASE[c.name] : null)).find(Boolean); return verb ? [verb, table] : chain.slice(from + 1).some((c) => c.args && c.name === "select") ? ["read", table] : null; }
-  if (!CLIENT.test(chain[0].name ?? "")) return null;
+  // ctx.db.project.delete(…), getDb().project.delete(…)
+  if (chain[1] && !chain[1].args && !chain[0].args && !CLIENT.test(chain[0].name ?? "") && CLIENT.test(chain[1].name)) chain = chain.slice(1);
+  if (!CLIENT.test(chain[0].name ?? "") && !(chain[0].args && GIVES_CLIENT.test(chain[0].name ?? ""))) return null;
   if (chain.length === 3 && !chain[1].args && chain[2].args && Object.hasOwn(PRISMA, chain[2].name)) return [PRISMA[chain[2].name], chain[1].name];
   if (chain[1]?.name === "query" && chain[3]?.args && /^find(?:Many|First)$/.test(chain[3].name)) return ["read", chain[2].name];
   const given = chain[1]?.args?.length ? bare(chain[1].args[0]) : null, name = given && (ts.isIdentifier(given) || ts.isPropertyAccessExpression(given)) ? firstName(given) : null;
@@ -64,9 +69,12 @@ const ASKS = /^(?:fetch|\$fetch|ofetch|ky|got|axios)$/;
 // Response.json(body, { status }), c.json(body, 401); createError({ statusCode }), error(404)
 const REPLY = /^(?:json|text|html|body|Response|NextResponse)$/, FAILS = /^(?:error|fail|createError|HTTPException)$/;
 
+// What some packages' calls do, by how they are written
+const DOES = [[/\b(?:emails|sgMail|mailer|mail|resend|postmark)\.(?:send|sendEmail)$|\.sendMail$/i, "send an email"], [/\bmessages\.create$/, "send a message", /twilio/i], [/\bcheckout\.sessions\.create$/, "start a payment"], [/\brefunds\.create$/, "refund a payment"], [/\bsubscriptions\.(?:cancel|del)$/, "cancel a subscription"]];
+
 // "kind value" of everything some code spells out. skip: nodes left out
 export function factsIn(root, skip = null, out = new Set()) {
-  const said = (node) => { const words = textOf(node)?.trim(); if (words && words.length <= 80 && / /.test(words)) out.add(`stop ${words}`); };
+  const said = (node) => { const words = textOf(node)?.trim(); if (words && words.length <= 80 && (/ /.test(words) || REFUSES.test(words))) out.add(`stop ${words}`); };
   (function walk(node) {
     if (skip?.has(node)) return;
     if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
@@ -80,15 +88,23 @@ export function factsIn(root, skip = null, out = new Set()) {
         if (host) out.add(`ask ${host}`);
         const data = !(ts.isPropertyAccessExpression(node.parent) && ts.isCallExpression(node.parent.parent)) ? dataOf(chain) : null;
         if (data) out.add(`${data[0]} ${tableSaid(data[1])}`);
-        if (name === "redirect" && ts.isPropertyAccessExpression(node.expression)) {
+        const way = chain.map((c) => c.name ?? "").join("."), does = DOES.find(([re, , from]) => re.test(way) && (!from || from.test(node.getSourceFile().text)));
+        if (does) out.add(`does ${does[1]}`);
+        if (/^(?:permanentR|r)edirect$/.test(name)) {
           const to = bare(args[0]), path = to && ts.isNewExpression(to) && nameOf(to.expression) === "URL" ? textOf(to.arguments?.[0]) : textOf(to);
           if (path?.startsWith("/")) out.add(`send ${path}`);
         }
       }
     }
+    // case "invoice.paid": and event.type === "invoice.paid", what a webhook acts on
+    const event = ts.isCaseClause(node) ? (/\b(?:type|event|eventType)$/.test(node.parent.parent.expression.getText()) ? textOf(node.expression) : null) : ts.isBinaryExpression(node) && /^={2,3}$/.test(node.operatorToken.getText()) && /\b(?:event|evt)\w*\.type$/.test(node.left.getText()) ? textOf(node.right) : null;
+    if (event && /^[a-z_]+(?:\.[a-z_]+)+$/.test(event)) out.add(`hear ${event}`);
     // throw new Error("Upgrade to add more"), and an action's { error: "…" }
     const stops = ts.isThrowStatement(node) ? bare(node.expression) : null;
-    if (stops && ts.isNewExpression(stops) && /Error$/.test(nameOf(stops.expression))) said(stops.arguments?.[0]);
+    if (stops && ts.isNewExpression(stops) && nameOf(stops.expression) === "TRPCError") {
+      const of = bare(stops.arguments?.[0]), code = of && ts.isObjectLiteralExpression(of) ? of.properties.find((p) => ts.isPropertyAssignment(p) && keyOf(p) === "code") : null, answer = code && TRPC[textOf(code.initializer) ?? ""];
+      if (answer) out.add(`answer ${answer}`);
+    } else if (stops && ts.isNewExpression(stops) && /Error$/.test(nameOf(stops.expression))) said(stops.arguments?.[0]);
     // return { statusCode: 401 }, as Netlify's functions and Lambda answer
     if (ts.isReturnStatement(node) && node.expression) {
       const of = bare(node.expression);
@@ -103,20 +119,38 @@ export function factsIn(root, skip = null, out = new Set()) {
   return out;
 }
 
+// Every text and number some code writes out, for a fact may only be told
+// another way: status: HTTP.UNAUTHORIZED, fetch(API_URL). A table's name in
+// a call that reads or saves it is that call's
+export function writtenIn(root, skip = null, out = new Set()) {
+  (function walk(node) {
+    if (skip?.has(node)) return;
+    if (ts.isStringLiteralLike(node) || ts.isNumericLiteral(node) || ts.isTemplateHead(node)) { if (!(ts.isCallExpression(node.parent) && nameOf(node.parent.expression) === "from")) out.add(node.text.trim()); }
+    ts.forEachChild(node, walk);
+  })(root);
+  return out;
+}
+export function stillWritten(fact, written) {
+  const at = fact.indexOf(" "), kind = fact.slice(0, at), what = fact.slice(at + 1);
+  if (kind === "answer" || kind === "stop" || kind === "send" || kind === "hear") return written.has(what);
+  if (["does", "open", "guard", "look"].includes(kind)) return false;
+  return [...written].some((text) => (kind === "ask" ? text.toLowerCase().includes(what) : tableSaid(text) === what));
+}
+
 // ---- In words ----
 const and = (list) => (list.length < 2 ? list.join("") : `${list.slice(0, -1).join(", ")} and ${list.at(-1)}`);
 // What a person may lose by comes first
-const VERBS = [["answer", "answer"], ["stop", "stop with"], ["send", "send people to"], ["delete", "delete from"], ["change", "change"], ["save", "save to"], ["add", "add to"], ["ask", "contact"], ["read", "read"]];
+const VERBS = [["answer", "answer"], ["stop", "stop with"], ["send", "send people to"], ["open", "let anyone open"], ["guard", "ask first at"], ["look", "look out for"], ["does", ""], ["hear", "act on"], ["delete", "delete from"], ["change", "change"], ["save", "save to"], ["add", "add to"], ["ask", "contact"], ["read", "read"]];
 const MOST = 2;
 function clause(facts) {
   const said = [];
   for (const [kind, words] of VERBS) {
     const of = facts.filter((f) => f.startsWith(`${kind} `)).map((f) => f.slice(kind.length + 1));
-    if (of.length) said.push([words, and((of.length > 3 ? [...of.slice(0, 2), `${of.length - 2} more`] : of).map((v) => (kind === "answer" && ANSWERS[v] ? `“${ANSWERS[v]}” (${v})` : kind === "stop" ? `“${v}”` : v)))]);
+    if (of.length) said.push([words, and((of.length > 3 ? [...of.slice(0, 2), `${of.length - 2} more`] : of).map((v) => (kind === "answer" && ANSWERS[v] ? `“${ANSWERS[v]}” (${v})` : kind === "stop" || kind === "hear" ? `“${v}”` : v)))]);
   }
   // "add to and read projects", of one table
   const [a, b] = said;
-  return b && a[1] === b[1] ? `${a[0]} and ${b[0]} ${a[1]}` : and(said.slice(0, MOST).map((of) => of.join(" ")));
+  return b && a[1] === b[1] ? `${a[0]} and ${b[0]} ${a[1]}` : and(said.slice(0, MOST).map((of) => of.join(" ").trim()));
 }
 // "can now answer “sign in first” (401), can no longer delete from projects"
 export function factsSaid({ state, gains = [], losses = [] }) {

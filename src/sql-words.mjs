@@ -15,6 +15,23 @@ const once = (node) => { const said = bare(node), select = said?.SubLink?.subLin
 const isUid = (node) => { node = once(node); const call = bare(node)?.FuncCall; return !!call && names(call.funcname).join(".") === "auth.uid" && !call.args?.length; };
 const columnOf = (node) => { const fields = names(bare(node)?.ColumnRef?.fields); return fields.length === 1 && fields[0] ? fields[0] : null; };
 const constOf = (node) => bare(node)?.A_Const ?? null;
+const conjuncts = (node) => (bare(node)?.BoolExpr?.boolop === "AND_EXPR" ? bare(node).BoolExpr.args.flatMap(conjuncts) : [bare(node)]);
+const equal = (node) => (node?.A_Expr?.kind === "AEXPR_OP" && names(node.A_Expr.name).join() === "=" ? [node.A_Expr.lexpr, node.A_Expr.rexpr] : null);
+// (storage.foldername(name))[1], the first folder a file is in
+const isFolder = (node) => { const at = bare(node)?.A_Indirection; return names(at?.arg?.FuncCall?.funcname).at(-1) === "foldername" && at.indirection?.length === 1 && at.indirection[0].A_Indices?.uidx?.A_Const?.ival?.ival === 1; };
+// exists (select … from user_roles where user_id = auth.uid() and role =
+// 'admin'): whom a row of another table lets in, or null
+function byRow(select) {
+  const from = select?.fromClause?.length === 1 ? select.fromClause[0].RangeVar : null;
+  if (!from || !select.whereClause || select.groupClause || select.havingClause) return null;
+  const fields = (node) => names(bare(node)?.ColumnRef?.fields), pairs = conjuncts(select.whereClause).map(equal);
+  if (!pairs.every(Boolean)) return null;
+  const mine = pairs.filter(([a, b]) => (isUid(a) && fields(b).length) || (isUid(b) && fields(a).length)), rest = pairs.filter((pair) => !mine.includes(pair));
+  if (mine.length !== 1 || rest.length !== 1) return null;
+  const [a, b] = rest[0], role = constOf(b)?.sval?.sval ?? constOf(a)?.sval?.sval;
+  if (role !== undefined) return /(?:^|_)role$/.test(fields(a).at(-1) ?? fields(b).at(-1) ?? "") && /^[a-z][a-z_]*$/i.test(role) ? [`${role.replace(/_/g, " ").toLowerCase()}s`] : null;
+  return fields(a).length && fields(b).length ? [`those linked to them in ${tableName(from.relname)}`] : null;
+}
 
 // One piece of a condition, in words, or null
 function which(node) {
@@ -24,17 +41,35 @@ function which(node) {
   const expr = node?.A_Expr;
   if (expr && expr.kind === "AEXPR_OP" && names(expr.name).join() === "=") {
     if ((isUid(expr.lexpr) && columnOf(expr.rexpr)) || (isUid(expr.rexpr) && columnOf(expr.lexpr))) return ["their own"];
+    if ((isUid(expr.lexpr) && isFolder(expr.rexpr)) || (isUid(expr.rexpr) && isFolder(expr.lexpr))) return ["their own folder"];
+    const role = names(bare(once(expr.lexpr))?.FuncCall?.funcname).join(".") === "auth.role" ? constOf(expr.rexpr)?.sval?.sval : null;
+    if (role === "authenticated") return ["all of them, once signed in"];
+    // published = true, status = 'live': those it is so of
+    const column = columnOf(expr.lexpr), held = constOf(expr.rexpr);
+    if (column && held?.boolval) return [`those ${held.boolval.boolval ? "" : "not "}${column.replace(/^is_/, "").replace(/_/g, " ")}`];
+    if (column && /^[\w -]{1,40}$/.test(held?.sval?.sval ?? "")) return [`those with ${column.replace(/_/g, " ")} “${held.sval.sval}”`];
     return null;
   }
+  const test = node?.NullTest;
+  if (test?.nulltesttype === "IS_NOT_NULL" && isUid(test.arg)) return ["all of them, once signed in"];
   const call = node?.FuncCall;
   if (call && names(call.funcname).at(-1) === "has_role" && call.args?.length === 2 && isUid(call.args[0])) {
     const role = constOf(call.args[1])?.sval?.sval;
     return role && /^[a-z][a-z_]*$/i.test(role) ? [`${role.replace(/_/g, " ").toLowerCase()}s`] : null;
   }
+  // is_admin(), by the name it was given
+  if (call && !call.args?.length && /^is_[a-z_]+$/.test(names(call.funcname).at(-1) ?? "")) return [`whoever ${names(call.funcname).at(-1)} lets in`];
+  if (node?.SubLink?.subLinkType === "EXISTS_SUBLINK") return byRow(node.SubLink.subselect?.SelectStmt);
   const bool = node?.BoolExpr;
+  // Their own, and of those only the published
+  if (bool?.boolop === "AND_EXPR") {
+    const parts = bool.args.map(which), first = parts.findIndex((part) => /^their own/.test(part?.[0] ?? ""));
+    if (first < 0 || !parts.every((part, i) => part?.length === 1 && (i === first || /^those (?!linked)/.test(part[0])))) return null;
+    return [`${parts[first][0]}, only ${parts.filter((part, i) => i !== first).map((part) => part[0].replace(/^those /, "")).join(", ")}`];
+  }
   if (bool?.boolop === "OR_EXPR") {
     const parts = bool.args.map(which);
-    return parts.every(Boolean) ? [...new Set(parts.flat())] : null;
+    return parts.every(Boolean) ? [...new Set(parts.flat())].sort((a, b) => a.startsWith("those ") - b.startsWith("those ")) : null;
   }
   return null;
 }
@@ -57,8 +92,14 @@ export function policyWords(stmt) {
   if (stmt.permissive !== true) return { what, value: null };
   const conditions = [stmt.qual, stmt.with_check].filter(Boolean);
   if (conditions.length === 2 && JSON.stringify(strip(conditions[0])) !== JSON.stringify(strip(conditions[1]))) return { what, value: null };
-  const who = whom(stmt.roles), said = conditions.length ? which(conditions[0]) : null;
-  return { what, value: who && said ? `${who}: ${said.join(" and ")}` : null };
+  // Files are kept in one table for all buckets: the bucket is what it is of
+  let of = conditions[0], bucket = null;
+  if (stmt.table?.schemaname === "storage" && stmt.table.relname === "objects" && of) {
+    const all = conjuncts(of), at = all.findIndex((one) => { const pair = equal(one); return pair && columnOf(pair[0]) === "bucket_id" && constOf(pair[1])?.sval; });
+    if (at >= 0) { bucket = constOf(equal(all[at])[1]).sval.sval; const rest = all.filter((one, i) => i !== at); of = rest.length > 1 ? { BoolExpr: { boolop: "AND_EXPR", args: rest } } : rest[0] ?? { A_Const: { boolval: { boolval: true } } }; }
+  }
+  const who = whom(stmt.roles), said = conditions.length ? which(of) : null;
+  return { ...(bucket ? { bucket } : {}), what, value: who && said ? `${who}: ${said.map((part) => (who === WHO.authenticated ? part.replace(", once signed in", "") : part)).join(" and ")}` : null };
 }
 // A node without where it is written, to compare two
 function strip(node) {

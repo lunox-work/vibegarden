@@ -4,6 +4,7 @@
 // random, no timer longer than a page takes to settle.
 // Specs: docs/specs/2026-12-15-changed-page-comparison-design.md,
 // docs/architecture.md (Decisions: a historical page should repeat)
+import { createHash } from "node:crypto";
 import { contextOptions } from "./browser.mjs";
 import { takeTab } from "./ready-tab.mjs";
 import { guardWrites, isRenewal, maySave, readMatcher } from "./guard.mjs";
@@ -128,6 +129,22 @@ const atRest = (page) => page.evaluate(async () => {
   }
 }).catch(() => {});
 
+// What a script drew in each canvas, as an image: a copy of the element is
+// empty. One still being drawn (snow, a turning globe) differs every time, so
+// it is left empty, as one a page may not read is
+const drawnOf = (page) => page.evaluate(async () => {
+  const all = [...document.querySelectorAll("canvas")].slice(0, 40);
+  if (!all.length) return;
+  const take = () => all.map((canvas) => { try { const url = canvas.width * canvas.height <= 8_000_000 ? canvas.toDataURL() : ""; return url.length <= 2_000_000 ? url : ""; } catch { return ""; } });
+  const first = take();
+  await new Promise((done) => { setTimeout(done, 200); });
+  const second = take();
+  window.__vibegardenDrawn = new Map(all.map((canvas, i) => [canvas, first[i] === second[i] ? first[i] : ""]));
+}).catch(() => {});
+
+// Without the names made up afresh each time a page is opened
+const steady = (text) => text.replace(/\b[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}\b|\b(?=[a-f]*\d)[\da-f]{16,}\b/gi, "#");
+
 // Runs in the page: what it shows, as HTML and rules, and its parts
 // (partsIn), all in one turn, with nothing of the page's between them
 function copyOf(partsOf) {
@@ -186,12 +203,49 @@ function copyOf(partsOf) {
       for (const { selector, values } of all) rules.push(`${selector}{${said(values.map((value, i) => (value === most[i] ? "" : value)))}}`);
     }
   }
+  // What is on the page and in no picture of it: what is further on in a box
+  // that scrolls or cuts it off, what is hidden or folded away (a closed menu,
+  // a question's answer, a list's choices), and what a frame, a video or an
+  // element's own shadow shows
+  const past = [], silent = "script,style,template,noscript,link,meta,title,next-route-announcer,nextjs-portal,vite-error-overlay,[aria-live]";
+  const ownWords = (e) => (e.tagName === "IMG" ? e.currentSrc : [...e.childNodes].map((n) => (n.nodeType === 3 ? n.data.trim() : "")).filter(Boolean).join(" "));
+  const inShadow = (root) => { const inside = [...root.querySelectorAll("*")].filter((e) => !e.closest(silent)).map(ownWords); return [ownWords(root), ...inside].filter(Boolean).join(" "); };
+  const painted = (copy, i, url, size) => { copy.setAttribute("data-vg-drawn", String(i)); rules.push(`[data-vg-drawn="${i}"]{background-image:url("${url}")!important;background-size:${size}!important;background-position:center!important;background-repeat:no-repeat!important;background-origin:content-box!important}`); };
   for (let i = 0; i < originals.length; i++) {
     const source = originals[i], copy = copies[i];
+    if (source.tagName === "IFRAME") past.push(`frame ${/^(?:blob|data):/.test(source.src) ? "" : source.src} ${source.srcdoc}`);
+    if (source.shadowRoot) past.push(`shadow ${inShadow(source.shadowRoot).replace(/\s+/g, " ")}`);
+    if (source instanceof HTMLVideoElement) {
+      if (!/^blob:/.test(source.currentSrc)) past.push(`video ${source.currentSrc}`);
+      if (source.poster) painted(copy, i, source.poster.replace(/["\\\n]/g, encodeURIComponent), "contain");
+    }
+    if (source instanceof HTMLCanvasElement && window.__vibegardenDrawn?.get(source)) painted(copy, i, window.__vibegardenDrawn.get(source), "100% 100%");
+    if (source.closest("body") && (source.scrollHeight > source.clientHeight + 8 || source.scrollWidth > source.clientWidth + 8) && source.clientHeight && /auto|scroll|hidden|clip/.test(`${getComputedStyle(source).overflowY} ${getComputedStyle(source).overflowX}`)) {
+      const box = source.getBoundingClientRect();
+      for (const e of source.querySelectorAll("*")) {
+        const words = e.closest(silent) ? "" : ownWords(e);
+        if (!words) continue;
+        const r = e.getBoundingClientRect();
+        if (r.width && r.height && (r.top >= box.bottom || r.left >= box.right || r.bottom <= box.top || r.right <= box.left)) past.push(words.slice(0, 500));
+      }
+    }
+    if (source.closest("body") && !source.closest(silent) && !source.closest(skip)) {
+      const words = ownWords(source);
+      if (words && (!source.getClientRects().length || source.matches("details:not([open]) > :not(summary), details:not([open]) > :not(summary) *"))) past.push(`hidden ${words.slice(0, 500)}`);
+    }
     // In one order, whichever a script set first
     const said = [...copy.attributes].sort((a, b) => (a.name < b.name ? -1 : 1));
     for (const attribute of said) copy.removeAttributeNode(attribute);
     for (const attribute of said) copy.setAttributeNode(attribute);
+    if (source.tagName === "IFRAME" && source.closest("body") && !source.parentElement.closest(skip)) {
+      // What it shows isn't the page's own: its place is kept, in a grey
+      const place = document.createElement("div"), values = styleOf(source), at = names.indexOf("display");
+      if (values[at] === "inline") values[at] = "inline-block";
+      copy.replaceWith(place);
+      place.setAttribute("data-vg-frame", String(i));
+      rules.push(`[data-vg-frame="${i}"]{${names.map((key, n) => (values[n] ? `${key}:${values[n]};` : "")).join("")}background-color:rgba(127,127,127,.14)}`);
+      continue;
+    }
     if (source.closest(skip)) { copy.remove(); continue; }
     if (source.closest("head")) {
       if (source.tagName !== "HEAD") copy.remove();
@@ -238,7 +292,7 @@ function copyOf(partsOf) {
   // Another site's, which a page may not read (Google's fonts): its address
   const shut = [];
   for (const sheet of document.styleSheets) fonts(sheet);
-  return { html: root.outerHTML, rules: rules.join("\n"), parts, shut };
+  return { html: root.outerHTML, rules: rules.join("\n"), parts, shut, past: past.join("\n") };
 }
 
 // as: how the page is opened ("demo", "visitor", "signin"; null for a
@@ -289,11 +343,16 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
     // The date alone stands still. Playwright's own fixed clock makes the
     // page's timer coarse too, and an animation library then leaves out a
     // frame it takes for one it has drawn
+    // But for what a frame is drawn by: a chart that grows from nothing goes
+    // by the time that has passed, and never grew where none did
+    let inFrame = 0;
+    const { requestAnimationFrame: frame } = window;
+    window.requestAnimationFrame = (fn) => frame.call(window, (at) => { inFrame = Math.round(at); try { return fn(at); } finally { inFrame = 0; } });
     const Real = Date, format = Object.getOwnPropertyDescriptor(Intl.DateTimeFormat.prototype, "format"), { formatToParts } = Intl.DateTimeFormat.prototype;
     window.Date = new Proxy(Real, {
       construct: (target, args, self) => Reflect.construct(target, args.length ? args : [fixed], self),
       apply: () => new Real(fixed).toString(),
-      get: (target, key) => (key === "now" ? () => fixed : Reflect.get(target, key)),
+      get: (target, key) => (key === "now" ? () => fixed + inFrame : Reflect.get(target, key)),
     });
     Real.prototype.constructor = window.Date;
     Object.defineProperty(Intl.DateTimeFormat.prototype, "format", { ...format, get() { const own = format.get.call(this); return (date = fixed) => own(date); } });
@@ -483,6 +542,7 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
   if (waits.bars) await page.evaluate(() => { for (const e of document.querySelectorAll("body *")) { const s = getComputedStyle(e), r = e.getBoundingClientRect(); if (s.position === "fixed" && r.top <= 1 && r.height > 0 && r.height <= 6 && r.width > 0) e.remove(); } });
   // A font the page was still waiting for, or was refused
   const unloaded = await page.evaluate(() => [...document.fonts].some((face) => face.status === "loading" || face.status === "error")).catch(() => false);
+  await drawnOf(page);
   // As text: the app's own rules on scripts keep no expression out
   const drawn = await page.evaluate(`(${copyOf})(() => (${partsIn})(${JSON.stringify({ width: viewport.width, tallest: TALLEST })}))`);
   row.phase("keeping its images");
@@ -518,7 +578,7 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
   // A picture by its content here too. nofonts: not drawn in its own fonts,
   // so nothing is said of them (change-match.mjs)
   const parts = replaced(JSON.stringify({ ...drawn.parts, ...(fontless ? { nofonts: true } : {}) }));
-  return { html, parts, assets: kept, asked: [...asked], height: Math.max(viewport.height, Math.min(tall, TALLEST)), ...(inner || tall > TALLEST ? { cut: true } : {}) };
+  return { html, parts, assets: kept, asked: [...asked], height: Math.max(viewport.height, Math.min(tall, TALLEST)), ...(inner || tall > TALLEST ? { cut: true } : {}), ...(drawn.past ? { past: createHash("sha256").update(steady(replaced(drawn.past).replaceAll(encodeURIComponent(origin), ""))).digest("hex").slice(0, 16) } : {}) };
 }
 
 // The font rules of a stylesheet, one to a line, as the page's own are read:
@@ -553,8 +613,8 @@ export function versionAt(url, dir, framework = null, furnished = null) {
 }
 
 // One page of a running version, as { html, parts, assets, asked, as, height,
-// cut, partial } or { reason, as, signin, retry }. cut: not all of it is in the
-// picture; partial: some of its data didn't load, or hadn't when it was
+// cut, past, partial } or { reason, as, signin, retry }. cut: not all of it is
+// in the picture; past: a print of what on it no picture shows; partial: some of its data didn't load, or hadn't when it was
 // frozen, so it may show an error or "Loading" where a change would be. role
 // "guest" for a visitor; held: a saved sign-in to open it with; way: else the
 // way its demo login is tried in (change-demo.mjs), or null for nobody signed
@@ -649,5 +709,8 @@ export function pixelsBoth(before, after) {
 // Where they differ. One page longer than the other differs there too
 export function areasOf({ a, b, width, height }) {
   const areas = differingAreas(a, b, width, height);
-  return areas.length ? areas : differingAreas(a, b, width, height, FAINT);
+  if (areas.length) return areas;
+  const faint = differingAreas(a, b, width, height, FAINT);
+  // White to the lightest grey: seen only where all of a place is another tint
+  return faint.length ? faint : differingAreas(a, b, width, height, { ...FAINT, channel: 2, pixels: 60 });
 }

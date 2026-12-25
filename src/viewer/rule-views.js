@@ -94,7 +94,7 @@ function ruleCode(rule, open) {
   const pair = el("div", "rule-code-pair");
   for (const [label, at] of [["Before", rule.code?.before], ["After", rule.code?.after]]) {
     // A line with the sides it has: none before a new thing
-    if (!at && sided) continue;
+    if (!at && (sided || rule.code?.before || rule.code?.after)) continue;
     const side = el("figure", "rule-code-side"), caption = el("figcaption", null, label);
     side.append(caption);
     if (!at) {
