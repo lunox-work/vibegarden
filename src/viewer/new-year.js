@@ -85,11 +85,11 @@ function drawPocket(p, up, R, px, { colour, opened, solid, ring }) {
 
 // ---------- Gold ingots -------------------------------------------------------------------------
 // At Chinese New Year a plot's seedlings are one gold ingot where a present
-// stands at Christmas (giftsOf, festive.js), wider the more of them there
-// are. As its plot opens it tumbles off to one side, for the young trees to
-// grow where it lay
-const INGOT_TALL = 0.62, INGOT_LEAST = 2.3, INGOT_MOST = 4;
-const ingotWide = (gift) => gift.unit * Math.min(INGOT_LEAST + 0.55 * (Math.sqrt(gift.fs.length) - 1), INGOT_MOST);
+// stands at Christmas (giftsOf, festive.js), all of one size however many
+// there are. As its plot opens it tumbles off to one side, for the young
+// trees to grow where it lay
+const INGOT_TALL = 0.56, INGOT_WIDE = 2.9;
+const ingotWide = (gift) => gift.unit * INGOT_WIDE;
 // Stands the ingots of tree m where each can be seen and pressed: one behind
 // the trunk out to its nearer side, since it is lower than a present
 function ingotClear(gift, m) {
@@ -99,25 +99,46 @@ function ingotClear(gift, m) {
 // Its outline, for the pointer and the glow
 function ingotOutline(gift) {
   const w = ingotWide(gift), x = gift.at.x, y = gift.at.y - w * 0.12;
-  return [[-0.18, 0], [0.18, 0], [0.38, 0.14], [0.5, 0.46], [0.27, 0.42], [0.15, 0.58], [0, INGOT_TALL], [-0.15, 0.58], [-0.27, 0.42], [-0.5, 0.46], [-0.38, 0.14]].map(([a, b]) => [x + a * w, y + b * w]);
+  return [[-0.2, 0], [0.2, 0], [0.36, 0.12], [0.45, 0.3], [0.5, 0.5], [0.4, 0.46], [0.24, 0.35], [0.15, 0.5], [0, INGOT_TALL], [-0.15, 0.5], [-0.24, 0.35], [-0.4, 0.46], [-0.5, 0.5], [-0.45, 0.3], [-0.36, 0.12]].map(([a, b]) => [x + a * w, y + b * w]);
 }
-// One ingot, w wide, its foot at the origin: a boat with its ends turned up
-// and a round of gold in its middle, lit from the right
+// One ingot from the side, w wide, its foot at the origin: a boat of gold,
+// its two ends swept up to rounded tips, a lip along its rim and a round of
+// gold standing in its middle, lit from above on the right
+const ingotPaths = (() => {
+  const hull = new Path2D(), lip = new Path2D(), belly = new Path2D(), glint = new Path2D();
+  // Along the rim from tip to tip, then round under the foot
+  hull.moveTo(-0.455, 0.5); hull.bezierCurveTo(-0.37, 0.35, -0.2, 0.27, 0, 0.27); hull.bezierCurveTo(0.2, 0.27, 0.37, 0.35, 0.455, 0.5);
+  hull.bezierCurveTo(0.475, 0.525, 0.505, 0.51, 0.5, 0.475); hull.bezierCurveTo(0.475, 0.23, 0.36, 0.03, 0.19, 0.005); hull.quadraticCurveTo(0, -0.012, -0.19, 0.005); hull.bezierCurveTo(-0.36, 0.03, -0.475, 0.23, -0.5, 0.475); hull.bezierCurveTo(-0.505, 0.51, -0.475, 0.525, -0.455, 0.5); hull.closePath();
+  // The lip: a band under the rim, narrowing to the tips
+  lip.moveTo(-0.455, 0.5); lip.bezierCurveTo(-0.37, 0.35, -0.2, 0.27, 0, 0.27); lip.bezierCurveTo(0.2, 0.27, 0.37, 0.35, 0.455, 0.5); lip.bezierCurveTo(0.38, 0.32, 0.2, 0.222, 0, 0.222); lip.bezierCurveTo(-0.2, 0.222, -0.38, 0.32, -0.455, 0.5); lip.closePath();
+  // The shade its belly turns into
+  belly.moveTo(-0.44, 0.24); belly.bezierCurveTo(-0.3, 0.06, -0.12, 0.05, 0.02, 0.05); belly.bezierCurveTo(0.18, 0.05, 0.32, 0.07, 0.42, 0.18); belly.lineTo(0.42, -0.05); belly.lineTo(-0.44, -0.05); belly.closePath();
+  // Light along its near side
+  glint.moveTo(0.13, 0.165); glint.bezierCurveTo(0.24, 0.175, 0.34, 0.24, 0.405, 0.345); glint.bezierCurveTo(0.36, 0.215, 0.25, 0.125, 0.13, 0.125); glint.quadraticCurveTo(0.1, 0.145, 0.13, 0.165); glint.closePath();
+  return { hull, lip, belly, glint };
+})();
 function drawIngot(w) {
-  const X = (v) => v * w, line = Math.max(w * 0.022, 0.5 / cam.k);
-  ctx.lineJoin = "round"; ctx.lineWidth = line; ctx.strokeStyle = col("ingotEdge");
-  // Inside, between its back rim and its front
-  ctx.beginPath(); ctx.moveTo(X(-0.5), X(0.46)); ctx.bezierCurveTo(X(-0.26), X(0.34), X(0.26), X(0.34), X(0.5), X(0.46)); ctx.bezierCurveTo(X(0.3), X(0.16), X(-0.3), X(0.16), X(-0.5), X(0.46)); ctx.closePath();
-  ctx.fillStyle = col("ingotShade"); ctx.fill(); ctx.stroke();
-  // The round
-  const dome = ctx.createRadialGradient(X(0.08), X(0.5), 0, X(0), X(0.36), X(0.3));
-  dome.addColorStop(0, col("ingotLit")); dome.addColorStop(0.55, col("ingot")); dome.addColorStop(1, col("ingotShade"));
-  ctx.fillStyle = dome; ctx.beginPath(); ctx.ellipse(0, X(0.36), X(0.25), X(0.24), 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-  // Its front
-  const hull = ctx.createLinearGradient(X(-0.5), 0, X(0.5), X(0.3));
-  hull.addColorStop(0, col("ingotShade")); hull.addColorStop(0.4, col("ingot")); hull.addColorStop(0.72, col("ingotLit")); hull.addColorStop(1, col("ingot"));
-  ctx.beginPath(); ctx.moveTo(X(-0.5), X(0.46)); ctx.bezierCurveTo(X(-0.46), X(0.14), X(-0.32), 0, X(-0.16), 0); ctx.lineTo(X(0.16), 0); ctx.bezierCurveTo(X(0.32), 0, X(0.46), X(0.14), X(0.5), X(0.46)); ctx.bezierCurveTo(X(0.3), X(0.16), X(-0.3), X(0.16), X(-0.5), X(0.46)); ctx.closePath();
-  ctx.fillStyle = hull; ctx.fill(); ctx.stroke();
+  const { hull, lip, belly, glint } = ingotPaths, alpha = ctx.globalAlpha;
+  ctx.save();
+  ctx.scale(w, w);
+  ctx.lineJoin = "round"; ctx.lineWidth = Math.max(0.014, 0.6 / (cam.k * w)); ctx.strokeStyle = col("ingotEdge");
+  // The round, behind the rim
+  const dome = ctx.createRadialGradient(0.07, 0.45, 0, 0, 0.34, 0.25);
+  dome.addColorStop(0, col("ingotGlint")); dome.addColorStop(0.3, col("ingotLit")); dome.addColorStop(0.68, col("ingot")); dome.addColorStop(1, col("ingotShade"));
+  ctx.fillStyle = dome; ctx.beginPath(); ctx.ellipse(0, 0.33, 0.215, 0.225, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  // Its side: bright under the rim, deeper to the foot and to the left
+  const side = ctx.createLinearGradient(-0.2, 0, 0.12, 0.5);
+  side.addColorStop(0, col("ingotShade")); side.addColorStop(0.42, col("ingot")); side.addColorStop(1, col("ingotLit"));
+  ctx.fillStyle = side; ctx.fill(hull);
+  ctx.save();
+  ctx.clip(hull);
+  ctx.globalAlpha = alpha * 0.45; ctx.fillStyle = col("ingotShade"); ctx.fill(belly);
+  ctx.restore();
+  ctx.globalAlpha = alpha * 0.75; ctx.fillStyle = col("ingotGlint"); ctx.fill(glint);
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = col("ingotLit"); ctx.fill(lip);
+  ctx.stroke(hull);
+  ctx.restore();
 }
 function drawIngotGift(gift, g, px, open = 0) {
   if (!g || !gift.unit) return;
