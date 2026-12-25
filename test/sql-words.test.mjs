@@ -21,6 +21,7 @@ test("what a policy lets, and to whom", async () => {
   assert.deepEqual(await policy("for select to authenticated using (auth.uid() = owner_id or has_role(auth.uid(), 'admin'))"), { what: "who can read", value: "signed-in people: their own and admins" });
   assert.deepEqual(await policy("for update to authenticated using (auth.uid() = owner_id) with check (auth.uid() = owner_id)"), { what: "who can change", value: "signed-in people: their own" }, "the same check twice");
   assert.deepEqual(await policy("for select to authenticated using ((select auth.uid()) = owner_id)"), { what: "who can read", value: "signed-in people: their own" }, "asked once for all rows, as Supabase advises");
+  assert.deepEqual(await policy("for select to authenticated using (auth.uid() = owner_id and archived = false)"), { what: "who can read", value: "signed-in people: their own, only not archived" }, "their own, and of those only some");
 });
 
 test("when a job runs, where that is plain", () => {
@@ -33,7 +34,8 @@ test("when a job runs, where that is plain", () => {
 });
 
 test("nothing is guessed", async () => {
-  assert.deepEqual(await policy("for select to authenticated using (auth.uid() = owner_id and archived = false)"), { what: "who can read", value: null }, "and");
+  assert.deepEqual(await policy("for select to authenticated using (auth.uid() = owner_id and seats > 3)"), { what: "who can read", value: null }, "and, of something with no words");
+  assert.deepEqual(await policy("for select to authenticated using (archived = false and live = true)"), { what: "who can read", value: null }, "and, of nobody's own");
   assert.deepEqual(await policy("for select to authenticated using (team_id in (select team_id from members where user_id = auth.uid()))"), { what: "who can read", value: null }, "a sub-select");
   assert.deepEqual(await policy("for select to service_role using (true)"), { what: "who can read", value: null }, "another role");
   assert.deepEqual(await policy("for select to anon, authenticated using (true)"), { what: "who can read", value: null }, "two roles");
