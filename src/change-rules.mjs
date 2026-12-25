@@ -6,7 +6,9 @@
 // A rule is told by where it is used, not by the constant that holds it, so
 // a constant renamed or moved is the same rule, and a number nobody meets (a
 // cache's age, an animation's length) is none. Two that can't be told apart
-// are left out: a wrong before and after is worse than none.
+// are left out: a wrong before and after is worse than none. A limit or a
+// check of who somebody is that came or went is said ("none → 5") only where
+// the code round it is in both versions and nothing says it moved elsewhere.
 // Spec: docs/specs/2026-12-16-named-changes-design.md
 import ts from "typescript";
 import { capital, squash } from "./util.mjs";
@@ -19,6 +21,13 @@ const UNMET = /cache|\bttl\b|\bstale|expir|elapsed|timeout|\bdelay|interval|debo
 const FIELD_TAG = /^(?:input|textarea|select)$|(?:Input|Textarea|TextArea|TextField|Field|Select|Upload|Uploader|Dropzone|Checkbox|Picker)$/;
 const FIELD_RULES = { required: "required", min: "min", max: "max", minLength: "min length", maxLength: "max length", pattern: "pattern", accept: "file types", maxSize: "max size", minSize: "min size", maxFiles: "max files" };
 const VALIDATORS = { min: "min", max: "max", minLength: "min length", maxLength: "max length", length: "length", gt: "min", gte: "min", lt: "max", lte: "max", maxSize: "max size", minSize: "min size" };
+// What tells one person from another: "role", "user role", never "repo role"
+const WHO = /^(?:.*\b(?:user|member|membership|account|profile|session|viewer|person|actor|auth|me|current|my|own|employee|staff|customer|metadata)\b.*\b)?(?:roles?|permissions?|plan|tier|access(?: level)?|user type)$/;
+const ASKS_WHO = /^(?:has|is|require|check|assert|ensure|with)[A-Z_]?\w*(?:role|permission)s?$/i, GIVES_WHO = /^(?:allowed|required?)(?:Roles?|Permissions?)$|^(?:roles|permissions?)$/, GATE = /Guard|Require|Protected|Route|Gate|^Can$/;
+// Not who somebody is: who says a line of a chat, and what a part of a page is
+const NOT_WHO = /^(?:assistant|system|tool|model|button|link|dialog|tab|menu|menuitem|option|checkbox|radio|img|alert|status|presentation|none)$/, CHAT = /\b(?:messages?|msg|chat|turn)\b/;
+// Names a limit or a check may live on under
+const INSTEAD = { limit: /limit|max|min(?![a-z])|full|exceed|over|too[A-Z]|quota|allow|valid|can[A-Z]/i, who: /admin|owner|member|role|permi|access|allow|auth|can[A-Z]|guard|protect/i };
 const ABOUT = /^(?:string|number|array|object|date|file|coerce|bigint|mixed|set)$/;
 const GOES = { navigate: 1, redirect: 1, permanentRedirect: 1, goto: 1, navigateTo: 1 };
 
@@ -148,6 +157,20 @@ function unitOf(node) {
   return name && ts.isIdentifier(name) ? [name.text, ...(member ? [`${name.text}.${member}`] : [])] : null;
 }
 const inJsx = (node) => { for (let at = node.parent; at && !ts.isFunctionLike(at); at = at.parent) if (ts.isJsxExpression(at)) return true; return false; };
+// Whether a comparison stops somebody: what follows returns with nothing to
+// show or throws, or a button is off. One that only picks what to draw doesn't
+function refuses(node) {
+  let at = node;
+  while (at.parent && (ts.isParenthesizedExpression(at.parent) || ts.isPrefixUnaryExpression(at.parent) || (ts.isBinaryExpression(at.parent) && [K.AmpersandAmpersandToken, K.BarBarToken].includes(at.parent.operatorToken.kind)))) at = at.parent;
+  const { parent } = at;
+  if (ts.isJsxExpression(parent)) return ts.isJsxAttribute(parent.parent) && /^(?:disabled|isDisabled|aria-disabled)$/.test(parent.parent.name.getText());
+  if (!ts.isIfStatement(parent) || parent.expression !== at) return false;
+  const { thenStatement: then } = parent, last = ts.isBlock(then) ? then.statements.at(-1) : then;
+  if (!last) return false;
+  if (ts.isThrowStatement(last)) return true;
+  const given = ts.isReturnStatement(last) && bare(last.expression);
+  return ts.isReturnStatement(last) && !(given && (ts.isJsxElement(given) || ts.isJsxSelfClosingElement(given) || ts.isJsxFragment(given)));
+}
 const inLoop = (node) => ts.isForStatement(node.parent) && node.parent.condition === node;
 
 // ---- The code that holds one ----
@@ -183,7 +206,9 @@ function snippetOf({ here, node }) {
 function rulesIn(code, file) {
   const here = code.at(file), rules = [];
   if (!here) return rules;
-  const add = (node, what, name, given, said, { at = null, match = null, plain = true } = {}) => rules.push({ key: `${around(node).join(" > ")}|${what}`, name: capital(name), value: given, said, place: at ?? { here, node }, match, plain, within: unitOf(node) });
+  const unread = rules.unread = new Set();
+  // cut: what two values are the same by, where how they read isn't it
+  const add = (node, what, name, given, said, { at = null, match = null, plain = true, ...more } = {}) => { const scope = around(node).join(" > "); rules.push({ key: `${scope}|${what}`, scope, what, name: capital(name), value: given, said, place: at ?? { here, node }, match, plain, within: unitOf(node), cut: given, ...more }); };
 
   // file.size > MAX_UPLOAD
   function comparison(node) {
@@ -191,6 +216,8 @@ function rulesIn(code, file) {
     if (!sign || inLoop(node)) return;
     const [a, b] = [code.valueOf(here, node.left), code.valueOf(here, node.right)];
     const left = typeof a?.value === "number", right = typeof b?.value === "number";
+    // With what only the running app knows: it had a limit all the same
+    if (!left && !right) for (const one of [node.left, node.right]) unread.add(`${around(node).join(" > ")}|${squash(one.getText(here.source))}`);
     if (left === right) return;
     const limit = left ? a : b, op = left ? FLIPPED[sign] : sign;
     let of = squash((left ? node.right : node.left).getText(here.source)), unit = null;
@@ -198,14 +225,57 @@ function rulesIn(code, file) {
     const divided = /\s*\/\s*(?:\(?\s*1024\s*(?:\*|\/)\s*1024\s*\)?|1048576|1e6|1_?000_?000)\s*\)?$/.exec(of);
     if (divided) { of = of.slice(0, divided.index).replace(/^\(+/, ""); unit = "MB"; }
     if (of.length > 80 || /^[\d"'`]/.test(of)) return;
-    // The call round a thing is how it is counted: Number(form.price)
-    const subject = wordsOf(of.replace(/\(\)|[?!]/g, "").replace(/^(?:Number|parseInt|parseFloat|String|Math\.\w+)\((.*?)(?:,\s*10)?\)$/, "$1").replace(/\.length$/, (_, at, whole) => (/[^s]s$/.test(whole.slice(0, at)) ? "" : " length")).replace(/^(?:this|props|state|data|values|form|formData|input|e|event)\./, ""));
-    const called = limit.name ? wordsOf(limit.name) : null;
+    const subject = subjectOf(of), called = limit.name ? wordsOf(limit.name) : null;
     if (UNMET.test(`${subject} ${called ?? ""}`) || /\(|=>|[&|?:]/.test(subject) || !/[a-z]{2}/.test(subject)) return;
-    // A number so small that it asks whether there is any
-    if (!called && [-1, 0, 1].includes(limit.value)) return;
     const { name, text } = measured(called ?? `${subject} limit`, limit.value, unit, `${subject} ${called ?? ""}`);
-    add(node, `${of} ${op}`, name, text, "limit", { at: limit.at, plain: !limit.pattern });
+    // > 5 and <= 5 part the same numbers, and so do > 5 and >= 6
+    const over = op === ">" || op === "<=";
+    add(node, of, name, text, "limit", {
+      at: limit.at, plain: !limit.pattern, op, over, cut: Number.isInteger(limit.value) ? limit.value + (over ? 0.5 : -0.5) : `${limit.value}${over ? "+" : "-"}`,
+      // A number so small asks whether there is any: no limit, unless it was or became one
+      quiet: !called && [-1, 0, 1].includes(limit.value), sided: refuses(node), subject: of,
+    });
+  }
+  // The call round a thing is how it is counted: Number(form.price)
+  function subjectOf(of) {
+    return wordsOf(of.replace(/\(\)|[?!]/g, "").replace(/^(?:Number|parseInt|parseFloat|String|Math\.\w+)\((.*?)(?:,\s*10)?\)$/, "$1").replace(/\.length$/, (_, at, whole) => (/[^s]s$/.test(whole.slice(0, at)) ? "" : " length")).replace(/^(?:this|props|state|data|values|form|formData|input|e|event)\./, ""));
+  }
+  // user.role !== "admin", ["admin", "owner"].includes(user.role): all that
+  // one function asks of one thing is one rule
+  function who(node, of, values) {
+    const subject = subjectOf(of);
+    if (of.length > 80 || !WHO.test(subject) || CHAT.test(subject) || values.some((v) => NOT_WHO.test(v)) || /\(|=>|[&|?:]/.test(subject)) return;
+    // A plan picked on the page, and not the one somebody is on
+    if (/^(?:plan|tier)$/.test(subject) && !(ts.isBinaryExpression(node) && refuses(node))) return;
+    asked(node, of, `${subject} checked`, values);
+  }
+  function asked(node, what, name, values) {
+    const key = `${around(node).join(" > ")}|who ${what}`, before = rules.find((rule) => rule.key === key), all = [...new Set([...before?.all ?? [], ...values])];
+    if (!values.length) { unread.add(key); return; }
+    if (before) Object.assign(before, { all, value: all.join(", "), cut: [...all].sort().join("\n") });
+    else add(node, `who ${what}`, name, all.join(", "), "limit", { all, cut: [...all].sort().join("\n"), sided: true, subject: what });
+  }
+  const textsIn = (node) => { const list = bare(node), one = code.valueOf(here, list); return typeof one?.value !== "string" ? (list && ts.isPropertyAccessExpression(list) && ts.isIdentifier(list.expression) && /^[A-Z]/.test(list.expression.text) ? [list.name.text] : []) : one.at.node && ts.isArrayLiteralExpression(one.at.node) ? one.value.split(", ") : [one.value]; };
+  function equality(node) {
+    if (![K.EqualsEqualsEqualsToken, K.EqualsEqualsToken, K.ExclamationEqualsEqualsToken, K.ExclamationEqualsToken].includes(node.operatorToken.kind)) return;
+    for (const [one, other] of [[node.left, node.right], [node.right, node.left]]) if (ts.isIdentifier(bare(one)) || ts.isPropertyAccessExpression(bare(one))) who(node, squash(one.getText(here.source)), textsIn(other));
+  }
+  function asksWho(node) {
+    const call = node.expression, name = ts.isIdentifier(call) ? call.text : ts.isPropertyAccessExpression(call) ? call.name.text : "";
+    if (name === "includes" && ts.isPropertyAccessExpression(call) && node.arguments.length === 1) {
+      // Either way round: user.roles.includes("admin")
+      who(node, squash(node.arguments[0].getText(here.source)), textsIn(call.expression));
+      who(node, squash(call.expression.getText(here.source)), textsIn(node.arguments[0]));
+    } else if (ASKS_WHO.test(name) || (name === "can" && node.arguments.length)) asked(node, name, /permission|^can$/i.test(name) ? "permission checked" : "role checked", node.arguments.flatMap(textsIn));
+  }
+  // <RequireRole role="admin">, never role="button" of a plain tag
+  function gate(tag) {
+    const kind = tag.tagName.getText(here.source);
+    if (/^[a-z]/.test(kind)) return;
+    for (const p of tag.attributes.properties) if (ts.isJsxAttribute(p) && p.initializer) {
+      const name = p.name.getText(here.source);
+      if (GIVES_WHO.test(name) || (GATE.test(kind) && /^(?:role|permission)$/.test(name))) asked(tag, `${kind} ${name}`, `${wordsOf(name).replace(/^(?:allowed|required?) /, "")} checked`, textsIn(ts.isStringLiteral(p.initializer) ? p.initializer : p.initializer.expression));
+    }
   }
   function measured(called, value, unit, about) {
     let name = called;
@@ -216,16 +286,26 @@ function rulesIn(code, file) {
   }
 
   // notes: z.string(), with no limit of its own: "none", for the version that
-  // gives it one. The whole chain is written there, so none is certain
-  function unlimited(node) {
+  // gives it one, whether it has to be given, and what it may be. The whole
+  // chain is written there, so none is certain
+  const HAS = { max: /^(?:max|lt|lte|length|negative|nonpositive)$/, min: /^(?:min|gt|gte|length|nonempty|positive|nonnegative)$/ };
+  function schemaField(node) {
     if (ts.isPropertyAccessExpression(node.parent) || !ts.isPropertyAssignment(node.parent)) return;
     const calls = [];
-    let at = node;
-    while (ts.isCallExpression(at) && ts.isPropertyAccessExpression(at.expression)) { calls.push(at.expression.name.text); at = at.expression.expression; }
-    if (!ts.isIdentifier(at) || at.text !== "z" || !["string", "number"].includes(calls.at(-1)) || calls.some((name) => /^(?:max|lt|lte|length|pipe|transform|and|or)$/.test(name))) return;
-    const path = [], words = wordsOf(node.parent.name.getText(here.source).replace(/["']/g, ""));
+    let at = node, first = null;
+    while (ts.isCallExpression(at) && ts.isPropertyAccessExpression(at.expression)) { calls.push(at.expression.name.text); first = at; at = at.expression.expression; }
+    if (!ts.isIdentifier(at) || at.text !== "z" || !first) return;
+    const path = [], words = wordsOf(node.parent.name.getText(here.source).replace(/["']/g, "")), about = calls.at(-1);
     for (let up = node.parent; up; up = up.parent) if (ts.isPropertyAssignment(up) || ts.isVariableDeclaration(up)) path.unshift(up.name.getText(here.source));
-    if (!UNMET.test(words)) add(node, `${path.join(".")} max`, `${words} max${calls.at(-1) === "string" ? " length" : ""}`, "none", "limit", { at: { here, node } });
+    const place = { at: { here, node } };
+    if (!calls.some((name) => /^(?:pipe|transform|and|or|preprocess|catch)$/.test(name))) add(node, `${path.join(".")} required`, words, calls.some((name) => /^(?:optional|nullish|default)$/.test(name)) ? "optional" : "required", "field", place);
+    if (about === "enum") {
+      const given = code.valueOf(here, first.arguments[0]);
+      if (typeof given?.value === "string") add(node, `${path.join(".")} choices`, `${words} choices`, given.value, "field", { at: given.at });
+      return;
+    }
+    if (!["string", "number", "array"].includes(about) || UNMET.test(words) || calls.some((name) => /^(?:pipe|transform|and|or)$/.test(name))) return;
+    for (const rule of ["min", "max"]) if (!calls.some((name) => HAS[rule].test(name))) add(node, `${path.join(".")} ${rule}`, `${words} ${rule}${{ string: " length", array: " items" }[about] ?? ""}`, "none", "limit", place);
   }
   // z.string().max(10): the thing is the property it is given to
   function validator(node) {
@@ -335,53 +415,117 @@ function rulesIn(code, file) {
   }
 
   (function walk(node) {
-    if (ts.isBinaryExpression(node)) comparison(node);
-    else if (ts.isCallExpression(node)) { validator(node); unlimited(node); registered(node); redirect(node); }
-    else if (ts.isJsxSelfClosingElement(node)) { jsxField(node); link(node, null); }
-    else if (ts.isJsxElement(node)) { jsxField(node.openingElement); link(node.openingElement, node); }
+    if (ts.isBinaryExpression(node)) { comparison(node); equality(node); }
+    else if (ts.isCallExpression(node)) { validator(node); schemaField(node); asksWho(node); registered(node); redirect(node); }
+    else if (ts.isJsxSelfClosingElement(node)) { jsxField(node); gate(node); link(node, null); }
+    else if (ts.isJsxElement(node)) { jsxField(node.openingElement); gate(node.openingElement); link(node.openingElement, node); }
     ts.forEachChild(node, walk);
   })(here.source);
   return rules;
 }
 
-// One of each key: the same limit asked twice is one, and two that differ
-// under one key can't be told apart
-function byKey(rules) {
-  const found = new Map();
-  for (const rule of rules) {
-    const was = found.get(rule.key);
-    found.set(rule.key, was === undefined ? rule : was && was.value === rule.value ? was : null);
-  }
-  return found;
+// ---- Which rule is which ----
+const alike = (a, b) => a.cut === b.cut;
+const rootOf = (rule) => /^[A-Za-z_$][\w$]*/.exec(rule.subject ?? "")?.[0] ?? null;
+const grouped = (rules, key) => { const by = new Map(); for (const rule of rules) (by.get(key(rule)) ?? by.set(key(rule), []).get(key(rule))).push(rule); return by; };
+// What a file's functions are called, and what each hands to which call
+function shapeOf(here) {
+  const scopes = new Set([""]), calls = new Map(), names = new Set();
+  (function walk(node) {
+    if (ts.isIdentifier(node)) names.add(node.text);
+    if (ts.isFunctionLike(node) || ts.isClassDeclaration(node)) { const first = node.body ?? node.members?.[0]; if (first) scopes.add(around(ts.isBlock(first) ? first : { parent: node }).join(" > ")); }
+    if (ts.isCallExpression(node)) {
+      const scope = around(node).join(" > "), of = calls.get(scope) ?? calls.set(scope, new Map()).get(scope), name = squash(node.expression.getText(here.source));
+      const given = of.get(name) ?? of.set(name, new Set()).get(name);
+      for (const arg of node.arguments) (function inner(at) { if (ts.isFunctionLike(at)) return; if (ts.isIdentifier(at)) given.add(at.text); ts.forEachChild(at, inner); })(arg);
+    }
+    ts.forEachChild(node, walk);
+  })(here.source);
+  return { scopes, calls, names };
+}
+// Whether one version hands what a rule is about to a call the other doesn't
+// make: the rule may live on in there
+function handed(rule, mine, other) {
+  const root = rootOf(rule), of = other.calls.get(rule.scope), had = mine.calls.get(rule.scope);
+  return [...of ?? []].some(([name, given]) => given.has(root) && !had?.get(name)?.has(root));
 }
 
 // before, after: { text(file), resolve(from, name) } of each version. Returns
 // what reads one file's: [{ file, kind, name, before, after, code, match?,
 // plain? }], in the order they stand in the code. code: the lines that hold
-// it in each version (snippetOf); match: what it is on each page. A file
-// takes some milliseconds
+// it in each version (snippetOf), of one that came or went the one side's;
+// match: what it is on each page. A file takes some milliseconds. Once every
+// file is read, .settled(rules) leaves out those that only moved between them
 export function rulesReader(before, after) {
-  const [was, now] = [codeOf(before), codeOf(after)];
-  return (file) => {
-    const a = byKey(rulesIn(was, file)), b = byKey(rulesIn(now, file)), seen = new Set(), changed = [];
-    for (const [key, rule] of b) {
-      const old = a.get(key);
-      if (!old || !rule || old.value === rule.value) continue;
-      const one = { file, kind: rule.said, name: rule.name, before: old.value, after: rule.value };
-      const said = JSON.stringify(one);
-      if (seen.has(said)) continue;
-      seen.add(said);
-      one.code = { before: snippetOf(old.place), after: snippetOf(rule.place) };
-      if (old.match || rule.match) one.match = { before: old.match, after: rule.match };
-      if (!old.plain || !rule.plain) one.plain = false;
-      // Where it is, for the pages that use that part of the file; no part of what is said
-      Object.defineProperty(one, "within", { value: rule.within, enumerable: false });
-      changed.push(one);
+  const [was, now] = [codeOf(before), codeOf(after)], came = [], went = [];
+  const nameOf = (rule) => `${rule.name}\n${rule.cut}`;
+  function read(file) {
+    const A = rulesIn(was, file), B = rulesIn(now, file), pairs = new Map();
+    // The same rule asked twice is one, and one that is as it was is no news
+    const once = (rules) => [...new Map(rules.map((rule) => [`${rule.key}\n${rule.cut}`, rule])).values()];
+    let left = once(A), right = once(B);
+    const drop = (a, b) => { if (a) left = left.filter((x) => x !== a); if (b) right = right.filter((x) => x !== b); };
+    const pair = (a, b) => { drop(a, b); if (!alike(a, b) && !(a.quiet && b.quiet)) pairs.set(b, a); };
+    const both = (key, may = () => true) => {
+      const as = grouped(left, key), bs = grouped(right, key);
+      for (const [k, list] of as) { const [a, ...others] = list, [b, ...more] = bs.get(k) ?? []; if (b && !others.length && !more.length && may(a, b)) pair(a, b); }
+    };
+    for (const a of left) { const b = right.find((x) => x.key === a.key && alike(a, x)); if (b) drop(a, b); }
+    both((rule) => rule.key);
+    // Two limits of one thing: the least it may be, and the most
+    both((rule) => `${rule.key}\n${rule.op ? rule.op[0] : ""}`);
+    // Two that can't be told apart: neither is said
+    for (const key of left.map((rule) => rule.key)) if (right.some((rule) => rule.key === key)) { left = left.filter((rule) => rule.key !== key); right = right.filter((rule) => rule.key !== key); }
+    if (left.length || right.length) {
+      const [mine, its] = [was.at(file), now.at(file)].map((here) => here && shapeOf(here));
+      if (mine && its) {
+        // Moved within the file as it is
+        for (const a of left) { const b = right.find((x) => x.what === a.what && alike(a, x)); if (b) drop(a, b); }
+        // In a function called something else now
+        both((rule) => rule.what, (a, b) => !its.scopes.has(a.scope) && !mine.scopes.has(b.scope));
+        // Of a thing called something else now
+        const renamed = (a, b) => rootOf(a) && rootOf(b) && !its.names.has(rootOf(a)) && !mine.names.has(rootOf(b));
+        both((rule) => `${rule.scope}\n${rule.op ? rule.op[0] : rule.key}\n${rule.op ? rule.subject.slice(rootOf(rule)?.length ?? 0) : ""}`, (a, b) => !!a.op && !!b.op && renamed(a, b));
+        for (const [rules, there, own, others, all] of [[left, its, mine, B, went], [right, mine, its, A, came]]) for (const rule of rules) {
+          if (!rule.sided || rule.quiet || !there.scopes.has(rule.scope) || others.unread.has(rule.key) || handed(rule, own, there)) continue;
+          // What one version alone has a name for may be the same, asked another way
+          const instead = INSTEAD[rule.op ? "limit" : "who"];
+          if ([...there.names].some((name) => !own.names.has(name) && instead.test(name))) continue;
+          // What was written another way before may have been the same limit
+          if (rule.op && there.names.has(rootOf(rule)) === false && own.names.has(rootOf(rule)) && rules === left) continue;
+          all.push({ file, rule });
+        }
+      }
     }
+    // Every rule only one side has, for what moved to or from another file
+    lone.went.push(...left.map(nameOf)); lone.came.push(...right.map(nameOf));
+
+    const changed = [], seen = new Set();
+    const tell = (old, rule) => {
+      const { said, name, plain, within } = rule ?? old;
+      // Where only the boundary moved, or it too, in words
+      const worded = old?.op && rule?.op && old.over !== rule.over, text = (x) => (!x ? "none" : !worded ? x.value : { ">": `more than ${x.value}`, ">=": `${x.value} or more`, "<": `less than ${x.value}`, "<=": `${x.value} or less` }[x.op]);
+      const one = { file, kind: said, name, before: text(old), after: text(rule) }, key = JSON.stringify(one);
+      if (seen.has(key)) return;
+      seen.add(key);
+      one.code = { ...(old ? { before: snippetOf(old.place) } : {}), ...(rule ? { after: snippetOf(rule.place) } : {}) };
+      if (old?.match || rule?.match) one.match = { before: old?.match ?? null, after: rule?.match ?? null };
+      if (plain === false || old?.plain === false) one.plain = false;
+      // Where it is, for the pages that use that part of the file; no part of what is said
+      Object.defineProperty(one, "within", { value: within, enumerable: false });
+      if (!old || !rule) Object.defineProperty(one, "lone", { value: [old ? "came" : "went", nameOf(old ?? rule)], enumerable: false });
+      changed.push(one);
+    };
+    const news = new Set(came.filter((x) => x.file === file).map((x) => x.rule));
+    for (const rule of once(B)) if (pairs.has(rule)) tell(pairs.get(rule), rule); else if (news.has(rule)) tell(null, rule);
+    for (const { file: of, rule } of went) if (of === file) tell(rule, null);
     return changed;
-  };
+  }
+  const lone = { came: [], went: [] };
+  read.settled = (rules) => rules.filter((rule) => !rule.lone || !lone[rule.lone[0]].includes(rule.lone[1]));
+  return read;
 }
-export const rulesBetween = (files, before, after) => files.flatMap(rulesReader(before, after));
+export const rulesBetween = (files, before, after) => { const read = rulesReader(before, after); return read.settled(files.flatMap(read)); };
 
 // The constants a file gives to others that aren't the same in both, for
 // whoever uses them has another rule: told from the file alone

@@ -418,7 +418,7 @@ export function changesBetween(before, after, { pixels = null, areas = [] } = {}
       say(part.p < 0 ? part : around(B, part), { part, how: "because", ...line, ...(tiny ? { boxes: [place], places: true } : {}) });
     }
   };
-  for (const { part, boxes } of unsaid(A, B, told, pixels)) for (const { was, now } of boxes) because(explain(now, was, part), { was, now });
+  for (const { part, boxes } of unsaid(A, B, told, pixels, areas)) for (const { was, now } of boxes) because(explain(now, was, part), { was, now });
   // The pictures differ and no part said why
   if (!groups.size) for (const area of boxesOf(areas)) because(explain(area, area, null), { was: area, now: area });
 
@@ -476,7 +476,7 @@ const count = (container, kind) => { let n = 0; const visit = (part) => { for (c
 // before a box). Each small square of the page is the innermost part's there,
 // and is looked at only where nothing that moved, changed, came or went is
 // over it on either side
-function unsaid(A, B, told, pixels) {
+function unsaid(A, B, told, pixels, areas) {
   if (!pixels || told.has(B[0])) return [];
   const { a, b, width, height } = pixels, { across, down, each: eachSquare } = squaresOf(pixels), found = new Map();
   // How far it stands from where it stood, in whole pixels, or null
@@ -506,6 +506,8 @@ function unsaid(A, B, told, pixels) {
     }
     return squares;
   };
+  // What is drawn on the page itself, where no part is: each place apart
+  const bare = new Map();
   const before = over(A), after = over(B), owner = new Int32Array(across * down).fill(-1);
   for (const [n, part] of B.entries()) eachSquare(part.b, (k) => { owner[k] = n; });
   const clear = (squares, x, y, code) => {
@@ -516,7 +518,7 @@ function unsaid(A, B, told, pixels) {
   for (let j = 1; j < down - 1; j++) for (let i = 1; i < across - 1; i++) {
     const k = j * across + i, n = owner[k];
     // A square on an edge belongs to two
-    if (n < 1 || [k - 1, k + 1, k - across, k + across].some((m) => owner[m] !== n)) continue;
+    if (n < 0 || [k - 1, k + 1, k - across, k + across].some((m) => owner[m] !== n)) continue;
     const part = B[n], by = shift(part), [x0, y0] = [i * BLOCK, j * BLOCK];
     if (!by || !clear(after, x0, y0, codeOf(by)) || !clear(before, x0 + by[0], y0 + by[1], codeOf(by))) continue;
     let differ = 0;
@@ -525,10 +527,12 @@ function unsaid(A, B, told, pixels) {
       if (differs(a, ((y + by[1]) * width + x + by[0]) * 4, b, (y * width + x) * 4, CLEAR.channel)) differ++;
     }
     if (differ <= CLEAR.pixels) continue;
-    const box = found.get(part) ?? found.set(part, [i, j, i, j]).get(part);
+    const at = n ? part : areas.find(({ x, y, w, h }) => x < x0 + BLOCK && x0 < x + w && y < y0 + BLOCK && y0 < y + h), all = n ? found : bare;
+    if (!at) continue;
+    const box = all.get(at) ?? all.set(at, [i, j, i, j]).get(at);
     box[0] = Math.min(box[0], i); box[2] = Math.max(box[2], i); box[3] = j;
   }
-  return [...found].map(([part, [x0, y0, x1, y1]]) => {
+  return [...found, ...[...bare.values()].map((box) => [B[0], box])].map(([part, [x0, y0, x1, y1]]) => {
     const now = [x0 * BLOCK, y0 * BLOCK, (x1 - x0 + 1) * BLOCK, (y1 - y0 + 1) * BLOCK], [dx, dy] = shift(part);
     return { part, boxes: [{ was: [now[0] + dx, now[1] + dy, now[2], now[3]], now }] };
   });

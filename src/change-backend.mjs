@@ -252,7 +252,8 @@ export function backendLines({ files, rules = [], migrated = false }) {
   const out = [];
   // Lines a rule has said already, on each side
   const said = { before: new Map(), after: new Map() };
-  for (const rule of rules) for (const side of ["before", "after"]) {
+  // One that came or went says there is a limit, not what happens at it
+  for (const rule of rules) if (rule.code?.before && rule.code.after) for (const side of ["before", "after"]) {
     const at = rule.code?.[side];
     if (!at?.mark) continue;
     const lines = said[side].get(at.file) ?? said[side].set(at.file, new Set()).get(at.file), nth = (pos) => at.line - 1 + at.text.slice(0, pos).split("\n").length - 1;

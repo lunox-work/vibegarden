@@ -31,8 +31,9 @@ const MAX_FILES = 400, MAX_USERS = 60;
 // How rules are read: up by one when what is kept of a rule changes, so
 // those kept before are read again (2: the code that holds each, and what it
 // is on the page; 3: what its migrations do; 4: the code behind the pages, and which part
-// of a file a rule is in; 5: what that code means, and no key shown)
-const READ = 5;
+// of a file a rule is in; 5: what that code means, and no key shown; 6: limits
+// and checks that came or went, and who is let in)
+const READ = 6;
 // What a change with migrations says where the SQL reader isn't installed
 export const SQL_MISSING = "The database setup changed. It couldn’t be read here.";
 
@@ -308,11 +309,11 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
     }
     const rulesOf = rulesReader(...sides), rules = [];
     for (const file of [...new Set([...files.filter((f) => !same(f)), ...users])].sort(byText)) {
-      rules.push(...rulesOf(file).map((rule) => ({ ...rule, ...(rule.within ? { in: rule.within } : {}) })));
+      rules.push(...rulesOf(file));
       // The garden may live in the app's own dev server: never held for long
       await new Promise((go) => { setImmediate(go); });
     }
-    return rules;
+    return rulesOf.settled(rules).map((rule) => ({ ...rule, ...(rule.within ? { in: rule.within } : {}) }));
   }
 
   // What a change's rules were and are: [{ kind, name, before, after, file,

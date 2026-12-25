@@ -154,6 +154,28 @@ function overlaid({ a, b, width, height }, [x, y, w, h], was, p, q, most = 255) 
   }
   return both >= (both + one) * 0.8;
 }
+// Whether only the edges of what is drawn were smoothed otherwise: what is
+// solid on both has its colour still, and all that differs is beside it
+function smoothed({ a, b, width, height }, [x, y, w, h], was, p, q) {
+  const dx = whole(was[0] - x), dy = whole(was[1] - y), strong = (data, at, { back, strength }) => apart(data, at, back, 0, strength * 0.75);
+  const solid = (i, j) => (i + dx >= 0 && i + dx < width && j + dy >= 0 && j + dy < height && strong(a, ((j + dy) * width + i + dx) * 4, p)) || (i >= 0 && i < width && j >= 0 && j < height && strong(b, (j * width + i) * 4, q));
+  const sums = [[0, 0, 0], [0, 0, 0]];
+  let n = 0;
+  for (let j = Math.max(0, whole(y), -dy); j < Math.min(height, y + h, height - dy); j++) for (let i = Math.max(0, whole(x), -dx); i < Math.min(width, x + w, width - dx); i++) {
+    const from = ((j + dy) * width + i + dx) * 4, to = (j * width + i) * 4;
+    if (strong(a, from, p) && strong(b, to, q)) { n++; for (let c = 0; c < 3; c++) { sums[0][c] += a[from + c]; sums[1][c] += b[to + c]; } continue; }
+    if (!apart(a, from, b, to, 16)) continue;
+    let beside = false;
+    for (let v = -1; v <= 1 && !beside; v++) for (let u = -1; u <= 1 && !beside; u++) beside = solid(i + u, j + v);
+    if (!beside) return false;
+  }
+  return n > 0 && !apart(sums[0].map((v) => v / n), 0, sums[1].map((v) => v / n), 0, 12);
+}
+// Whether one is the other's colour, only more or less of it on what is behind
+function sameHue(p, q) {
+  const [u, v] = [p, q].map(({ mean, back }) => mean.map((n, c) => n - back[c])), long = (w) => Math.hypot(...w);
+  return u.reduce((sum, n, c) => sum + n * v[c], 0) >= 0.97 * long(u) * long(v);
+}
 function seen(pixels, box, was, part) {
   const worded = !!part.x && part.k !== "field", size = `${whole(box[2])} × ${whole(box[3])} px`;
   if (!pixels) return `drawn otherwise, ${size}`;
@@ -166,7 +188,7 @@ function seen(pixels, box, was, part) {
   const still = Math.abs(box[0] - was[0]) < 1 && Math.abs(box[1] - was[1]) < 1;
   // The same words or shape in the same place and colour: only its edges were
   // smoothed otherwise by the browser, which nobody changed
-  if (p.n > 4 && q.n > 4 && !apart(p.back, 0, q.back, 0, 8) && Math.abs(p.strength - q.strength) <= 16 && !apart(p.mean, 0, q.mean, 0, 12) && overlaid(pixels, box, was, p, q, Math.min(p.strength, q.strength) / 2)) return null;
+  if (p.n > 4 && q.n > 4 && !apart(p.back, 0, q.back, 0, 8) && Math.abs(p.strength - q.strength) <= 16 && smoothed(pixels, box, was, p, q) && overlaid(pixels, box, was, p, q, Math.min(p.strength, q.strength) / 2)) return null;
   if (worded) {
     // Its words as a whole, not only the squares that differ
     const [m, n] = ink(part.b, part.with.b), by = still && like(m, n, 0.85) && slid(pixels, part.b);
@@ -179,6 +201,7 @@ function seen(pixels, box, was, part) {
   if (by) return moved(by);
   const over = overlaid(pixels, box, was, p, q);
   if (over && apart(p.back, 0, q.back, 0, 8)) return `background colour changed, ${size}`;
+  if (over && !sameHue(p, q)) return "colour changed";
   if (over && Math.abs(p.strength - q.strength) > 16) return q.strength > p.strength ? "stronger" : "fainter";
   if (over && apart(p.mean, 0, q.mean, 0, 12)) return "colour changed";
   return worded ? "words break into lines otherwise" : `drawn otherwise, ${size}`;
