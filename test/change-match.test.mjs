@@ -192,6 +192,24 @@ test("what no style explains is said from the pictures, never only that it looks
   assert.deepEqual(changesBetween(page(), page(), { areas }), [{ name: "Page", before: [0, 0, 1280, 800], after: [0, 0, 1280, 800], lines: [{ text: "Drawn otherwise, 16 × 16 px", before: [[8, 8, 16, 16]], after: [[8, 8, 16, 16]] }] }]);
 });
 
+test("a reason seen only at places too small to see marks each of them, not the whole part", () => {
+  const table = (m) => { const p = page(["box", [100, 100, 600, 300], { r: 8, b: [1, 1, 1, 1] }, [["table", [101, 101, 598, 298], {}, [["row", [101, 101, 598, 40], {}, [text("Name", 110)]]]]]]); if (m) { const box = p.parts[1]; p.styles.push({ ...p.styles[box.s], m }); box.s = p.styles.length - 1; } return p; };
+  const corners = [{ x: 96, y: 96, w: 8, h: 8 }, { x: 96, y: 392, w: 8, h: 8 }], line = (areas) => changesBetween(table(), table({ cut: 1 }), { areas })[0].lines;
+  const [one, ...more] = line(corners);
+  assert.equal(more.length, 0);
+  assert.match(one.text, /corners rounder$/i);
+  assert.deepEqual([one.before, one.after], [[[96, 96, 8, 8], [96, 392, 8, 8]], [[96, 96, 8, 8], [96, 392, 8, 8]]]);
+  // With somewhere larger among them, the part
+  assert.deepEqual(line([...corners, { x: 96, y: 200, w: 8, h: 120 }])[0].after, [[100, 100, 600, 300]]);
+});
+
+test("a shadow is said though it falls outside its part, and an item's own words are read", () => {
+  const under = [[20, 141, 120, 3, 225]], one = (h) => form(text("Hello", 60), button({ h }));
+  assert.deepEqual(said(changesBetween(one(""), one("0 1px 2px black"), { pixels: pixels([], under) })), ["Sign up: Button shadow added"]);
+  const item = (x) => form(["item", [20, 60, 300, 20], { x }]);
+  assert.deepEqual(said(changesBetween(item("3 seats"), item("3 seats, 1 free"))), ["Sign up: “3 seats” → “3 seats, 1 free”"]);
+});
+
 test("a header that changed says the same on every page", () => {
   const site = (link, body) => page(["header", [0, 0, 1280, 60], { n: "Site" }, [["link", [20, 20, 80, 20], { x: "Home" }], ["link", [120, 20, 80, 20], { x: "Plans" }], ...(link ? [["link", [220, 20, 80, 20], { x: link }]] : [])]], text(body, 100));
   const lines = ["One", "Two", "Three"].map((body) => JSON.stringify(changesBetween(site(null, body), site("Help", body))));

@@ -594,6 +594,29 @@ test("what changed stands in lines over the two pages, and a line lights its own
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 });
 
+test("a place too small to see is shown larger beside it: at once where nothing larger changed, else with its line", async (t) => {
+  const side = { as: "demo", html: "<p>Page", height: 800 }, corner = [272, 208, 8, 8], line = (text, box) => ({ text, before: [box], after: [box] });
+  const small = line("Table: top left corner drawn differently", corner), large = line("Colour changed", [100, 300, 400, 200]);
+  const glasses = (frame) => frame.locator(".changed-close").evaluateAll((all) => all.map((g) => [getComputedStyle(g).opacity === "1", !!g.querySelector("iframe[sandbox='']")]));
+  const opened = async (lines) => {
+    const { page } = await viewer(t, () => ({ viewport: { width: 1280, height: 800 }, before: side, after: side, boxes: [{ x: 272, y: 208, w: 8, h: 8 }], groups: [{ name: "Page", before: null, after: null, lines }], kind: "changed" }));
+    const frame = await openFirst(page, "guest");
+    await frame.getByRole("button", { name: small.text }).waitFor();
+    return { page, frame };
+  };
+  const shows = (page) => page.waitForFunction(() => { const all = [...document.querySelectorAll(".changed-close")]; return all.length === 2 && all.every((g) => getComputedStyle(g).opacity === "1" && g.querySelector("iframe")); });
+  const alone = await opened([small]);
+  await shows(alone.page);
+  assert.deepEqual(await glasses(alone.frame), [[true, true], [true, true]]);
+  // The place is in the middle of its glass
+  assert.deepEqual(await alone.frame.locator(".changed-close iframe").first().evaluate((f) => { const m = new DOMMatrix(getComputedStyle(f).transform); return [276 * m.a + m.e, 212 * m.d + m.f]; }), [0, 0]);
+  // Beside something larger it waits, its page not yet drawn
+  const both = await opened([large, small]);
+  assert.deepEqual(await glasses(both.frame), [[false, false], [false, false]]);
+  await both.frame.getByRole("button", { name: small.text }).hover();
+  await shows(both.page);
+});
+
 test("a change's card counts its pages, with none of their names and none of what changed", async (t) => {
   const { changes, roles } = withChanges(sampleGraph()), paths = ["/", "/pricing", "/blog", "/docs", "/login"];
   const one = { ...changes.find((x) => x.pages?.length), pages: paths, pagesBehind: [], byPage: Object.fromEntries(paths.map((p) => [p, { files: [] }])) };

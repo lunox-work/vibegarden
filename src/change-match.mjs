@@ -22,6 +22,8 @@ const WORDED = new Set(["heading", "button", "link", "field", "text"]);
 // many parts, in so many containers
 const SWEEPING = /^(?:colour changed|font changed|corners (?:rounder|squarer)|shadow (?:added|removed|changed))$/, SWEPT = { parts: 12, containers: 4 };
 const MANY = 4, STYLES = 3, MARKS = 40, GROUPS = 40, BLOCK = 8;
+// As far across as what the viewer shows larger (CLOSE, viewer/said.js)
+const SMALL = 40;
 const cut = (words, most = 40) => (words.length > most ? `${words.slice(0, most - 1).trimEnd()}…` : words);
 const quoted = (words, most) => `“${cut(words, most)}”`;
 // Two long ones from just before where they part, so the difference is read
@@ -176,13 +178,16 @@ function alikeAt(pixels, p, q, alone = null) {
 // ---- What differs in a pair ----
 const wider = (a, b, by = 0.5) => (Math.abs(a - b) < by ? 0 : b > a ? 1 : -1);
 const px = (n) => String(Math.round(n * 10) / 10);
+const shadowSaid = (s, t) => (!s.h ? "shadow added" : !t.h ? "shadow removed" : "shadow changed");
+const grown = ([x, y, w, h], by = 6) => [x - by, y - by, w + 2 * by, h + 2 * by];
 // As phrases, each what is said after the part's name
 // fonts: whether both pages were drawn in their own
 function phrasesOf(a, b, pixels, cover, fonts = true) {
   const said = [], s = a.style, t = b.style, worded = WORDED.has(a.k) && (a.x || b.x);
   // A small one's squares are its neighbours' too
   const large = a.k === "picture" && Math.min(a.b[2], a.b[3]) > 48, alike = alikeAt(pixels, a.b, b.b, large ? cover : null);
-  const words = worded && (a.x ?? "") !== (b.x ?? "");
+  // An item or a box may have words of its own too
+  const words = (worded || (a.x && b.x)) && a.k !== "picture" && (a.x ?? "") !== (b.x ?? "");
   if (a.k === "picture") {
     const size = wider(a.b[2], b.b[2], 2) || wider(a.b[3], b.b[3], 2), by = wider(a.b[2], b.b[2], 2) ? 2 : 3;
     if (size) said.push(`${size > 0 ? "larger" : "smaller"}, ${Math.round(a.b[by])} → ${Math.round(b.b[by])} px ${by === 2 ? "wide" : "high"}`);
@@ -194,7 +199,11 @@ function phrasesOf(a, b, pixels, cover, fonts = true) {
   }
   if (a.k === "page") return { said: alike === true || s.g === t.g ? [] : ["background colour changed"] };
   // Looks the same where it stands: whatever its styles say, nobody sees it
-  if (!words && alike === true) return { said };
+  if (!words && alike === true) {
+    // But for its shadow, which falls outside it
+    if (s.h !== t.h && alikeAt(pixels, grown(a.b), grown(b.b)) === false) said.push(shadowSaid(s, t));
+    return { said };
+  }
   if (a.k !== b.k) for (const kind of ["link", "button"]) {
     if (b.k === kind) said.push(`now a ${kind}`);
     else if (a.k === kind && b.k !== "button" && b.k !== "link") said.push(`no longer a ${kind}`);
@@ -213,7 +222,7 @@ function phrasesOf(a, b, pixels, cover, fonts = true) {
   if (background && !(t.g || t.i)) said.push("background removed");
   if (s.b.join() !== t.b.join()) said.push(!s.b.some(Boolean) ? "border added" : !t.b.some(Boolean) ? "border removed" : "border changed");
   if (wider(s.r, t.r, 1) && boxed(s) && boxed(t)) said.push(t.r > s.r ? "corners rounder" : "corners squarer");
-  if (s.h !== t.h) said.push(!s.h ? "shadow added" : !t.h ? "shadow removed" : "shadow changed");
+  if (s.h !== t.h) said.push(shadowSaid(s, t));
   if (wider(s.o, t.o, 0.05)) said.push(t.o > s.o ? "stronger" : "fainter");
   const inside = (x) => x.d.reduce((sum, n) => sum + n, 0);
   if (boxed(s) && boxed(t) && wider(inside(s), inside(t), 2)) said.push(inside(t) > inside(s) ? "more space inside" : "less space inside");
@@ -396,13 +405,22 @@ export function changesBetween(before, after, { pixels = null, areas = [] } = {}
   // What differs with nothing said of it
   for (const container of redesigned) told.add(container);
   const fonts = !before.nofonts && !after.nofonts, explain = (box, was, part) => reasonsAt({ A, B, pixels, fonts, styles: [before.styles, after.styles], phrases: (a, b, look = true) => phrasesOf(a, b, look ? pixels : null, null, fonts).said }, box, was, part);
-// Nothing twice of one part: what is said of it already is the reason
-  const because = (reasons) => {
-    for (const { part, ...line } of reasons) if (![...groups.values()].flat().some((x) => x.now === part || (x.part === part && x.how === "because" && x.said.join() === line.said.join()))) say(part.p < 0 ? part : around(B, part), { part, how: "because", ...line });
+  // Nothing twice of one part: what is said of it already is the reason. One
+  // seen only at places too small to see is marked there, each of them, and
+  // not all over the part: the viewer shows such a place larger
+  const small = ([, , w, h]) => Math.max(w, h) <= SMALL;
+  const because = (reasons, place) => {
+    for (const { part, ...line } of reasons) {
+      const lines = [...groups.values()].flat(), same = lines.find((x) => x.part === part && x.how === "because" && x.said.join() === line.said.join());
+      if (same) { if (same.places && small(place.was) && small(place.now)) same.boxes.push(place); else if (same.places) { delete same.boxes; delete same.places; } continue; }
+      if (lines.some((x) => x.now === part)) continue;
+      const tiny = !line.boxes && small(place.was) && small(place.now) && !small(part.b);
+      say(part.p < 0 ? part : around(B, part), { part, how: "because", ...line, ...(tiny ? { boxes: [place], places: true } : {}) });
+    }
   };
-  for (const { part, boxes } of unsaid(A, B, told, pixels)) for (const { was, now } of boxes) because(explain(now, was, part));
+  for (const { part, boxes } of unsaid(A, B, told, pixels)) for (const { was, now } of boxes) because(explain(now, was, part), { was, now });
   // The pictures differ and no part said why
-  if (!groups.size) for (const area of boxesOf(areas)) because(explain(area, area, null));
+  if (!groups.size) for (const area of boxesOf(areas)) because(explain(area, area, null), { was: area, now: area });
 
   const nameOf = (container) => {
     if (container.p < 0 || container.k === "main") return NOUN.page;

@@ -7,6 +7,7 @@ Since then (24 December 2026): a line with a place on the two pages has that out
 Since then (24 December 2026): "Looks different here" is gone. A place no line explains is looked into (`src/change-reasons.mjs`): rarer styles, words styled in their line, what `::before` and `::after` draw, where it stands and its size, then what the pictures show. A place where only the smoothing of an edge differs is no change.
 Since then (24 December 2026): one that moved in a part that stayed where it was, such as a heading in its table cell, says how far, where it only looked different.
 Since then (24 December 2026): the card of a change says none of these lines, at rest or opened, nor its files or its commit's number; they are over the two pages. The commit is an icon in the time's place while that is pointed at.
+Since then (24 December 2026): a place of at most 40 px is shown five times larger in a glass beside it, at once where nothing larger changed, else with its line. A reason seen only at places that small marks each of them, and not the whole part.
 
 A change opens as Before and After with boxes over what differs. The boxes don't say what happened, a page that is new is left out, and a rule the page doesn't print (an upload limit) never shows. This design gives every change a kind and says it in a line:
 
