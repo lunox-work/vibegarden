@@ -13,10 +13,13 @@ import { NOTES_FOLDER } from "./change-notes.mjs";
 const START = "<!-- vibegarden:changes:start -->", END = "<!-- vibegarden:changes:end -->";
 const OLD_START = "<!-- vibegarden:start -->", OLD_END = "<!-- vibegarden:end -->";
 
-// at: the app's folder from the repository's top, "" for the repository's own
+// at: the app's folder from the repository's top, "" for the repository's own.
+// Laid out as Prettier leaves it, so that an app that formats its Markdown and
+// a later init don't undo each other
 export function instruction(at = "") {
   const folder = `${at ? `${at}/` : ""}${NOTES_FOLDER}/`;
   return `${START}
+
 ## Write down what you change (Vibegarden)
 
 When you change what this app does or shows, finish by writing one new file, \`${folder}<date>-<a few words>.json\`, before you commit. The person reads it in Vibegarden, beside the pages before and after.
@@ -25,8 +28,20 @@ When you change what this app does or shows, finish by writing one new file, \`$
 {
   "version": 1,
   "lines": [
-    { "kind": "logic", "page": "/checkout", "says": "Free delivery starts at $50, was $75", "file": "src/cart/delivery.ts", "code": "subtotal >= 50" },
-    { "kind": "visual", "page": "/checkout", "says": "A bar shows how far the cart is from free delivery", "file": "src/cart/DeliveryBar.tsx", "code": "<DeliveryBar left={50 - subtotal} />" }
+    {
+      "kind": "logic",
+      "page": "/checkout",
+      "says": "Free delivery starts at $50, was $75",
+      "file": "src/cart/delivery.ts",
+      "code": "subtotal >= 50"
+    },
+    {
+      "kind": "visual",
+      "page": "/checkout",
+      "says": "A bar shows how far the cart is from free delivery",
+      "file": "src/cart/DeliveryBar.tsx",
+      "code": "<DeliveryBar left={50 - subtotal} />"
+    }
   ]
 }
 \`\`\`
@@ -36,6 +51,7 @@ When you change what this app does or shows, finish by writing one new file, \`$
 - \`file\` and \`code\`: the file, and a short piece copied exactly from a line you changed. For something you removed, copy the code that went. A line whose code isn't in the change is left out.
 - \`page\`: the page's route. Leave it out where no page shows it.
 - Write none for a refactor, tests, docs or formatting. Don't edit older files there. Never put a key, a password or personal data in one.
+
 ${END}`;
 }
 

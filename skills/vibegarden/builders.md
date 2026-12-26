@@ -58,6 +58,7 @@ It installs vibegarden with the project's package manager, then edits the config
 
 ````md
 <!-- vibegarden:changes:start -->
+
 ## Write down what you change (Vibegarden)
 
 When you change what this app does or shows, finish by writing one new file, `.vibegarden/changes/<date>-<a few words>.json`, before you commit. The person reads it in Vibegarden, beside the pages before and after.
@@ -66,8 +67,20 @@ When you change what this app does or shows, finish by writing one new file, `.v
 {
   "version": 1,
   "lines": [
-    { "kind": "logic", "page": "/checkout", "says": "Free delivery starts at $50, was $75", "file": "src/cart/delivery.ts", "code": "subtotal >= 50" },
-    { "kind": "visual", "page": "/checkout", "says": "A bar shows how far the cart is from free delivery", "file": "src/cart/DeliveryBar.tsx", "code": "<DeliveryBar left={50 - subtotal} />" }
+    {
+      "kind": "logic",
+      "page": "/checkout",
+      "says": "Free delivery starts at $50, was $75",
+      "file": "src/cart/delivery.ts",
+      "code": "subtotal >= 50"
+    },
+    {
+      "kind": "visual",
+      "page": "/checkout",
+      "says": "A bar shows how far the cart is from free delivery",
+      "file": "src/cart/DeliveryBar.tsx",
+      "code": "<DeliveryBar left={50 - subtotal} />"
+    }
   ]
 }
 ```
@@ -77,6 +90,7 @@ When you change what this app does or shows, finish by writing one new file, `.v
 - `file` and `code`: the file, and a short piece copied exactly from a line you changed. For something you removed, copy the code that went. A line whose code isn't in the change is left out.
 - `page`: the page's route. Leave it out where no page shows it.
 - Write none for a refactor, tests, docs or formatting. Don't edit older files there. Never put a key, a password or personal data in one.
+
 <!-- vibegarden:changes:end -->
 ````
 
