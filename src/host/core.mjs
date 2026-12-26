@@ -160,6 +160,7 @@ export function createHost({
     // the person asked a copy for
     copiesAhead: () => garden.comparedAhead?.() ?? [],
     reads: () => garden.state?.settings?.reads ?? [],
+    notes: () => garden.state?.settings?.changes !== "deterministic",
     scan: () => garden.state?.scan ?? null,
     push: () => tellCompared(),
     // There is a tree: the newest change is compared beside its pictures

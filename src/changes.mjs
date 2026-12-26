@@ -18,6 +18,7 @@ import { commitUrl, frameFiles, importsReader, layoutsIn, originOf, pageFiles, w
 import { backendParts, pageParts } from "./behind.mjs";
 import { archiveBlob, readArchive, readBlob, readBlobBytes, stableJson } from "./archive.mjs";
 import { resolveImport } from "./routes/imports.mjs";
+import { isNote } from "./change-notes.mjs";
 import { byText, listed, writeWhole } from "./util.mjs";
 import { readWorking } from "./working-tree.mjs";
 
@@ -493,12 +494,14 @@ export async function buildChanges({ app, scan, dir, limit = MAX_STEPS }) {
   // its own here: left in, it would land on the first step in the window
   // that touches its file and take that file off the commit's row
   const turns = (await turnsOf(dir, sessions, more ? since - SKEW_MS : -Infinity, hooked)).sort((a, b) => a.promptAt - b.promptAt || byText(a.id, b.id));
+  // What the agent wrote of a change (src/change-notes.mjs) goes with it, and is none of its files
+  for (const of of [...steps, ...turns]) { of.notes = of.files.filter((f) => isNote(f.path)); if (of.notes.length) of.files = of.files.filter((f) => !isNote(f.path)); }
   const editing = turns.filter((t) => t.files.length);
 
   // Every blob a check needs: each step's files, and each turn's starting
   // files, with the rest its checkpoint holds, at every step (for its base)
   const pairs = [];
-  for (const s of steps) for (const f of s.files) pairs.push([s.sha, f.path]);
+  for (const s of steps) for (const f of [...s.files, ...s.notes]) pairs.push([s.sha, f.path]);
   for (const t of editing) for (const path of new Set([...t.files.map((f) => f.path), ...Object.keys(t.prompt.snapshot)])) for (const s of steps) pairs.push([s.sha, path]);
   const blob = await blobsAt(app, prefix, [...new Map(pairs.map((p) => [p.join("\0"), p])).values()]);
   const at = (sha, path) => blob.get(`${sha}\0${path}`) ?? null;
@@ -584,6 +587,21 @@ export async function buildChanges({ app, scan, dir, limit = MAX_STEPS }) {
     return { base: base.sha, files, ...(sides.size ? { before: Object.fromEntries([...sides].sort(([a], [b]) => byText(a, b))) } : {}) };
   };
 
+  // Each change's notes: a prompt's are those its turn wrote. The rest came in
+  // with a commit: the commit's own row has them, or, where prompts made all
+  // of it, the last prompt that did
+  const noted = new Map(), note = (id, found) => { if (found.length) noted.set(id, [...noted.get(id) ?? [], ...found]); };
+  for (const t of editing) note(t.id, t.notes.filter((f) => f.end).map((f) => ({ path: f.path, blob: f.end })));
+  const written = new Set([...noted.values()].flat().map((n) => `${n.path}\0${n.blob}`));
+  for (const s of steps) {
+    const found = s.notes.map((f) => ({ path: f.path, blob: at(s.sha, f.path) })).filter((n) => n.blob && !written.has(`${n.path}\0${n.blob}`));
+    if (!found.length) continue;
+    const whole = s.files.every((f) => landed.get(s.sha).has(f.path));
+    const last = whole && turns.filter((t) => byShell.get(t.id)?.step === s || landing.get(t.id)?.some((l) => l.step === s)).at(-1);
+    note(last ? last.id : s.sha, found);
+  }
+  const notesOn = (id) => (noted.has(id) ? { notes: noted.get(id) } : {});
+
   const sum = (files, k) => files.reduce((n, f) => n + f[k], 0);
   // Every prompt, whether it changed the code or not
   const prompted = turns.map((t) => {
@@ -602,7 +620,7 @@ export async function buildChanges({ app, scan, dir, limit = MAX_STEPS }) {
     return {
       ...entry, landed: into.map((s) => s.sha),
       ...(!shell && t.files.some((f) => !lands.some((l) => l.path === f.path)) ? { uncommitted: true } : {}),
-      ...meaning(files.map((f) => f.path)), recipe: shell ? stepRecipe(shell.step) : recipeOf(t),
+      ...meaning(files.map((f) => f.path)), ...notesOn(t.id), recipe: shell ? stepRecipe(shell.step) : recipeOf(t),
     };
   });
   // A commit, for what in it no prompt made: an app built in Lovable, a
@@ -610,7 +628,7 @@ export async function buildChanges({ app, scan, dir, limit = MAX_STEPS }) {
   const committed = steps.flatMap((s) => {
     const files = s.files.filter((f) => !landed.get(s.sha).has(f.path));
     if (!files.length) return [];
-    return [commitEntry({ ...s, files, meaning: meaning(files.map((f) => f.path)), remote })];
+    return [{ ...commitEntry({ ...s, files, meaning: meaning(files.map((f) => f.path)), remote }), ...notesOn(s.sha) }];
   });
   const unbuilt = new Set(prompted.filter((e) => e.recipe?.cannot).map((e) => e.id.slice("prompt:".length)));
   const changes = [...prompted, ...committed, ...workingRow({ working, head, headAt, editing: editing.filter((t) => !unbuilt.has(t.id)), landing, person, meaning })];
@@ -641,8 +659,10 @@ function workingRow({ working, head, headAt, editing, landing, person, meaning }
     return [{ id: `working:${head}`, kind: "working", at: workingAt(working, headAt), label: NOT_COMMITTED, labelFrom: "files", by: person,
       added: 0, removed: 0, files: [], uncommitted: true, pages: [], shared: [], parts: [], pagesBehind: [], byPage: {}, recipe: { cannot: working.cannot } }];
   }
-  const own = [], before = {};
+  const own = [], before = {}, notes = [];
   for (const [path, hash] of Object.entries(working.files ?? {}).sort(([a], [b]) => byText(a, b))) {
+    // A prompt's own note is with the prompt
+    if (isNote(path)) { if (hash && !editing.some((t) => t.notes.some((f) => f.path === path && f.end === hash))) notes.push({ path, blob: hash }); continue; }
     // The last turn that edited it and whose edit isn't in a commit yet
     const last = editing.filter((t) => t.files.some((f) => f.path === path) && !landing.get(t.id).some((l) => l.path === path)).at(-1);
     const end = last?.files.find((f) => f.path === path).end;
@@ -656,7 +676,7 @@ function workingRow({ working, head, headAt, editing, landing, person, meaning }
   return [{
     id: `working:${head}`, kind: "working", at: workingAt(working, headAt),
     label: NOT_COMMITTED, labelFrom: "files", by: person,
-    added: sum("added"), removed: sum("removed"), files, uncommitted: true, ...said,
+    added: sum("added"), removed: sum("removed"), files, uncommitted: true, ...said, ...(notes.length ? { notes } : {}),
     recipe: { base: head, files: { ...working.files }, ...(Object.keys(before).length ? { before } : {}) },
   }];
 }
@@ -673,12 +693,12 @@ export async function writeChanges(dir, history) {
   return true;
 }
 
-// The history as the viewer gets it on the graph: no recipes (they are for
-// building past states, not for reading), and a prompt's words cut at PROMPT_SHOWN
+// The history as the viewer gets it on the graph: no recipes and no names of
+// notes (they are for building past states, not for reading), and a prompt's words cut at PROMPT_SHOWN
 // characters, so a pasted log doesn't ride on every snapshot
 export const PROMPT_SHOWN = 1200;
 export function changesForGraph(history) {
-  return (history?.changes ?? []).map(({ recipe, ...c }) => ({
+  return (history?.changes ?? []).map(({ recipe, notes, ...c }) => ({
     ...c,
     ...(c.text?.length > PROMPT_SHOWN ? { text: `${c.text.slice(0, PROMPT_SHOWN).trimEnd()}…` } : {}),
   }));

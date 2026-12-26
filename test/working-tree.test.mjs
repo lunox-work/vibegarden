@@ -128,6 +128,33 @@ test("Not committed yet: the files no prompt explains, each before as its last p
   assert.deepEqual((await buildChanges({ app, scan: null, dir })).changes, changes);
 });
 
+test("the note an agent wrote goes with its prompt, before the commit and after it, and never with the person's own edit", async (t) => {
+  const { app, dir, write, commit, blob, session } = await setup(t), NOTE = ".vibegarden/changes/2026-12-01-hello.json";
+  const text = '{"version":1,"lines":[{"kind":"visual","says":"Home says hello","file":"src/pages/Home.tsx","code":"hello"}]}\n';
+  await write("src/App.tsx", APP);
+  await write("src/pages/Home.tsx", "home\n");
+  await write("src/card.css", "a {}\n");
+  await commit("Start", "2026-12-01T09:00:00Z");
+  await session("s1", [
+    prompt("p1", "2026-12-01T10:00:00.000Z", "Say hello on the home page", { edits: ["src/pages/Home.tsx", NOTE], deltas: { "src/pages/Home.tsx": await blob("home\n"), [NOTE]: null },
+      changes: [edit("src/pages/Home.tsx", "2026-12-01T10:01:00.000Z", 1, 1, 1, ["-home", "+hello"]), edit(NOTE, "2026-12-01T10:02:00.000Z", 0, 0, 1, [`+${text.trim()}`])] }),
+  ]);
+  await write("src/pages/Home.tsx", "hello\n");
+  await write(NOTE, text);
+  await write("src/card.css", "a { color: red }\n");
+  await saveWorking(app, dir);
+  const now = async () => (await buildChanges({ app, scan: null, dir })).changes, of = (changes, kind) => changes.find((c) => c.kind === kind);
+  const before = await now();
+  assert.deepEqual(of(before, "prompt").notes, [{ path: NOTE, blob: blobHash(text) }]);
+  assert.deepEqual(of(before, "prompt").files.map((f) => f.path), ["src/pages/Home.tsx"]);
+  assert.deepEqual([of(before, "working").files.map((f) => f.path), of(before, "working").notes], [["src/card.css"], undefined]);
+  await commit("Hello", "2026-12-01T10:05:00Z");
+  await saveWorking(app, dir);
+  const after = await now();
+  assert.deepEqual(of(after, "prompt").notes, [{ path: NOTE, blob: blobHash(text) }]);
+  assert.deepEqual(after.filter((c) => c.notes).map((c) => c.kind), ["prompt"], "said of one change alone");
+});
+
 test("committed: the row goes, a save of another HEAD isn't read, and a clean folder has none", async (t) => {
   const { app, dir, write, commit } = await setup(t);
   await write("src/Home.tsx", "home\n");

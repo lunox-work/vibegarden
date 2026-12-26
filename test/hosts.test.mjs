@@ -1,5 +1,6 @@
 // No background pictures here: pictures.test.mjs covers them
 process.env.VIBEGARDEN_PICTURES ??= "0";
+import { instruction } from "../src/agent-instruction.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { mkdir, readdir, readFile, writeFile, symlink } from "node:fs/promises";
@@ -1594,22 +1595,34 @@ const OWN_VERSION = JSON.parse(await readFile(new URL("../package.json", import.
 const installedAt = (version) => ({ "node_modules/vibegarden/package.json": { name: "vibegarden", version, exports: { "./package.json": "./package.json" } } });
 const INSTALLED = installedAt(OWN_VERSION);
 const without = (files, ...names) => Object.fromEntries(Object.entries(files).filter(([name]) => !names.includes(name)));
+// What init writes for the coding agent in an app with neither
+const NOTED = ["AGENTS.md", "CLAUDE.md"];
 test("init adds the plugin to a plain vite.config and the devDependency; a second run changes nothing", async (t) => {
   const config = 'import { defineConfig } from "vite";\nimport react from "@vitejs/plugin-react";\n\nexport default defineConfig({\n  server: { port: 5190 },\n  plugins: [react()],\n});\n';
   const root = await folder(t, { ...APP, ...INSTALLED, "vite.config.ts": config, "package.json": { name: "a", devDependencies: { vite: "6" } } });
   const said = [];
   const first = await init([], { cwd: root, say: (l) => said.push(l) });
-  assert.deepEqual(first.changed, ["package.json", "vite.config.ts"].map((name) => join(root, name)));
+  assert.deepEqual(first.changed, ["package.json", "vite.config.ts", ...NOTED].map((name) => join(root, name)));
   assert.equal(await readFile(join(root, "vite.config.ts"), "utf8"), 'import { defineConfig } from "vite";\nimport react from "@vitejs/plugin-react";\nimport vibegarden from "vibegarden/vite";\n\nexport default defineConfig({\n  server: { port: 5190 },\n  plugins: [react(), vibegarden()],\n});\n');
   const { version } = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
   assert.deepEqual(JSON.parse(await readFile(join(root, "package.json"), "utf8")).devDependencies, { vibegarden: `^${version}`, vite: "6" }, "init adds the version it is");
   assert.equal(said.at(-1), "Open http://localhost:5190/vibegarden/ while your dev server runs.");
-  // The note for the coding agent went to stash/ with before-and-after
-  for (const name of ["AGENTS.md", "CLAUDE.md"]) assert.equal(await readFile(join(root, name), "utf8").catch(() => null), null, name);
+  // The coding agent is asked to write down its changes, whichever it is
+  assert.equal(await readFile(join(root, "AGENTS.md"), "utf8"), `${instruction()}\n`);
+  assert.equal(await readFile(join(root, "CLAUDE.md"), "utf8"), "@AGENTS.md\n");
   said.length = 0;
   const again = await init([], { cwd: root, say: (l) => said.push(l) });
   assert.deepEqual(again.changed, []);
   assert.ok(said.includes("Vibegarden is already set up here. Changed nothing."));
+});
+
+test("init leaves the coding agent no lines, and takes its own out, where the settings go by the code alone", async (t) => {
+  const settings = { ".vibegarden/tests.json": { settings: { changes: "deterministic" } } }, config = "export default { plugins: [] };\n";
+  const root = await folder(t, { ...APP, ...INSTALLED, ...settings, "vite.config.ts": config, "package.json": { name: "a", devDependencies: { vite: "6" } }, "AGENTS.md": `# Mine\n\n${instruction()}\n` }), said = [];
+  await init([], { cwd: root, say: (l) => said.push(l) });
+  assert.equal(await readFile(join(root, "AGENTS.md"), "utf8"), "# Mine\n");
+  assert.equal(await readFile(join(root, "CLAUDE.md"), "utf8").catch(() => null), null);
+  assert.ok(said.includes("Took the Vibegarden note for your coding agent out of AGENTS.md"), said.join("\n"));
 });
 
 test("init takes out the note and hooks 0.5.0 wrote for before and after, and nothing of the person's", async (t) => {
@@ -1622,10 +1635,10 @@ test("init takes out the note and hooks 0.5.0 wrote for before and after, and no
     "AGENTS.md": `# My rules\n\nKeep it small.\n\n${note}\n`, "CLAUDE.md": "@AGENTS.md\n", ".claude/settings.json": settings });
   const said = [];
   await init([], { cwd: root, say: (l) => said.push(l) });
-  assert.equal(await readFile(join(root, "AGENTS.md"), "utf8"), "# My rules\n\nKeep it small.\n");
+  assert.equal(await readFile(join(root, "AGENTS.md"), "utf8"), `# My rules\n\nKeep it small.\n\n${instruction()}\n`, "today's in its place");
   assert.equal(await readFile(join(root, "CLAUDE.md"), "utf8"), "@AGENTS.md\n", "an import of AGENTS.md is left as it is");
   assert.deepEqual(JSON.parse(await readFile(join(root, ".claude/settings.json"), "utf8")), { permissions: { allow: ["Bash(ls)"] }, hooks: { PreToolUse: [mine], UserPromptSubmit: [{ hooks: HOOKS.UserPromptSubmit }], Stop: [{ hooks: HOOKS.Stop }], SessionStart: [{ hooks: HOOKS.SessionStart }] } });
-  assert.ok(said.includes("Took the old Vibegarden note out of AGENTS.md: recording every change before and after is set aside for now"));
+  assert.ok(said.join("\n").split("\n").includes("Took the old Vibegarden note out of AGENTS.md: recording every change before and after is set aside for now"));
   assert.ok(said.some((l) => l.startsWith(`Added a Claude Code hook to ${join(".claude", "settings.json")}, in place of the old Vibegarden hooks:`)), said.join("\n"));
   said.length = 0;
   const again = await init([], { cwd: root, say: (l) => said.push(l) });
@@ -1690,7 +1703,7 @@ test("init gets the picture browser ready before its edits, alongside the instal
   assert.equal(calls.length, 1);
   // Before the config changes: a dev server restarted by them finds the browser there
   assert.ok(said.indexOf("Installing Chromium for the browser run (once)…") < said.indexOf("Added the Vibegarden plugin to vite.config.ts"), said.join("\n"));
-  assert.equal(first.changed.length, 2);
+  assert.equal(first.changed.length, 2 + NOTED.length);
 
   // Run again: nothing to change, and the browser is checked again (quick once installed)
   await init([], { cwd: root, say: () => {}, browser });
@@ -1718,13 +1731,13 @@ test("init gets the picture browser ready before its edits, alongside the instal
   said.length = 0;
   const kept = await init([], { cwd: migrating, say: (l) => said.push(l), sql: async () => { sqlCalls.push("migrations"); throw new Error("Couldn't install the SQL reader: npm exited with 1."); } });
   assert.deepEqual(sqlCalls, ["migrations"]);
-  assert.equal(kept.changed.length, 2, "the setup stands");
+  assert.equal(kept.changed.length, 2 + NOTED.length, "the setup stands");
   assert.ok(said.includes("Couldn't get the SQL reader ready: Couldn't install the SQL reader: npm exited with 1. The garden can't say what a change's migrations do until it is: run vibegarden init again to try once more."), said.join("\n"));
 
   const failing = await folder(t, files);
   said.length = 0;
   const result = await init([], { cwd: failing, say: (l) => said.push(l), browser: async () => { throw new Error("Couldn't install Chromium: the installer exited with 1.\n  network down"); } });
-  assert.equal(result.changed.length, 2, "the setup stands");
+  assert.equal(result.changed.length, 2 + NOTED.length, "the setup stands");
   assert.ok(said.includes("Couldn't get the browser ready: Couldn't install Chromium: the installer exited with 1. The garden has no pictures until it is: run vibegarden init again to try once more."), said.join("\n"));
   assert.match(said.at(-1), /^Open http:\/\/localhost:\d+\/vibegarden\/ while your dev server runs\.$/);
 });
@@ -1946,7 +1959,7 @@ test("init changes the config only once the app can load vibegarden, and a linke
   await assert.rejects(init([], { cwd: missing, say: (l) => said.push(l), run: fakeInstall([], { code: 1 }), browser: async () => {} }), /exited with 1\. Changed nothing else\.$/);
   assert.equal(await readFile(join(missing, "vite.config.ts"), "utf8"), config);
   assert.deepEqual(said.slice(0, 2), [
-    `To put /vibegarden in ., init will run npm install --save-dev vibegarden@^${version}, then change vite.config.ts and ${join(".claude", "settings.json")}.`,
+    `To put /vibegarden in ., init will run npm install --save-dev vibegarden@^${version}, then change vite.config.ts, AGENTS.md, CLAUDE.md and ${join(".claude", "settings.json")}.`,
     "Installing vibegarden with npm…",
   ]);
 
@@ -1956,7 +1969,7 @@ test("init changes the config only once the app can load vibegarden, and a linke
   await symlink(fileURLToPath(new URL("..", import.meta.url)), join(linked, "node_modules", "vibegarden"), "dir");
   assert.equal(vibegardenIn(linked), "linked");
   const done = await init([], { cwd: linked, say: () => {} });
-  assert.deepEqual(done.changed, [join(linked, "vite.config.ts"), join(linked, ".claude", "settings.json")]);
+  assert.deepEqual(done.changed, ["vite.config.ts", ...NOTED, join(".claude", "settings.json")].map((name) => join(linked, name)));
   assert.match(await readFile(join(linked, "vite.config.ts"), "utf8"), /plugins: \[react\(\), vibegarden\(\)\]/);
   assert.equal(JSON.parse(await readFile(join(linked, "package.json"), "utf8")).devDependencies.vibegarden, undefined, "an unpublished version in package.json would break the next install");
 });
@@ -1984,7 +1997,7 @@ test("init says what it will do, then installs vibegarden with the app's package
   const npm = await folder(t, files), calls = [], said = [];
   const result = await init(["--yes"], { cwd: npm, say: (l) => said.push(l), run: fakeInstall(calls) });
   assert.deepEqual(calls, [["npm", "install", "--save-dev", `vibegarden@^${version}`, npm]]);
-  assert.deepEqual(result.changed, ["package.json", "vite.config.ts"].map((name) => join(npm, name)));
+  assert.deepEqual(result.changed, ["package.json", "vite.config.ts", ...NOTED].map((name) => join(npm, name)));
   assert.match(await readFile(join(npm, "vite.config.ts"), "utf8"), /plugins: \[react\(\), vibegarden\(\)\]/);
   assert.equal(JSON.parse(await readFile(join(npm, "package.json"), "utf8")).devDependencies.vibegarden, `^${version}`);
   assert.deepEqual(said.slice(1, 4), ["Installing vibegarden with npm…", "Installed vibegarden in .", "Added the Vibegarden plugin to vite.config.ts"]);
@@ -2121,9 +2134,9 @@ test("init updates an older vibegarden in the app before it writes anything; nev
   const calls = [];
   const result = await init([], { cwd: app, say: (l) => said.push(l), run: fakeInstall(calls) });
   assert.deepEqual(calls, [["npm", "install", "--save-dev", `vibegarden@^${OWN_VERSION}`, app]]);
-  assert.equal(said[0], `. has vibegarden 0.0.9. To update it, init will run npm install --save-dev vibegarden@^${OWN_VERSION}, then change ${join(".claude", "settings.json")}.`);
+  assert.equal(said[0], `. has vibegarden 0.0.9. To update it, init will run npm install --save-dev vibegarden@^${OWN_VERSION}, then change AGENTS.md, CLAUDE.md and ${join(".claude", "settings.json")}.`);
   assert.deepEqual(said.slice(1, 3), ["Updating vibegarden with npm…", `Updated vibegarden in . to ${OWN_VERSION}`]);
-  assert.deepEqual(result.changed, [join(app, "package.json")]);
+  assert.deepEqual(result.changed, ["package.json", ...NOTED].map((name) => join(app, name)));
   assert.equal(JSON.parse(await readFile(join(app, "package.json"), "utf8")).devDependencies.vibegarden, `^${OWN_VERSION}`);
   assert.deepEqual((await init([], { cwd: app, say: () => {}, run: () => assert.fail("up to date now") })).changed, []);
 
@@ -2134,7 +2147,7 @@ test("init updates an older vibegarden in the app before it writes anything; nev
   for (const [a, b, want] of [["0.3.0", "0.4.0", true], ["0.10.0", "0.9.0", false], ["0.4.0", "0.4.0", false], ["0.3.9", "0.4.0", true], ["1.0.0", "0.99.0", false]]) assert.equal(olderVersion(a, b), want, `${a} < ${b}`);
   // A newer copy than this init is left alone
   const newer = await folder(t, { ...files, ...installedAt("99.0.0") });
-  assert.deepEqual((await init([], { cwd: newer, say: () => {}, run: () => assert.fail("never a downgrade") })).changed, []);
+  assert.deepEqual((await init([], { cwd: newer, say: () => {}, run: () => assert.fail("never a downgrade") })).changed, NOTED.map((name) => join(newer, name)));
 });
 
 test("the vite.config edit: empty lists, trailing commas, configs without imports", () => {

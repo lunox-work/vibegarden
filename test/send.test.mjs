@@ -155,7 +155,9 @@ async function garden(t, options = {}) {
 }
 
 test("only the garden's own page can send, and never in a builder's preview", async (t) => {
-  const { out, origin } = await garden(t), shown = await garden(t, { preview: true });
+  const { out, origin, host } = await garden(t), shown = await garden(t, { preview: true });
+  // Until the app is read there are no pages to send about, and every send is a 400
+  await until(() => host.garden.graph);
   const page = await fetch(`${origin}/vibegarden/`).then((r) => r.text());
   const { token } = JSON.parse(/"send":(\{.*?"hook":(?:true|false)\})/.exec(page)[1]);
   const child = claude(t), waiting = listen({ input: { session_id: "a" }, dir: inboxIn(out), env: envOf(child), tick: 20 });

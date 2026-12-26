@@ -435,6 +435,8 @@ async function nextApp(t, config, more = {}) {
   for (const [name, text] of Object.entries(files)) { await mkdir(join(dir, name, ".."), { recursive: true }); await writeFile(join(dir, name), text); }
   return dir;
 }
+// What init writes for the coding agent in an app with neither
+const NOTED = ["AGENTS.md", "CLAUDE.md"];
 const initIn = async (dir) => {
   const { init } = await import("../src/init.mjs");
   const said = [];
@@ -456,7 +458,7 @@ test("init sets up a next.config whose export is wrapped: withX(config), withX(o
     assert.match(after, /const nextConfig(?:: NextConfig)? = \{\n {2}serverExternalPackages: \["vibegarden"\],\n/, `${shape}: the line is in the object the wrapper is handed`);
     assert.ok(!first.said.some((l) => /Couldn't change/.test(l)), first.said.join("\n"));
     assert.ok(first.said.includes("Set up next.config.ts for Vibegarden"), shape);
-    assert.deepEqual(first.changed, ["app/layout.tsx", "app/vibegarden/[[...path]]/route.ts", "next.config.ts"], shape);
+    assert.deepEqual(first.changed, [...NOTED, "app/layout.tsx", "app/vibegarden/[[...path]]/route.ts", "next.config.ts"], shape);
     // What the app wrote is all still there, wrappers and all
     for (const line of config.split("\n").filter((l) => l && !/^export default|^const nextConfig/.test(l))) assert.ok(after.includes(line), `${shape}: ${line}`);
     assert.deepEqual((await initIn(dir)).changed, [], `${shape}: a second run changes nothing`);
@@ -531,7 +533,7 @@ test("init leaves a next.config that names vibegarden alone, and one it can't ch
   const kept = await initIn(has);
   assert.equal(await readFile(join(has, "next.config.ts"), "utf8"), named, "left as it is");
   assert.ok(!kept.said.some((l) => /Couldn't change/.test(l)), kept.said.join("\n"));
-  assert.deepEqual(kept.changed, ["app/layout.tsx", "app/vibegarden/[[...path]]/route.ts"]);
+  assert.deepEqual(kept.changed, [...NOTED, "app/layout.tsx", "app/vibegarden/[[...path]]/route.ts"]);
 
   // A config a function works out: not changed, and nothing waits for it
   const made = 'import { PHASE_DEVELOPMENT_SERVER } from "next/constants";\n\nexport default async function config(phase: string) {\n  const base = await load(phase);\n  return { ...base, reactStrictMode: phase === PHASE_DEVELOPMENT_SERVER };\n}\n';
@@ -539,7 +541,7 @@ test("init leaves a next.config that names vibegarden alone, and one it can't ch
   const dir = await nextApp(t, made);
   const first = await initIn(dir);
   assert.equal(await readFile(join(dir, "next.config.ts"), "utf8"), made, "the config is left as it is");
-  assert.deepEqual(first.changed, ["app/layout.tsx", "app/vibegarden/[[...path]]/route.ts"], "the route and the bubble are written all the same");
+  assert.deepEqual(first.changed, [...NOTED, "app/layout.tsx", "app/vibegarden/[[...path]]/route.ts"], "the route and the bubble are written all the same");
   assert.match(await readFile(join(dir, "app/vibegarden/[[...path]]/route.ts"), "utf8"), /vibegarden\/next/);
   assert.match(await readFile(join(dir, "app/layout.tsx"), "utf8"), /\/vibegarden\/bubble\.js/);
   const lines = first.said.filter((l) => /Couldn't change/.test(l));
@@ -568,7 +570,7 @@ test("a static Next.js site (output: \"export\") gets no route, which its build 
 
   const fresh = await nextApp(t, config);
   const first = await initIn(fresh);
-  assert.deepEqual(first.changed, ["app/layout.tsx", "next.config.ts"]);
+  assert.deepEqual(first.changed, [...NOTED, "app/layout.tsx", "next.config.ts"]);
   assert.equal(await there(fresh, "app/vibegarden"), false);
   const set = await readFile(join(fresh, "next.config.ts"), "utf8");
   assert.match(set, /NODE_ENV === "development" \? .*vibegarden\/next\/config.* : nextConfig;/, "the dev server serves the garden from here");
@@ -581,7 +583,7 @@ test("a static Next.js site (output: \"export\") gets no route, which its build 
     const types = ".next/dev/types/validator.ts", other = ".next/types/validator.ts";
     const old = await nextApp(t, wrapped, { [at]: text, [types]: `import("../../../${at.replace(".ts", ".js")}")\n`, [other]: "export {};\n" });
     const again = await initIn(old);
-    assert.deepEqual(again.changed, ["app/layout.tsx", at]);
+    assert.deepEqual(again.changed, [...NOTED, "app/layout.tsx", at]);
     assert.ok(again.said.some((l) => l.startsWith(`Removed ${at}: next build can't export it`)), again.said.join("\n"));
     assert.equal(await there(old, "app/vibegarden"), false, "its folders go with it");
     assert.deepEqual([await there(old, types), await there(old, other)], [false, true]);
@@ -606,7 +608,7 @@ test("a static Next.js site (output: \"export\") gets no route, which its build 
   const odd = 'export default async function config() {\n  return { output: "export" };\n}\n';
   const made = await nextApp(t, odd);
   const left = await initIn(made);
-  assert.deepEqual(left.changed, ["app/layout.tsx"]);
+  assert.deepEqual(left.changed, [...NOTED, "app/layout.tsx"]);
   assert.ok(left.said.some((l) => /Couldn't change next\.config\.ts safely.*withVibegarden\(nextConfig\)/s.test(l)), left.said.join("\n"));
 
   for (const text of ['export default { output: "export" };', "module.exports = withX({ 'output': 'export' });", 'export default { output: process.env.CI ? "export" : undefined };', 'const output = "export";\nexport default { output };', 'const mode = "export" as const;\nexport default { output: mode };', 'const c = {};\nc.output = "export";\nexport default c;', odd]) assert.equal(exportsStatic(text, "next.config.ts"), true, text);
@@ -880,7 +882,7 @@ test("a first run runs init once and lists the files it changed; one taken out a
   const done = await first(dir, { running: async () => (/vibegarden/.test(await readFile(join(dir, "vite.config.ts"), "utf8")) ? null : new URL("http://localhost:5173")), serves: async (origin) => waited.push(origin) });
   assert.equal(done.changed, true);
   assert.match(done.said[0], /^First run in this app: .*vibegarden --no-init$/);
-  assert.ok(done.said.includes("Files changed: package.json, package-lock.json, vite.config.ts"), done.said.join("\n"));
+  assert.ok(done.said.includes("Files changed: package.json, package-lock.json, vite.config.ts, AGENTS.md, CLAUDE.md"), done.said.join("\n"));
   assert.deepEqual(waited, ["http://localhost:5173"], "the run waits for the restarted dev server before it opens the garden there");
   assert.match(await readFile(join(dir, "vite.config.ts"), "utf8"), /vibegarden\(\)/);
   assert.deepEqual(await first(dir), { changed: false, said: [] }, "a second run says nothing of it");

@@ -331,7 +331,7 @@ export function hunksOf(before, after) {
 const SHOWN = 12, ROUND = 2;
 // A run of lines with a little of what is round it, as rules carry code:
 // { file, line, text, mark }
-function snippet(file, text, [from, to]) {
+export function snippet(file, text, [from, to]) {
   const lines = linesOf(text), first = Math.max(0, from - ROUND), last = Math.min(lines.length, Math.min(to + ROUND, first + SHOWN));
   if (!lines.length) return null;
   const kept = lines.slice(first, last), indents = kept.filter((l) => l.trim()).map((l) => /^\s*/.exec(l)[0].length), indent = indents.length ? Math.min(...indents) : 0;

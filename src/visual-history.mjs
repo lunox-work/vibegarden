@@ -215,10 +215,10 @@ export const addressesIn = (graph) => [...new Set(everyView(graph).filter((n) =>
 // garden's comparedAhead), or null for any; a copy for each side of each
 // change is the cost, so never unasked. apart(): whether a version's own
 // server is told nothing made up (src/demo/apart.mjs). One opened by the person may always
-export function createVisualHistory({ copiesAhead = () => null, history, soFar = () => null, find = async () => null, repo, app, out, appAt = async () => null, compareMs = COMPARE_MS, signin = async () => null, ways = () => DEMO_WAYS, apart = () => false, reads = () => [], push = () => {}, ready = () => true, busy = () => false, away = () => false, lanesMs = LANES_MS, lanes = LANES, scan = () => null, log = NO_LOG, launch = () => launchBrowser({ installs: false }), packages = process.env.VIBEGARDEN_OLD_PACKAGES === "0" ? null : createPackages(out, { installed: () => nearestModules(join(repo, app ?? "")) }) }) {
+export function createVisualHistory({ copiesAhead = () => null, history, soFar = () => null, find = async () => null, repo, app, out, appAt = async () => null, compareMs = COMPARE_MS, signin = async () => null, ways = () => DEMO_WAYS, apart = () => false, reads = () => [], notes = () => false, push = () => {}, ready = () => true, busy = () => false, away = () => false, lanesMs = LANES_MS, lanes = LANES, scan = () => null, log = NO_LOG, launch = () => launchBrowser({ installs: false }), packages = process.env.VIBEGARDEN_OLD_PACKAGES === "0" ? null : createPackages(out, { installed: () => nearestModules(join(repo, app ?? "")) }) }) {
   // compare/: the folder's name since 0.6.1, with every page taken so far
   const token = randomUUID(), dir = join(out, "compare"), store = createStore(dir), versionFiles = createVersionFiles(repo, app);
-  const pagesOf = createRoutes({ repo, app, out, store }), rulesOf = createRules({ repo, app, out, store, scan });
+  const pagesOf = createRoutes({ repo, app, out, store }), rulesOf = createRules({ repo, app, out, store, scan, notes, left: (n) => log.count("lines of an agent’s note left out: the change doesn’t hold their code", n) });
   const fit = createFit({ repo, app, out, packages: !!packages });
   // Stops all that is under way. Both begun again once the folder was cleared (clearWith)
   let outside = createOutside(), controller = new AbortController(), { signal } = controller;
@@ -328,7 +328,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
     const job = { id: entry.id, title: changeName(entry), path, role, who, address, at: clockOf(entry.at), journeys: (graph?.roles ?? []).map((x) => x.name).sort() };
     job.kind = between?.get(shapeOf(path))?.kind ?? null;
     job.rules = ruled.filter((rule) => rule.pages.includes(path));
-    job.key = digest([job.id, entry.recipe, address, who, job.at, job.kind]);
+    job.key = digest([job.id, entry.recipe, address, who, job.at, job.kind, ...(entry.notes ? [entry.notes] : [])]);
     job.lost = /[:*[\]\\]/.test(address) || address.startsWith("//");
     if (job.lost) {
       // Sent elsewhere in this journey, as its browser saw: that is why
@@ -636,7 +636,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   }
   // What the viewer is given of a rule: what it says, where it is written,
   // and on a page, its pins (change-pins.mjs) where its part is certain
-  const saidRule = ({ kind, file, name, before, after, code, plain, means, places }) => ({ kind, file, name, before, after, ...(code ? { code } : {}), ...(plain === false ? { plain } : {}), ...(means ? { means } : {}), ...(places ? { places } : {}) });
+  const saidRule = ({ kind, about, also, file, name, before, after, code, plain, means, places }) => ({ kind, ...(kind === "agent" ? { about, ...(also ? { also } : {}) } : {}), file, name, before, after, ...(code ? { code } : {}), ...(plain === false ? { plain } : {}), ...(means ? { means } : {}), ...(places ? { places } : {}) });
   async function pinnedRules(rules, sides) {
     const kept = sides.every((s) => s.html) && rules.some((rule) => rule.match) ? await Promise.all(sides.map((s) => store.parts(s.html))) : null;
     return rules.map((rule) => {
@@ -1231,7 +1231,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   // soon as it is typed, with nothing to compare, and gains its edits while
   // the turn runs: what was said of it as it stood is taken back, and it is
   // looked at again
-  const heldAs = new Map(), holds = (entry) => digest(entry.recipe ?? null);
+  const heldAs = new Map(), holds = (entry) => digest([entry.recipe ?? null, entry.notes ?? null]);
   const isNow = (entry) => !heldAs.has(entry.id) || heldAs.get(entry.id) === holds(entry);
   function lookAgain(changes) {
     for (const entry of changes ?? []) {

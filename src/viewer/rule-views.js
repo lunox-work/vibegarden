@@ -24,6 +24,10 @@ function rulesHead(words) {
 // With more lines than this their code is folded, so the lines are read first
 const BEHIND_OPEN = 3;
 const isBehindLine = (rule) => rule.kind === "backend";
+// What the coding agent wrote of its change (src/change-notes.mjs): its word,
+// never seen by a browser, so a group of its own that says whose it is, last
+const NOTE_FROM = "From your agent’s note";
+const isNoteLine = (rule) => rule.kind === "agent";
 const isSqlLine = (rule) => String(rule.kind).startsWith("sql");
 
 function ruleLine({ name, before, after }) {
@@ -89,7 +93,7 @@ function ruleCards(rule) {
 function ruleCode(rule, open) {
   const fold = el("details", "rule-code");
   fold.open = open;
-  const sql = isSqlLine(rule), sided = sql || isBehindLine(rule);
+  const sql = isSqlLine(rule), sided = sql || isBehindLine(rule) || isNoteLine(rule);
   fold.append(el("summary", null, sql ? "The SQL" : "The code"));
   const pair = el("div", "rule-code-pair");
   for (const [label, at] of [["Before", rule.code?.before], ["After", rule.code?.after]]) {
@@ -217,13 +221,13 @@ function drawRulePins(rules, windows) {
   }
 }
 
-// Those from the code, from the migrations, and from the code behind
-const ruleKinds = (all) => ({ rules: all.filter((rule) => !isSqlLine(rule) && !isBehindLine(rule)), lines: all.filter(isSqlLine), behind: all.filter(isBehindLine) });
+// Those from the code, from the migrations, from the code behind, and from the agent
+const ruleKinds = (all) => ({ rules: all.filter((rule) => !isSqlLine(rule) && !isBehindLine(rule) && !isNoteLine(rule)), lines: all.filter(isSqlLine), behind: all.filter(isBehindLine), noted: all.filter(isNoteLine) });
 
 // ---- Over the two pages of one it is on ----
 // frame: the open page, whose windows hold the tags
 function rulesPanel(all, frame) {
-  const out = document.createDocumentFragment(), { rules, lines, behind } = ruleKinds(all);
+  const out = document.createDocumentFragment(), { rules, lines, behind, noted } = ruleKinds(all);
   if (rules.length) out.append(codeRulesPanel(rules, frame));
   if (lines.length) {
     const box = el("section", "changed-group changed-rules");
@@ -234,6 +238,11 @@ function rulesPanel(all, frame) {
     const box = el("section", "changed-group changed-rules");
     box.append(rulesHead(behindFrom(behind.length)));
     out.append(withMore(box, behind.map((rule) => sqlItem(rule, behind.length <= BEHIND_OPEN)), "more"));
+  }
+  if (noted.length) {
+    const box = el("section", "changed-group changed-rules agent-note");
+    box.append(el("h3", null, NOTE_FROM));
+    out.append(withMore(box, noted.map((rule) => sqlItem(rule)), "more"));
   }
   return out;
 }
@@ -280,8 +289,8 @@ function codeRulesPanel(rules, frame) {
 // where the change is on several, under where they were read. A line with code
 // opens on it. null: none
 function logicList(c) {
-  const { rules, lines, behind } = ruleKinds(changedRules(c)), several = touchedPages(c).length > 1;
-  if (!rules.length && !lines.length && !behind.length) return null;
+  const { rules, lines, behind, noted } = ruleKinds(changedRules(c)), several = touchedPages(c).length > 1;
+  if (!rules.length && !lines.length && !behind.length && !noted.length) return null;
   // ", on Upload", ", on 12 pages"
   const onPages = (rule) => {
     const on = several ? (rule.pages ?? []).filter((path) => touchedPages(c).includes(path)) : [];
@@ -304,5 +313,6 @@ function logicList(c) {
   if (rules.length) group(`Rules, ${RULES_FROM.toLowerCase()}`, rules.map((rule) => row(ruleLine(rule), rule)));
   if (lines.length) group(`Database, ${SQL_FROM.toLowerCase()}`, sqlItems(lines, sqlRow));
   if (behind.length) group(`${behindFrom(behind.length)}, ${RULES_FROM.toLowerCase()}`, behind.map(sqlRow));
+  if (noted.length) group(NOTE_FROM, noted.map(sqlRow));
   return box;
 }

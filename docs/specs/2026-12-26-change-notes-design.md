@@ -1,0 +1,141 @@
+# Change notes: the agent keeps track of what it changed
+
+Status: the notes built 26 December 2026, not released. The replay, optional for each change, is not built: it has the garden's browser click, which isn't agreed yet.
+
+## Why
+
+Every change, past or new, is read by rules alone. Pictures catch most of what a page shows as it opens. Rules catch less of the logic: on 47 commits of twelve apps not seen before, a right line stood for 39% of what matters and none for 54% ([run](../runs/2026-12-26-logic-changes-on-real-commits.md)), and the last round of new rules moved that by a point. Nothing at all is seen of what shows only after a click: a dialog, an error, a second step.
+
+The agent that makes a change knows what it changed. This asks it to keep track of both, for logic and for what a page shows.
+
+## Decisions
+
+- **Any coding agent.** Claude Code, Cursor, Codex, Lovable, Bolt, Replit and others. What they share is a file of standing instructions and the ability to write a file, so nothing here needs a hook, a shell or a key.
+- **On by default, for new changes only.** Changes from before the notes, edits by hand and changes whose agent wrote no note are read by the rules, as now.
+- **The rules always run.** A note adds to what they find. It never hides a line of theirs, except one that says no more than that a part changed.
+- **An agent's word is not evidence.** Its lines are marked as the agent's, and never drawn as something a browser saw unless a replay showed it.
+- **Nothing is enforced.** No edit is refused and no agent is sent back. A missing note is a change read by the rules. The recording 0.5.0 asked for held agents to it and made every change slower ([stash](../../stash/README.md)).
+- **No new step or button for the person.** `init` sets it up; one setting turns it off.
+
+## The note
+
+One file for each change, `.vibegarden/changes/<date>-<a few words>.json` in the app's folder. One file each, so that parallel branches don't conflict.
+
+```json
+{
+  "version": 1,
+  "lines": [
+    {
+      "kind": "logic",
+      "page": "/checkout",
+      "says": "Free delivery starts at $50, was $75",
+      "file": "src/cart/delivery.ts",
+      "code": "subtotal >= 50"
+    },
+    {
+      "kind": "visual",
+      "page": "/checkout",
+      "says": "A bar shows how far the cart is from free delivery",
+      "file": "src/cart/DeliveryBar.tsx",
+      "code": "<DeliveryBar left={50 - subtotal} />"
+    }
+  ]
+}
+```
+
+- `kind` is `logic` (what the app does) or `visual` (what a page shows).
+- `code` is copied from the changed code. For something removed, it is the code that went.
+- `page` is left out where no page shows the change.
+
+## The instruction
+
+A short marked block that `init` writes in the file the agent reads:
+
+| Agent | File |
+|---|---|
+| Lovable | `AGENTS.md` ([docs](https://docs.lovable.dev/features/knowledge)) |
+| Replit | `replit.md` ([docs](https://docs.replit.com/references/project-setup/replit-dot-md)) |
+| Bolt | `.bolt/prompt` ([docs](https://support.bolt.new/13fd971055d6801b9af4e965b9ed26e2)); an old page, to be tried before it is relied on |
+| Claude Code | `CLAUDE.md`, or `AGENTS.md` where it imports it |
+| Cursor, Codex, others | `AGENTS.md`; to be confirmed for each in its docs |
+
+`AGENTS.md` is always written, in the app's folder: in a monorepo it names the notes' folder from the repository's top. Where there is no `CLAUDE.md`, one that is only `@AGENTS.md` is written (not with `--preview`); one that doesn't import `AGENTS.md` gets the block itself. `replit.md` and `.bolt/prompt` are written only where the file is there or the project is that builder's. In a builder with no shell, the skill has the agent add the block as it sets the garden up.
+
+The block says: when a turn changes what the app does or shows, write one new note; give each thing changed a line, logic and visual; copy the code exactly; write none for a refactor, a test or docs; never edit an older note; put no key, password or personal data in it.
+
+## The replay, where a change needs one
+
+Most changes show as a page opens, or have nothing to see, and get no replay. Where it takes a click to reach the change (a dialog, an error, a second step), the agent may add the steps to its note:
+
+```json
+"replay": [
+  { "goto": "/products/1" },
+  { "click": { "role": "button", "name": "Add to cart" } },
+  { "goto": "/checkout" }
+]
+```
+
+- **Optional.** The agent decides, change by change. A note without steps is whole, and nothing says a replay is missing.
+- **Steps:** `goto` (a path in the app), `click`, `fill`, `select`, `press` and `wait`, as the stashed test format has them (`stash/src/tests/run.mjs`).
+- **Where it plays:** in the copies of the two versions that before and after already runs (`src/change-copy.mjs`), once, after the change's pages are compared. Never in the person's running app.
+- **What is kept:** the page frozen after each step, not a video, so the outlines, Slider and Morph work on every step.
+- **What it shows:** where both versions played and a step's pages differ, a browser saw that difference, and the agent's visual line on that page is marked seen. A logic line stays the agent's word: a page that differs doesn't prove why. Where Before has nothing to click, since the change added it, Before stops there and says so. A replay that fails takes nothing from the note.
+
+**Keeping it safe.** The garden's browser only looks today. A replay clicks, in the copies alone:
+
+- It opens only localhost, behind the writes guard (`src/guard.mjs`), which in a replay stops any request that may save, to any host. The step says "Stopped before saving".
+- It plays as a visitor or with the demo login, never with the person's saved sign-in.
+- What stays open: an app that saves on a plain GET. A copy has its own SQLite files, but a hosted database is the person's.
+
+## Which change a note belongs to
+
+The one that added its file: the commit, the prompt whose edits hold it, or the uncommitted row. This is how any changed file finds its change today. A squashed commit has every note it brought, and of the prompts that made one commit, the last has the notes no turn of theirs is known to have written. A commit that brings only a note has no row. A note is not itself listed as a changed file, and is not part of what makes a page look changed.
+
+## What is kept of it
+
+Each line is checked before it is shown:
+
+1. The file is one the change touched.
+2. The code is in the lines the change added or removed, spaces aside.
+3. The page is one the app has, in either version. If not, the line stays and names no page.
+
+A line that fails 1 or 2 is dropped, and counted in the log of before and after. Beside the rules' lines:
+
+- Where a rule gave both values and the agent's line has them too, the rule's stands and the agent's is left out.
+- Where a rule says only that a part changed, the agent's line on that part stands in its place.
+- Where both say something of the same code, both are shown and count as one.
+
+A visual line isn't counted: what a card counts as visual is what a browser saw. A note is text from a file: sizes are capped, it is shown as plain text, and its code goes through the dots that hide keys (`src/change-secrets.mjs`).
+
+These checks stop a line about code that isn't there. They don't stop a wrong account of code that is, which is why a line always says whose it is.
+
+## Turning it off
+
+`"changes": "deterministic"` in `settings` (`.vibegarden/tests.json`). The garden then ignores notes, and the next `init` takes its block out of the agent's files. The default is `"agent"`. Vibegarden still never writes in `.vibegarden/`: the person sets this, or their agent when asked.
+
+## What it changes elsewhere
+
+- `AGENTS.md` rules: `init` may write the marked block; the garden reads `.vibegarden/changes/` too. With the replay, its browser clicks.
+- "No model involved", in the README, the skill and the guide: true of the tree and the rules. The notes are the person's own agent's. The garden itself still calls no model and sends nothing anywhere.
+- `init` takes out 0.5.0's block, so the new one has marks of its own.
+- New words go in [Words people see](../words.md) before they are shown.
+
+## Tried
+
+It is the default from the start, as the owner decided. On 26 December, Claude Code alone, `claude -p` with Haiku or Sonnet, in fresh copies of a two-page React app set up by `init`, told only what to change and nothing of notes:
+
+- Seven tasks that change what the app does: a note each. One rename: none.
+- 16 lines, all kept. Each was right against its diff, as read by the one who built this, not by a blind reader.
+- The rules alone, on the same seven: one said in full, two in part, four not at all.
+
+Eight more sessions, in an app that already held a note to copy, went the same way: six changes with a note each, a rename and a question with none.
+
+Not tried: Lovable, Bolt, Replit, Cursor, Codex; a real app; a long session, where an instruction read at its start may be forgotten; an app builder's preview.
+
+Still to do, as the last logic run was done: tasks from the commits of public apps, judged by a reader who isn't told which lines are whose. Reported for each agent: how often a change that matters gets a note, the lines right, vague, noise and wrong with notes and without, and the share of what matters that is said, against 39% now.
+
+## Left out
+
+- Replaying the agent's own session (its messages and tool calls), and recording what people do in the app.
+- Asking a model to read changes that have no note.
+- Notes for changes made before this.
