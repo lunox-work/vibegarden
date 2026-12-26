@@ -202,3 +202,12 @@ test("Firestore's older way and MongoDB's own calls are read as the others are",
   assert.match(at('db.collection("users").where("team", "==", team).limit(10).get()', 'db.collection("users").where("team", "==", team).limit(100).get()')[0], /10 → 100$|100 users at most, not 10$/);
   assert.match(at('db.collection("users").findOne({ team })', 'db.collection("users").deleteOne({ team })')[0], /can now delete from users/);
 });
+
+test("what one procedure of a router now checks is said of it, whatever the others check; how an app is built is not", () => {
+  const router = (update) => `export const notes = router({\n  remove: protectedProcedure.input(id).mutation(async ({ ctx, input }) => {\n    const note = await ctx.prisma.note.findFirst({ where: { id: input.id, ownerId: ctx.user.id } });\n    if (!note) throw new TRPCError({ code: "NOT_FOUND" });\n    return ctx.prisma.note.delete({ where: { id: note.id } });\n  }),\n  update: protectedProcedure.input(id).mutation(async ({ ctx, input }) => {\n${update}    return ctx.prisma.note.update({ where: { id: input.id }, data: { name: input.name } });\n  }),\n});\n`;
+  const [one, ...others] = said("server/routers/notes.ts", router(""), router('    const note = await ctx.prisma.note.findFirst({ where: { id: input.id, ownerId: ctx.user.id } });\n    if (!note) throw new TRPCError({ code: "NOT_FOUND" });\n'));
+  assert.match(one, /^Update: changed, .*note/);
+  assert.deepEqual(others, []);
+  const config = (more) => `export default defineNuxtConfig({ ssr: true, ${more} });\n`;
+  assert.deepEqual(said("nuxt.config.ts", config('build: { transpile: ["a"] }'), config('build: { transpile: ["a", "b"] }, vue: { compilerOptions: { comments: false } }')), []);
+});

@@ -243,9 +243,13 @@ function settingsOf(text, but = false) {
   const source = ts.createSourceFile("a.ts", text, ts.ScriptTarget.Latest, true), out = [];
   (function walk(node) {
     if (ts.isPropertyAssignment(node) || ts.isMethodDeclaration(node) || ts.isShorthandPropertyAssignment(node)) {
-      if (/^(?:newDevOverlay|devIndicators|allowedDevOrigins)$/.test(keyIn(node) ?? "") || (but && keyIn(node) === "images")) return;
+      if (/^(?:newDevOverlay|devIndicators|allowedDevOrigins|compilerOptions|transpile|transpilePackages|optimizeDeps|css|postcss|webpack|turbopack|devtools)$/.test(keyIn(node) ?? "") || (but && keyIn(node) === "images")) return;
       if (!(node.initializer && ts.isObjectLiteralExpression(node.initializer))) { out.push(`${keyIn(node) ?? node.name.getText()}: ${shapeOf(node)}`); return; }
-      out.push(`${keyIn(node)}: {`);
+      // One that holds nothing else says nothing: vue: { compilerOptions: … }
+      const at = out.length;
+      ts.forEachChild(node, walk);
+      if (out.length > at || !node.initializer.properties.length) out.push(`${keyIn(node)}: {`);
+      return;
     }
     ts.forEachChild(node, walk);
   })(source);
@@ -275,7 +279,7 @@ const scriptShape = (file, text) => shapeOf(ts.createSourceFile(file, text, ts.S
 function dataCalls(file, text) {
   const out = new Map();
   if (!keysIn(text).size) return out;
-  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, JSX.test(file) ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, JSX.test(file) || /\.[cm]?js$/.test(file) ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   (function walk(node) {
     if (ts.isCallExpression(node)) {
       const own = source.text.slice(node.getStart(source), node.getEnd()), keys = keysIn(own);
@@ -452,17 +456,27 @@ function pathsNamed(text) {
 // Which kind of person each of tRPC's procedures asks for, and each address
 // a server puts a check before: name → what is asked
 const ASKS_IN = /^(?:require|ensure|verify|check|is|with)\w*(?:Auth|User|Session|SignedIn|LoggedIn|Token|Jwt)\w*$|^(?:auth|authenticate|authenticated|authMiddleware|bearerAuth|basicAuth|jwt|protect)$/i;
+// update: protectedProcedure.input(…).mutation(…): what it is made of, or null
+function baseOf(node) {
+  if (!ts.isPropertyAssignment(node) || !keyIn(node) || !ts.isCallExpression(node.initializer)) return null;
+  let root = node.initializer;
+  while (ts.isCallExpression(root) || ts.isPropertyAccessExpression(root)) root = root.expression;
+  return ts.isIdentifier(root) ? /^(\w+)Procedure$/.exec(root.text)?.[1].toLowerCase() ?? null : null;
+}
+// What of a unit is one procedure's: its own code where the unit holds it,
+// nothing where it holds only others, else the whole unit
+export function procedureIn(node, name) {
+  let any = false, own = null;
+  (function walk(n) { if (baseOf(n)) { any = true; if (keyIn(n) === name) own ??= n; return; } ts.forEachChild(n, walk); })(node);
+  return any ? own : node;
+}
 function askedOf(text) {
   const procedures = new Map(), before = new Map();
   if (text === null || text === undefined || !/Procedure\b|\.use\(/.test(text)) return { procedures, before };
   const source = ts.createSourceFile("a.ts", text, ts.ScriptTarget.Latest, true), at = (node) => [node.getStart(source), node.getEnd()];
   (function walk(node) {
-    if (ts.isPropertyAssignment(node) && keyIn(node) && ts.isCallExpression(node.initializer)) {
-      let root = node.initializer;
-      while (ts.isCallExpression(root) || ts.isPropertyAccessExpression(root)) root = root.expression;
-      const base = ts.isIdentifier(root) ? /^(\w+)Procedure$/.exec(root.text)?.[1].toLowerCase() : null;
-      if (base) procedures.set(keyIn(node), { base, at: at(node) });
-    }
+    const base = baseOf(node);
+    if (base) { procedures.set(keyIn(node), { base, at: at(node), node, twice: procedures.has(keyIn(node)) }); return; }
     if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "use" && ts.isIdentifier(node.expression.expression)) {
       const [first] = node.arguments, path = first && ts.isStringLiteralLike(first) ? first.text : "", checks = node.arguments.some((arg) => { const one = ts.isCallExpression(arg) ? arg.expression : arg; return ts.isIdentifier(one) && ASKS_IN.test(one.text); });
       if (checks) before.set(path, { at: at(node) });
@@ -651,11 +665,16 @@ export function backendLines({ files, rules = [], migrated = false, called = nul
     // Who each procedure, and each address a check stands before, is for
     if (state === "changed") {
       let fresh = 0;
-      const already = out.length, [x, y] = [askedOf(before), askedOf(after)], role = (base) => (["public", "protected", "private", "authed", "auth", "authenticated"].includes(base) ? "none" : wordsOf(base)), own = (from, to) => { const h = hunks.find((one) => within(one, [{ side: "a", from: from[0], to: from[1] }, { side: "b", from: to[0], to: to[1] }])); if (h) for (const [side, name] of [["a", "before"], ["b", "after"]]) { const lines = said[name].get(file) ?? said[name].set(file, new Set()).get(file); for (let i = h[side][0]; i < h[side][1]; i++) lines.add(i); } return h ?? hunks[0]; };
+      const its = new Set(), already = out.length, [x, y] = [askedOf(before), askedOf(after)], role = (base) => (["public", "protected", "private", "authed", "auth", "authenticated"].includes(base) ? "none" : wordsOf(base)), own = (from, to) => { const h = hunks.find((one) => within(one, [{ side: "a", from: from[0], to: from[1] }, { side: "b", from: to[0], to: to[1] }])); if (h) for (const [side, name] of [["a", "before"], ["b", "after"]]) { const lines = said[name].get(file) ?? said[name].set(file, new Set()).get(file); for (let i = h[side][0]; i < h[side][1]; i++) lines.add(i); } return h ?? hunks[0]; };
       for (const [name, now] of y.procedures) {
         const was = x.procedures.get(name);
         // One it hadn't: who may call it
         if (!was && x.procedures.size && !(called && [...called].some(([, to]) => to === name))) { const h = own(now.at, now.at), of = wordsOf(name).replace(/^./, (c) => c.toUpperCase()); fresh++; line("server", `${of}: new, ${now.base === "public" ? "anyone can call it" : role(now.base) !== "none" ? `only for ${role(now.base)}` : "asks people to sign in first"}`, { plain: true, in: [], ...code(h) }); continue; }
+        if (was && was.base === now.base && !was.twice && !now.twice && shapeOf(was.node) !== shapeOf(now.node)) {
+          // What one of them does, by its name: another's check is none of it
+          const [had, has] = [was, now].map((of) => factsIn(of.node)), gains = [...has].filter((f) => !had.has(f) && !aside(f) && sureOf(f, had, has)), losses = [...had].filter((f) => !has.has(f) && !aside(f) && sureOf(f, has, had) && !handedOn(f, before, after));
+          if (gains.length || losses.length) { const h = own(was.at, now.at); fresh++; for (const f of gains) its.add(f); for (const f of losses) its.add(f); line("server", null, { label: wordsOf(name).replace(/^./, (c) => c.toUpperCase()), state, gains, losses, procedure: name, in: names, ...code(h) }); }
+        }
         if (!was || was.base === now.base) continue;
         const h = own(was.at, now.at), title = wordsOf(name).replace(/^./, (c) => c.toUpperCase());
         if ((was.base === "public") !== (now.base === "public")) line("server", `${title} sign-in`, { before: was.base === "public" ? "not needed" : "needed", after: now.base === "public" ? "not needed" : "needed", plain: true, in: names, ...code(h) });
@@ -665,6 +684,7 @@ export function backendLines({ files, rules = [], migrated = false, called = nul
         const one = x.before.get(path) ?? y.before.get(path), h = own(one.at, one.at);
         line("server", `${path ? `Everything under ${path.replace(/\/?\*+$/, "") || "/"}` : "Every address"} sign-in`, { before: x.before.has(path) ? "needed" : "not needed", after: y.before.has(path) ? "needed" : "not needed", plain: true, in: names, ...code(h) });
       }
+      for (const side of ["gains", "losses"]) if (more[side]) more[side] = more[side].filter((f) => !its.has(f));
       if (fresh && !more.gains?.length && !more.losses?.length && !more.value) continue;
       if (out.length > already && !show(names)) continue;
     }

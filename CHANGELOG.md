@@ -11,6 +11,7 @@ What changed in each release of the [`vibegarden`](https://www.npmjs.com/package
 - More rules are read: roles, sign-ins, required fields, limits by plan, what sorts or cuts a list, and who a button is shown to.
 - More is said of the code behind the pages (tRPC's procedures, a webhook's events, an email sent, a file renamed or moved) and of migrations (defaults, foreign keys, unique columns, scheduled jobs removed). Tidying the code says nothing.
 - **Logic changes say what changed, more often and more truly:** whose rows a query now reads, how many and in what order, what it newly saves, what an API now stops for or asks first, what a part of a page can newly do (take a picture, search a list, ask an AI model), the settings and form fields newly asked for, and scripts inside Vue, Svelte and Astro files. Fewer lines say only “changed”, and fewer claim what isn't so.
+- The pages of an app that writes JSX in plain `.js` files (Create React App) are read from its routes, not guessed.
 - A change inside a closed menu, a select's choices or a stylesheet another one takes in is no longer missed.
 
 ## 0.6.15 (2026-12-24)

@@ -14,7 +14,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import ts from "typescript";
 import { addressOf, backendParts, everyPart, partsCalled } from "./behind.mjs";
-import { backendLines, calledOtherwise, ENV, envNames, functionOf, guardFile, matched, mayBeBehind, named, setsUpSignIn, sureOf, toldBy, unplaced, wordsOf } from "./change-backend.mjs";
+import { backendLines, calledOtherwise, ENV, envNames, functionOf, guardFile, matched, mayBeBehind, named, procedureIn, setsUpSignIn, sureOf, toldBy, unplaced, wordsOf } from "./change-backend.mjs";
 import { factsIn, factsSaid, stillWritten, writtenIn } from "./change-facts.mjs";
 import { constantsChanged, rulesReader } from "./change-rules.mjs";
 import { hidden, hiddenCode } from "./change-secrets.mjs";
@@ -110,6 +110,7 @@ const fileSaid = (file) => file.split("/").slice(/(?:^|\/)(?:index|route|page|\+
 // Code behind more parts than this is named by its file
 const MANY = 4;
 // Tools and scripts beside the app: their data code is no page's
+const ASIDE = /(?:^|\/)(?:__tests__|__mocks__|tests?|e2e|cypress|build|dist|public|vendor|node_modules)\/|\.(?:test|spec|stories|config|min|d)\.[cm]?[jt]sx?$/;
 const TOOLS = /^(?:scripts?|tools?|bin|bots?|docs?|examples?)\//;
 
 // scan(): the scan of the app as it is now, or null. store: what is kept.
@@ -167,6 +168,10 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
     const importers = new Map(), { importsOf } = importsReader(ctx);
     for (const file of [...ctx.files].filter((f) => isSource(f) || COMPONENT.test(f))) for (const to of await importsOf(file)) (importers.get(to) ?? importers.set(to, []).get(to)).push(file);
     const mine = new Set([...pages.keys(), ...parts.flatMap((p) => p.files ?? []), ...[...round.values()].flat(), ...[...reached.values()].flatMap((of) => [...of.units.keys()])]);
+    // Where most pages are known by their address alone there is no file to go
+    // from: all the app's own code counts then, on the pages that are known
+    const bare = (now.routes ?? []).filter((route) => !route.files?.length).length;
+    if (bare * 2 > (now.routes ?? []).length) for (const file of ctx.files) if ((isSource(file) || COMPONENT.test(file)) && !TOOLS.test(file) && !ASIDE.test(file)) mine.add(file);
     return { pages, unitPages, callers, behind, unitKeys, importers, mine, uses, routes: [...owned.reach.keys()], aliases: ctx.aliases ?? [] };
   }
 
@@ -253,7 +258,7 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
       return { ctx, reach: codeReach(ctx, { names: false }) };
     });
     const both = (path) => sides.every(({ ctx }) => ctx.has(path));
-    const known = async ({ reach, ctx }, { file: now, from, unit: named, about }) => {
+    const known = async ({ reach, ctx }, { file: now, from, unit: named, about, procedure }) => {
       // Before, a file renamed was another, and what it gave may have been too
       const file = from && !ctx.has(now) ? from : now, unit = named && file !== now && !(await reach.at(file))?.local.has(named) ? null : named;
       const out = new Set(), written = new Set(), calls = new Set(), { units } = ctx.has(file) ? await reach.from([{ file, ...(unit ? { unit } : {}) }], { ends: (one) => setsUpSignIn(one.node.getText()) }) : { units: new Map() };
@@ -266,7 +271,7 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
         if (!here) { whole = false; continue; }
         // What another file does as it is loaded, and how people sign in, is
         // no news of the code that brings it in
-        for (const one of here.units) if (one.side ? path === file : one.names.some((name) => names.has(name)) && (path === file || !setsUpSignIn(one.node.getText()))) { factsIn(one.node, one.skip, out); writtenIn(one.node, one.skip, written); }
+        for (const one of here.units) if (one.side ? path === file : one.names.some((name) => names.has(name)) && (path === file || !setsUpSignIn(one.node.getText()))) { const node = procedure && path === file ? procedureIn(one.node, procedure) : one.node; if (node) { factsIn(node, one.skip, out); writtenIn(node, one.skip, written); } }
         for (const name of here.lost) whole &&= !name;
         if (path === file) for (const name of here.outside) calls.add(name);
       }

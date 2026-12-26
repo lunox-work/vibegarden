@@ -346,6 +346,17 @@ test("React Router: a page loaded lazily in a const is its route's file", async 
   assert.deepEqual(files, { "/about": ["src/pages/About.tsx"], "/contact": ["src/pages/Contact.tsx"] });
 });
 
+test("React Router: JSX in plain .js files is read, as Create React App writes it", async (t) => {
+  const dir = await repo(t, {
+    "package.json": pkg("react-router-dom", "react-scripts"),
+    "src/App.js": 'import { Switch, Route } from "react-router-dom";\nimport About from "./About";\nexport default function App() { return <Switch><Route exact path="/about" component={About} /></Switch>; }\n',
+    "src/About.js": "export default function About() { return <p>Hi</p>; }\n",
+  });
+  const read = await scanRepository(dir);
+  assert.equal(read.guessed, false);
+  assert.deepEqual(read.routes.find((r) => r.path === "/about").files, ["src/About.js"]);
+});
+
 test("Vue Router: route records with children and lazy components; not-found patterns are skipped", async (t) => {
   const root = await repo(t, {
     "package.json": pkg("vue", "vue-router"),

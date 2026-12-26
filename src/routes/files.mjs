@@ -60,10 +60,11 @@ export function appContext(root, files, laid = new Map(), readText = readFile) {
     if (!texts.has(file)) texts.set(file, await readText(join(root, file), "utf8").catch(() => null));
     return texts.get(file);
   };
+  // JSX is written in plain .js too, as Create React App has it
   const parse = async (file) => {
     if (!trees.has(file)) {
       const text = await read(file);
-      trees.set(file, text == null ? null : ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, /x$/.test(file) ? ts.ScriptKind.TSX : ts.ScriptKind.TS));
+      trees.set(file, text == null ? null : ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, /(?:x|\.[cm]?js)$/.test(file) ? ts.ScriptKind.TSX : ts.ScriptKind.TS));
     }
     return trees.get(file);
   };

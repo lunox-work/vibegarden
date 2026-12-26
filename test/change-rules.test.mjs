@@ -77,6 +77,9 @@ test("two that can't be told apart are left out", () => {
   assert.deepEqual(said(two(5, 10), two(6, 20)), []);
   // But one that is as it was leaves the other to be told
   assert.deepEqual(said(two(5, 10), two(5, 20)), ["Items limit: 10 → 20"]);
+  // Nor the other way about: one that asks what the other still asks
+  assert.deepEqual(said(two(5, 5), two(20, 5)), ["Items limit: 5 → 20"]);
+  assert.deepEqual(said(two(5, 20), two(20, 5)), [], "the two only changed places");
   const links = (a, b) => `const Menu = () => <nav><a href="${a}">More</a><a href="${b}">More</a></nav>;`;
   assert.deepEqual(said(links("/a", "/b"), links("/c", "/d")), []);
   assert.deepEqual(said(links("/a", "/b"), links("/a", "/c")), ["Link “More” leads to: /b → /c"]);

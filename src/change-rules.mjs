@@ -1279,6 +1279,16 @@ export function rulesReader(before, after) {
       const as = grouped(left, key), bs = grouped(right, key);
       for (const [k, list] of as) { const [a, ...others] = list, [b, ...more] = bs.get(k) ?? []; if (b && !others.length && !more.length && may(a, b)) pair(a, b); }
     };
+    // Asked in as many places as before, in their order, and one alone is
+    // another: that one, though the rest ask what it asked
+    const asks = grouped(B, (rule) => rule.key);
+    for (const [key, as] of grouped(A, (rule) => rule.key)) {
+      const bs = asks.get(key) ?? [], other = as.length > 1 && as.length === bs.length && as.every((a, i) => a.op && a.op === bs[i].op) ? as.flatMap((a, i) => (alike(a, bs[i]) ? [] : [[a, bs[i]]])) : [];
+      if (other.length !== 1) continue;
+      const b = right.find((x) => x.key === key && x.cut === other[0][1].cut);
+      left = left.filter((x) => x.key !== key); right = right.filter((x) => x.key !== key);
+      pair(other[0][0], b);
+    }
     for (const a of left) { const b = right.find((x) => x.key === a.key && alike(a, x)); if (b) drop(a, b); }
     both((rule) => rule.key, (a, b) => !apart(a, b));
     // Two limits of one thing: the least it may be, and the most
