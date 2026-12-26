@@ -735,3 +735,58 @@ test("round corners at the ends of a stack are the place's, and a thing's own ar
   const cards = (...its) => form(...its.map(([x, r], i) => ["box", [20, 60 + i * 80, 300, 70], { b: [1, 1, 1, 1], bc: "grey", r }, [["heading", [30, 70 + i * 80, 200, 20], { x }]]]));
   assert.match(between(cards(["Best sellers", 12], ["Reviews", 12]), cards(["Reviews", 12], ["Best sellers", 0])).join(), /corners squarer/);
 });
+
+test("what only follows from another change is not said beside it", () => {
+  const grey = { g: "white", b: [1, 1, 1, 1], bc: "grey" };
+  // Words that wrap otherwise, with something added
+  const wraps = (more) => form(["text", [20, 60, more ? 90 : 200, more ? 40 : 20], { x: "Remember me on this computer", z: 14, d: [0, 0, 0, 0], m: { lines: more ? 2 : 1 } }], ...(more ? [["button", [20, 200, 200, 40], { x: "Continue with a key", g: "blue" }]] : []));
+  assert.deepEqual(between(wraps(false), wraps(true)), ["Sign up: Button “Continue with a key” added"]);
+  // A picture that fills a box that grew
+  const grown = (h, words) => page(["box", [0, 0, 600, h], grey, [["picture", [0, 0, 600, h - 20], { draw: "dots" }], ["heading", [20, 20, 300, 30], { x: "Write to us" }], ["text", [20, 60, 300, 20], { x: "Any day" }], ...(words ? [["text", [20, 100, 300, 20], { x: words }]] : [])]]);
+  assert.deepEqual(between(grown(120), grown(160, "We answer in a day")).filter((line) => /Picture/.test(line)), []);
+});
+
+test("one change of words in a menu and in the path over the page is one line", () => {
+  const site = (x) => page(["nav", [0, 0, 200, 600], {}, [["link", [10, 20, 100, 20], { x: "Home" }], ["link", [10, 60, 150, 20], { x }]]], ["main", [200, 0, 1080, 600], {}, [["box", [220, 20, 400, 24], {}, [["text", [220, 20, 50, 20], { x: "Start" }], ["text", [280, 20, 150, 20], { x }]]], ["heading", [220, 80, 300, 40], { x: "Welcome" }]]]);
+  assert.deepEqual(between(site("Account preferences"), site("My account")), ["Page: “Account preferences” → “My account”, in 2 places"]);
+});
+
+test("what has no name is told by what is in it, whose it is, or what it was", () => {
+  const tools = (on) => form(["field", [20, 60, 200, 30], { l: "Search" }], ...(on ? [["box", [240, 60, 130, 30], {}, [0, 1, 2, 3].map((i) => ["link", [240 + i * 32, 60, 30, 30], {}, [["picture", [245 + i * 32, 65, 20, 20], { draw: `tool${i}` }]]])]] : []));
+  assert.deepEqual(between(tools(true), tools(false)), ["Sign up: Box with 4 links removed"]);
+  const tags = (icons) => page(["heading", [0, 0, 300, 40], { x: "Tags" }], ...["docs", "news", "help", "blog"].map((x, i) => ["link", [20 + i * 120, 60, 100, 30], { x }, icons ? [["picture", [22 + i * 120, 66, 16, 16], { draw: "hash" }]] : []]));
+  assert.deepEqual(between(tags(true), tags(false)), ["Page: 4 links: icon removed"]);
+  const tabs = (line) => form(["button", [20, 60, 80, 40], { x: "Latest" }], ["button", [110, 60, 80, 40], { x: "Popular" }], ...(line ? [["box", [20, 98, 80, 2], { g: "blue" }]] : []));
+  assert.deepEqual(between(tabs(false), tabs(true)), ["Sign up: Button “Latest”: line added"]);
+});
+
+test("a row of links that went from the left to the middle is said, with the words before them gone", () => {
+  const social = (x, label) => page(["section", [0, 0, 800, 300], {}, [["heading", [0, 10, 300, 40], { x: "Notes" }], ...(label ? [["text", [0, 100, 120, 24], { x: "Social links:" }]] : []), ...["Mail", "Feed", "Chat"].map((n, i) => ["link", [x + i * 40, 100, 32, 32], { n }, [["picture", [x + 3 + i * 40, 103, 26, 26], { draw: n }]]])]]);
+  assert.ok(between(social(130, true), social(344, false)).some((line) => /now in the middle, was at the left/.test(line)));
+});
+
+test("a label and its list, and words and their icon, that came or went together are one line", () => {
+  const menu = (more) => page(["nav", [0, 0, 200, 700], {}, [["text", [10, 10, 100, 20], { x: "General" }], ...["Home", "Tasks"].map((x, i) => ["item", [0, 40 + i * 40, 200, 36], {}, [["link", [10, 45 + i * 40, 150, 24], { x }]]]),
+    ...(more ? [["text", [10, 140, 100, 20], { x: "Other" }], ...["Settings", "Help"].map((x, i) => ["item", [0, 170 + i * 40, 200, 36], {}, [["link", [10, 175 + i * 40, 150, 24], { x }]]])] : [])]]);
+  assert.deepEqual(between(menu(true), menu(false)), ["Sidebar: “Other” removed, with items “Settings” and “Help”"]);
+  const plan = (rows) => form(...rows.flatMap((x, i) => [["text", [20, 60 + i * 30, 200, 20], { x }], ["picture", [240, 60 + i * 30, 16, 16], { draw: `tick${x}` }]]));
+  assert.deepEqual(between(plan(["Two users", "Ten projects", "One backup"]), plan(["Two users", "Ten projects"])), ["Sign up: “One backup” removed, with an icon"]);
+});
+
+test("one of a row that went, or came, is not another number to a row", () => {
+  const cards = (first) => page(...[first, ["Stock", "Staff"]].flatMap((names, row) => names.map((x, i) => ["box", [i * 300, 60 + row * 140, 280, 120], { g: "white", b: [1, 1, 1, 1], bc: "grey" }, [["heading", [i * 300 + 10, 70 + row * 140, 100, 30], { x }]]])));
+  assert.deepEqual(between(cards(["Orders", "Visits", "Sales", "Refunds"]), cards(["Orders", "Visits", "Sales"])), ["Page: Box “Refunds” removed"]);
+});
+
+test("icons that went with their words are not said to have changed", () => {
+  const row = (...its) => form(...its.flatMap(([x, draw], i) => [["picture", [20 + i * 120, 60, 16, 16], { draw }], ["text", [40 + i * 120, 60, 80, 20], { x }]]));
+  const lines = between(row(["Views", "eye"], ["Shares", "arrow"], ["Notes", "pen"]), row(["Shares", "arrow"], ["Views", "eye"], ["Notes", "pen"]));
+  assert.ok(lines.length && lines.every((line) => /moved/.test(line)), lines.join("\n"));
+});
+
+test("a change of its own is said beside others, however the page grew for them", () => {
+  const site = (big, gap) => page(["heading", [0, 0, 400, big ? 60 : 40], { x: "Orders", z: big ? 48 : 32 }], ["box", [0, 100 + (big ? 20 : 0), 600, 200], { g: "white", b: [1, 1, 1, 1], bc: "grey" }, [["heading", [10, 110 + (big ? 20 : 0), 200, 30], { x: "This week" }], ["text", [10, 150 + (big ? 20 : 0) + gap, 200, 20], { x: "Nothing late" }], ["text", [10, 180 + (big ? 20 : 0) + gap, 200, 20], { x: "Two returned" }]]]);
+  const lines = between(site(false, 0), site(true, 24));
+  assert.ok(lines.some((line) => /Title “Orders”: larger|Title larger/.test(line)) && lines.some((line) => /“Nothing late”.*(?:more space above|moved)/.test(line)), lines.join("\n"));
+  assert.ok(!lines.some((line) => /Taller|What is in it/.test(line)), lines.join("\n"));
+});

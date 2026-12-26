@@ -64,9 +64,14 @@ function treeOf({ styles, parts }) {
   for (let at = all.length - 1; at > 0; at--) all[all[at].p].size += all[at].size;
   const wordsIn = (part) => (part.all ??= [part.x ?? "", ...part.children.map(wordsIn)].filter(Boolean).join(" ").slice(0, 2000));
   for (const part of all) { part.all = wordsIn(part); part.bag = null; }
+  // One with nothing but a picture in it is called as that is
+  for (const part of all) if (["item", "link", "button"].includes(part.k) && !part.all && !part.n && part.size <= 4) { const names = new Set(all.slice(part.at + 1, part.at + part.size).map((x) => x.n).filter(Boolean)); if (names.size === 1) [part.n] = names; }
+  const pressed = all.filter((part) => ["button", "link"].includes(part.k) && part.x);
   for (const part of all) {
     // An icon or a line in something to press is told by the words of that
     if (["picture", "box"].includes(part.k) && !part.n && !part.all && part.size < 2) for (let at = all[part.p], n = 0; at && n < 3; at = all[at.p], n++) if (["button", "link"].includes(at.k) || (at.k === "item" && at.size <= 8 && at.all && at.all.length <= 40)) { const words = at.x || at.n || at.all; if (words) part.owner = { k: at.k, x: words }; break; }
+    // The line under the tab that is open is that tab's
+    if (part.k === "box" && !part.owner && !part.all && !part.n && part.size < 2 && part.b[3] <= 4 && part.b[2] >= 16) { const its = pressed.find(({ b }) => Math.abs(b[0] - part.b[0]) <= 2 && Math.abs(b[2] - part.b[2]) <= 4 && Math.abs(b[1] + b[3] - part.b[1]) <= 6); if (its) part.owner = { k: its.k, x: its.x }; }
     // Else by the card it stands in, a small one, where that has words: never a number
     if (part.k === "picture" && !part.owner && !part.n && small40(part) && part.p > 0) for (let at = all[part.p], n = 0; at && at.p >= 0 && n < 5 && at.size <= 14; at = all[at.p], n++) if (boxed(at.style) && at.all) {
       const words = all.slice(at.at + 1, at.at + at.size).find((x) => ["heading", "text", "link"].includes(x.k) && /\p{L}{2}/u.test(x.x ?? "") && x.x.length <= 40);
@@ -305,6 +310,20 @@ function pair(before, after) {
     for (const [, a, b] of found.sort((p, q) => p[0] - q[0] || p[1].at - q[1].at || p[2].at - q[2].at)) if (!a.with && !b.with) join(a, b);
   }
 }
+// Icons that went with the words beside them, and weren't redrawn: of two that
+// changed places, each is the one drawn as it is, beside what it stood beside
+function withWords(before, after) {
+  const beside = (all, x, by) => { const its = all[x.p].children; return its[its.indexOf(x) + by]; };
+  for (const parent of after) {
+    const its = parent.children.filter((x) => x.k === "picture" && x.d && x.with?.d && x.d !== x.with.d && x.with.p === parent.with?.at);
+    for (const x of its) {
+      const y = x.d !== x.with.d && its.find((one) => one !== x && one.with.d === x.d && one.with.d !== one.d && [1, -1].some((by) => beside(after, x, by)?.with && beside(after, x, by).with === beside(before, one.with, by)));
+      if (!y) continue;
+      const [p, q] = [x.with, y.with];
+      x.with = q; q.with = x; y.with = p; p.with = y;
+    }
+  }
+}
 const OTHERS = 3;
 const titledCard = (x) => CONTAINERS.has(x.k) && x.children.length > 1 && !x.id && (x.children.some((y) => y.k === "heading") || !!cardTitle(x));
 // Cards in the place of as many others, and the rest of the part still there
@@ -355,12 +374,15 @@ function squaresOf({ width, height }) {
     for (let j = Math.max(0, Math.floor(y / BLOCK)); j < Math.min(down, Math.ceil((y + h) / BLOCK)); j++) for (let i = Math.max(0, Math.floor(x / BLOCK)); i < Math.min(across, Math.ceil((x + w) / BLOCK)); i++) visit(j * across + i);
   } };
 }
+// A place on the page itself no larger than this, drawn otherwise, is no news beside other lines
+const PATCH = 128 * 128;
 // "5,359", "$24 K", "$ 9.99/per month": a figure is no title, however large
 const FIGURE = /^[^\p{L}\d]*\d[\d.,\s]*(?:%|\p{L}{1,2})?\s*(?:$|\/\s*\p{L})/u;
 // The words a card with no heading begins with, where they read as its title
 function cardTitle(part) {
   // Two things are a title and what it is of only where the other is no words: a chart, a table
-  const pictured = part.children.length === 2 && ["picture", "table"].includes(part.children[1].k) && part.children[1].b[3] >= 60;
+  const body = part.children[1]?.k === "box" && part.children[1].children.length === 1 ? part.children[1].children[0] : part.children[1];
+  const pictured = part.children.length === 2 && ["picture", "table"].includes(body.k) && body.b[3] >= 60;
   if (part.k !== "box" || !boxed(part.style) || (part.children.length < 3 && !pictured) || part.b[3] < 60 || part.b[2] < 120) return undefined;
   const [first, second, third] = part.children, bar = first.k === "box" && first.children.length === 1 && first.b[3] < 60 && first.b[2] > part.b[2] * 0.8, title = bar ? first.children[0] : first.k === "picture" ? second : first;
   // The words over a field are the field's
@@ -578,6 +600,7 @@ const beside = (p, q) => Math.min(p[1] + p[3], q[1] + q[3]) - Math.max(p[1], q[1
 export function changesBetween(before, after, { pixels = null, areas = [] } = {}) {
   const A = treeOf(before), B = treeOf(after);
   pair(A, B);
+  withWords(A, B);
   const up = (all, part) => (part.p < 0 ? null : all[part.p]);
   // Its own title: that of the first of several things in it, each with one, isn't
   // A card's title is often only its first words
@@ -743,6 +766,8 @@ export function changesBetween(before, after, { pixels = null, areas = [] } = {}
       if (flows(B[p], its) && flows(B[p].with, old)) continue;
       // A row that wasn't full says nothing of how many there is room for
       if (alike && (was < now ? was === old.length : now === its.length)) continue;
+      // One more or one less of them, and as many as there were otherwise
+      if (now - was === its.length - old.length) continue;
       for (const x of list) rowed.add(x);
       say(around(B, B[p]), { part: B[p], how: "rowed", said: [now === 1 ? `${plural(kind, 2).slice(2)} now one below another, was ${was} in a row` : was === 1 ? `${plural(kind, 2).slice(2)} now ${now} in a row, was one below another` : `${plural(kind, 2).slice(2)} now ${now} in a row, was ${was}`], was: B[p].with, now: B[p] });
     }
@@ -758,6 +783,8 @@ export function changesBetween(before, after, { pixels = null, areas = [] } = {}
   // picture that stood at the right of its words and is at their left now
   for (const list of inOrder.values()) {
     if (list.length < 2 || list.length > 40 || list.some((x) => x.k === "row" || rowed.has(x)) || moved(list).length) continue;
+    // With one more or less before them, all after it stand a place further on
+    if (list.length > 3 && [B[list[0].p], A[list[0].with.p]].some((parent) => parent.children.some((x) => !x.with && x.k === list[0].k))) continue;
     const flips = new Map(list.map((x) => [x, []]));
     // How one stands to another: 1 before it, -1 after it, in a row or one above the other
     const stands = (p, q) => { const n = beside(p, q) ? 0 : 1, [first, last] = p[n] < q[n] ? [p, q] : [q, p]; return Math.min(p[2], p[3], q[2], q[3]) >= 1 && first[n] + first[n + 2] <= last[n] + 2 ? [n, first === p ? 1 : -1] : null; };
@@ -874,7 +901,12 @@ export function changesBetween(before, after, { pixels = null, areas = [] } = {}
     for (const line of lines) if (line.how === "changed" && line.now.q && String(line.now.q) !== String(line.was.q)) set.get(at).push(line);
     if (at !== container) groups.delete(container);
   }
-  for (const container of redesigned) groups.set(container, [...set.get(container), { part: container, how: "redesigned", said: ["redesigned"], was: container.with, now: container }]);
+  for (const container of redesigned) {
+    // Its title is told of still, and a table that is none now by what it was
+    const [from, to] = [headingIn(A, container.with), headingIn(B, container)], titled = from && to && from !== to ? [{ part: container, how: "changed", said: [], words: [from, to], was: container.with, now: container }] : [];
+    const table = container.k !== "table" && count(container.with, "table") > 0 && !count(container, "table");
+    groups.set(container, [...set.get(container), ...titled, { part: container, how: "redesigned", said: [table ? "table redesigned" : "redesigned"], was: container.with, now: container }]);
+  }
 
   instead();
   tabled();
@@ -907,6 +939,8 @@ export function changesBetween(before, after, { pixels = null, areas = [] } = {}
     if (!now || !was || (now.with !== was && now.k !== was.k)) continue;
     const over = (icon, words) => icon.b[1] + icon.b[3] <= words.b[1] + 2, by = (icon, words) => beside(icon.b, words.b) || (words.b[1] >= icon.b[1] - 4 && words.b[1] + 4 < icon.b[1] + icon.b[3] && icon.b[0] + icon.b[2] <= words.b[0] + 2);
     const said = over(a, was) && by(b, now) ? "now beside its title, was above it" : by(a, was) && over(b, now) ? "now above its title, was beside it" : null;
+    // Only pushed down, it stands beside or above it as it did
+    if (Math.abs(now.b[0] - b.b[0] - was.b[0] + a.b[0]) <= 4) continue;
     if (!said || redesigned.has(b) || inside(B, b, redesigned)) continue;
     const line = [...groups.values()].flat().find((x) => x.now === b && x.how === "changed" && x.said);
     flipped.add(now).add(b);
@@ -931,7 +965,8 @@ export function changesBetween(before, after, { pixels = null, areas = [] } = {}
     const a = b.with, P = b.p > 0 && up(B, b), Q = P?.with;
     if (!a || !Q || sides.has(b) || !["button", "link"].includes(b.k) || b.v || a.v || Q !== up(A, a) || Q.b[2] < 300 || Math.abs(P.b[2] - Q.b[2]) > 2 || inside(B, b, redesigned) || redesigned.has(P) || P.k === "row") continue;
     const row = (part, x) => part.children.filter((y) => beside(y.b, x.b) || y === x), [was, now] = [row(Q, a), row(P, b)];
-    if (now.length !== was.length || now.some((x) => !["button", "link"].includes(x.k) || !was.includes(x.with))) continue;
+    // Words that stood before them and went were of the row it was
+    if (now.length !== was.filter((x) => x.with || x.k !== "text").length || now.some((x) => !["button", "link"].includes(x.k) || !was.includes(x.with))) continue;
     const at = (part, its) => { const l = Math.min(...its.map((x) => x.b[0])) - part.b[0], r = part.b[0] + part.b[2] - Math.max(...its.map((x) => x.b[0] + x.b[2])), wide = part.b[2]; return Math.abs(l - r) <= 8 && l > wide / 10 ? "in the middle" : l <= 40 && r > wide / 4 ? "at the left" : r <= 40 && l > wide / 4 ? "at the right" : null; };
     const [from, to] = [at(Q, was), at(P, now)];
     for (const x of now) sides.add(x);
@@ -1244,6 +1279,50 @@ export function changesBetween(before, after, { pixels = null, areas = [] } = {}
   relaid();
   twins();
   likewise();
+  echoed();
+  followed();
+  // The same words written otherwise in two parts of the page (a menu and the
+  // path over the page): once, of what both stand in
+  function echoed() {
+    const found = new Map();
+    for (const [container, lines] of groups) for (const line of lines) if (line.how === "changed" && line.words?.every(Boolean) && !line.rest && !line.boxes && !line.said.length) { const key = line.words.join("\n"); (found.get(key) ?? found.set(key, []).get(key)).push([container, line]); }
+    for (const its of found.values()) {
+      if (new Set(its.map(([container]) => container)).size < 2 || !its.some(([{ k }]) => k === "nav" || k === "aside" || k === "header")) continue;
+      const gone = new Set(its.map(([, line]) => line));
+      drop((line) => gone.has(line));
+      for (const line of gone) say(B[0], line);
+    }
+  }
+  // What only follows from what another line says, or can't be told apart from
+  // that: where words wrap, the room over one thing beside what moved, came or
+  // went, a picture as large as what it fills, a small place drawn otherwise
+  function followed() {
+    const all = () => [...groups].flatMap(([container, lines]) => lines.map((line) => ({ container, line })));
+    const WRAPS = /^now on \d+ lines?, was on \d+$/, ROOM = /^(?:more|less) space (?:above|beside)$/, SIZED = /^(?:larger|smaller), [\d.]+ → [\d.]+ px (wide|high)$/;
+    // Traces of something else: a shape cut otherwise, words a hair off, a page as long as what is in it, all of it further down
+    const TRACE = /^(?:(?:shape (?:added|removed)|drawn otherwise|background colour changed|painted shape [^:]*)(?:, \d+ × \d+ px)?|words (?:drawn otherwise|break into lines otherwise|in it moved .*)|part of it (?:now|no longer) shows)$/, PUSHED = /^(?:what is in it moved \d+ px \w+|moved \d+ px (?:up|down))$/, LONGER = /^(?:taller|shorter), /;
+    const within = (part, round) => part.at > round.at && part.at < round.at + round.size;
+    const only = (line, test) => line.said?.length > 0 && !line.words && !line.text && line.said.every((one) => test.test(one));
+    const weak = ({ container, line }, others) => {
+      if (only(line, WRAPS)) return others.length > 0;
+      const plain = others.filter((x) => !only(x.line, TRACE) && !only(x.line, PUSHED) && !(x.line.part === x.container && only(x.line, LONGER))), related = plain.some((x) => x.container === container || within(x.container, container) || within(container, x.container));
+      if (only(line, TRACE)) { const [, w, h] = /(\d+) × (\d+) px$/.exec(line.said.at(-1)) ?? [0, 0, 0]; return (plain.length > 0 && w * h < PATCH) || (container.p >= 0 && related); }
+      if (line.part === container && only(line, LONGER)) return related || others.some((x) => only(x.line, PUSHED));
+      if (only(line, PUSHED)) return line.part === container ? plain.length > 0 : related;
+      if (!line.now || !line.was) return false;
+      if (only(line, ROOM)) return !others.some((x) => x.line.said?.join() === line.said.join()) && others.some((x) => x.container === container && (["added", "removed", "moved"].includes(x.line.how) || x.line.said?.some((one) => /^moved /.test(one))));
+      if (line.now.k !== "picture" || line.now.n || !only(line, SIZED)) return false;
+      // As its container is: by as much, or by the same share of it
+      const n = SIZED.exec(line.said[0])[1] === "wide" ? 2 : 3, box = up(B, line.now), was = box?.with;
+      return !!was && others.length > 0 && Math.sign(box.b[n] - was.b[n]) === Math.sign(line.now.b[n] - line.was.b[n]) && Math.abs(box.b[n] - was.b[n]) >= Math.abs(line.now.b[n] - line.was.b[n]) - 1;
+    };
+    // One at a time: of two that would each follow from the other, one stays
+    for (;;) {
+      const lines = all(), one = lines.find((x) => weak(x, lines.filter((y) => y !== x)));
+      if (!one) return;
+      drop((line) => line === one.line);
+    }
+  }
   // Words written otherwise in the same way three times or more (a date's
   // format, a number put after each): once, by the first of them
   function likewise() {
@@ -1293,8 +1372,9 @@ function linesOf(container, all) {
   for (const line of all) {
     const { part, how } = line;
     if (!["added", "removed"].includes(how) || line.text || !(part.k === "field" || (part.k === "button" && !part.x))) continue;
-    const name = part.l || part.n, over = ({ b: [x, y, , h] }) => part.k === "field" && Math.abs(x - part.b[0]) <= 24 && part.b[1] - y - h >= -2 && part.b[1] - y - h <= 16;
-    const its = all.find((x) => x.how === how && x.part.k === "text" && x.part.x && !x.text && ![...labels.values()].includes(x) && (name ? bare(name) === bare(x.part.x) : over(x.part)));
+    // Nor one told only by what stands in it while it is empty
+    const name = part.l || part.n, over = ({ b: [x, y, , h] }) => part.k === "field" && Math.abs(x - part.b[0]) <= 24 && part.b[1] - y >= 0 && part.b[1] - y - h <= 16;
+    const its = all.find((x) => x.how === how && x.part.k === "text" && x.part.x && !x.text && ![...labels.values()].includes(x) && ((name && bare(name) === bare(x.part.x)) || (!part.l && over(x.part))));
     if (its) labels.set(line, its);
   }
   const said = all.filter((line) => ![...labels.values()].includes(line));
@@ -1313,6 +1393,7 @@ function linesOf(container, all) {
     const words = labelled(part) || (part.k === "field" ? part.l : ""), noun = thin(part) ? "Line" : dotted(part) ? "Dot" : part.k === "picture" && Math.max(part.b[2], part.b[3]) <= 40 ? "Icon" : NOUN[part.k];
     if (part.k === "text" && words) return quoted(words);
     // "Box" alone says nothing, but where its title names what it is in too
+    if (!words && part.k === "box") for (const kind of ["button", "link", "field", "picture"]) { const n = count(part, kind); if (n > 1 && part.size <= 6 * n) return `${noun} with ${plural(kind, n)}`; }
     return words && (always || (part.k === "box" && words !== titled(container)) || !alone(part.k)) ? `${noun} ${quoted(words)}` : noun;
   }
   const rows = said.map((line) => {
@@ -1353,12 +1434,33 @@ function linesOf(container, all) {
   const kinds = (rows) => new Set(rows.map((row) => row.kind ?? "")).size;
   const lines = new Map();
   for (const [i, row] of rows.entries()) { const key = row.same ?? `#${i}`; (lines.get(key) ?? lines.set(key, []).get(key)).push(row); }
-  return [...lines.values()].flatMap((alike) => {
+  // A label and its list, words and their icon or their box, that came or went
+  // side by side, are one thing
+  const joined = (list) => {
+    const whole = ({ rows }) => { const [{ how, part }] = rows; return ["added", "removed"].includes(how) && part.p >= 0 && rows.every((row) => row.how === how && !row.boxes && !row.frame && row.part.p === part.p) ? { how, p: part.p, at: Math.min(...rows.map((row) => row.part.at)), end: Math.max(...rows.map((row) => row.part.at + row.part.size)), size: rows.reduce((n, row) => n + row.part.size, 0) } : null; };
+    const kinds = (line, ...its) => (line.more ? line.rows.slice(0, 1) : line.rows).every((row) => its.includes(row.part.k)), named = (line) => /“/.test(line.text), out = [...list];
+    for (let again = true; again;) { again = false; for (const first of [...out]) for (const second of [...out]) {
+      const [a, b] = [first, second].map((line) => out.includes(line) && whole(line));
+      if (first === second || !a || !b || b.how !== a.how || b.p !== a.p || !named(first) || second.more || Math.max(a.end, b.end) - Math.min(a.at, b.at) !== a.size + b.size) continue;
+      const unnamed = !named(second) && kinds(second, "picture", "box"), under = a.at < b.at && (kinds(first, "text", "heading") ? kinds(second, "item") || (kinds(first, "heading") && kinds(second, "text")) : false);
+      if (!unnamed && !under) continue;
+      const what = second.text.replace(new RegExp(` ${a.how}$`), ""), said = /^[\d“]/.test(what) ? what : `${unnamed ? (/^[AEIOU]/.test(what) ? "an " : "a ") : ""}${what[0].toLowerCase()}${what.slice(1)}`;
+      const more = [...(first.more ?? []), said], text = first.more ? first.plain : first.text;
+      out[out.indexOf(first)] = { text: `${text}, with ${more.slice(0, -1).join(", ")}${more.length > 1 ? " and " : ""}${more.at(-1)}`, plain: text, rows: [...first.rows, ...second.rows], more };
+      out.splice(out.indexOf(second), 1);
+      again = true;
+      break;
+    } }
+    return out;
+  };
+  return joined([...lines.values()].flatMap((alike) => {
     const least = ["added", "removed"].includes(alike[0].how) && !alike[0].few ? MANY : 2;
+    const owners = alike.map(({ part, how }) => (["added", "removed"].includes(how) && part.owner && part.k === "picture" ? part.owner.k : null));
+    if (alike.length >= least && owners.every((k) => k && k !== "box" && k === owners[0]) && new Set(alike.map((row) => row.part.owner.x)).size === alike.length) return [{ text: `${plural(owners[0], alike.length)}: icon ${alike[0].how}`, rows: alike }];
     if (alike.length >= least && alike[0].many) return [{ text: alike[0].many(alike.length, kinds(alike)), rows: alike }];
     const listed = alike.length > 1 && names(alike);
     return listed ? [{ text: listed, rows: alike }] : again(alike);
-  }).map(({ text, rows }) => {
+  })).map(({ text, rows }) => {
     const marks = (side) => rows.flatMap((row) => row.boxes ? row.boxes.map((b) => b[side]).filter(Boolean) : row[side]?.b ? [row[side].b] : []).slice(0, MARKS);
     return { text, before: marks("was"), after: marks("now") };
   });
