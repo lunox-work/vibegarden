@@ -246,3 +246,15 @@ test("who sees a button, who is asked for, and what holds one back, in the words
   const save = (off) => `export function Form() { const [name, setName] = useState(""); return <button${off} onClick={send}>Save</button>; }`;
   assert.deepEqual(said(save(""), save(" disabled={!name}")), ["Button “Save” is off until: never → name"]);
 });
+
+test("a number with a name of its own is told where nothing is held against it, and one of how it is drawn is not", () => {
+  assert.deepEqual(said("const DAYS_BACK = 60;\nexport const from = (now) => start(now, DAYS_BACK);\n", "const DAYS_BACK = 30;\nexport const from = (now) => start(now, DAYS_BACK);\n"), ["Days back: 60 → 30"]);
+  assert.deepEqual(said("const BAR_WIDTH = 60;\nconst CACHE_TTL = 5;\n", "const BAR_WIDTH = 30;\nconst CACHE_TTL = 9;\n"), []);
+});
+
+test("what works only for those who pay, and what only some are shown, is told by its words", () => {
+  const page = (off) => `export function Menu({ state, offline }) { const hasPro = state !== "free"; return <ListItemButton onClick={() => open(1)} disabled={${off}}><ListItemText primary="Export" /></ListItemButton>; }`;
+  assert.deepEqual(said(page("offline"), page("offline || !hasPro")), ["“Export” works for: everyone → people who pay"]);
+  const home = (link) => `export function Home({ user }) { return <main>${link}</main>; }`, link = `<Link to="/register">Create account</Link>`;
+  assert.deepEqual(said(home(link), home(`{!user && (${link})}`)), ["“Create account” shown to: everyone → signed-out people"]);
+});

@@ -12,6 +12,7 @@
 // Spec: docs/specs/2026-12-23-backend-changes-design.md
 import ts from "typescript";
 import { importsReader, scriptOf } from "./last-change.mjs";
+import { hasJsx, parseCode } from "./parse-code.mjs";
 import { resolveImport } from "./routes/imports.mjs";
 import { SOURCE } from "./source-files.mjs";
 
@@ -196,7 +197,7 @@ function makeReach(ctx, names) {
     if (text === null || text === undefined) return null;
     // A stylesheet a file imports is never read as code: `var(--ink)` at the
     // start of a line would be a statement of it
-    const plain = SOURCE.test(file), source = (plain ? await ctx.parse?.(file) : null) ?? ts.createSourceFile(plain ? file : `${file}.tsx`, plain ? text : (NO_CODE.test(file) ? null : scriptOf(file, text)) ?? "", ts.ScriptTarget.Latest, true);
+    const plain = SOURCE.test(file), source = (plain ? await ctx.parse?.(file) : null) ?? parseCode(plain ? text : (NO_CODE.test(file) ? null : scriptOf(file, text)) ?? "", !plain || hasJsx(file));
     const imports = new Map(), shown = new Map(), passed = [], sides = [], local = new Map(), lost = [], outside = new Set();
     // An import of the app's own that isn't there, and the names a package gives
     const own = (asked) => /^\.|^[@~]\/|^\$lib\b/.test(asked) && !NO_CODE.test(asked);

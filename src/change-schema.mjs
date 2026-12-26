@@ -5,6 +5,7 @@
 // Pure. Spec: docs/specs/2026-12-23-backend-changes-design.md
 import ts from "typescript";
 import { tableOf, unitsIn } from "./code-reach.mjs";
+import { parseCode } from "./parse-code.mjs";
 import { kindWords, tableName } from "./sql-words.mjs";
 import { squash } from "./util.mjs";
 
@@ -49,7 +50,7 @@ function prismaIn(text) {
   return { tables, rest: rest.join("\n") };
 }
 function drizzleIn(text) {
-  const source = ts.createSourceFile("a.ts", text, ts.ScriptTarget.Latest, true), tables = new Map(), rest = [], at = (node) => source.getLineAndCharacterOfPosition(node.getStart(source)).line;
+  const source = parseCode(text, false), tables = new Map(), rest = [], at = (node) => source.getLineAndCharacterOfPosition(node.getStart(source)).line;
   for (const unit of unitsIn(source)) {
     if (unit.member) continue;
     // pgEnum("status", ["live", "archived"])

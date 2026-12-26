@@ -9,11 +9,14 @@
 // Spec: docs/specs/2026-12-23-backend-changes-design.md
 import ts from "typescript";
 import { addressOf } from "./behind.mjs";
+import { accessLines } from "./change-access.mjs";
+import { controlsInMarkup, sameControl } from "./change-controls.mjs";
 import { factsIn, factsSaid } from "./change-facts.mjs";
 import { definedLines } from "./change-schema.mjs";
 import { hidden, hiddenSettings } from "./change-secrets.mjs";
 import { DRIZZLE, keysIn, unitsIn } from "./code-reach.mjs";
 import { COMPONENT, scriptAt } from "./last-change.mjs";
+import { hasJsx, parseCode } from "./parse-code.mjs";
 import { isSource } from "./source-files.mjs";
 import { cronWords } from "./sql-words.mjs";
 import { isObj, squash } from "./util.mjs";
@@ -149,7 +152,7 @@ export const setsUpSignIn = (text) => /\b(?:betterAuth|NextAuth|createAuth|Lucia
 // A script's units (code-reach.mjs) by name: name → { said: its tokens, from,
 // to: its place in the text }. "(imports)" and "(loaded)": what it imports, and what runs as it is loaded
 function partsOf(file, text, called = null) {
-  const out = new Map(), kind = JSX.test(file) || /\.[cm]?js$/.test(file) ? ts.ScriptKind.TSX : ts.ScriptKind.TS, source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, kind);
+  const out = new Map(), source = parseCode(text, JSX.test(file) || hasJsx(file));
   // pieces, values: what it is said in, for the one value that is another
   const fixed = fixedIn(source);
   const add = (name, node, skip = null) => {
@@ -240,7 +243,7 @@ function optionIn(more, less) {
 }
 // Every setting a config writes, in one text; but: without its pictures'
 function settingsOf(text, but = false) {
-  const source = ts.createSourceFile("a.ts", text, ts.ScriptTarget.Latest, true), out = [];
+  const source = parseCode(text, false), out = [];
   (function walk(node) {
     if (ts.isPropertyAssignment(node) || ts.isMethodDeclaration(node) || ts.isShorthandPropertyAssignment(node)) {
       if (/^(?:newDevOverlay|devIndicators|allowedDevOrigins|compilerOptions|transpile|transpilePackages|optimizeDeps|css|postcss|webpack|turbopack|devtools)$/.test(keyIn(node) ?? "") || (but && keyIn(node) === "images")) return;
@@ -273,13 +276,13 @@ function sayValue(found) {
   if (said.some((v) => !v.trim() || v.length > 60 || /\n/.test(v)) || !said.every(clean)) return null;
   return { ...was, before: said[0], after: said[1] };
 }
-const scriptShape = (file, text) => shapeOf(ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true));
+const scriptShape = (file, text) => shapeOf(parseCode(text, hasJsx(file)));
 // Each call that reads or saves data in a script, whole: supabase
 // .from("projects").select("*").eq("archived", false)
 function dataCalls(file, text) {
   const out = new Map();
   if (!keysIn(text).size) return out;
-  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, JSX.test(file) || /\.[cm]?js$/.test(file) ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  const source = parseCode(text, JSX.test(file) || hasJsx(file));
   (function walk(node) {
     if (ts.isCallExpression(node)) {
       const own = source.text.slice(node.getStart(source), node.getEnd()), keys = keysIn(own);
@@ -355,7 +358,7 @@ const listed = (names) => (names.length > 3 ? `${names.slice(0, 3).join(", ")} a
 // "all" with none, or null where they aren't written out
 export function matcherOf(text) {
   if (text === null || text === undefined) return null;
-  const source = ts.createSourceFile("a.ts", text, ts.ScriptTarget.Latest, true);
+  const source = parseCode(text, false);
   const held = source.statements.filter(ts.isVariableStatement).flatMap((s) => [...s.declarationList.declarations]).find((d) => d.name.getText(source) === "config")?.initializer;
   if (!held) return "all";
   const object = ts.isAsExpression(held) || ts.isSatisfiesExpression(held) ? held.expression : held;
@@ -426,6 +429,7 @@ function handedOn(fact, before, after) {
 export const sureOf = (fact, without, having) => {
   if (fact.startsWith("unsaid ")) return false;
   if (without.has(`unsaid ${fact}`)) return false;
+  if (/^(?:press|fill|cut) /.test(fact)) return !sameControl(fact, without);
   if (fact.startsWith("query read|") && without.has(`unsaid more ${fact.split("|")[1]}`)) return false;
   if (/^(?:takes|model|pick) /.test(fact) && without.has(`unsaid ${fact.slice(0, fact.indexOf(" "))}`)) return false;
   if (!fact.startsWith("stop ")) return true;
@@ -439,7 +443,7 @@ export const sureOf = (fact, without, having) => {
 function pathsNamed(text) {
   const out = new Set();
   if (text === null || text === undefined) return out;
-  const source = ts.createSourceFile("a.ts", text, ts.ScriptTarget.Latest, true);
+  const source = parseCode(text, false);
   const kindOf = (name) => (/public|open|guest|unprotected|allowed|anon/i.test(name) ? "open" : /protect|private|secure|guard|authed|admin|require/i.test(name) ? "guard" : "look");
   (function walk(node, name) {
     if (ts.isVariableDeclaration(node)) { if (node.name.getText(source) === "config") return; name = node.name.getText(source); }
@@ -473,7 +477,7 @@ export function procedureIn(node, name) {
 function askedOf(text) {
   const procedures = new Map(), before = new Map();
   if (text === null || text === undefined || !/Procedure\b|\.use\(/.test(text)) return { procedures, before };
-  const source = ts.createSourceFile("a.ts", text, ts.ScriptTarget.Latest, true), at = (node) => [node.getStart(source), node.getEnd()];
+  const source = parseCode(text, false), at = (node) => [node.getStart(source), node.getEnd()];
   (function walk(node) {
     const base = baseOf(node);
     if (base) { procedures.set(keyIn(node), { base, at: at(node), node, twice: procedures.has(keyIn(node)) }); return; }
@@ -529,6 +533,12 @@ export function backendLines({ files, rules = [], migrated = false, called = nul
       const hunk = hunks.find((h) => [...linesOf(before).slice(...h.a), ...linesOf(after).slice(...h.b)].some((l) => l.trim() && !/^\s*(?:#|\/\/)/.test(l)));
       if (!hunk || squash(plain(before)) === squash(plain(after))) continue;
       const about = ACCESS.test(file) ? "access" : "other";
+      const told = about === "access" && file.endsWith(".rules") ? accessLines(before, after) : null;
+      if (told?.length) {
+        const row = (text, at) => text.slice(0, at).split("\n").length - 1;
+        for (const { a, b, table, ...of } of told) { const at = (text, of) => (text === null || !of ? null : [row(text, of[0]), row(text, of[1]) + 1]); line("access", of.name, { ...of, plain: true, ...(table ? { on: `table:${table.toLowerCase()}` } : {}), ...code({ a: at(before, a) ?? hunk.a, b: at(after, b) ?? hunk.b }) }); }
+        continue;
+      }
       line(about, `${about === "access" ? "Access rules" : "Server code"}: ${state}`, code(hunk));
       continue;
     }
@@ -540,7 +550,14 @@ export function backendLines({ files, rules = [], migrated = false, called = nul
           told = true;
           line("job", `Scheduled job ${path}`, { before: a.get(path) ?? null, after: b.get(path) ?? null, plain: true, ...code(hunks.find((h) => [...linesOf(before).slice(...h.a), ...linesOf(after).slice(...h.b)].some((l) => /schedule|path/.test(l))) ?? hunks[0]) });
         }
-        const others = (text) => { const all = text ? json(text) : null; return isObj(all) ? JSON.stringify({ ...all, crons: 0 }) : text ?? JSON.stringify({ crons: 0 }); };
+        // { "source": "/(.*)", "destination": "/index.html" }
+        const [had, has] = [before, after].map((text) => { const all = text && json(text)?.rewrites; return new Map((Array.isArray(all) ? all : []).filter((r) => typeof r?.source === "string" && typeof r.destination === "string").map((r) => [r.source, r.destination])); });
+        for (const from of new Set([...had.keys(), ...has.keys()])) if (had.get(from) !== has.get(from)) {
+          told = true;
+          const all = /^\/(?:\(\.\*\)|:\w+\*|\(\(?\?!)/.test(from), to = (map) => { const at = map.get(from); return at === undefined ? "not found" : /^\/(?:index\.html)?$/.test(at) && all ? "the app opens" : at.replace(/^https?:\/\//, "").replace(/\/\$1$|\/:\w+\*$/, ""); };
+          line("redirect", all ? "An address with no file of its own" : `${from.replace(/\/(?:\(\.\*\)|:\w+\*)$/, "/…")} is answered by`, { before: to(had), after: to(has), plain: true, ...code(hunks[0]) });
+        }
+        const others = (text) => { const all = text ? json(text) : null; return isObj(all) ? JSON.stringify(Object.fromEntries(Object.entries(all).filter(([key]) => !/^(?:crons|rewrites|\$schema)$/.test(key)))) : text ?? "{}"; };
         if (told && others(before) === others(after)) continue;
         if (told) { line("config", null, { label: "App settings", state, value: oneSetting(others(before), others(after)), ...code(hunks[0]) }); continue; }
       }
@@ -569,7 +586,7 @@ export function backendLines({ files, rules = [], migrated = false, called = nul
         // How it is put together, and what only shows while it is built
         if (x === y) continue;
         // async headers() { … }: what every answer carries
-        const heads = [before, after].map((text) => new Set([...factsIn(ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true))].filter((f) => f.startsWith("header "))));
+        const heads = [before, after].map((text) => new Set([...factsIn(parseCode(text, hasJsx(file)))].filter((f) => f.startsWith("header "))));
         const [more, less] = [[...heads[1]].filter((f) => !heads[0].has(f)), [...heads[0]].filter((f) => !heads[1].has(f))];
         if (more.length || less.length) { line("config", null, { label: "App settings", state, gains: more, losses: less, ...code(hunks.find((h) => linesOf(after).slice(...h.b).concat(linesOf(before).slice(...h.a)).some((l) => /\bheaders?\b|\bkey\s*:/.test(l))) ?? hunks[0]) }); continue; }
       }
@@ -591,6 +608,14 @@ export function backendLines({ files, rules = [], migrated = false, called = nul
       const from = sided && mine.length ? Math.min(...places.map(({ from: at }) => lineOf(before ?? after, at))) : 0;
       return mine.length ? { ...mine[0], ...(from > ROUND ? { [before === null ? "b" : "a"]: [from, mine[0][before === null ? "b" : "a"][1]] } : {}), more: sided ? 0 : mine.length - 1 } : null;
     };
+    // A Vue or Svelte file's markup is in none of its script's units: the run
+    // of lines that has the button, field or link itself
+    const markupAt = (gains, losses) => {
+      if (!COMPONENT.test(file) || before === null || after === null) return null;
+      const has = (facts, text, range) => { const lines = linesOf(text).slice(...range).join("\n"); return facts.some((f) => /^(?:press|fill|link) /.test(f) && f.slice(f.indexOf(" ") + 1).split("\t").some((of) => of && lines.includes(of))); };
+      const at = hunks.filter((h) => has(gains, after, h.b) || has(losses, before, h.a)).find(unsaid);
+      return at ? { ...at, more: 0 } : null;
+    };
     // What the code in some units means, in place of only that it changed
     const aside = toldBy(rules, file);
     const meaning = (names, had, has) => ({
@@ -610,7 +635,7 @@ export function backendLines({ files, rules = [], migrated = false, called = nul
     if (jsx) {
       if (after === null) continue;
       // What somebody can newly do on it, or no longer, whichever file asks
-      const can = (of) => new Set([...of ?? []].filter((f) => before !== null ? !/^(?:need|send|hear) /.test(f) : /^(?:does|call|keep|add|change|save|delete) /.test(f))), [had, has] = [can(a?.facts), can(b.facts)], gains = [...has].filter((f) => !had.has(f) && sureOf(f, had, has)), losses = [...had].filter((f) => !has.has(f) && sureOf(f, has, had));
+      const can = (of, text) => new Set([...of ?? [], ...(COMPONENT.test(file) && text ? controlsInMarkup(text) : [])].filter((f) => before !== null ? !/^(?:need|send|hear) /.test(f) : /^(?:does|call|keep|add|change|save|delete|press|fill) /.test(f))), [had, has] = [can(a?.facts, before), can(b.facts, after)], gains = [...has].filter((f) => !had.has(f) && sureOf(f, had, has)), losses = [...had].filter((f) => !has.has(f) && sureOf(f, has, had));
       if (before === null) {
         if (gains.length && !PAGE.test(file)) { const at = show([...b.units.keys()].filter((name) => name !== "(imports)")); if (at) line("part", null, { label: partSaid(file, b, gains), state, gains, losses, in: [...b.units.keys()].filter((name) => name !== "(imports)"), ...code(at) }); }
         continue;
@@ -620,7 +645,7 @@ export function backendLines({ files, rules = [], migrated = false, called = nul
       for (const name of served) { const at = show([name]), means = meaning([name], one(a.units, name), one(b.units, name)); if (at) line("server", null, { label: name === "action" ? "Form action" : "What the page loads", state, ...code(at), places: at.more, in: [name], unit: name, ...means }); }
       const x = dataCalls(file, scriptAt(file, before)), y = dataCalls(file, scriptAt(file, after)), keys = new Set([...differ(new Map([...x].map(([k]) => [k, { said: 1 }])), new Map([...y].map(([k]) => [k, { said: 1 }])))].map((k) => (y.get(k) ?? x.get(k)).key));
       if (!keys.size) {
-        const units = differ(a.units, b.units).filter((name) => name !== "(imports)"), at = gains.length || losses.length ? show(units) : null;
+        const units = differ(a.units, b.units).filter((name) => name !== "(imports)"), at = gains.length || losses.length ? markupAt(gains, losses) ?? show(units) : null;
         // The run of lines that does it, not the first that differs
         const other = at || !deep ? null : units.length ? show(units) : null;
         if (at || other) line("part", null, { label: partSaid(file, b, gains), state, gains, losses, in: units, ...code(at ?? other) });

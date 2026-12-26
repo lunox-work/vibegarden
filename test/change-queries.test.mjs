@@ -69,8 +69,8 @@ test("headers, cookies, settings and methods are said by their names", () => {
 test("what a part of a page can newly do is said, and how it is built is not", () => {
   const part = (body, view = "<div />") => `"use client";\nexport function Editor({ note }) {\n${body}\n  return ${view};\n}\n`;
   each([
-    ["sends", part(""), part('  const save = () => fetch(`/api/notes/${note.id}/text`, { method: "PATCH", body: note });', "<button onClick={save}>Save</button>"), "Editor: changed, can now send to /api/notes/…/text"],
-    ["keeps", part(""), part('  const keep = () => localStorage.setItem("draft", note);', "<button onClick={keep}>Keep</button>"), "Editor: changed, can now remember in this browser “draft”"],
+    ["sends", part(""), part('  const save = () => fetch(`/api/notes/${note.id}/text`, { method: "PATCH", body: note });', "<button onClick={save}>Save</button>"), "Editor: changed, can now send to /api/notes/…/text, now has the button “Save”"],
+    ["keeps", part(""), part('  const keep = () => localStorage.setItem("draft", note);', "<button onClick={keep}>Keep</button>"), "Editor: changed, can now remember in this browser “draft”, now has the button “Keep”"],
     ["works out", part("", "<p>{money(note.price)}</p>"), part("", "<p>{money(note.price * note.quantity)}</p>"), "Editor: changed, now works out “price × quantity”"],
     ["narrows", part('  const [kind, setKind] = useState("all");\n  const all = notes;'), part('  const [kind, setKind] = useState("all");\n  const all = notes.filter((n) => kind === "all" || n.kind === kind);'), "Editor: changed, can now be narrowed by “kind”"],
     ["takes a file", part(""), part("", '<input type="file" accept="image/*" />'), "Editor: changed, can now take a picture"],
@@ -190,7 +190,7 @@ test("what a part has the app's server do, by the names there, and where it newl
   const part = (top, inside = "") => `export function Item({ id }) {\n  ${top}\n  return <div>${inside}</div>;\n}\n`, at = (a, b) => said("components/Item.tsx", part(...a), part(...b));
   assert.deepEqual(at([""], ["const create = useMutation(api.documents.create);"]), ["Item: changed, can now create documents"]);
   assert.deepEqual(at([""], ["const start = trpc.entries.startEntry.useMutation({});"]), ["Item: changed, can now start entry"]);
-  assert.deepEqual(at([""], ["", '<fetcher.Form method="post" action="/api/items"><button>Add</button></fetcher.Form>']), ["Item: changed, can now send to /api/items"]);
+  assert.deepEqual(at([""], ["", '<fetcher.Form method="post" action="/api/items"><button>Add</button></fetcher.Form>']), ["Item: changed, can now send to /api/items, now has the button “Add”"]);
   assert.deepEqual(at([""], ["", '<Link href="/stats">Stats</Link>']), ["Item: changed, now links to /stats"]);
   assert.deepEqual(at([""], ["if (!id) return <Navigate to=\"/start\" />;"]).filter((l) => /links/.test(l)), [], "sent there, not a link");
   const router = (more) => `export const notes = router({\n  list: protectedProcedure.query(() => all()),\n${more}});\n`;
@@ -210,4 +210,23 @@ test("what one procedure of a router now checks is said of it, whatever the othe
   assert.deepEqual(others, []);
   const config = (more) => `export default defineNuxtConfig({ ssr: true, ${more} });\n`;
   assert.deepEqual(said("nuxt.config.ts", config('build: { transpile: ["a"] }'), config('build: { transpile: ["a", "b"] }, vue: { compilerOptions: { comments: false } }')), []);
+});
+
+test("what is newly there to press and fill in is said by its words, and the same one put otherwise is not", () => {
+  const part = (inside) => `export function Panel({ note, setNote, saving, editing, items }) {\n  return <div>${inside}</div>;\n}\n`, at = (a, b) => said("components/Panel.tsx", part(a), part(b));
+  assert.deepEqual(at("", "<Button onClick={addGuest}><Plus /> Add a guest</Button>"), ["Panel: changed, now has the button “Add a guest”"]);
+  assert.deepEqual(at("<Button onClick={addGuest}>Add</Button>", "<Button onClick={addGuest}>Add a guest</Button>"), [], "the same button, in other words");
+  assert.deepEqual(at("<Button onClick={addGuest}>Add a guest</Button>", ""), ["Panel: changed, no longer has the button “Add a guest”"]);
+  assert.deepEqual(at("", '<Button onClick={toggle}>{editing ? "Cancel" : <><Pencil /> Edit the note</>}</Button>'), ["Panel: changed, now has the button “Edit the note”"]);
+  assert.deepEqual(at("", '<Button onClick={close}>Cancel</Button>'), [], "every page has one");
+  assert.deepEqual(at("", '<input placeholder="you@example.com" value={email} onChange={on} />'), ["Panel: changed, now has the field “email”"]);
+  assert.deepEqual(at("{items.slice(0, 50).map(row)}", "{items.map(row)}"), ["Panel: changed, no longer takes only the first 50 of its items"]);
+  assert.deepEqual(at("", "<Button onClick={() => logout()}>Leave</Button>"), ["Panel: changed, can now sign people out, now has the button “Leave”"]);
+});
+
+test("a Vue or Svelte file's markup says what there is to press and fill in", () => {
+  const page = (markup) => `<script setup>\nconst user = ref({});\n</script>\n<template><section>${markup}</section></template>\n`, of = (before, after) => backendLines({ files: [{ file: "pages/people.vue", before: page(before), after: page(after) }] }).map((l) => l.text ?? l.name);
+  const form = `<VaInput v-model="user.name" placeholder="Name" /><VaButton @click="save">Add person</VaButton>`;
+  assert.match(JSON.stringify(backendLines({ files: [{ file: "pages/people.vue", before: page(""), after: page(form) }] })), /Add person/);
+  assert.deepEqual(of(form, form.replace("Add person", "Add a person")), []);
 });

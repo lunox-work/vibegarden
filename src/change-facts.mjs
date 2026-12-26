@@ -6,6 +6,7 @@
 // Pure: which code a version reaches is src/change-code.mjs's to say.
 // Spec: docs/specs/2026-12-23-backend-changes-design.md
 import ts from "typescript";
+import { controlsIn } from "./change-controls.mjs";
 import { bare, chainOf, dataOf, keyOf, isOwn, nameOf, ownAlone, queriesSaid, queryIn, savedDoc, said as tableSaid, textOf } from "./change-queries.mjs";
 
 const ANSWERS = { 400: "that isn’t right", 401: "sign in first", 402: "pay first", 403: "not allowed", 404: "not found", 409: "already there", 413: "too large", 422: "that isn’t right", 429: "too many requests", 503: "not available now" };
@@ -199,7 +200,17 @@ function linked(node, out) {
 // The words that only say a status over again
 const SAME = { 400: /^bad request$/i, 401: /^(?:unauthori[sz]ed|unauthenticated)$/i, 403: /^forbidden$/i, 404: /^not found$/i, 405: /^method not allowed$/i, 500: /^(?:internal(?: server)? error)$/i };
 // "kind value" of everything some code spells out. skip: nodes left out
+const read = new WeakMap();
 export function factsIn(root, skip = null, out = new Set()) {
+  // Asked of the same code by its line, its part and all that reaches it
+  let had = read.get(root);
+  if (!had || had.skip !== skip) read.set(root, had = { skip, facts: allIn(root, skip, new Set()) });
+  for (const f of had.facts) out.add(f);
+  // "Not found", beside its own answer of 404
+  for (const [code, words] of Object.entries(SAME)) if (out.has(`answer ${code}`)) for (const f of [...out]) if (f.startsWith("stop ") && words.test(f.slice(5))) out.delete(f);
+  return out;
+}
+function allIn(root, skip, out) {
   const said = (node) => { const words = textOf(node)?.trim(); if (words && REFUSES.test(words)) out.add(`stop ${words.replace(/[.!]$/, "")}`); else if (words && words.length <= 80 && / /.test(words)) out.add(`stop ${words}`); else if (node && !words) out.add("unsaid stop"); };
   (function walk(node) {
     if (skip?.has(node)) return;
@@ -232,6 +243,7 @@ export function factsIn(root, skip = null, out = new Set()) {
     }
     needsOf(node, out);
     linked(node, out);
+    controlsIn(node, out);
     if (ts.isExpressionStatement(node)) asksAlone(node, out);
     if (ts.isBinaryExpression(node)) worksOut(node, out);
     if (ts.isCallExpression(node)) { narrows(node, out); picks(node, out); cookieIn(node, out); for (const f of savedDoc(node)) out.add(f); }
@@ -305,8 +317,6 @@ export function factsIn(root, skip = null, out = new Set()) {
     }
     ts.forEachChild(node, walk);
   })(root);
-  // "Not found", beside its own answer of 404
-  for (const [code, words] of Object.entries(SAME)) if (out.has(`answer ${code}`)) for (const f of [...out]) if (f.startsWith("stop ") && words.test(f.slice(5))) out.delete(f);
   return out;
 }
 
@@ -325,7 +335,7 @@ export function stillWritten(fact, written) {
   const at = fact.indexOf(" "), kind = fact.slice(0, at), what = fact.slice(at + 1);
   if (kind === "link") return [...written].some((text) => text === what || text.includes(`//${what}`) || (what.startsWith("/") && text.startsWith(`${what}?`)));
   if (kind === "answer" || kind === "stop" || kind === "send" || kind === "hear") return written.has(what) || (kind === "stop" && [...written].some((text) => text.length > 12 && text.endsWith("…") && what.startsWith(text.slice(0, -1))));
-  if (["does", "open", "guard", "look", "query", "need", "call", "keep", "check", "bar", "header", "env", "math", "filter", "search", "cookie", "method", "field", "apart", "model", "takes", "gate", "pick"].includes(kind)) return false;
+  if (["does", "open", "guard", "look", "query", "need", "call", "keep", "check", "bar", "header", "env", "math", "filter", "search", "cookie", "method", "field", "apart", "model", "takes", "gate", "pick", "press", "fill", "cut"].includes(kind)) return false;
   return [...written].some((text) => (kind === "ask" ? text.toLowerCase().includes(what) : tableSaid(text) === what));
 }
 
@@ -376,6 +386,9 @@ export function factsSaid({ state, gains = [], losses = [] }) {
     if (takes.length) other.push(`now takes ${plain(takes)} requests`); if (took.length) other.push(`no longer takes ${plain(took)} requests`);
     const [leads, led] = [gains, losses].map((facts) => facts.filter((f) => f.startsWith("link ")).map((f) => f.slice(5)).sort());
     if (leads.length) other.push(`now links to ${few(leads)}`); if (led.length) other.push(`no longer links to ${few(led)}`);
+    const [firsts, cuts] = bareOf("cut").map((all) => new Map(all.map((f) => f.split("\t"))));
+    for (const [what, most] of firsts) other.push(`now takes only the first ${most} of its ${what}${cuts.has(what) ? `, not ${cuts.get(what)}` : ""}`);
+    for (const [what, most] of cuts) if (!firsts.has(what)) other.push(`no longer takes only the first ${most} of its ${what}`);
     if (fields.length) other.push(`now also sends ${few(fields)}`); if (lost.length) other.push(`no longer sends ${few(lost)}`);
     const jar = (facts) => { const by = new Map(); for (const f of facts) if (f.startsWith("cookie ")) { const [name, how] = f.slice(7).split("\t"); by.set(name, [...by.get(name) ?? [], how]); } return by; };
     for (const [name, how] of jar(gains)) other.push(`the cookie ${name} is now ${and(how)}`);
@@ -384,6 +397,13 @@ export function factsSaid({ state, gains = [], losses = [] }) {
     for (const [name, value] of heads) other.push(`now answers with ${name}${value ? ` “${value}”` : ""}${had.some(([n]) => n === name) ? `, not “${had.find(([n]) => n === name)[1]}”` : ""}`);
     for (const [name] of had) if (!heads.some(([n]) => n === name)) other.push(`no longer answers with ${name}`);
   }
+  // What is newly there to press and fill in, and what went
+  const onIt = (facts, kind) => { const all = [...new Set(facts.filter((f) => f.startsWith(`${kind} `)).map((f) => `“${f.slice(kind.length + 1).split("\t")[0]}”`))]; return all.length ? `${kind === "press" ? "button" : "field"}${all.length > 1 ? "s" : ""} ${and(all.length > 4 ? [...all.slice(0, 3), `${all.length - 3} more`] : all)}` : null; };
+  // As many as went have come: they may be the same ones, in other words
+  const many = (facts, kind) => facts.filter((f) => f.startsWith(`${kind} `)).length, kinds = ["press", "fill"].filter((kind) => state === "new" || many(gains, kind) !== many(losses, kind));
+  const [came, went] = [gains, losses].map((facts) => kinds.map((kind) => onIt(facts, kind)).filter(Boolean));
+  if (came.length) other.push(state === "new" ? `has the ${and(came)}` : `now has the ${and(came)}`);
+  if (went.length && state === "changed") other.push(`no longer has the ${and(went)}`);
   // A check that had let everyone in: what it leaves open is no news, but
   // that it now asks everywhere else is
   const apart = gains.filter((f) => f.startsWith("apart ")).map((f) => f.slice(6));
