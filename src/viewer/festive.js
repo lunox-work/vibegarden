@@ -8,7 +8,7 @@
 // that could be read as a mark. So no baubles but the pages' own, no garlands
 // (a line is a route), and at Christmas no red but Santa's coat. The lights
 // lie under the lines, nodes and labels and keep clear of the nodes.
-// Each has a switch in the footer, a star and a plum flower, and one at most is
+// Each has a switch in the footer, a star and a red lantern, and one at most is
 // on: turning one on turns the other off. Both are there from December until
 // the Lantern Festival, so either can be had through the whole of it; in its
 // own season each is on by itself until turned off. Only what differs from

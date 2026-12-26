@@ -13,7 +13,7 @@ The tree dresses for Chinese New Year as it does for Christmas: decoration that 
 
 It is on by itself from two weeks before New Year's Day to the Lantern Festival, two weeks after. It never meets Christmas's season: the earliest New Year's Day is 21 January. The dates are a table to 2050, since Intl's Chinese calendar puts 2027 and 2030 a day out. After 2050 the season doesn't come until the table is extended.
 
-Both switches are in the footer from 1 December to the Lantern Festival, for now, so either tree can be had through the whole of it. One is on at most; turning off the one that is on brings the ordinary tree back. What is kept in the browser is only what differs from the season's own: a choice made at Christmas doesn't stop the New Year coming, but a season turned off stays off.
+Both switches, a star and a red lantern, are in the footer from 1 December to the Lantern Festival, for now, so either tree can be had through the whole of it. One is on at most; turning off the one that is on brings the ordinary tree back. What is kept in the browser is only what differs from the season's own: a choice made at Christmas doesn't stop the New Year coming, but a season turned off stays off.
 
 `VIBEGARDEN_LUNAR_NEW_YEAR=1` has it at any time of year and `0` never.
 

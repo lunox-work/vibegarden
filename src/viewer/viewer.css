@@ -1033,7 +1033,7 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 @keyframes turn-in{from{clip-path:circle(0 at var(--turn-at))}to{clip-path:circle(var(--turn-r) at var(--turn-at))}}
 /* The paper's grain lightens the night instead of darkening it */
 :root[data-theme=night] .app::after{mix-blend-mode:screen;opacity:.05}
-/* The toggles, at the right end of the footer: a sun by day, a moon at night, and from December to the Lantern Festival a star for Christmas and a plum flower for Chinese New Year (festive.js) */
+/* The toggles, at the right end of the footer: a sun by day, a moon at night, and from December to the Lantern Festival a star for Christmas and a red lantern for Chinese New Year (festive.js) */
 .looks{position:absolute;right:10px;top:50%;translate:0 -50%;display:flex}
 .theme{display:grid;place-items:center;width:32px;height:32px;padding:0;border:1px solid transparent;border-radius:50%;background:transparent;color:var(--muted);transition:background-color .15s ease,color .15s ease,scale .16s var(--ease-out)}
 .theme:active{scale:.92}
@@ -1045,7 +1045,7 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 :root[data-theme=night] .theme .moon{opacity:1;transform:none}
 /* It dresses the tree, so it is there with the tree */
 .festive[hidden],.app[data-mode=replay] .festive-looks{display:none}
-/* Two switches on one flat track, a star for Christmas and a plum flower for Chinese New Year: the one that is on, if any, stands on a white knob in its own colour. Only colour, scale and opacity move */
+/* Two switches on one flat track, a star for Christmas and a red lantern for Chinese New Year: the one that is on, if any, stands on a white knob in its own colour. Only colour, scale and opacity move */
 .festive-looks{display:flex;align-self:center;flex:none;height:24px;margin:0 6px 0 8px;padding:2px;box-sizing:border-box;border-radius:999px;background:color-mix(in srgb,var(--muted) 24%,transparent)}
 .festive-looks[hidden]{display:none}
 .festive{position:relative;display:grid;place-items:center;width:24px;height:20px;padding:0;border:0;border-radius:999px;background:transparent;cursor:pointer;transition:scale .16s var(--ease-out)}
@@ -1054,10 +1054,12 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 .festive:active{scale:.92}
 .festive-mark{position:relative;display:grid;place-items:center}
 .festive-mark svg{display:block;width:13px;height:13px;fill:var(--muted);opacity:.75;transition:fill .2s ease,opacity .2s ease}
-.festive-mark .heart{fill:var(--paper-2);transition:fill .2s ease}
+.festive-mark .rib{fill:none;stroke:var(--paper-2);stroke-width:1.5;transition:stroke .2s ease}
 .festive[aria-checked=true] svg{fill:#e0a92e;opacity:1}
-#festiveNewYear[aria-checked=true] svg{fill:#d4506f}
-#festiveNewYear[aria-checked=true] .heart{fill:#f6cf6a}
+#festiveNewYear svg{width:14px;height:14px}
+#festiveNewYear[aria-checked=true] svg{fill:#cf2230}
+#festiveNewYear[aria-checked=true] .trim{fill:#d9a032}
+#festiveNewYear[aria-checked=true] .rib{stroke:#f3b545}
 @media(hover:hover){.festive:hover svg{opacity:1}}
 @media(prefers-reduced-motion:reduce){.festive,.festive::before,.festive *{transition:none}}
 .summary{padding-inline:52px}
