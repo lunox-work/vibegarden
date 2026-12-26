@@ -7,6 +7,7 @@ import { join, relative, sep } from "node:path";
 import { promisify } from "node:util";
 import ts from "typescript";
 
+import { hasJsx, parseCode } from "../parse-code.mjs";
 import { skippedFolder } from "../source-files.mjs";
 import { byText } from "../util.mjs";
 export { byText as byCodeUnit };
@@ -63,7 +64,7 @@ export function appContext(root, files, laid = new Map(), readText = readFile) {
   const parse = async (file) => {
     if (!trees.has(file)) {
       const text = await read(file);
-      trees.set(file, text == null ? null : ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, /x$/.test(file) ? ts.ScriptKind.TSX : ts.ScriptKind.TS));
+      trees.set(file, text == null ? null : parseCode(text, hasJsx(file)));
     }
     return trees.get(file);
   };

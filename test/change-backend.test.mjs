@@ -52,7 +52,7 @@ test("schedules, redirects and settings", () => {
   const next = (rows) => `export default { async redirects() { return [${rows}]; } };\n`;
   const [redirect] = lines("next.config.ts", next(""), next('{ source: "/plans", destination: "/pricing", permanent: true }'));
   assert.deepEqual([redirect.name, redirect.before, redirect.after, redirect.to], ["/plans leads to", "no redirect", "/pricing", "/pricing"]);
-  assert.deepEqual(names("next.config.ts", "export default {};\n", "export default { poweredByHeader: false };\n"), ["App settings: changed"]);
+  assert.deepEqual(names("next.config.ts", "export default {};\n", "export default { poweredByHeader: false };\n"), ["App settings, “powered by header”: none → no"]);
 });
 
 test("a component's own code is what a page shows; of it only what it asks for is said", () => {

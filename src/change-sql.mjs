@@ -13,14 +13,14 @@ import { squash } from "./util.mjs";
 // The files read, relative to the app: any .sql in a folder of migrations
 // (Supabase's, Prisma's, Drizzle's, or the app's own), and a database set up
 // from one file. A file that undoes another, and one of sample rows, is none
-const MIGRATION = /(?:^|\/)(?:migrations|drizzle)\/(?:[^/]+\/)*[^/]+\.sql$|(?:^|\/)schema\.sql$/i;
+const MIGRATION = /(?:^|\/)(?:migrations|drizzle)\/(?:[^/]+\/)*[^/]+\.sql$|(?:^|\/)(?:supabase|db|database|sql|migrate)\/(?:\d[\w.-]*|V\d[\w.-]*__[\w.-]*)\.sql$|(?:^|\/)schema\.sql$/i;
 const NOT_ONE = /(?:^|\/)node_modules\/|(?:^|\/)(?:down|seeds?)(?:\/|\.sql$)|[._-](?:down|seed)\.sql$/i;
 export const isMigration = (path) => MIGRATION.test(path) && !NOT_ONE.test(path);
 // The folder of migrations a file is in: Before is looked for in the same one
-const toolOf = (path) => /^(.*?(?:^|\/)(?:migrations|drizzle))\//i.exec(path)?.[1] ?? path;
+const toolOf = (path) => /^(.*?(?:^|\/)(?:migrations|drizzle|supabase|db|database|sql|migrate))\//i.exec(path)?.[1] ?? path;
 
 // Nothing a person meets: said by no line, and no gap
-const SKIPPED = new Set(["CommentStmt", "VariableSetStmt", "CreateExtensionStmt", "VacuumStmt", "TransactionStmt", "NotifyStmt", "AlterRoleSetStmt", "AlterOwnerStmt"]);
+const SKIPPED = new Set(["CommentStmt", "VariableSetStmt", "CreateExtensionStmt", "VacuumStmt", "TransactionStmt", "NotifyStmt", "AlterRoleSetStmt", "AlterOwnerStmt", "CreateSchemaStmt"]);
 const NOT_READ = "Statement not read";
 
 const svals = (list) => (list ?? []).map((n) => n.String?.sval);
@@ -335,6 +335,10 @@ export function sqlLines({ added, older }) {
   // Policies the change drops, wherever in it: several made one are one line
   const going = mine.filter((s) => s.node === "DropStmt" && s.stmt.removeType === "OBJECT_POLICY").flatMap((s) => (s.stmt.objects ?? []).map((o) => svals(o.List?.items))).map((parts) => ({ table: parts.at(-2), name: parts.at(-1) })), joined = new Set();
   const plainly = (expr) => JSON.stringify(expr, (key, value) => (key === "location" ? undefined : value));
+  // A policy that asks the same functions, which this change makes in another schema
+  const madeFns = new Set(mine.filter((s) => s.node === "CreateFunctionStmt").map((s) => last(s.stmt.funcname)));
+  const unplaced = (st) => JSON.stringify(st, (key, value) => (key === "location" ? undefined : key === "funcname" && madeFns.has(last(value)) ? last(value) : value));
+  const sameButMoved = (was, st) => unplaced(was) === unplaced(st);
   const terms = (expr) => (expr?.BoolExpr?.boolop === "OR_EXPR" ? expr.BoolExpr.args.flatMap(terms) : expr ? [expr] : []);
   // Whether one lets in all that another does: the same people, for the same thing
   const covers = (now, was) => (now.cmd_name ?? "all") === (was.cmd_name ?? "all") && plainly(now.roles) === plainly(was.roles) && ["qual", "with_check"].every((k) => { const has = terms(now[k]).map(plainly); return !was[k] === !now[k] && terms(was[k]).every((t) => has.includes(plainly(t))); });
@@ -434,7 +438,10 @@ export function sqlLines({ added, older }) {
         if (one) { if (!one.same) out.push(policyLine(item, table, one.was, st, one.item)); return; }
         const drop = takeDrop("policy", (d) => d.table === table && d.name === st.policy_name)
           ?? takeDrop("policy", (d) => d.table === table && d.def && (d.def.st.cmd_name ?? "all") === cmd);
-        out.push(policyLine(item, table, drop?.def?.st ?? null, st, drop?.def?.item ?? null));
+        // None dropped, and one of its name there: its migration was edited
+        const def = drop?.def ?? (drop ? null : policyAt(history, at, table, st.policy_name));
+        if (def && sameButMoved(def.st, st)) return;
+        out.push(policyLine(item, table, def?.st ?? null, st, def?.item ?? null));
         return;
       }
       case "AlterPolicyStmt": {
@@ -483,6 +490,7 @@ export function sqlLines({ added, older }) {
             if (keys.length) { if (!takeDrop("unique", (d) => d.table === table && String([...d.keys].sort()) === String([...keys].sort()))) out.push(line(item, `${T(table)}: ${quoted(keys)}: no two rows the same`, { on })); }
             else unread = true;
           } else if (c.subtype === "AT_AddConstraint" && c.def?.Constraint?.contype === "CONSTR_FOREIGN") {
+            if (madeHere.has(table)) continue;
             const def = c.def.Constraint, keys = svals(def.fk_attrs), old = takeDrop("link", (d) => d.table === table && String(d.keys) === String(keys));
             // Made again: what differs is what happens to its rows
             if (old) { if (old.to && old.to !== def.pktable.relname) out.push(line(item, `${T(table)}: ${quoted(keys)} must be in`, { before: T(old.to), after: T(def.pktable.relname), was: old.wasItem, on })); if (old.act !== actOf(def)) out.push(line(item, `${T(table)}, when its ${T(def.pktable.relname)} row is deleted`, { before: ACTS[old.act], after: ACTS[actOf(def)], was: old.wasItem, on })); continue; }
@@ -691,9 +699,26 @@ export function sqlLines({ added, older }) {
     else if (d.kind === "view") out[d.slot] = line(d.item, `View ${d.name}: removed`, { was: d.def?.item, on: `table:${d.name}` });
     else out[d.slot] = line(d.item, `Function ${d.name}: removed`, { was: d.def?.item, plain: false, on: `function:${d.name}` });
   }
+  // Added and taken back by the same change: neither is so in the end
+  const ends = new Map(), undone = new Set();
+  for (const l of out) {
+    const of = l && /^(.+): (no two rows the same|two rows may be the same now)$/.exec(l.name);
+    if (!of) continue;
+    const had = ends.get(of[1]);
+    if (had && !had.name.endsWith(of[2])) { undone.add(had).add(l); ends.delete(of[1]); } else ends.set(of[1], l);
+  }
+  // Who may run a function made here: taken from everyone, then given to some
+  const made = new Set(out.map((l) => /^(Function .+): new$/.exec(l?.name)?.[1]).filter(Boolean)), given = new Set(out.map((l) => /^(Function .+): permission to run it given to/.exec(l?.name)?.[1]).filter(Boolean));
+  for (const l of out) { const of = /^(Function .+): permission to run it taken from/.exec(l?.name)?.[1]; if (made.has(of) && given.has(of)) undone.add(l); }
   // Rows moved in many steps are said once: the same words, with no values
-  const told = new Set();
+  // A function written again and again by the same change is the last of them
+  const fns = new Map();
+  for (const l of out) { const of = l && !undone.has(l) && /^(Function .+): (new|changed)$/.exec(l.name); if (!of) continue; const had = fns.get(of[1]); if (had) { undone.add(had); l.name = had.name; if (l.code && !had.code?.before) delete l.code.before; else if (l.code && had.code?.before) l.code.before = had.code.before; } fns.set(of[1], l); }
+  const told = new Set(), twice = new Map();
   return out.filter((l) => {
+    if (undone.has(l)) return false;
+    // The same done by a second folder's copy of the migration
+    if (l && !/: rows (?:added|changed|deleted)$/.test(l.name) && l.kind === "sql") { const key = [l.name, l.before, l.after, l.code?.after?.text ?? l.code?.before?.text].join("\n"), first = twice.get(key); if (first && first !== l.file) return false; twice.set(key, l.file); }
     if (!l || l.kind !== "sql" || l.before !== null || l.after !== null || !/: rows (?:added|changed|deleted)$/.test(l.name)) return !!l;
     const key = `${l.file}\n${l.name}`, first = !told.has(key);
     told.add(key);

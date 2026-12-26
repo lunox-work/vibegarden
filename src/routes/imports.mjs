@@ -5,8 +5,11 @@ import ts from "typescript";
 
 const EXTENSIONS = [".tsx", ".ts", ".jsx", ".js", ".mjs", ".cjs", ".mts", ".cts", ".vue", ".svelte"];
 
+// "./mailer.js", as TypeScript has a module's import written: mailer.ts
+const MADE = { ".js": [".ts", ".tsx"], ".jsx": [".tsx"], ".mjs": [".mts"], ".cjs": [".cts"] };
 function candidates(base) {
-  return [base, ...EXTENSIONS.map((e) => base + e), ...EXTENSIONS.map((e) => `${base}/index${e}`)];
+  const made = /\.[cm]?jsx?$/.exec(base)?.[0];
+  return [base, ...(MADE[made] ?? []).map((e) => base.slice(0, -made.length) + e), ...EXTENSIONS.map((e) => base + e), ...EXTENSIONS.map((e) => `${base}/index${e}`)];
 }
 
 // aliases: [{ prefix: "@/", targets: ["src/"] }], from tsconfigAliases

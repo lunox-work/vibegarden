@@ -13,6 +13,7 @@ import { isMigration } from "./change-sql.mjs";
 import { rulesBut, rulesOf, whatChanged } from "./changes.mjs";
 import { title } from "./graph.mjs";
 import { scanRepository } from "./scan.mjs";
+import { servesActions } from "./parse-code.mjs";
 import { SOURCE } from "./source-files.mjs";
 export { textsAt } from "./change-code.mjs";
 
@@ -31,7 +32,6 @@ export const alike = (before, after, path) => before === after || sameShape(befo
 // ---- What it means ----
 const PATH_TO_PART = { api: (n) => n, function: (n) => `the ${n} function`, table: (n) => `the ${n} table` };
 const SCHEMA = /(?:^|\/)(?:prisma\/(?:.+\/)?[\w-]+\.prisma|schema\.prisma|(?:drizzle|db|database)\/(?:.+\/)?schema(?:\/[\w-]+)?\.[cm]?ts)$/;
-const SERVER_ACTIONS = /^\s*(?:(?:\/\/.*|\/\*[\s\S]*?\*\/)\s*)*["']use server["']/;
 const ROUTES_IN = /\b(?:Routes?|createBrowserRouter|createRoute|RouterProvider)\b|\bpath\s*:/;
 
 // Everything a turn's files changed that has a place on the tree:
@@ -79,7 +79,7 @@ export async function meaningOf({ repo, app = null, head, files, dirty = {}, unt
   for (const f of files) {
     const path = rel(f.path), text = f.after ?? f.before;
     if (SCHEMA.test(path)) { shared.push({ schema: true, pages: usedBy(path) }); continue; }
-    if (SOURCE.test(path) && f.after !== null && said.shared.includes(path) && !Object.values(said.byPage).some((p) => p.files?.includes(path))) shared.push({ file: path, actions: SERVER_ACTIONS.test(text), pages: usedBy(path) });
+    if (SOURCE.test(path) && f.after !== null && said.shared.includes(path) && !Object.values(said.byPage).some((p) => p.files?.includes(path))) shared.push({ file: path, actions: servesActions(text), pages: usedBy(path) });
   }
   const left = until - Date.now(), reading = left > 0 ? rulesBetween({ repo, app, head, files, dirty, scan }) : [];
   let timer;

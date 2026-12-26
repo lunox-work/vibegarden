@@ -77,6 +77,9 @@ test("two that can't be told apart are left out", () => {
   assert.deepEqual(said(two(5, 10), two(6, 20)), []);
   // But one that is as it was leaves the other to be told
   assert.deepEqual(said(two(5, 10), two(5, 20)), ["Items limit: 10 → 20"]);
+  // Nor the other way about: one that asks what the other still asks
+  assert.deepEqual(said(two(5, 5), two(20, 5)), ["Items limit: 5 → 20"]);
+  assert.deepEqual(said(two(5, 20), two(20, 5)), [], "the two only changed places");
   const links = (a, b) => `const Menu = () => <nav><a href="${a}">More</a><a href="${b}">More</a></nav>;`;
   assert.deepEqual(said(links("/a", "/b"), links("/c", "/d")), []);
   assert.deepEqual(said(links("/a", "/b"), links("/a", "/c")), ["Link “More” leads to: /b → /c"]);
@@ -242,4 +245,33 @@ test("who sees a button, who is asked for, and what holds one back, in the words
   assert.deepEqual(said(role("canDelete(user)"), role('user.role === "admin"')).filter((line) => /everyone/.test(line)), []);
   const save = (off) => `export function Form() { const [name, setName] = useState(""); return <button${off} onClick={send}>Save</button>; }`;
   assert.deepEqual(said(save(""), save(" disabled={!name}")), ["Button “Save” is off until: never → name"]);
+});
+
+test("a number with a name of its own is told where nothing is held against it, and one of how it is drawn is not", () => {
+  assert.deepEqual(said("const DAYS_BACK = 60;\nexport const from = (now) => start(now, DAYS_BACK);\n", "const DAYS_BACK = 30;\nexport const from = (now) => start(now, DAYS_BACK);\n"), ["Days back: 60 → 30"]);
+  assert.deepEqual(said("const BAR_WIDTH = 60;\nconst CACHE_TTL = 5;\n", "const BAR_WIDTH = 30;\nconst CACHE_TTL = 9;\n"), []);
+});
+
+test("what works only for those who pay, and what only some are shown, is told by its words", () => {
+  const page = (off) => `export function Menu({ state, offline }) { const hasPro = state !== "free"; return <ListItemButton onClick={() => open(1)} disabled={${off}}><ListItemText primary="Export" /></ListItemButton>; }`;
+  assert.deepEqual(said(page("offline"), page("offline || !hasPro")), ["“Export” works for: everyone → people who pay"]);
+  const home = (link) => `export function Home({ user }) { return <main>${link}</main>; }`, link = `<Link to="/register">Create account</Link>`;
+  assert.deepEqual(said(home(link), home(`{!user && (${link})}`)), ["“Create account” shown to: everyone → signed-out people"]);
+});
+
+test("a part put inside a provider is shown to whom it was", () => {
+  const page = (tab) => `export function Page({ hasPro }) { return <main>{hasPro ? ${tab} : <Locked />}</main>; }`;
+  assert.deepEqual(said(page("<TrendsTab />"), page("<QueryClientProvider client={client}><TrendsTab /></QueryClientProvider>")), []);
+});
+
+test("a limit asked the other way round by now is there still", () => {
+  const post = (click) => `export function Post({ level }) { const [open, setOpen] = useState(false); const onClick = () => { ${click} }; return <p onClick={onClick}>{open && level < 2 && <Reply />}</p>; }`;
+  const stops = "if (level >= 2) { return; }";
+  assert.deepEqual(said(post(`${stops} location.hash = "a";`), post("setOpen(true);")), []);
+  assert.deepEqual(said(post(`${stops.replace("2", "4")} location.hash = "a";`), post("setOpen(true);")).length, 1, "another number is another limit");
+});
+
+test("state that is new was not optional before", () => {
+  const form = (top, check) => `export function Form() { const [amount, setAmount] = useState(""); ${top} const send = () => { ${check} if (!amount) { toast.error("Give an amount"); return; } save(amount); }; return <form onSubmit={send} />; }`;
+  assert.deepEqual(said(form("", ""), form('const [destination, setDestination] = useState("server");', 'if (!destination) { toast.error("Pick one"); return; }')).filter((l) => /optional/.test(l)), []);
 });

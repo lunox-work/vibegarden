@@ -310,3 +310,19 @@ create or replace function f() returns int language sql security definer set sea
     "Function f: runs with its maker’s permissions",
   ]);
 });
+
+test("an edited migration's policy is the one of its name, and a helper it moves is no news", async () => {
+  const at = "supabase/migrations/20250103_rules.sql", fn = (schema) => `create or replace function ${schema}.signed_in() returns boolean language sql as $$ select true $$;\n`;
+  const rule = (schema, whose = "owner = auth.uid()") => `create policy "Owner can do everything" on public.projects for all to authenticated using (${schema}.signed_in() and ${whose});`;
+  const base = [["supabase/migrations/20250102_first.sql", "create table public.projects (id uuid primary key, owner uuid);"], [at, fn("app") + rule("app")]];
+  const edited = await linesOf(Object.fromEntries(base), { [at]: `create schema if not exists "own";\n${fn("own")}${rule("own")}` });
+  assert.deepEqual(said(edited).filter((l) => /rule|Projects|not read/.test(JSON.stringify(l))), []);
+  const loose = await linesOf(Object.fromEntries(base), { [at]: rule("app", "true") });
+  assert.ok(said(loose).every((l) => !/new rule/.test(JSON.stringify(l))) && loose.length === 1);
+});
+
+test("a function written again by the same change is told once, as it ends", async () => {
+  const fn = (body) => `create or replace function public.who() returns text language sql as $$ select ${body} $$;`;
+  const lines = await linesOf({ "supabase/migrations/20250101_a.sql": fn("'a'") }, { "supabase/migrations/20250102_b.sql": fn("'b'"), "supabase/migrations/20250103_c.sql": fn("'c'") });
+  assert.deepEqual(lines.map((l) => [l.name, l.file]), [["Function who: changed", "supabase/migrations/20250103_c.sql"]]);
+});

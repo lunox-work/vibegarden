@@ -46,6 +46,11 @@ test("tsconfig paths survive globs, comments and trailing commas", async () => {
   }`;
   assert.deepEqual(parseJsonc(text).include, ["src/**/*.ts", "http://not-a-comment"]);
   assert.deepEqual(await tsconfigAliases(async (name) => (name === "tsconfig.json" ? text : null)), [{ prefix: "@/", exact: false, targets: ["src/"] }, { prefix: "", exact: false, targets: [""] }], "and any name from its baseUrl, last");
+  // With a baseUrl, "models/invoice" is the app's own file; "react" is still none of it
+  const based = await tsconfigAliases(async (name) => (name === "jsconfig.json" ? '{ "compilerOptions": { "baseUrl": "src" } }' : null)), has = (file) => file === "src/models/invoice.ts";
+  assert.equal(resolveImport("src/pages/index.tsx", "models/invoice", has, based), "src/models/invoice.ts");
+  assert.equal(resolveImport("src/pages/index.tsx", "react", has, based), null);
+  assert.equal(resolveImport("src/pages/index.tsx", "models/invoice.js", has, based), "src/models/invoice.ts", "as TypeScript has a module's import written");
   // A target written as a string, not a list, is a list of one; a target or
   // baseUrl of another kind is left out, never the end of the scan
   const loose = JSON.stringify({ compilerOptions: { baseUrl: 1, paths: { "@/*": "./src/*", "~/*": 5, "#lib": ["lib/index.ts", null] } } });
@@ -363,6 +368,17 @@ test("React Router: a page loaded lazily in a const is its route's file", async 
   });
   const files = Object.fromEntries((await readRoutes(root)).routes.map((r) => [r.path, r.files]));
   assert.deepEqual(files, { "/about": ["src/pages/About.tsx"], "/contact": ["src/pages/Contact.tsx"] });
+});
+
+test("React Router: JSX in plain .js files is read, as Create React App writes it", async (t) => {
+  const dir = await repo(t, {
+    "package.json": pkg("react-router-dom", "react-scripts"),
+    "src/App.js": 'import { Switch, Route } from "react-router-dom";\nimport About from "./About";\nexport default function App() { return <Switch><Route exact path="/about" component={About} /></Switch>; }\n',
+    "src/About.js": "export default function About() { return <p>Hi</p>; }\n",
+  });
+  const read = await scanRepository(dir);
+  assert.equal(read.guessed, false);
+  assert.deepEqual(read.routes.find((r) => r.path === "/about").files, ["src/About.js"]);
 });
 
 test("Vue Router: route records with children and lazy components; not-found patterns are skipped", async (t) => {

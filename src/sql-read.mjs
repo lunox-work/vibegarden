@@ -102,6 +102,13 @@ export function sqlReader({ load = defaultLoad } = {}) {
       const line = text.slice(0, Math.max(0, at)).split("\n").length;
       return { unread: { line, text: text.split("\n").slice(0, UNREAD_LINES).join("\n").trim() } };
     }
+    // DO $$ BEGIN ALTER TABLE …; EXCEPTION WHEN duplicate_object … END $$, as
+    // Drizzle writes a statement that may have run: the statement inside
+    const inside = async (own, line) => {
+      const body = /^do\s+(\$\w*\$)\s*begin\s+([\s\S]*?;)\s*(?:exception\b[\s\S]*?)?end\s*;?\s*\1\s*;?$/i.exec(own)?.[2];
+      if (!body || /\b(?:if|loop|declare|perform|execute|raise|for)\b/i.test(body.replace(/'[^']*'/g, "").replace(/\bif\s+(?:not\s+)?exists\b/gi, ""))) return null;
+      try { const { stmts = [] } = await parse(body); return stmts.map(({ stmt }) => ({ node: Object.keys(stmt)[0], line, text: own, stmt: stmt[Object.keys(stmt)[0]] })); } catch { return null; }
+    };
     const statements = [];
     for (const { stmt, stmt_location: from = 0, stmt_len: length } of tree.stmts ?? []) {
       const whole = bytes.toString("utf8", from, length ? from + length : bytes.length);
@@ -109,8 +116,9 @@ export function sqlReader({ load = defaultLoad } = {}) {
       const start = from + Buffer.byteLength(whole.slice(0, skip));
       // The parser leaves the semicolon out of the length; the text keeps it
       const semicolon = bytes[from + (length ?? bytes.length - from)] === 59 ? ";" : "";
-      const node = Object.keys(stmt)[0];
-      statements.push({ node, line: lineAt(bytes, start), text: own + (own.endsWith(";") ? "" : semicolon), stmt: stmt[node] });
+      const node = Object.keys(stmt)[0], line = lineAt(bytes, start), within = node === "DoStmt" ? await inside(own, line) : null;
+      if (within?.length) { statements.push(...within); continue; }
+      statements.push({ node, line, text: own + (own.endsWith(";") ? "" : semicolon), stmt: stmt[node] });
     }
     return { statements };
   }
