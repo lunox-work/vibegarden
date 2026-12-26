@@ -1054,12 +1054,12 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 .festive:active{scale:.92}
 .festive-mark{position:relative;display:grid;place-items:center}
 .festive-mark svg{display:block;width:13px;height:13px;fill:var(--muted);opacity:.75;transition:fill .2s ease,opacity .2s ease}
-.festive-mark .rib{fill:none;stroke:var(--paper-2);stroke-width:1.5;transition:stroke .2s ease}
+.festive-mark .rib{fill:none;stroke:color-mix(in srgb,var(--paper-2) 55%,var(--muted));stroke-width:1.1;transition:stroke .2s ease}
 .festive[aria-checked=true] svg{fill:#e0a92e;opacity:1}
 #festiveNewYear svg{width:14px;height:14px}
 #festiveNewYear[aria-checked=true] svg{fill:#cf2230}
 #festiveNewYear[aria-checked=true] .trim{fill:#d9a032}
-#festiveNewYear[aria-checked=true] .rib{stroke:#f3b545}
+#festiveNewYear[aria-checked=true] .rib{stroke:#8f1420}
 @media(hover:hover){.festive:hover svg{opacity:1}}
 @media(prefers-reduced-motion:reduce){.festive,.festive::before,.festive *{transition:none}}
 .summary{padding-inline:52px}
