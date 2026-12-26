@@ -2,7 +2,7 @@
 // Lays the before and after of real changes out for somebody to judge, and
 // says again what the engine makes of them after each change to it.
 //
-//   node scripts/judge.mjs take --app <copy of an app's repository> --to <folder> [--n 8] [--pages 1] [--role guest] [--only <file.json>]
+//   node scripts/judge.mjs take --app <copy of an app's repository> --to <folder> [--n 8] [--pages 1] [--role guest] [--only <file.json>] [--times]
 //   node scripts/judge.mjs say <folder> [--parts] [--accept] [--all]
 //   node scripts/judge.mjs crop <pair> <before|after> <x> <y> <w> <h> <file.png>
 //
@@ -10,7 +10,8 @@
 // keeps each pair in a folder of its own: both frozen pages, their parts,
 // their pictures, look/*.png (the same stretch of both, before over after,
 // wherever a pixel differs enough for a screen to show it) and engine.json (what the engine says). --only:
-// [{ commit, path, truth }], just those; truth is kept apart in truth.json
+// [{ commit, path, truth }], just those; truth is kept apart in truth.json.
+// --times: what the time went to, by the work log's phases
 //
 // say: compares every pair kept under the folder again with the code as it is
 // now, with no version started, and prints the lines that are not as they were
@@ -99,7 +100,7 @@ if (verb === "take") {
   const { changes } = await buildChanges({ app, scan, dir: join(kept, "changes") });
   // An app in a folder of its repository: a version is the whole of it
   const root = (await promisify(execFile)("git", ["-C", app, "rev-parse", "--show-toplevel"])).stdout.trim(), inside = relative(await realpath(root), await realpath(app));
-  const visual = createVisualHistory({ repo: root, ...(inside ? { app: inside } : {}), out: kept, log: createWorkLog({ max: 5000 }), scan: () => scan, ways: () => DEMO_WAYS, history: async () => ({ changes }), soFar: () => ({ changes, full: true }), push: () => {}, compareMs: 240_000 });
+  const log = createWorkLog({ max: 5000 }), visual = createVisualHistory({ repo: root, ...(inside ? { app: inside } : {}), out: kept, log, scan: () => scan, ways: () => DEMO_WAYS, history: async () => ({ changes }), soFar: () => ({ changes, full: true }), push: () => {}, compareMs: 240_000 });
   const wanted = only ? only.map(({ commit, path, truth }) => ({ change: changes.find((c) => c.recipe?.commit?.startsWith(commit)), commit, path: patternOf(path), truth }))
     : changes.filter((c) => c.recipe?.commit).map((change) => ({ change, paths: Object.keys(change.byPage ?? {}).filter((path) => pages.includes(path)) })).filter((x) => x.paths.length).slice(0, Number(opt("--n", "8")))
       .flatMap(({ change, paths }) => paths.slice(0, Number(opt("--pages", "1"))).map((path) => ({ change, path })));
@@ -129,6 +130,8 @@ if (verb === "take") {
     await save(join(dir, "engine.json"), engine);
     console.log(`${name}: ${n} looks, ${secs}\n${said(engine).map((l) => `    ${l}`).join("\n")}`);
   }
+  // Where the time went, all of them together
+  if (flag("--times")) console.log(log.view().totals.map(({ name, kind, ms, n }) => `${(ms / 1000).toFixed(1).padStart(7)} s  ${String(n).padStart(4)} ×  ${name} (${kind})`).join("\n"));
   await Promise.all([visual.close(), browser?.close()]);
 } else if (verb === "say") {
   const find = async (dir) => { const all = await readdir(dir, { withFileTypes: true }); return all.some((e) => e.name === "engine.json") ? [dir] : (await Promise.all(all.filter((e) => e.isDirectory() && e.name !== ".garden").map((e) => find(join(dir, e.name))))).flat(); };

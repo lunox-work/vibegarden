@@ -239,7 +239,7 @@ test("each file of the app draws the same random numbers each time, whichever ra
 });
 
 // What a page shows once frozen, in words, its scripts answered after a wait
-async function words(t, pages, slow = {}) {
+async function sideOf(t, pages, slow = {}) {
   const server = createServer((req, res) => {
     const path = new URL(req.url, "http://x").pathname, js = path.endsWith(".js");
     setTimeout(() => { res.writeHead(pages[path] === undefined ? 404 : 200, { "content-type": js ? "text/javascript" : "text/html" }); res.end(pages[path] ?? ""); }, slow[path] ?? 0);
@@ -248,7 +248,10 @@ async function words(t, pages, slow = {}) {
   const browser = await launchBrowser({ installs: false });
   t.after(async () => { await browser.close(); server.closeAllConnections(); server.close(); });
   const version = versionAt(new URL(`http://127.0.0.1:${server.address().port}/`), "/nowhere");
-  const side = await capture(browser, version, { address: "/", at: "2026-01-01T00:00:00Z", role: "guest", journeys: [] });
+  return capture(browser, version, { address: "/", at: "2026-01-01T00:00:00Z", role: "guest", journeys: [] });
+}
+async function words(...given) {
+  const side = await sideOf(...given);
   return side.reason ?? side.html.replace(/<style[\s\S]*?<\/style>/g, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
 }
 
@@ -275,6 +278,21 @@ test("what the app asks for as it starts is waited for, though the network had g
   const page = `<!doctype html><html><head><title>App</title></head><body><h1>Pricing</h1><ul id="l"></ul><script>self.$_TSR={};
 (function begin() { if (performance.now() < 1800) return requestAnimationFrame(begin); document.body["__reactFiber$x"] = {}; fetch("/api/plans").then((r) => r.text()).then((text) => { document.getElementById("l").textContent = text; }); })()</script></body></html>`;
   assert.equal(await words(t, { "/": page, "/api/plans": "Team $15" }, { "/api/plans": 1500 }), "Pricing Team $15");
+});
+
+test("words written see-through and shown by a library, as it starts or as they are scrolled to, are in the copy, and a menu nobody opened stays shut", async (t) => {
+  // By a clock no page timer is: what shows them begins late, as on a server that is still building
+  const page = `<!doctype html><html><head><title>App</title><style>.in { opacity: 0 } .shown { opacity: 1 } #menu { position: absolute; opacity: 0 }</style></head><body>
+<div id="top" class="in"><h1>Hello there, this is the first thing on the page</h1></div><div id="menu">Settings, billing and signing out of here</div>
+<div style="height:2400px"></div><section id="far" class="in"><h2>What people say about it, further down</h2></section>
+<script>const clock = new Worker(URL.createObjectURL(new Blob(["setTimeout(() => postMessage(1), 1800)"]))); clock.onmessage = () => document.getElementById("top").classList.add("shown");
+new IntersectionObserver(([e], me) => { if (e.isIntersecting) { e.target.classList.add("shown"); me.disconnect(); } }).observe(document.getElementById("far"));</script></body></html>`;
+  const seen = async (html) => { const { parts } = JSON.parse((await sideOf(t, { "/": html })).parts); return parts.filter((part) => part.x).map((part) => part.x).join(" | "); };
+  assert.equal(await seen(page), "Hello there, this is the first thing on the page | What people say about it, further down");
+  // One that never shows is waited for a little, and left out as nobody sees it
+  const began = Date.now();
+  assert.equal(await seen('<!doctype html><title>App</title><h1>Plans</h1><p style="opacity:0">Never to be shown to anybody at all</p>'), "Plans");
+  assert.ok(Date.now() - began < 12_000);
 });
 
 test("a window the page opens after a moment is on every side, and what a timer turns over and over isn't", async (t) => {

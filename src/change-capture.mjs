@@ -130,6 +130,52 @@ const atRest = (page) => page.evaluate(async () => {
   }
 }).catch(() => {});
 
+// Words that stand in the page's own flow with room kept for them, and can't be
+// seen: an animation library writes them so and shows them once it has begun
+// (Motion), or as they are scrolled to (AOS, whileInView). Frozen before, a
+// page was empty on one side alone; never scrolled to, a change in them showed
+// on neither. A menu, a tip or what a pointer brings up stands out of the
+// flow, or is a few letters. How many are in the window, and further down
+const UNSHOWN_MS = 4000;
+const unshown = (page) => page.evaluate(() => {
+  const out = { here: 0, below: 0 }, hidden = [];
+  for (const e of document.body?.querySelectorAll("*") ?? []) {
+    if (hidden.at(-1)?.contains(e)) continue;
+    const css = getComputedStyle(e);
+    if (parseFloat(css.opacity) > 0.05) continue;
+    hidden.push(e);
+    const { width, height, top } = e.getBoundingClientRect();
+    if (width < 80 || height < 8 || css.visibility === "hidden" || (e.textContent.trim().length < 20 && ![...e.querySelectorAll("img,svg,canvas,video"), e].some((x) => /^(?:img|svg|canvas|video)$/i.test(x.tagName) && x.getBoundingClientRect().width >= 64))) continue;
+    let flows = true;
+    for (let at = e; at && at !== document.body && flows; at = at.parentElement) flows = !/absolute|fixed/.test(getComputedStyle(at).position) && !at.matches("[aria-hidden=true],[inert],[hidden]");
+    if (flows) out[top < innerHeight ? "here" : "below"]++;
+  }
+  return out;
+}).catch(() => ({ here: 0, below: 0 }));
+async function reveal(page, row) {
+  const began = Date.now();
+  let left = await unshown(page), scrolled = false;
+  if (!left.here && !left.below) return;
+  row.phase("words not shown yet", "wait");
+  while ((left.here || (left.below && !scrolled)) && Date.now() - began < UNSHOWN_MS) {
+    // Not those on their way: an animation the browser runs, brought to its end
+    await atRest(page);
+    left = await unshown(page);
+    if (left.here) { await new Promise((done) => setTimeout(done, 100)); continue; }
+    if (!left.below || scrolled) break;
+    scrolled = true;
+    // Down the page a window at a time, as a person would, and back
+    await page.evaluate(async (tallest) => {
+      const frame = () => new Promise((done) => { const late = setTimeout(done, 100); requestAnimationFrame(() => { clearTimeout(late); setTimeout(done, 0); }); });
+      const step = innerHeight * 0.7;
+      for (let y = step; y < Math.min(document.documentElement.scrollHeight, tallest); y += step) { scrollTo({ top: y, behavior: "instant" }); await frame(); await frame(); }
+      scrollTo({ top: 0, behavior: "instant" });
+      await frame();
+    }, TALLEST).catch(() => {});
+  }
+  if (left.here) row.note(`${left.here} of its parts never shown`);
+}
+
 // What a script drew in each canvas, as an image: a copy of the element is
 // empty. One still being drawn (snow, a turning globe) differs every time, so
 // it is left empty, as one a page may not read is
@@ -505,6 +551,7 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
     const instead = (await (as === "demo" ? inItsPlace : stoppedAt)(page, wanted, no)) ?? (as === "visitor" && passwords === 1 ? STOPPED.signin : null);
     if (instead) throw stop(instead === STOPPED.signin ? "This version asked for a sign-in." : `This version ${instead}.`, { signin: true });
   }
+  await reveal(page, row);
   // Every picture, those further down too: one still on its way would be in
   // the page on one run and not on the next
   row.phase("fonts and images", "app");
