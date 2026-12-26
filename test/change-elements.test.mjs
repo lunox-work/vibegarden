@@ -214,3 +214,22 @@ test("a cell's column, what a scrolling box cuts or hides, and what a control is
   assert.equal(await copy('style="position:relative;width:400px"'), 34);
   assert.equal(await copy('style="position:relative;width:400px;height:50px;overflow:hidden"'), 18, "cut by the one it is laid in");
 });
+
+test("an icon written as a word in a font that draws it is a picture, and no words of what it stands in", async () => {
+  // As wide as one letter, as such a font sets it
+  const FIT = "<script>for (const i of document.querySelectorAll('i')) { const r = document.createRange(); r.selectNodeContents(i); i.style.letterSpacing = `${(24 - r.getBoundingClientRect().width) / i.textContent.length}px`; }</script>";
+  const icon = (word) => `<i style="font:normal 24px Symbols, serif">${word}</i>`;
+  const nav = (word) => partsOf(`<nav><a href="/users">${icon(word)} Users</a><p>Press ${icon("home")} to go back</p></nav>${FIT}`);
+  const { parts } = await nav("group");
+  assert.deepEqual(parts.filter((x) => x.x).map((x) => [x.k, x.x]), [["link", "Users"], ["text", "Press to go back"]]);
+  assert.equal(parts.filter((x) => x.k === "picture" && x.d).length, 2);
+  assert.deepEqual(changesBetween(await nav("group"), await nav("face")).flatMap((g) => g.lines.map((l) => l.text)), ["Link “Users”: icon changed"]);
+  // A word in another font is a word
+  assert.ok((await partsOf('<p>Run <code style="font:14px monospace">install</code> first</p>')).parts.some((x) => x.x === "Run install first"));
+});
+
+test("the key of a missing translation is no name, and a switch with none takes the words beside it", async () => {
+  const { parts } = await partsOf('<div><span>Compact mode</span><div><div><label><input type="checkbox" role="switch" aria-label="$t:switch"></label></div></div></div><p><button aria-label="form.actions.close">x</button><button aria-label="Close: all">y</button></p>');
+  assert.equal(parts.find((x) => x.k === "field").n, "Compact mode");
+  assert.deepEqual(parts.filter((x) => x.k === "button").map((x) => x.n), [undefined, "Close: all"]);
+});

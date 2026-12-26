@@ -695,3 +695,21 @@ test("the last of a row of badges says its other border too, with one put after 
   const thin = { b: [1, 1, 1, 1], bc: "grey", g: "white" }, thick = { b: [2, 2, 2, 2], bc: "black" };
   assert.deepEqual(between(badges(["Go", "C++"], thin), badges(["Go", "C++", "Rust"], thick)), ["Sign up: Box “Go” and 1 more: background removed; border changed", "Sign up: Box “Rust” added"]);
 });
+
+test("an icon nobody named is told by its card, and a card that begins with a figure by the words after it", () => {
+  const tile = (x, words, n, draw, g) => ["box", [x, 60, 180, 100], { g: "white", b: [1, 1, 1, 1], bc: "grey" }, [["text", [x + 10, 70, 80, 24], { x: n }], ["box", [x + 130, 70, 34, 34], { g }, [["picture", [x + 135, 75, 24, 24], { draw }]]], ["text", [x + 10, 110, 100, 20], { x: words }]]];
+  const board = (draw, g, first) => form(...(first ? [tile(20, "Employees", "25", draw, g), tile(210, "New profit", "27%", "coin", "green")] : [tile(20, "New profit", "27%", "coin", "green"), tile(210, "Employees", "25", draw, g)]));
+  assert.deepEqual(between(board("face", "blue", true), board("group", "red", true)), ["Sign up: Box “Employees”: icon colour changed", "Sign up: Box “Employees”: icon changed"]);
+  const lines = between(board("face", "blue", true), board("face", "blue", false));
+  assert.ok(lines.length === 1 && /Box “(?:Employees|New profit)” moved/.test(lines[0]), lines.join("\n"));
+});
+
+test("a switch and what draws it are one, a button beside a link is named, and cards in the middle of one that grew moved nowhere", () => {
+  const setting = (on) => form(["text", [20, 60, 100, 20], { x: "Language" }], ...(on ? [["field", [300, 100, 48, 24], { n: "Compact mode" }], ["box", [300, 100, 48, 24], { g: "grey", r: 12 }, [["box", [303, 103, 18, 18], { g: "white", r: 9 }]]], ["text", [20, 100, 100, 20], { x: "Compact mode" }]] : []));
+  assert.deepEqual(between(setting(false), setting(true)), ["Sign up: Field “Compact mode” added"]);
+  const plan = (x) => form(["text", [20, 60, 100, 20], { x: "Yearly plan" }], ["button", [x, 60, 80, 30], { x: "Switch", g: "blue" }], ["text", [20, 200, 100, 20], { x: "Card on file" }], ["link", [x, 200, 80, 30], { x: "Change", g: "blue" }]);
+  for (const line of between(plan(300), plan(200))) assert.match(line, /Button “Switch”|Link “Change”/);
+  const card = (x, y, high, name, more = {}) => ["box", [x, y, 200, high], { g: "white", r: 8, ...more }, [["heading", [x + 10, y + 20, 100, 30], { x: name }]]];
+  const plans = (by) => page(["heading", [0, 0, 400, 40], { x: "Plans" }], ["section", [0, 60, 1280, 420 + by], {}, [["text", [0, 70, 300, 20], { x: "Pay by the year" }], ["box", [0, 110, 1280, 360 + by], {}, [card(0, 130 + by / 2, 320, "Starter"), card(220, 110, 360 + by, "Pro", by ? { b: [4, 4, 4, 4], bc: "blue" } : {}), card(440, 130 + by / 2, 320, "Team")]]]]);
+  assert.deepEqual(between(plans(0), plans(8)), ["Page: Box “Pro”: border added"]);
+});

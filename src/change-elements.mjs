@@ -79,10 +79,24 @@ export function partsIn({ width, tallest }) {
   const looks = (css) => !clear(css.backgroundColor) || css.backgroundImage !== "none" || css.boxShadow !== "none"
     || ["Top", "Right", "Bottom", "Left"].some((s) => css[`border${s}Style`] !== "none" && parseFloat(css[`border${s}Width`]) > 0 && !clear(css[`border${s}Color`]));
   const inLine = (el) => INLINE.has(el.tagName) && getComputedStyle(el).display === "inline";
+  // An icon written as a word in a font that draws it (Material Symbols'
+  // "home"), or as a letter no alphabet has: a word as wide as one letter, in
+  // another font than what is round it. Nobody reads that word
+  const icons = new Set([...document.querySelectorAll("body *")].filter((el) => {
+    const word = !el.childElementCount && el.textContent.trim();
+    if (!word || !el.parentElement || (!/^\p{Co}$/u.test(word) && !/^[a-z][a-z0-9_]{2,}$/.test(word))) return false;
+    const css = getComputedStyle(el), size = parseFloat(css.fontSize), range = document.createRange();
+    if (css.fontFamily === getComputedStyle(el.parentElement).fontFamily) return false;
+    range.selectNodeContents(el);
+    return Math.abs(range.getBoundingClientRect().width - size) <= size * 0.12 || /^\p{Co}$/u.test(word);
+  }));
+  const iconsIn = (el) => (icons.size ? [...icons].filter((one) => one !== el && el.contains(one)) : []);
   // The words of a part itself, with those set inside their line
   function wordsOf(el) {
     let own = false, text = "";
+    if (icons.has(el)) return "";
     for (const node of el.childNodes) {
+      if (icons.has(node)) continue;
       if (node.nodeType === 3) { text += node.textContent; if (node.textContent.trim()) own = true; }
       else if (node.tagName === "BR") text += " ";
       else if (node.nodeType === 1 && inLine(node) && !node.querySelector("*:not(span,b,strong,em,i,small,sup,sub,mark,code,u,s)")) text += node.textContent;
@@ -122,16 +136,20 @@ export function partsIn({ width, tallest }) {
   // Words for a screen reader alone are no words of a control, but its name
   const spoken = (el) => [...el.querySelectorAll("*")].filter((one) => { if (!one.textContent.trim() || one.closest("svg")) return false; const { width, height } = one.getBoundingClientRect(); return width <= 1 && height <= 1 && getComputedStyle(one).position === "absolute"; });
   function shownIn(el, aside) {
+    aside = [...aside, ...iconsIn(el)];
     if (!aside.length) return squash(el.innerText);
     const read = (node) => (node.nodeType === 3 ? node.textContent : node.nodeType !== 1 || aside.includes(node) || getComputedStyle(node).display === "none" ? "" : [...node.childNodes].map(read).join(getComputedStyle(node).display === "inline" ? "" : " "));
     return squash(read(el));
   }
-  const labelOf = (el) => squash(el.getAttribute("aria-label") || el.getAttribute("alt") || el.getAttribute("title")
+  // A name nobody wrote: the key of a translation that isn't there ("$t:close", "form.fields.name")
+  const KEY = /^\$\S+$|^[\w-]+:[\w.-]+$|^[a-z][\w-]*(?:\.[a-z][\w-]*){2,}$/;
+  const labelOf = (el) => { const label = icons.has(el) && !el.getAttribute("aria-label") ? "" : givenTo(el); return KEY.test(label) ? "" : label; };
+  const givenTo = (el) => squash(el.getAttribute("aria-label") || el.getAttribute("alt") || el.getAttribute("title")
     || (el.getAttribute("aria-labelledby") ?? "").split(/\s+/).map((id) => (id && document.getElementById(id)?.textContent) || "").join(" ")).slice(0, 80);
 
   // The words a switch with none of its own stands beside
   function besideIt(el) {
-    for (let at = el.parentElement, n = 0; at && n < 3; at = at.parentElement, n++) { const words = (at.innerText ?? "").split("\n").map(squash).find(Boolean); if (words) return at.querySelectorAll("button,input,select").length > 2 ? "" : words.slice(0, 80); }
+    for (let at = el.parentElement, n = 0; at && n < 5; at = at.parentElement, n++) { const words = (at.innerText ?? "").split("\n").map(squash).find(Boolean); if (words) return at.querySelectorAll("button,input,select").length > 2 ? "" : words.slice(0, 80); }
     return "";
   }
 
@@ -192,13 +210,14 @@ export function partsIn({ width, tallest }) {
     let kind = null, words = "", whole = false, aside = "";
     // An icon cut out of its own colour by a picture (mask-image)
     const cutOut = !el.childElementCount && !el.textContent.trim() && /url\(/.test(css.maskImage) && !clear(css.backgroundColor);
-    if ((PICTURE.has(tag) && tag !== "PICTURE") || cutOut) { kind = "picture"; whole = true; }
+    const icon = icons.has(el);
+    if ((PICTURE.has(tag) && tag !== "PICTURE") || cutOut || icon) { kind = "picture"; whole = true; }
     else if (FIELD.has(tag) && !/^(?:submit|button|reset|hidden)$/.test(el.type)) {
       kind = "field"; whole = true;
       words = tag === "SELECT" ? squash(el.selectedOptions[0]?.textContent) : /^(?:checkbox|radio|range|file|color|password)$/.test(el.type) ? "" : squash(el.value || el.placeholder);
       if (clearField) words = "";
     // A box to tick or a list to choose from, made of a button
-    } else if (tag === "BUTTON" && given === "field") { kind = "field"; whole = true; words = /^(?:switch|checkbox|radio)$/.test(el.getAttribute("role")) ? "" : squash(el.innerText);
+    } else if (tag === "BUTTON" && given === "field") { kind = "field"; whole = true; words = /^(?:switch|checkbox|radio)$/.test(el.getAttribute("role")) ? "" : shownIn(el, []);
     } else if (tag === "BUTTON" || tag === "SUMMARY" || tag === "INPUT" || given === "button") kind = "button";
     else if ((tag === "A" && el.hasAttribute("href")) || given === "link") kind = "link";
     else if (/^H[1-6]$/.test(tag) || given === "heading") kind = "heading";
@@ -229,7 +248,7 @@ export function partsIn({ width, tallest }) {
       if (cell) part.c = cell.cellIndex;
       if (words) part.x = words;
       if (label && label !== words) part.n = label;
-      else if (!label && !words && /^(?:switch|checkbox|radio)$/.test(el.getAttribute("role") ?? "")) { const near = besideIt(el); if (near) part.n = near; }
+      else if (!label && !words && (/^(?:switch|checkbox|radio)$/.test(el.getAttribute("role") ?? "") || (tag === "INPUT" && el.type === "checkbox")) && ![...el.labels ?? []].some((one) => one.textContent.trim())) { const near = besideIt(el); if (near) part.n = near; }
       if (id) part.id = id;
       if (tag === "IMG" && el.currentSrc) part.i = /^blob:/.test(el.currentSrc) ? "here" : /^data:/.test(el.currentSrc) ? `here ${el.currentSrc.length} ${printOf(el.currentSrc)}` : el.currentSrc;
       if (cutOut) {
@@ -237,7 +256,7 @@ export function partsIn({ width, tallest }) {
         if (!numbers.has(key)) { numbers.set(key, styles.length); styles.push(style); }
         part.s = numbers.get(key);
         part.d = printOf(css.maskImage.replace(/https?:\/\/[^/"')]+|\?[^"')]*/g, ""));
-      } else if (kind === "picture" && tag !== "IMG") part.d = printOf(tag === "SVG" ? `${[css.fill === "none", css.stroke === "none", css.strokeWidth].join(" ")} ${el.innerHTML}`.replace(/\s(?:id|class|data-[\w-]+)="[^"]*"|url\(["']?#[^)]*\)|href="#[^"]*"/g, "").replace(/\s+/g, " ").slice(0, 20000) : window.__vibegardenDrawn?.get(el) || (el.currentSrc || el.src || "").replace(location.origin, "")); // each version has a port of its own
+      } else if (kind === "picture" && tag !== "IMG") part.d = printOf(icon ? `${css.fontFamily} ${css.fontVariationSettings} ${el.textContent.trim()}` : tag === "SVG" ? `${[css.fill === "none", css.stroke === "none", css.strokeWidth].join(" ")} ${el.innerHTML}`.replace(/\s(?:id|class|data-[\w-]+)="[^"]*"|url\(["']?#[^)]*\)|href="#[^"]*"/g, "").replace(/\s+/g, " ").slice(0, 20000) : window.__vibegardenDrawn?.get(el) || (el.currentSrc || el.src || "").replace(location.origin, "")); // each version has a port of its own
       // Ticked, chosen or on, or not: what it is set to is no words of it
       const set = tag === "INPUT" ? { checkbox: "ticked", radio: "chosen" }[el.type] : { switch: "on", checkbox: "ticked", radio: "chosen" }[el.getAttribute("role")];
       if (set && (kind === "field" || el.hasAttribute("aria-checked"))) part.q = [set, (tag === "INPUT" ? el.checked : el.getAttribute("aria-checked") === "true") ? 1 : 0];

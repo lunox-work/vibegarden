@@ -67,6 +67,12 @@ function treeOf({ styles, parts }) {
   for (const part of all) {
     // An icon or a line in something to press is told by the words of that
     if (["picture", "box"].includes(part.k) && !part.n && !part.all && part.size < 2) for (let at = all[part.p], n = 0; at && n < 3; at = all[at.p], n++) if (["button", "link"].includes(at.k)) { const words = at.x || at.n || at.all; if (words) part.owner = { k: at.k, x: words }; break; }
+    // Else by the card it stands in, a small one, where that has words: never a number
+    if (part.k === "picture" && !part.owner && !part.n && small40(part) && part.p > 0) for (let at = all[part.p], n = 0; at && at.p >= 0 && n < 5 && at.size <= 14; at = all[at.p], n++) if (boxed(at.style) && at.all) {
+      const words = all.slice(at.at + 1, at.at + at.size).find((x) => ["heading", "text", "link"].includes(x.k) && /\p{L}{2}/u.test(x.x ?? "") && x.x.length <= 40);
+      if (words) part.card = { at: at.at, x: words.x };
+      break;
+    }
     // A switch nobody labelled is told by the words it stands beside, where it is the only one there
     if (part.k === "field" && !part.l && !part.n && !part.x && part.p >= 0) { const its = all[part.p].children, first = its.find((x) => ["text", "heading"].includes(x.k) && x.x); if (first && its.filter((x) => x.k === "field").length === 1 && part.b[1] < first.b[1] + all[part.p].b[3] && ["ticked", "on"].includes(part.q?.[0])) part.l = first.x; }
   }
@@ -805,6 +811,9 @@ export function changesBetween(before, after, { pixels = null, areas = [] } = {}
       const P = B[b.p], foot = !row && tallAsPage(P) && Math.abs(now - was - by1(P, 3)) <= 2 && Math.abs(by1(P, 3)) >= 1;
       if (foot) continue;
       // One that stands at its foot on both sides, and stood still while what is over it grew
+      // Beside one that grew, each in the middle of the other
+      const level = (x, y) => Math.abs(x[1] + x[3] / 2 - y[1] - y[3] / 2) <= 1.5;
+      if (!row && B[b.p].children.some((x) => x !== b && x.with && beside(x.b, b.b) && Math.abs(by1(x, 3)) >= 1 && Math.abs(by1(b, 3)) < 1 && level(x.b, b.b) && level(x.with.b, b.with.b))) continue;
       const footed = (x, all) => x.p >= 0 && Math.abs(x.b[1] + x.b[3] - all[x.p].b[1] - all[x.p].b[3]) <= 2;
       if (!row && Math.abs(by1(b, 1)) <= 1 && Math.abs(by1(p, 1)) <= 1 && Math.abs(by1(p, 3)) >= 1 && footed(b, B) && footed(b.with, A)) continue;
       const n = row ? 0 : 1, by = (b.b[n] - P.b[n]) - (b.with.b[n] - P.with.b[n]), went = Math.abs(by) >= FAR && Math.abs(by - now + was) <= 1 && Math.abs(P.b[n + 2] - P.with.b[n + 2]) < 1;
@@ -931,7 +940,7 @@ export function changesBetween(before, after, { pixels = null, areas = [] } = {}
   const fielded = [...groups.values()].flat().filter((line) => line.part.k === "field"), PIECE = /^(?:(?:wider|narrower|taller|shorter|larger|smaller), |moved|(?:more|less) space)/;
   if (fielded.length) drop((line) => {
     const { part, how } = line, [x, y, w, h] = part.b, whole = ["added", "removed"].includes(how);
-    if (!["box", "picture"].includes(part.k) || part.children.length || part.x || part.n || line.words || (!whole && !line.said?.every((one) => PIECE.test(one)))) return false;
+    if (!["box", "picture"].includes(part.k) || (part.children.length && (part.all || part.size > 4)) || part.x || part.n || line.words || (!whole && !line.said?.every((one) => PIECE.test(one)))) return false;
     // Pieces without words are told apart by their order alone: those of any field, where one came or went
     // What stands at the end of a field in its frame (an eye, a cross) is part of it too
     if (whole && part.k === "box") { const all = how === "removed" ? A : B, f = fielded.map((one) => one.part).find((one) => one.p === part.p && one.b[1] >= y - 2 && one.b[1] + one.b[3] <= y + h + 2 && one.b[0] >= x - 2 && one.b[0] + one.b[2] <= x + w + 2); if (f && fielded.some((one) => one.how === how && one.part === f) && up(all, part)) return true; }
@@ -1276,9 +1285,13 @@ function linesOf(container, all) {
   }
   const said = all.filter((line) => ![...labels.values()].includes(line));
   const thin = (part) => part.k === "box" && !part.children.length && !part.all && Math.min(part.b[2], part.b[3]) <= 2;
-  const alone = (kind) => said.filter(({ part }) => part.k === kind && part !== container).length < 2 && count(container, kind) < 2;
+  // A link often looks like a button, and a button like a link
+  const press = ["button", "link"], alike = (kind) => (press.includes(kind) ? press : [kind]);
+  const alone = (kind) => said.filter(({ part }) => alike(kind).includes(part.k) && part !== container).length < 2 && alike(kind).reduce((n, one) => n + count(container, one), 0) < 2;
   const titled = (part) => { const lead = cardTitle(part), first = lead && firstHeading(part); if (lead && first && lead.style.z > first.style.z) return lead.x; if (part.children.find((x) => x.k === "heading" && x.x && !/\p{L}/u.test(x.x)) || part.children[0]?.children.some((x) => x.k === "heading" && x.x && !/\p{L}/u.test(x.x))) return ""; for (const child of part.children) { const words = child.k === "heading" && /\p{L}/u.test(child.x ?? "") ? child.x : titled(child); if (words) return words; } return cardTitle(part)?.x ?? ""; };
-  const labelled = (part) => (PLAIN.has(part.k) && !["form", "dialog", "table"].includes(part.k) ? "" : part.x || titled(part) || part.n || (CONTAINERS.has(part.k) || part.k === "row" ? part.all : ""));
+  // A card that begins with a figure is told by the words after it
+  const unnumbered = (part) => { const its = (at) => (at.x ? [at.x] : at.children.flatMap(its)), words = part.k === "box" && !part.x ? its(part) : []; return words.length > 1 && !/\p{L}/u.test(words[0]) ? words.find((x) => /\p{L}{3}/u.test(x) && x.length <= 40) ?? part.all : part.all; };
+  const labelled = (part) => (PLAIN.has(part.k) && !["form", "dialog", "table"].includes(part.k) ? "" : part.x || titled(part) || part.n || (CONTAINERS.has(part.k) || part.k === "row" ? unnumbered(part) : ""));
   // Button "Save", "Trial", Title: as few words as tell it from the others
   function called(part, always = false) {
     // The frame of one picture is that picture
@@ -1310,7 +1323,8 @@ function linesOf(container, all) {
     // Things with no name: how many of what
     const each = `${called(part, true)}`, bare = each === NOUN[part.k] || each === "Icon" || each === "Line" || each === "Dot", kind = each === "Icon" ? "icon" : each === "Line" ? "line" : part.k;
     const more = (n, kinds) => (bare && kinds === 1 ? `${kind === "line" ? `${n} lines` : plural(kind, n)}${apart}${rest}` : `${each} and ${n - 1} more${apart}${rest}`);
-    if (part.owner && !own && each === "Icon") return { ...line, box, same: rest, kind, text: `${NOUN[part.owner.k]} ${quoted(part.owner.x)}: icon${/^(?:shape|painted|“)/.test(rest) ? ":" : ""} ${rest}`, many: more };
+    const inside = part.k === "box" && part.size === 2 ? part.children[0] : part, by = inside.owner ?? (inside.card && inside.card.at !== container.at && inside.card.x !== titled(container) ? { k: "box", x: inside.card.x } : null);
+    if (by && !own && each === "Icon") return { ...line, box, same: rest, kind, text: `${NOUN[by.k]} ${quoted(by.x)}: icon${/^(?:shape|painted|“)/.test(rest) ? ":" : ""} ${rest}`, many: more };
     return { ...line, box, kind, same: thin(part) ? `line ${rest}` : rest, text: own ? capital(rest) : `${name}${name.endsWith("”") || /^(?:more|less|what|shape|painted|drawn|part of|now on|words|column|“|\w+ now \d)/.test(rest) ? apart : " "}${rest}`, many: more };
   }).sort((p, q) => p.box[1] - q.box[1] || p.box[0] - q.box[0] || byText(p.text, q.text));
   // Too few to be a number of things: those that read the same are one line
