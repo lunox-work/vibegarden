@@ -713,3 +713,25 @@ test("a switch and what draws it are one, a button beside a link is named, and c
   const plans = (by) => page(["heading", [0, 0, 400, 40], { x: "Plans" }], ["section", [0, 60, 1280, 420 + by], {}, [["text", [0, 70, 300, 20], { x: "Pay by the year" }], ["box", [0, 110, 1280, 360 + by], {}, [card(0, 130 + by / 2, 320, "Starter"), card(220, 110, 360 + by, "Pro", by ? { b: [4, 4, 4, 4], bc: "blue" } : {}), card(440, 130 + by / 2, 320, "Team")]]]]);
   assert.deepEqual(between(plans(0), plans(8)), ["Page: Box “Pro”: border added"]);
 });
+
+test("a figure is no name for what it stands in, and an icon in a menu is told by its item", () => {
+  const card = (x, figure, words) => ["box", [x, 60, 180, 100], { g: "white", b: [1, 1, 1, 1], bc: "grey" }, [["heading", [x + 10, 70, 100, 30], { x: figure, z: 24 }], ["text", [x + 10, 110, 140, 20], { x: words }]]];
+  const numbers = (...cards) => page(["box", [0, 0, 800, 200], { g: "white", b: [1, 1, 1, 1], bc: "grey" }, [["text", [10, 10, 200, 20], { x: "Our year" }], ["box", [0, 50, 800, 130], {}, cards]]]);
+  for (const figure of ["$24 K", "$ 9.99/per month", "38%"]) {
+    const lines = between(numbers(card(10, figure, "Worth"), card(210, "12 K", "Customers")), numbers(card(10, figure, "Worth"), card(210, "12 K", "Customers"), card(410, "7 K", "Countries")));
+    assert.ok(lines.length && lines.every((line) => !line.startsWith(figure)), lines.join("\n"));
+  }
+  const menu = (draw) => page(["nav", [0, 0, 200, 600], {}, ["Home", "Gallery", "Team"].map((x, i) => ["item", [0, 20 + i * 50, 200, 40], {}, [["picture", [10, 30 + i * 50, 16, 16], { draw: i === 1 ? draw : `one${i}` }], ["text", [40, 30 + i * 50, 100, 20], { x }]]])]);
+  assert.deepEqual(between(menu("square"), menu("frame")).map((line) => line.replace(/^.*?: /, "")), ["Item “Gallery”: icon changed"]);
+});
+
+test("round corners at the ends of a stack are the place's, and a thing's own are its own", () => {
+  const stack = (...names) => form(...names.map((x, i) => ["box", [20, 60 + i * 50, 300, 50], { b: [1, 1, 1, 1], bc: "grey", r: i ? 0 : 6 }, [["button", [20, 60 + i * 50, 300, 48], { x }]]]));
+  const lines = between(stack("Can I pay later?", "Where are you?", "Who is it for?"), stack("Who is it for?", "Where are you?", "Can I pay later?"));
+  assert.ok(lines.length > 0 && lines.every((line) => / moved /.test(line)), lines.join("\n"));
+  const lone = (r) => form(["box", [20, 60, 300, 50], { b: [1, 1, 1, 1], bc: "grey", r }, [["text", [30, 70, 200, 20], { x: "Can I pay later?" }]]]);
+  assert.match(between(lone(0), lone(12)).join(), /corners rounder/);
+  // Two cards that changed places, and one of them is square now
+  const cards = (...its) => form(...its.map(([x, r], i) => ["box", [20, 60 + i * 80, 300, 70], { b: [1, 1, 1, 1], bc: "grey", r }, [["heading", [30, 70 + i * 80, 200, 20], { x }]]]));
+  assert.match(between(cards(["Best sellers", 12], ["Reviews", 12]), cards(["Reviews", 12], ["Best sellers", 0])).join(), /corners squarer/);
+});

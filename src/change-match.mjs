@@ -66,7 +66,7 @@ function treeOf({ styles, parts }) {
   for (const part of all) { part.all = wordsIn(part); part.bag = null; }
   for (const part of all) {
     // An icon or a line in something to press is told by the words of that
-    if (["picture", "box"].includes(part.k) && !part.n && !part.all && part.size < 2) for (let at = all[part.p], n = 0; at && n < 3; at = all[at.p], n++) if (["button", "link"].includes(at.k)) { const words = at.x || at.n || at.all; if (words) part.owner = { k: at.k, x: words }; break; }
+    if (["picture", "box"].includes(part.k) && !part.n && !part.all && part.size < 2) for (let at = all[part.p], n = 0; at && n < 3; at = all[at.p], n++) if (["button", "link"].includes(at.k) || (at.k === "item" && at.size <= 8 && at.all && at.all.length <= 40)) { const words = at.x || at.n || at.all; if (words) part.owner = { k: at.k, x: words }; break; }
     // Else by the card it stands in, a small one, where that has words: never a number
     if (part.k === "picture" && !part.owner && !part.n && small40(part) && part.p > 0) for (let at = all[part.p], n = 0; at && at.p >= 0 && n < 5 && at.size <= 14; at = all[at.p], n++) if (boxed(at.style) && at.all) {
       const words = all.slice(at.at + 1, at.at + at.size).find((x) => ["heading", "text", "link"].includes(x.k) && /\p{L}{2}/u.test(x.x ?? "") && x.x.length <= 40);
@@ -355,6 +355,8 @@ function squaresOf({ width, height }) {
     for (let j = Math.max(0, Math.floor(y / BLOCK)); j < Math.min(down, Math.ceil((y + h) / BLOCK)); j++) for (let i = Math.max(0, Math.floor(x / BLOCK)); i < Math.min(across, Math.ceil((x + w) / BLOCK)); i++) visit(j * across + i);
   } };
 }
+// "5,359", "$24 K", "$ 9.99/per month": a figure is no title, however large
+const FIGURE = /^[^\p{L}\d]*\d[\d.,\s]*(?:%|\p{L}{1,2})?\s*(?:$|\/\s*\p{L})/u;
 // The words a card with no heading begins with, where they read as its title
 function cardTitle(part) {
   // Two things are a title and what it is of only where the other is no words: a chart, a table
@@ -580,7 +582,7 @@ export function changesBetween(before, after, { pixels = null, areas = [] } = {}
   // Its own title: that of the first of several things in it, each with one, isn't
   // A card's title is often only its first words
   const titleIn = (all, part) => headed(all, part) ?? cardTitle(part);
-  const headed = (all, part) => all.slice(part.at + 1, part.at + part.size).find((x) => x.k === "heading" && x.x && /\p{L}/u.test(x.x)); // "5,359" is no title
+  const headed = (all, part) => all.slice(part.at + 1, part.at + part.size).find((x) => x.k === "heading" && x.x && /\p{L}/u.test(x.x) && !FIGURE.test(x.x));
   function ownTitle(all, part) {
     const title = headed(all, part), lead = cardTitle(part);
     if (!title || (lead && lead.style.z > title.style.z)) return lead?.x;
@@ -911,6 +913,18 @@ export function changesBetween(before, after, { pixels = null, areas = [] } = {}
     if (line) line.said.push(said); else say(around(B, b), { part: b, how: "changed", said: [said], was: a, now: b });
   }
   if (flipped.size) drop((line) => ["space", "moved"].includes(line.how) && flipped.has(line.now));
+  // The first and the last of a stack are round outside: corners that are the
+  // place's, and not of the thing that stands there now
+  for (const [name, lines] of [...groups]) { const kept = lines.filter((line) => {
+    const a = line.was, b = line.now;
+    if (line.how !== "changed" || !a || !b || b.p < 0 || a.p < 0 || !line.said.some((one) => /^corners /.test(one)) || up(B, b).with !== up(A, a)) return true;
+    const was = up(A, a).children, now = up(B, b).children, i = was.indexOf(a), j = now.indexOf(b), more = now.length - was.length;
+    // The place it came to had these before, and the one it left has its old ones still
+    const placed = (by) => i !== j - by && was[j - by]?.k === b.k && was[j - by].style.r === b.style.r && now[i + by]?.k === a.k && now[i + by].style.r === a.style.r;
+    if (!placed(0) && !placed(more)) return true;
+    line.said = line.said.filter((one) => !/^corners /.test(one));
+    return line.said.length > 0;
+  }); if (kept.length) groups.set(name, kept); else groups.delete(name); }
   // The buttons at the end of a form, a dialog or a card that went to its other side
   const sides = new Set();
   for (const b of B) {

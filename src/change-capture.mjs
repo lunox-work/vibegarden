@@ -306,7 +306,26 @@ function copyOf(partsOf) {
     copy.removeAttribute("style");
     // Set on those there when the pictures were asked for, so not on one that came later
     if (source instanceof HTMLImageElement) copy.removeAttribute("loading");
-    const values = styleOf(source), style = values.join("\n");
+    const values = styleOf(source);
+    // A share of a column's height, where that is as tall as what is in it, is
+    // no share of anything: the copy says how tall it came out, and each would
+    // take all of it. Its own height is said too
+    const basis = names.indexOf("flex-basis"), column = source.parentElement && getComputedStyle(source.parentElement);
+    if (basis >= 0 && /%/.test(values[basis]) && /flex/.test(column?.display) && /^column/.test(column.flexDirection)) values[basis] = "auto";
+    // The margin under the last thing in it reaches out under it, where nothing
+    // says how tall it is. In the copy its height is said and keeps that margin
+    // in, so the room there was is its own margin there
+    let next = source.nextElementSibling;
+    while (next && /none|absolute|fixed/.test(`${getComputedStyle(next).display} ${getComputedStyle(next).position}`)) next = next.nextElementSibling;
+    // Not in a row or a column of a layout: the room there is its gap
+    const own = parseFloat(values[names.indexOf("margin-bottom")]) || 0;
+    if (next && source.lastElementChild && !/flex|grid/.test(column?.display) && /^(?:block|list-item)$/.test(values[names.indexOf("display")])) {
+      let reaches = own;
+      for (let at = source.lastElementChild; at; at = at.lastElementChild) { const css = getComputedStyle(at); if (!/^(?:block|list-item|flex|grid|table|flow-root)$/.test(css.display) || /absolute|fixed/.test(css.position) || css.float !== "none") break; reaches = Math.max(reaches, parseFloat(css.marginBottom) || 0); if (!/^(?:block|list-item)$/.test(css.display)) break; }
+      const room = reaches > own ? next.getBoundingClientRect().top - source.getBoundingClientRect().bottom : 0;
+      if (Math.abs(room - reaches) < 0.6) values[names.indexOf("margin-bottom")] = values[names.indexOf("margin-block-end")] = `${reaches}px`;
+    }
+    const style = values.join("\n");
     if (!styles.has(style)) {
       styles.set(style, styles.size);
       ruled("[data-vg-style]", `[data-vg-style="${styles.get(style)}"]`, values);

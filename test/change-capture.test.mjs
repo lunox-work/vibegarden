@@ -366,6 +366,20 @@ test("a table column as wide as a percentage says keeps its width though its max
   assert.deepEqual(await widths(), live);
 });
 
+test("a copy stands as the page did: a share of a column's height, and a last margin that reaches out of its parent", async (t) => {
+  const html = `<!doctype html><title>App</title><style>* { box-sizing: border-box } body { margin: 0; font: 16px/20px Arial }</style>
+<div id="lead"><div><p style="margin:0 0 24px">Home / Plans</p></div></div><h1 id="title" style="margin:8px 0">Plans</h1>
+<div style="height:20px"><p style="margin:0 0 24px">Kept in</p></div><p id="near" style="margin:0">Right under it</p>
+<ul style="margin:0;padding:0"><li><div style="display:flex;margin:4px 0">Users</div></li><li id="second" style="margin:0"><div style="display:flex">Teams</div></li></ul>
+<div style="display:flex;flex-direction:column;gap:16px"><div><p style="margin:0 0 16px">One</p></div><p id="gap" style="margin:0">Two</p></div>
+<form style="display:flex;flex-flow:column wrap;width:400px"><div style="flex:0 0 100%;max-width:100%"><label>Email</label></div><div id="field" style="flex:1 0 100%"><input style="width:100%;height:36px"></div></form>`;
+  const ids = ["title", "near", "second", "gap", "field"], where = (page) => page.evaluate((all) => all.map((id) => { const { x, y, width, height } = document.getElementById(id).getBoundingClientRect(); return [x, y, width, height].map(Math.round); }), ids);
+  const side = await sideOf(t, { "/": html }), browser = await launchBrowser();
+  t.after(() => browser.close());
+  const [live, copy] = await Promise.all([html, side.html].map(async (text) => { const page = await browser.newPage({ viewport: { width: 1280, height: 800 } }); await page.setContent(text); return where(page); }));
+  assert.deepEqual(copy, live);
+});
+
 test("what most of a page's elements share is said once, and each is drawn as it was", async (t) => {
   const page = `<!doctype html><html><head><style>.b::before{content:"•";color:red}.a::after{content:"!";color:blue}p{margin:3px 7px}.r{direction:rtl;padding-left:9px}</style></head><body>
 ${'<p class="b">many</p>'.repeat(6)}<p class="a">after alone</p><p class="r b">the other way</p><section dir="rtl"><p>inside</p></section></body></html>`;
