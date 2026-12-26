@@ -33,6 +33,7 @@ const SUPABASE = { insert: "add", upsert: "save", update: "change", delete: "del
 const FIRESTORE = { addDoc: "add", setDoc: "save", updateDoc: "change", deleteDoc: "delete", getDoc: "read", getDocs: "read", onSnapshot: "read", getCountFromServer: "read" };
 const MONGOOSE = { find: "read", findOne: "read", findById: "read", countDocuments: "read", create: "add", insertMany: "add", updateOne: "change", updateMany: "change", findByIdAndUpdate: "change", findOneAndUpdate: "change", deleteOne: "delete", deleteMany: "delete", findByIdAndDelete: "delete", findOneAndDelete: "delete" };
 const KEPT = { get: "read", hgetall: "read", hget: "read", smembers: "read", lrange: "read", zrange: "read", set: "save", hset: "save", sadd: "save", lpush: "save", rpush: "save", zadd: "save", del: "delete", hdel: "delete", srem: "delete" };
+const COMPAT = { get: "read", onSnapshot: "read", add: "add", set: "save", update: "change", delete: "delete" }, NATIVE = { find: "read", findOne: "read", countDocuments: "read", insertOne: "add", insertMany: "add", updateOne: "change", updateMany: "change", findOneAndUpdate: "change", deleteOne: "delete", deleteMany: "delete" };
 const KNEX = { insert: "add", update: "change", del: "delete", delete: "delete", select: "read", first: "read", where: "read" };
 // import { shares as sharesTable }: what a name was where it is written; and
 // which names are a database's models, by the folder they come from
@@ -84,6 +85,13 @@ export function dataOf(node) {
     while (key && ts.isBinaryExpression(key)) key = bare(key.left);
     const text = key && ts.isTemplateExpression(key) ? key.head.text : textOf(key), name = /^[a-z][a-z_ -]*[a-z]/i.exec(text ?? "")?.[0];
     return { verb: KEPT[chain[1].name], table: name ?? "the key store", how: "kv", rest: [] };
+  }
+  // db.collection("users").where("team", "==", id).get(), as Firestore had it
+  // first, and db.collection("users").updateOne({ … }), MongoDB's own
+  const kept1 = chain.findLastIndex((c, i) => i > 0 && c.name === "collection" && c.args?.length === 1), of1 = kept1 > 0 ? bare(chain[kept1].args[0]) : null, called = of1 && (textOf(of1) ?? (ts.isPropertyAccessExpression(of1) && /^[A-Z]/.test(of1.name.text) ? of1.name.text.toLowerCase() : null));
+  if (called) {
+    const rest = chain.slice(kept1 + 1), does = rest.find((c) => c.args && (Object.hasOwn(NATIVE, c.name) || Object.hasOwn(COMPAT, c.name)));
+    return does ? { verb: NATIVE[does.name] ?? COMPAT[does.name], table: called, how: Object.hasOwn(NATIVE, does.name) ? "mongoose" : "knex", rest, does } : null;
   }
   // db("users").where({ email }).first()
   const named = chain[0].args?.length === 1 && CLIENT.test(chain[0].name ?? "") ? textOf(chain[0].args[0]) : null;
@@ -150,6 +158,9 @@ function asked(node, add, before = "") {
   if (!before && given && !ts.isObjectLiteralExpression(given) && !(ts.isIdentifier(given) && ts.isObjectLiteralExpression(bare(heldBy(given)) ?? given))) { add("*", "any", ""); return; }
   for (const p of members(node)) {
     const key = keyOf(p);
+    // date: day ? { lte: day } : undefined: asked for, or not
+    const some = ts.isPropertyAssignment(p) ? bare(p.initializer) : null;
+    if (some && ts.isConditionalExpression(some) && [some.whenTrue, some.whenFalse].some((n) => /^(?:undefined|\{\s*\})$/.test(n.getText()))) { add("*", "any", ""); continue; }
     if (!key) continue;
     const of = ts.isPropertyAssignment(p) ? bare(p.initializer) : p.name;
     if (/^(?:AND|\$and)$/.test(key)) { for (const one of ts.isArrayLiteralExpression(of) ? of.elements : [of]) asked(one, add, before); continue; }

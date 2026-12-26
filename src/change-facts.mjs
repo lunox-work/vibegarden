@@ -12,7 +12,9 @@ const ANSWERS = { 400: "that isn’t right", 401: "sign in first", 402: "pay fir
 const TRPC = { UNAUTHORIZED: 401, FORBIDDEN: 403, NOT_FOUND: 404, CONFLICT: 409, BAD_REQUEST: 400, TOO_MANY_REQUESTS: 429, PAYLOAD_TOO_LARGE: 413 };
 // One word that says enough by itself
 const REFUSES = /^(?:unauthori[sz]ed|unauthenticated|forbidden)[.!]?$/i;
-const codeOf = (node) => { node = bare(node); return node && ts.isNumericLiteral(node) && Object.hasOwn(ANSWERS, node.text) ? node.text : null; };
+// StatusCodes.UNAUTHORIZED, HttpStatus.NOT_FOUND
+const NAMED = { BAD_REQUEST: "400", UNAUTHORIZED: "401", PAYMENT_REQUIRED: "402", FORBIDDEN: "403", NOT_FOUND: "404", CONFLICT: "409", UNPROCESSABLE_ENTITY: "422", TOO_MANY_REQUESTS: "429", SERVICE_UNAVAILABLE: "503" };
+const codeOf = (node) => { node = bare(node); if (node && ts.isPropertyAccessExpression(node) && /status|http/i.test(node.expression.getText())) return NAMED[node.name.text] ?? null; return node && ts.isNumericLiteral(node) && Object.hasOwn(ANSWERS, node.text) ? node.text : null; };
 // The service an address written out is at, never one on this computer
 function hostIn(node) {
   node = bare(node);
@@ -173,6 +175,27 @@ function cookieIn(node, out) {
   if (same) out.add(`cookie ${of}\t${{ strict: "never sent from other sites", lax: "sent from other sites only by a link", none: "sent from other sites" }[same] ?? same}`);
 }
 
+// useMutation(api.documents.create), trpc.folders.update.useMutation(): what
+// the app's own server is asked to do, by the name it has there
+const TAKES_ONE = /^(?:create|update|delete|remove|add|archive|restore|save|send|publish|unpublish|invite|cancel|edit|rename|duplicate|move|reorder|submit|approve|reject|join|leave|follow|unfollow|like|unlike)$/;
+function mutates(node, chain) {
+  const last = chain.at(-1), given = bare(last.args?.[0]), from = last.name !== "useMutation" ? null : chain.length > 2 ? chain.slice(1, -1) : given ? chainOf(given).filter((c) => c.name !== "mutationOptions").slice(1) : null;
+  if (!from || !from.length || from.some((c) => !c.name) || (chain.length < 3 && !/^(?:api|trpc|internal)$/.test(chainOf(given)[0].name ?? ""))) return null;
+  const [router, verb] = [from.at(-2)?.name, from.at(-1).name], words = tableSaid(verb);
+  return / /.test(words) ? words : router && TAKES_ONE.test(verb) ? `${words} ${tableSaid(router)}` : `run “${from.map((c) => tableSaid(c.name)).join(", ")}” on the server`;
+}
+// href="/stats", and { label: "Stats", href: "/stats" } of a menu
+function linked(node, out) {
+  const put = (value) => { const text = textOf(value), to = /^\/(?!\/)[\w\-/]{2,}$/.test(text ?? "") && !/\.\w{2,4}$/.test(text) ? text : hostIn(value); if (to) out.add(`link ${to}`); };
+  if (ts.isJsxAttribute(node) && /^(?:href|to)$/.test(node.name.getText()) && node.initializer && !/^(?:link|Navigate|Redirect)$/.test(node.parent.parent.tagName.getText())) put(ts.isJsxExpression(node.initializer) ? node.initializer.expression : node.initializer);
+  if (ts.isObjectLiteralExpression(node)) { const at = (re) => node.properties.find((p) => ts.isPropertyAssignment(p) && re.test(keyOf(p) ?? "")); if (at(/^(?:label|title|name|text)$/) && at(/^(?:href|to|url)$/)) put(at(/^(?:href|to|url)$/).initializer); }
+  // <fetcher.Form method="post" action="/api/elements">
+  if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && /(?:^|\.)[Ff]orm$/.test(node.tagName.getText())) {
+    const of = (name) => { const p = node.attributes.properties.find((x) => ts.isJsxAttribute(x) && x.name.getText() === name)?.initializer; return p ? textOf(ts.isJsxExpression(p) ? p.expression : p) : null; }, to = of("action");
+    if (/^(?:post|put|patch|delete)$/i.test(of("method") ?? "") && /^\/(?!\/)[\w\-/]+$/.test(to ?? "")) out.add(`call ${/^delete$/i.test(of("method")) ? "delete through" : "send to"} ${to}`);
+  }
+}
+
 // The words that only say a status over again
 const SAME = { 400: /^bad request$/i, 401: /^(?:unauthori[sz]ed|unauthenticated)$/i, 403: /^forbidden$/i, 404: /^not found$/i, 405: /^method not allowed$/i, 500: /^(?:internal(?: server)? error)$/i };
 // "kind value" of everything some code spells out. skip: nodes left out
@@ -184,14 +207,20 @@ export function factsIn(root, skip = null, out = new Set()) {
       const name = nameOf(node.expression), args = node.arguments ?? [], add = (code) => { if (code) out.add(`answer ${code}`); };
       const statusIn = (arg) => { arg = bare(arg); if (arg && ts.isObjectLiteralExpression(arg)) for (const p of arg.properties) if (ts.isPropertyAssignment(p) && /^status(?:Code)?$/.test(keyOf(p) ?? "")) add(codeOf(p.initializer)); };
       if (REPLY.test(name)) { statusIn(args[1]); add(codeOf(args[1])); }
+      // return sendError(event, 401, "No user"): a refusal by a helper of its own
+      if (/error|fail|reject|deny|refuse|abort/i.test(name) && !FAILS.test(name) && ts.isIdentifier(node.expression) && args.length > 1) for (const arg of args) add(codeOf(arg));
       if (FAILS.test(name) && ts.isIdentifier(node.expression)) { statusIn(args[0]); add(codeOf(args[0])); }
       if (/^(?:status|sendStatus|code)$/.test(name) && ts.isPropertyAccessExpression(node.expression) && args.length === 1) add(codeOf(args[0]));
       if (ts.isCallExpression(node)) {
         const chain = chainOf(node), asks = ASKS.test(chain[0].name ?? "") ? chain.map((c) => c.args?.[0]).find(Boolean) : null, host = asks && hostIn(asks);
         if (host) out.add(`ask ${host}`);
         const data = !(ts.isPropertyAccessExpression(node.parent) && ts.isCallExpression(node.parent.parent)) ? dataOf(node) : null;
-        if (data) { out.add(`${data.verb} ${tableSaid(data.table)}`); out.add(queryIn(node, data)); }
+        if (data) { out.add(`${data.verb} ${tableSaid(data.table)}`); const asks = queryIn(node, data); out.add(asks);
+          // What one of several things lets in may be what another asks for alone
+          if (/^query read\|/.test(asks ?? "") && asks.includes("|by one of several things")) out.add(`unsaid more ${tableSaid(data.table)}`); }
         clientDoes(node, chain, out);
+        const asked = mutates(node, chain);
+        if (asked) out.add(`does ${asked}`);
         const way = chain.map((c) => c.name ?? "").join("."), does = DOES.filter(([re, , from]) => re.test(way) && (!from || from.test(node.getSourceFile().text)));
         for (const one of does) out.add(`does ${one[1]}`);
         if (/^(?:permanentR|r)edirect$/.test(name)) {
@@ -202,6 +231,7 @@ export function factsIn(root, skip = null, out = new Set()) {
       }
     }
     needsOf(node, out);
+    linked(node, out);
     if (ts.isExpressionStatement(node)) asksAlone(node, out);
     if (ts.isBinaryExpression(node)) worksOut(node, out);
     if (ts.isCallExpression(node)) { narrows(node, out); picks(node, out); cookieIn(node, out); for (const f of savedDoc(node)) out.add(f); }
@@ -293,6 +323,7 @@ export function writtenIn(root, skip = null, out = new Set()) {
 }
 export function stillWritten(fact, written) {
   const at = fact.indexOf(" "), kind = fact.slice(0, at), what = fact.slice(at + 1);
+  if (kind === "link") return [...written].some((text) => text === what || text.includes(`//${what}`) || (what.startsWith("/") && text.startsWith(`${what}?`)));
   if (kind === "answer" || kind === "stop" || kind === "send" || kind === "hear") return written.has(what) || (kind === "stop" && [...written].some((text) => text.length > 12 && text.endsWith("…") && what.startsWith(text.slice(0, -1))));
   if (["does", "open", "guard", "look", "query", "need", "call", "keep", "check", "bar", "header", "env", "math", "filter", "search", "cookie", "method", "field", "apart", "model", "takes", "gate", "pick"].includes(kind)) return false;
   return [...written].some((text) => (kind === "ask" ? text.toLowerCase().includes(what) : tableSaid(text) === what));
@@ -343,6 +374,8 @@ export function factsSaid({ state, gains = [], losses = [] }) {
     // Where it does what it did, and only for some now
     if (!more && !less && gates.length) other.push(`does part of it only when ${and(gates)}${open.length ? `, not when ${and(open)}` : ""}`); else if (!more && !less && open.length) other.push(`does part of it whether or not ${and(open)}`);
     if (takes.length) other.push(`now takes ${plain(takes)} requests`); if (took.length) other.push(`no longer takes ${plain(took)} requests`);
+    const [leads, led] = [gains, losses].map((facts) => facts.filter((f) => f.startsWith("link ")).map((f) => f.slice(5)).sort());
+    if (leads.length) other.push(`now links to ${few(leads)}`); if (led.length) other.push(`no longer links to ${few(led)}`);
     if (fields.length) other.push(`now also sends ${few(fields)}`); if (lost.length) other.push(`no longer sends ${few(lost)}`);
     const jar = (facts) => { const by = new Map(); for (const f of facts) if (f.startsWith("cookie ")) { const [name, how] = f.slice(7).split("\t"); by.set(name, [...by.get(name) ?? [], how]); } return by; };
     for (const [name, how] of jar(gains)) other.push(`the cookie ${name} is now ${and(how)}`);

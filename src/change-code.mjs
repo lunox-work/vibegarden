@@ -289,7 +289,7 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
       const less = (a, b) => [...a.calls].every((name) => b.calls.has(name));
       const more = (a, b) => (calls(line) && a.whole && b.whole ? [...a.out].filter((f) => (line.about === "part" ? /^(?:does|call|keep) / : /^(?:answer|stop|send|does) /).test(f) && !b.out.has(f)) : []), all = (own, others) => [...new Set([...own ?? [], ...others])];
       // A package may refuse in its own words, and never reads the app's tables
-      const PLAIN = /^(?:query|need|check|bar|header|env|math|filter|search|cookie|method|field|apart|model|takes|gate|pick|does|call|keep|read|add|change|save|delete|ask) /, may = (a, b) => { const same = less(a, b); return (f) => same || PLAIN.test(f); };
+      const PLAIN = /^(?:query|need|check|bar|header|env|math|filter|search|cookie|method|field|apart|model|takes|gate|pick|link|does|call|keep|read|add|change|save|delete|ask) /, may = (a, b) => { const same = less(a, b); return (f) => same || PLAIN.test(f); };
       const gains = was.whole ? all(line.gains, more(is, was)).filter((f) => !was.out.has(f) && !was.out.has(`unsaid ${f}`) && !lost.has(f) && sureOf(f, was.out, is.out) && !told(line, f) && !stillWritten(f, was.written)).filter(may(was, is)) : [], losses = is.whole ? all(line.losses, more(was, is)).filter((f) => !is.out.has(f) && !is.out.has(`unsaid ${f}`) && !gained.has(f) && sureOf(f, is.out, was.out) && !stillWritten(f, is.written)).filter(may(is, was)) : [];
       const aside = toldBy(rules, line.file);
       done.push(named({ ...line, gains: gains.filter((f) => !aside(f)).filter(stays(line, 0)), losses: losses.filter((f) => !aside(f)).filter(stays(line, 1)) }));

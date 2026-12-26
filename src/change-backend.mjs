@@ -60,6 +60,7 @@ function onceIn(node) {
   (function walk(n) {
     if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer && ts.isVariableDeclarationList(n.parent) && n.parent.flags & ts.NodeFlags.Const && n.parent.declarations.length === 1 && ts.isVariableStatement(n.parent.parent) && !ts.isSourceFile(n.parent.parent.parent) && !isMade(n.initializer)) { if (made.has(n.name.text)) twice.add(n.name.text); made.set(n.name.text, n); }
     else if (ts.isParameter(n) || ts.isBindingElement(n)) { if (ts.isIdentifier(n.name)) twice.add(n.name.text); }
+    if (isLog(n)) return;
     if (ts.isIdentifier(n) && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n) && !(ts.isVariableDeclaration(n.parent) && n.parent.name === n) && !(ts.isPropertyAssignment(n.parent) && n.parent.name === n)) uses.set(n.text, (uses.get(n.text) ?? 0) + 1);
     ts.forEachChild(n, walk);
   })(node);
@@ -406,7 +407,7 @@ export function toldBy(rules, file) {
   const its = rules.filter((rule) => rule.file === file && WHOLE.test(rule.name));
   const about = (re) => its.some((rule) => re.test(rule.name)), to = new Set(its.filter((rule) => rule.name.endsWith(" leads to")).flatMap((rule) => [rule.before, rule.after]));
   const asks = about(/ sign-in$/), who = about(/ (?:lets in|role checked)$/);
-  return (fact) => (fact.startsWith("env ") && rules.some((rule) => /^App settings? /.test(rule.name) && rule.name.includes(fact.slice(4)))) || (asks && /^(?:answer 401$|stop .*(?:unauth|sign(?:ed)?.?in|log(?:ged)?.?in)|send \/(?:[\w-]+\/)*(?:log-?in|sign-?in|auth)\b)/i.test(fact)) || (who && /^(?:answer 40[13]$|stop .*(?:forbidden|unauth|not allowed|permission|admin|owner))/i.test(fact)) || (fact.startsWith("send ") && to.has(fact.slice(5)));
+  return (fact) => (fact.startsWith("env ") && rules.some((rule) => /^App settings? /.test(rule.name) && rule.name.includes(fact.slice(4)))) || (asks && /^(?:answer 401$|stop .*(?:unauth|sign(?:ed)?.?in|log(?:ged)?.?in)|send \/(?:[\w-]+\/)*(?:log-?in|sign-?in|auth)\b)/i.test(fact)) || (who && /^(?:answer 40[13]$|stop .*(?:forbidden|unauth|not allowed|permission|admin|owner))/i.test(fact)) || (fact.startsWith("send ") && to.has(fact.slice(5))) || (fact.startsWith("link ") && [...to].some((at) => at && (at === fact.slice(5) || at.startsWith(`${fact.slice(5)}?`) || at.includes(`//${fact.slice(5)}`))));
 }
 // What stops somebody may be said in words only one version writes out:
 // throw new Error(t("full")) where it was "Full"
@@ -421,6 +422,7 @@ function handedOn(fact, before, after) {
 export const sureOf = (fact, without, having) => {
   if (fact.startsWith("unsaid ")) return false;
   if (without.has(`unsaid ${fact}`)) return false;
+  if (fact.startsWith("query read|") && without.has(`unsaid more ${fact.split("|")[1]}`)) return false;
   if (/^(?:takes|model|pick) /.test(fact) && without.has(`unsaid ${fact.slice(0, fact.indexOf(" "))}`)) return false;
   if (!fact.startsWith("stop ")) return true;
   const words = plainly(fact.slice(5));
@@ -648,21 +650,26 @@ export function backendLines({ files, rules = [], migrated = false, called = nul
     }
     // Who each procedure, and each address a check stands before, is for
     if (state === "changed") {
+      let fresh = 0;
       const already = out.length, [x, y] = [askedOf(before), askedOf(after)], role = (base) => (["public", "protected", "private", "authed", "auth", "authenticated"].includes(base) ? "none" : wordsOf(base)), own = (from, to) => { const h = hunks.find((one) => within(one, [{ side: "a", from: from[0], to: from[1] }, { side: "b", from: to[0], to: to[1] }])); if (h) for (const [side, name] of [["a", "before"], ["b", "after"]]) { const lines = said[name].get(file) ?? said[name].set(file, new Set()).get(file); for (let i = h[side][0]; i < h[side][1]; i++) lines.add(i); } return h ?? hunks[0]; };
       for (const [name, now] of y.procedures) {
         const was = x.procedures.get(name);
+        // One it hadn't: who may call it
+        if (!was && x.procedures.size && !(called && [...called].some(([, to]) => to === name))) { const h = own(now.at, now.at), of = wordsOf(name).replace(/^./, (c) => c.toUpperCase()); fresh++; line("server", `${of}: new, ${now.base === "public" ? "anyone can call it" : role(now.base) !== "none" ? `only for ${role(now.base)}` : "asks people to sign in first"}`, { plain: true, in: [], ...code(h) }); continue; }
         if (!was || was.base === now.base) continue;
-        const h = own(was.at, now.at), called = wordsOf(name).replace(/^./, (c) => c.toUpperCase());
-        if ((was.base === "public") !== (now.base === "public")) line("server", `${called} sign-in`, { before: was.base === "public" ? "not needed" : "needed", after: now.base === "public" ? "not needed" : "needed", plain: true, in: names, ...code(h) });
-        if (role(was.base) !== role(now.base)) line("server", `${called} role checked`, { before: role(was.base), after: role(now.base), plain: true, in: names, ...code(h) });
+        const h = own(was.at, now.at), title = wordsOf(name).replace(/^./, (c) => c.toUpperCase());
+        if ((was.base === "public") !== (now.base === "public")) line("server", `${title} sign-in`, { before: was.base === "public" ? "not needed" : "needed", after: now.base === "public" ? "not needed" : "needed", plain: true, in: names, ...code(h) });
+        if (role(was.base) !== role(now.base)) line("server", `${title} role checked`, { before: role(was.base), after: role(now.base), plain: true, in: names, ...code(h) });
       }
       for (const path of new Set([...x.before.keys(), ...y.before.keys()])) if (x.before.has(path) !== y.before.has(path)) {
         const one = x.before.get(path) ?? y.before.get(path), h = own(one.at, one.at);
         line("server", `${path ? `Everything under ${path.replace(/\/?\*+$/, "") || "/"}` : "Every address"} sign-in`, { before: x.before.has(path) ? "needed" : "not needed", after: y.before.has(path) ? "needed" : "not needed", plain: true, in: names, ...code(h) });
       }
+      if (fresh && !more.gains?.length && !more.losses?.length && !more.value) continue;
       if (out.length > already && !show(names)) continue;
     }
-    const address = addressOf(file), its = functionOf(file);
+    // Nuxt's server/api, by what it is written with: balance.get.ts is its GET
+    const nuxt = /\b\w*[eE]ventHandler\s*(?:<[^>]*>)?\(/.test(after ?? before), verb = nuxt ? /\.(get|post|put|patch|delete)\.[cm]?[jt]s$/.exec(file)?.[1].toUpperCase() : null, address = addressOf(file, nuxt) && `${addressOf(file, nuxt)}${verb ? `, ${verb}` : ""}`, its = functionOf(file);
     // One method's check is no other's: DELETE of a route that also has GET
     const METHOD = /^(?:GET|POST|PUT|PATCH|DELETE)$/, methods = address && a && b ? [...b.units.keys()].filter((name) => METHOD.test(name) && a.units.has(name)) : [];
     if (methods.length > 1 && names.length < methods.length && names.every((name) => methods.includes(name))) {

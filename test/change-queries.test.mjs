@@ -177,3 +177,28 @@ test("a record put together first is read, a schema moved out is no action, and 
   assert.deepEqual(moved, []);
   assert.deepEqual(said("lib/db.ts", "const client = make();\nclient.connect();\n", "const client = make();\nvoid client.connect();\n"), []);
 });
+
+test("a refusal by a name for its status, at Nuxt's address, and one more query of what was read already", () => {
+  const nuxt = (body) => `export default defineEventHandler(async (event) => {\n  const userId = event.context.user?.id;\n  ${body}\n});\n`, all = "return db.note.findMany({ where: { OR: [{ userId }, { userId: null }] } });";
+  assert.deepEqual(said("server/api/notes/index.get.ts", nuxt(all), nuxt(`if (!userId) return sendMine(event, 1);\n  ${all}`)), ["/api/notes, GET: changed"]);
+  assert.deepEqual(said("server/api/notes/index.get.ts", nuxt(all), nuxt(`if (!userId) return sendCustomError(event, StatusCodes.UNAUTHORIZED, "No user");\n  ${all}`)), ["/api/notes, GET: changed, can now answer “sign in first” (401)"]);
+  assert.deepEqual(said("server/api/notes/index.get.ts", nuxt(all), nuxt(`if (!userId) return db.note.findMany({ where: { userId: null } });\n  ${all}`)), ["/api/notes, GET: changed"]);
+  assert.deepEqual(change("await db.note.findMany({ where: { date: name ? { lte: name } : undefined } });", "await db.note.findMany({ where: { date: { lte: name } } });").filter((l) => /now reads|no longer/.test(l)), []);
+});
+
+test("what a part has the app's server do, by the names there, and where it newly links", () => {
+  const part = (top, inside = "") => `export function Item({ id }) {\n  ${top}\n  return <div>${inside}</div>;\n}\n`, at = (a, b) => said("components/Item.tsx", part(...a), part(...b));
+  assert.deepEqual(at([""], ["const create = useMutation(api.documents.create);"]), ["Item: changed, can now create documents"]);
+  assert.deepEqual(at([""], ["const start = trpc.entries.startEntry.useMutation({});"]), ["Item: changed, can now start entry"]);
+  assert.deepEqual(at([""], ["", '<fetcher.Form method="post" action="/api/items"><button>Add</button></fetcher.Form>']), ["Item: changed, can now send to /api/items"]);
+  assert.deepEqual(at([""], ["", '<Link href="/stats">Stats</Link>']), ["Item: changed, now links to /stats"]);
+  assert.deepEqual(at([""], ["if (!id) return <Navigate to=\"/start\" />;"]).filter((l) => /links/.test(l)), [], "sent there, not a link");
+  const router = (more) => `export const notes = router({\n  list: protectedProcedure.query(() => all()),\n${more}});\n`;
+  assert.deepEqual(said("server/routers/notes.ts", router(""), router("  bump: publicProcedure.mutation(() => up()),\n")), ["Bump: new, anyone can call it"]);
+});
+
+test("Firestore's older way and MongoDB's own calls are read as the others are", () => {
+  const at = (a, b) => said("app/api/load/route.ts", api(`  await ${a};`), api(`  await ${b};`));
+  assert.match(at('db.collection("users").where("team", "==", team).limit(10).get()', 'db.collection("users").where("team", "==", team).limit(100).get()')[0], /10 → 100$|100 users at most, not 10$/);
+  assert.match(at('db.collection("users").findOne({ team })', 'db.collection("users").deleteOne({ team })')[0], /can now delete from users/);
+});
