@@ -28,11 +28,11 @@ export const net = { tape: null };
 // The waits before a copy, for a bench to try shorter ones (scripts/bench-compare.mjs
 // --waits). still: how long the page must not change; idle: null for the
 // browser's own "network idle" (500 ms), else how long nothing may be in flight;
-// load: how long a page may take to load once its server has answered; first:
+// quiet: how long the network has at first; load: how long a page may take to load once its server has answered; first:
 // how much longer one with nothing to show yet has for what it asked; bars:
 // take out a bar fixed along the top of the page before it is copied.
 // Never set in the garden
-export const waits = { still: 300, idle: null, bars: false, load: 12000, first: 20000 };
+export const waits = { still: 300, idle: null, bars: false, quiet: 4000, load: 12000, first: 20000 };
 
 export const viewport = { width: 1280, height: 800 };
 // A page is compared and shown from its top to its end, or to here
@@ -325,8 +325,10 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
     }).catch(() => {}));
   });
   let pending = 0, active = Date.now();
-  page.on("request", () => { pending++; active = Date.now(); });
-  for (const end of ["requestfinished", "requestfailed"]) page.on(end, () => { pending = Math.max(0, pending - 1); active = Date.now(); });
+  // code: the app's own scripts still on their way
+  const code = new Set();
+  page.on("request", (request) => { pending++; active = Date.now(); if (request.resourceType() === "script" && request.url().startsWith(`${own}/`)) code.add(request); });
+  for (const end of ["requestfinished", "requestfailed"]) page.on(end, (request) => { pending = Math.max(0, pending - 1); active = Date.now(); code.delete(request); });
   // The network quiet: the browser's own idle, or the bench's shorter one.
   // The page's timers go early meanwhile, whenever nothing is in flight
   const quiet = async (limit) => {
@@ -429,9 +431,19 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
   // A sign-in check in the app's code may send the browser on after it loads
   row.phase("network going quiet", "wait");
   let calm = true;
-  await quiet(4000).catch(async () => {
+  await quiet(waits.quiet).catch(async () => {
     calm = false;
-    row.note("still loading after 4 s");
+    row.note(`still loading after ${waits.quiet / 1000} s`);
+    // A page fetched in parts (a route loaded when it is opened) draws its
+    // frame first: with the app's own code on its way, what shows isn't all
+    // of it. No longer than the code takes: a stream never ends
+    if (code.size) {
+      row.phase("the rest of the app's code", "wait");
+      const end = Date.now() + waits.first;
+      for (let since = Date.now(); Date.now() - since < 500 && Date.now() < end;) { if (code.size) since = Date.now(); await new Promise((done) => setTimeout(done, 25)); }
+      if (code.size) row.note("its code still on its way after that");
+      calm = !pending;
+    }
     // Nothing of the page yet, or a spinner in its place, with an answer on
     // its way: the version's server is building that too, for the first time
     if (pending && await snapshot(page).then((now) => look(page, now)).then(stillWaiting, () => false)) {

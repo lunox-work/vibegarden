@@ -21,8 +21,8 @@
 // The app's own repository gets worktrees while it runs: use a copy, outside
 // this repository.
 import { execFile } from "node:child_process";
-import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
+import { mkdir, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { deflateSync, crc32 } from "node:zlib";
@@ -97,7 +97,9 @@ if (verb === "take") {
   const patternOf = (path) => [...found].find(([, list]) => list.includes(path))?.[0] ?? [...found.keys()].find((x) => LOCALE_PARAM.test(x.split("/")[1]) && x.replace(/^\/[^/]+/, "") === path.replace(/\/$/, "")) ?? path;
   const pages = pagesOf(graph, role).map((x) => x.path).filter((path) => !/[:*[\]]/.test(path) || at(path)), kept = join(to, ".garden");
   const { changes } = await buildChanges({ app, scan, dir: join(kept, "changes") });
-  const visual = createVisualHistory({ repo: app, out: kept, log: createWorkLog({ max: 5000 }), scan: () => scan, ways: () => DEMO_WAYS, history: async () => ({ changes }), soFar: () => ({ changes, full: true }), push: () => {}, compareMs: 240_000 });
+  // An app in a folder of its repository: a version is the whole of it
+  const root = (await promisify(execFile)("git", ["-C", app, "rev-parse", "--show-toplevel"])).stdout.trim(), inside = relative(await realpath(root), await realpath(app));
+  const visual = createVisualHistory({ repo: root, ...(inside ? { app: inside } : {}), out: kept, log: createWorkLog({ max: 5000 }), scan: () => scan, ways: () => DEMO_WAYS, history: async () => ({ changes }), soFar: () => ({ changes, full: true }), push: () => {}, compareMs: 240_000 });
   const wanted = only ? only.map(({ commit, path, truth }) => ({ change: changes.find((c) => c.recipe?.commit?.startsWith(commit)), commit, path: patternOf(path), truth }))
     : changes.filter((c) => c.recipe?.commit).map((change) => ({ change, paths: Object.keys(change.byPage ?? {}).filter((path) => pages.includes(path)) })).filter((x) => x.paths.length).slice(0, Number(opt("--n", "8")))
       .flatMap(({ change, paths }) => paths.slice(0, Number(opt("--pages", "1"))).map((path) => ({ change, path })));

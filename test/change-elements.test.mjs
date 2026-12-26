@@ -186,6 +186,24 @@ test("a cell's column, what a scrolling box cuts or hides, and what a control is
   assert.equal(of("Open menu").x, undefined, "said to a reader alone");
   assert.equal(of("Keep me in").k, "field");
   assert.equal(of("Folded away"), undefined, "what is folded isn't there");
+  // What the page's own top cuts off keeps its size, or is out of view
+  const { parts: high } = await partsOf('<div style="position:absolute;top:-30px;left:20px"><button style="height:40px">Half in</button></div><div style="position:absolute;top:-60px;left:20px"><p>Over the top</p></div><p>Here</p>');
+  assert.deepEqual(high.find((x) => x.x === "Half in")?.w?.[1], 40);
+  assert.equal(high.find((x) => x.x === "Over the top")?.v, 2);
+  // What is laid behind the page for its looks is marked: nobody reads or clicks it
+  const { parts: laid } = await partsOf('<div aria-hidden="true" style="position:absolute;pointer-events:none"><svg aria-label="Glow" width="90" height="90"><rect width="90" height="90"/></svg></div><svg role="img" aria-label="Chart" width="90" height="90"><rect width="90" height="90"/></svg>');
+  assert.deepEqual(laid.filter((x) => x.k === "picture").map((x) => x.bg), [1, undefined]);
+  // A field drawn by what stands round it is one, and says no words nobody sees; a stand-in for a reader isn't
+  const { parts: clearly } = await partsOf('<label>Email<input style="opacity:0;width:200px;height:30px" placeholder="you@acme.io"></label><input type="checkbox" aria-hidden="true" style="opacity:0;width:20px;height:20px">');
+  assert.deepEqual(clearly.filter((x) => x.k === "field").map(({ x, l }) => [x, l]), [[undefined, "Email"]]);
+  // An icon cut out of its colour is a drawing in that colour, and another file is another drawing
+  const icon = (file, ink) => `<i style="display:block;width:24px;height:24px;background-color:${ink};-webkit-mask-image:url(/icons/${file}.svg);mask-image:url(/icons/${file}.svg)"></i>`;
+  const cut = await partsOf(icon("a", "red") + icon("a", "blue") + icon("b", "red")), [red, blue, other] = cut.parts.filter((x) => x.k === "picture");
+  assert.ok(red.d === blue.d && red.d !== other.d);
+  assert.deepEqual([red, blue].map((x) => [cut.styles[x.s].c, cut.styles[x.s].g]), [["rgb(255, 0, 0)", ""], ["rgb(0, 0, 255)", ""]]);
+  // A sidebar as tall as the window that a script scrolls: what is past its foot is there
+  const { parts: tall } = await partsOf('<aside style="position:fixed;top:0;left:0;width:200px;height:100vh;overflow:hidden"><div style="height:2000px"></div><a href="/x">Settings</a></aside>');
+  assert.equal(tall.find((x) => x.x === "Settings")?.v, 2);
   // A row to click is a row of its table, each cell with its own words
   const { parts: clicked } = await partsOf('<table><tr><th>Name</th><th>City</th></tr><tr role="button" tabindex="0" aria-label="Open order"><td>Ann</td><td>Oslo</td></tr></table>');
   assert.equal(clicked.filter((x) => x.k === "row").length, 2);

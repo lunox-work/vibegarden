@@ -8,6 +8,10 @@ What changed in each release of the [`vibegarden`](https://www.npmjs.com/package
 - Over a before and after, each page with a logic change has a button of its own, and **Behind the scenes** has what changed on no page. The heading **Backend** is now **Logic change**.
 - **Every place that looks different says why:** "Looks different here" is gone. A very small one is shown five times larger beside its place.
 - One cause is said once. What a wider sidebar or a new layout only moved along is no longer listed, and the same change on several cards is one line.
+- **Tables are read by their columns:** "Column “Phone” added", "Column “Role” moved left", "Rows shorter, 43 → 27 px" or "8 rows replaced by others", in place of a line for each cell. What only follows from a change (a form in the middle that grew, a list scrolled out of view, a border under all but the last row) is no longer listed.
+- **What changed is said more exactly:** a new field in a form with labels inside its fields (Vuetify, Material UI), another icon where icons are cut out by a mask, "Fields now 3 in a row, was 2", buttons that went to the other side, an icon that went beside its title, and what "restyled" means.
+- A page is no longer frozen before all of its own code is in. One side came out empty, and the whole page was said to be new.
+- Before and after work on a Next.js 15 app whose dev script says `--turbopack`, where every old version stopped before it opened.
 - More rules are read: roles, sign-ins, required fields, limits by plan, what sorts or cuts a list, and who a button is shown to.
 - More is said of the code behind the pages (tRPC's procedures, a webhook's events, an email sent, a file renamed or moved) and of migrations (defaults, foreign keys, unique columns, scheduled jobs removed). Tidying the code says nothing.
 - A change inside a closed menu, a select's choices or a stylesheet another one takes in is no longer missed.

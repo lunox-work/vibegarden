@@ -52,7 +52,7 @@ test("says words, size, weight, colour, space, border and shape", () => {
   assert.deepEqual(one({ r: 4 }, { r: 20 }), ["Sign up: Button corners rounder"]);
   assert.deepEqual(one({}, { h: "0 1px 4px black" }), ["Sign up: Button shadow added"]);
   assert.deepEqual(one({ o: 1 }, { o: 0.5 }), ["Sign up: Button fainter"]);
-  assert.deepEqual(one({}, { z: 20, w: 700, g: "red", r: 8 }), ["Sign up: Button restyled"], "another style altogether");
+  assert.deepEqual(one({}, { z: 20, w: 700, g: "red", r: 8 }), ["Sign up: Button restyled: larger, 16 → 20 px, colour changed and more"], "another style altogether: the two seen first");
   assert.deepEqual(one({ x: "Start" }, { x: "Go", z: 20 }), ["Sign up: “Start” → “Go”; larger, 16 → 20 px"]);
   // Two long ones from where they part
   const long = "We keep your data for as long as your account is open and not a day more than";
@@ -458,7 +458,7 @@ test("a button called otherwise is that button wherever it stands, where it is t
 test("“nothing yet” in the place of a list is said by its words, never as a redesign", () => {
   const list = [0, 1, 2, 3].flatMap((i) => [text(`Did thing ${i}`, 60 + i * 50), text(`${i} days ago`, 80 + i * 50)]);
   const lines = said(changesBetween(form(...list), form(text("No activity yet", 100), text("What you do shows up here", 130))));
-  assert.ok(lines.includes("Sign up: “No activity yet” added") && lines.some((line) => /texts removed/.test(line)) && !lines.some((line) => /Redesigned/.test(line)), lines.join("\n"));
+  assert.ok(lines.includes("Sign up: “No activity yet” added") && lines.includes("Sign up: “Did thing 0” and 7 more removed") && !lines.some((line) => /Redesigned/.test(line)), lines.join("\n"));
 });
 
 test("what hangs from the page's foot follows it, and a number is no title", () => {
@@ -480,4 +480,111 @@ test("the knob of a switch that was turned on is no news", () => {
     return its;
   };
   assert.deepEqual(said(changesBetween(of(false), of(true))), ["Sign up: Field: now on"]);
+});
+
+test("a sidebar under a header, as long as its page, isn't shorter for the page", () => {
+  const of = (h) => {
+    const its = page(["header", [0, 0, 1280, 64], {}, [text("Acme", 20)]], ["box", [0, 64, 255, h - 64], { g: "grey" }, [["item", [10, 80, 200, 40], {}, [["link", [10, 80, 200, 40], { x: "Home" }]]], ["item", [10, 130, 200, 40], {}, [["link", [10, 130, 200, 40], { x: "Users" }]]]]], ["main", [256, 64, 1024, h - 64], {}, [["text", [300, 100, 300, 20], { x: "One" }], ...(h > 2000 ? [["text", [300, 1900, 300, 20], { x: "Two" }]] : [])]]);
+    its.parts[0].b = [0, 0, 1280, h];
+    return its;
+  };
+  assert.deepEqual(said(changesBetween(of(2100), of(1700))), ["Page: “Two” removed"]);
+});
+
+test("a new field under other words is no other field that moved", () => {
+  const fields = (...list) => form(...list.flatMap(([label, inside], i) => [text(label, 50 + i * 80), ["field", [20, 75 + i * 80, 300, 40], { x: inside }]]));
+  assert.deepEqual(said(changesBetween(fields(["Email", "you@acme.io"], ["Password", ""], ["Confirm password", "same again"]), fields(["Full name", "Jane Cooper"], ["Email", "you@acme.io"], ["Password", ""]))), ["Sign up: Field “Full name” added", "Sign up: Field “Confirm password” removed"]);
+});
+
+test("a cell that became a badge is that cell where another column came or went too", () => {
+  const rows = (badge) => withCells(page(["table", [0, 0, 900, 200], {}, [["Name", "Country", "Status"], ["Ann", "Peru", "Active"], ["Bob", "Chad", "Active"], ["Cid", "Iran", "Active"]].map((cells, i) => ["row", [0, i * 40, 900, 40], {}, (badge ? [cells[0], cells[2]] : cells).map((x, c, { length }) => (badge && i && c === length - 1 ? ["box", [c * 300, i * 40 + 8, 60, 24], { g: "green", c }, [["text", [c * 300 + 8, i * 40 + 12, 44, 16], { x }]]] : ["text", [c * 300, i * 40 + 10, 200, 20], { x, c }]))])]));
+  const lines = said(changesBetween(rows(false), rows(true)));
+  assert.ok(lines.includes("Table: Column “Country” removed") && !lines.some((line) => /Column “Active”|“Status”.*removed/.test(line)), lines.join("\n"));
+});
+
+test("a list whose items are cards now keeps what is in them, the same words in each too", () => {
+  const PEOPLE_IN = [["Neil Sims", "$320"], ["Bonnie Green", "$3467"], ["Thomes Lean", "$2367"]];
+  const of = (cards) => page(["section", [0, 0, 1280, 400], {}, [["heading", [20, 10, 300, 30], { x: "Customers" }], ...PEOPLE_IN.flatMap(([name, sum], i) => {
+    const x = cards ? 20 + i * 220 : 20, y = cards ? 80 : 60 + i * 70, its = [["text", [x, y, 200, 20], { x: cards ? name.replace("Thomes", "Thomas") : name }], ["text", [x, y + 20, 200, 20], { x: "mail@acme.io" }], ["text", [x, y + 40, 200, 20], { x: sum }]];
+    return cards ? [["box", [x - 10, 70, 210, 90], { b: [1, 1, 1, 1], bc: "grey" }, its]] : its;
+  })]]);
+  const lines = said(changesBetween(of(false), of(true)));
+  assert.ok(lines.includes("Customers: “Thomes Lean” → “Thomas Lean”") && !lines.some((line) => /(?:removed|mail.*added)$/.test(line)), lines.join("\n"));
+});
+
+test("several that came are named by the first, and the marks before a status are dots", () => {
+  const stats = (n) => page(...["Orders", "Visitors", "Refunds", "Average"].slice(0, n).map((x, i) => ["box", [20 + i * 300, 20, 280, 120], { g: "grey" }, [["heading", [40 + i * 300, 40, 200, 30], { x }], ["text", [40 + i * 300, 80, 200, 20], { x: `${i + 1}0%` }]]]), text("Welcome", 200));
+  assert.deepEqual(said(changesBetween(stats(0), stats(4))), ["Page: Box “Orders” and 3 more added"]);
+  const dots = (n) => form(...[0, 1, 2, 3].flatMap((i) => [text(`Server ${i}`, 60 + i * 30), ...(n ? [["box", [4, 65 + i * 30, 10, 10], { g: "green", r: 5 }]] : [])]));
+  assert.deepEqual(said(changesBetween(dots(1), dots(0))), ["Sign up: 4 dots removed"]);
+});
+
+test("a button that fills its form now says so, with new words or without", () => {
+  const of = (x, w) => { const its = page(["form", [0, 0, 400, 300], {}, [["heading", [0, 10, 300, 30], { x: "Sign up" }], ["field", [0, 60, 400, 40], { n: "Email" }], ["button", [0, 120, w, 40], { x, g: "blue" }]]]); return its; };
+  assert.deepEqual(said(changesBetween(of("Go", 80), of("Create account", 400))), ["Sign up: “Go” → “Create account”; now full width"]);
+  assert.deepEqual(said(changesBetween(of("Go", 400), of("Go", 80))), ["Sign up: Button no longer full width"]);
+});
+
+test("an icon put on a tile and beside its title didn't grow: it has a ground, and stands beside it", () => {
+  const of = (tile) => {
+    const its = page(["section", [0, 0, 1200, 300], {}, [["heading", [20, 10, 400, 30], { x: "Built for teams" }],
+      ...[0, 1, 2].flatMap((i) => [["picture", tile ? [20 + i * 400, 80, 40, 40] : [20 + i * 400, 80, 24, 24], tile ? { d: [8, 8, 8, 8], g: "lilac", r: 8 } : {}], ["heading", tile ? [72 + i * 400, 86, 200, 24] : [20 + i * 400, 116, 200, 24], { x: `Point ${i}` }]])]]);
+    its.parts.forEach((x) => { if (x.k === "picture") x.d = "star"; });
+    return its;
+  };
+  const there = said(changesBetween(of(false), of(true))), back = said(changesBetween(of(true), of(false)));
+  assert.equal(there.length, 1, there.join("\n"));
+  assert.match(there[0], /background added.*now beside its title, was above it/);
+  assert.match(back[0], /background removed.*now above its title, was beside it/);
+  assert.doesNotMatch(there[0] + back[0], /larger|smaller/);
+});
+
+test("a glow behind the page is no news, however much of it shows", () => {
+  const of = (h, bg) => {
+    const its = page(["picture", [0, 100, 488, h], { n: "Glow" }], text("Welcome", 20));
+    its.parts.forEach((x) => { if (x.k === "picture") { x.i = "glow"; if (bg) x.bg = 1; } });
+    return its;
+  };
+  assert.deepEqual(said(changesBetween(of(488, true), of(620, true))), []);
+  assert.equal(said(changesBetween(of(488, false), of(620, false))).length, 1, "a picture people look at is");
+});
+
+test("a picture two pixels narrower is as large as it was, and a stat that came is all its words", () => {
+  const chart = (w) => { const its = form(["picture", [20, 60, w, 160], { n: "Sales" }]); its.parts.at(-1).i = "chart"; return its; };
+  assert.deepEqual(said(changesBetween(chart(274), chart(272))), []);
+  const stats = ["section", [0, 100, 1200, 120], { g: "gold" }, [["heading", [20, 110, 200, 40], { x: "12,000+" }], ["text", [20, 160, 200, 20], { x: "Teams on board" }]]];
+  assert.deepEqual(said(changesBetween(page(text("Welcome", 20)), page(text("Welcome", 20), stats))), ["Page: Section “12,000+ Teams on board” added"]);
+});
+
+test("a header in other capitals is the same column, and says nothing where both are drawn in capitals", () => {
+  const table = (heads, more = {}) => withCells(page(["table", [0, 0, 900, 160], {}, [heads, ["Ann", "12", "3"], ["Bob", "14", "5"], ["Cid", "16", "7"]].map((cells, i) => ["row", [0, i * 40, 900, 40], {}, cells.map((x, c) => ["text", [c * 300, i * 40, 300, 40], { x, ...(i ? {} : more) }])])]));
+  assert.deepEqual(said(changesBetween(table(["Name", "calories", "Fat"]), table(["Name", "Calories", "Fat"]))), ["Table: “calories” → “Calories”"]);
+  const capitals = { m: { caps: "uppercase" } };
+  assert.deepEqual(said(changesBetween(table(["Name", "calories", "Fat"], capitals), table(["Name", "Calories", "Fat"], capitals))), []);
+});
+
+test("fields that stand in other rows say so, once, and the pieces of their frames say nothing", () => {
+  const of = (across, w, extra = []) => {
+    const its = form(...["First name", "Last name", "Email", "City", "Country", "Company"].concat(extra).flatMap((label, i) => {
+      const x = 20 + (i % across) * (w + 10), y = 60 + Math.floor(i / across) * 60;
+      return [["text", [x + 16, y + 8, 60, 20], { x: label }], ["field", [x, y, w, 40], { id: `#input-${i + (extra.length ? 1 : 0)}` }], ["box", [x, y, 14, 40], { b: [1, 0, 1, 1], bc: "grey" }], ["box", [x + 84, y, w - 84, 40], { b: [1, 1, 1, 0], bc: "grey" }]];
+    }));
+    let label = "";
+    for (const x of its.parts) { if (x.k === "text") label = x.x; if (x.k === "field") x.l = label; }
+    return its;
+  };
+  assert.deepEqual(said(changesBetween(of(2, 175), of(3, 113))), ["Sign up: Fields now 3 in a row, was 2"]);
+  assert.deepEqual(said(changesBetween(of(2, 175), of(2, 175, ["Phone"]))), ["Sign up: Field “Phone” added"]);
+});
+
+test("buttons that went to the other side of their form say so, whatever else went", () => {
+  const of = (x, more) => form(text("Name", 50), ...(more ? [text("Remember me", 80)] : []), ["button", [x, more ? 340 : 300, 80, 40], { x: "Submit", g: "blue" }], ["button", [x + 90, more ? 340 : 300, 80, 40], { x: "Reset", b: [1, 1, 1, 1], bc: "grey" }]);
+  assert.deepEqual(said(changesBetween(of(20, true), of(220, false))), ["Sign up: “Remember me” removed", "Sign up: Button “Submit” and 1 more: now at the right, was at the left"]);
+});
+
+test("four icons to press that gave way to one wide button are gone, and it came", () => {
+  const icons = (...marks) => marks.map((d, i) => ["button", [120 + i * 40, 300, 38, 38], {}, [["picture", [128 + i * 40, 308, 22, 22], { n: "" }]]]);
+  const drawn = (its, marks) => { its.parts.filter((x) => x.k === "picture").forEach((x, i) => { x.d = marks[i]; }); return its; };
+  const was = drawn(form(text("or", 270), ...icons("f", "t", "h", "g")), ["f", "t", "h", "g"]), now = drawn(form(text("or", 270), ["button", [20, 300, 360, 38], { x: "Continue with Google", b: [1, 1, 1, 1], bc: "grey" }, [["picture", [100, 310, 18, 18]]]]), ["g"]);
+  assert.deepEqual(said(changesBetween(was, now)), ["Sign up: Button “Continue with Google” added", "Sign up: 4 buttons removed"]);
 });

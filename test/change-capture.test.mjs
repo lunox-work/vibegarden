@@ -117,6 +117,17 @@ test("a page that is empty until its first answer comes is waited for, one that 
   assert.match(shown.html ?? shown.reason, /All of them are listed here/);
 });
 
+test("a page whose own code is still on its way is waited for, though its frame shows already", async (t) => {
+  const FILES = { "/": ["text/html", "<!doctype html><a href=/pro>Upgrade to a paid plan and support the work</a><main></main><script type=module>import('/page.js')</script>"], "/page.js": ["text/javascript", "document.querySelector('main').innerHTML = '<h1>Dashboard</h1>'"] };
+  const server = createServer((req, res) => setTimeout(() => { const [type, body] = FILES[req.url] ?? ["text/plain", ""]; res.writeHead(200, { "content-type": type }); res.end(body); }, req.url === "/page.js" ? 1500 : 0)).listen(0, "127.0.0.1");
+  await new Promise((done) => server.once("listening", done));
+  const browser = await launchBrowser({ installs: false }), was = waits.quiet;
+  waits.quiet = 700;
+  t.after(async () => { waits.quiet = was; await browser.close(); server.close(); });
+  const side = await capture(browser, versionAt(new URL(`http://127.0.0.1:${server.address().port}/`), "/nowhere"), { address: "/", at: "2026-01-01T00:00:00Z", role: "guest", journeys: [] });
+  assert.match(side.html ?? side.reason, /<h1[^>]*>Dashboard/);
+});
+
 test("a page whose font didn't load says it was drawn without its fonts", async (t) => {
   const { html, refused, asked, parts } = await frozen(t, { fonts: false });
   assert.equal(parts.nofonts, true);

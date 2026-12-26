@@ -57,7 +57,7 @@ export function partsIn({ width, tallest }) {
       g: clear(css.backgroundColor) ? "" : tint(css.backgroundColor), i: css.backgroundImage === "none" || through ? "" : css.backgroundImage.replace(/url\(["']?([^"')]*)["']?\)/g, "url($1)").replace(/\b(?:rgba?|hsla?|oklch|oklab|lch|lab|color)\([^()]*\)/g, tint),
       b: border, bc: sides.filter((_, n) => border[n]).map((s) => tint(css[`border${s}Color`])).join(" "), r: Math.max(round, Math.round(["TopLeft", "TopRight", "BottomRight", "BottomLeft"].reduce((sum, c) => sum + corner(css[`border${c}Radius`]), 0) * 2.5) / 10), h: shadow(css.boxShadow),
       ...(kinds ? { bk: kinds } : {}),
-      o: Math.round(css.opacity * veil.o * 100) / 100, d: sides.map((s) => px(css[`padding${s}`])),
+      o: Math.round((Number(css.opacity) || 1) * veil.o * 100) / 100, d: sides.map((s) => px(css[`padding${s}`])),
     };
     const cut = css.overflowX !== "visible" && style.r > 0, rare = {
       italic: css.fontStyle === "normal" ? "" : "italic", letters: px(css.letterSpacing), lines: px(css.lineHeight), align: /^(?:start|left|-webkit-auto)$/.test(css.textAlign) ? "" : css.textAlign,
@@ -157,11 +157,15 @@ export function partsIn({ width, tallest }) {
 
   // clip: what of the page can be seen here, its corners, and whether a box
   // that scrolls cuts it. line: inside words already taken
+  const behind = (el) => { for (let at = el, n = 0; at && at !== document.body && n < 4; at = at.parentElement, n++) { const css = getComputedStyle(at); if (css.position === "absolute" && css.pointerEvents === "none" && (at.getAttribute("aria-hidden") === "true" || Number(css.zIndex) < 0)) return true; } return false; };
   function take(el, parent, clip, line) {
     const tag = el.tagName.toUpperCase();
     if (SKIP.has(tag)) return;
     const css = getComputedStyle(el);
-    if (css.display === "none" || Number(css.opacity) === 0) return;
+    // A field drawn by what stands round it (a floating label, a tick) is
+    // often see-through itself, and is there to be used all the same
+    const clearField = Number(css.opacity) === 0 && FIELD.has(tag) && !/^(?:submit|button|reset|hidden|file)$/.test(el.type) && css.pointerEvents !== "none" && el.getAttribute("aria-hidden") !== "true";
+    if (css.display === "none" || (Number(css.opacity) === 0 && !clearField)) return;
     // One fixed to the window isn't cut by what it stands in
     if (css.position === "fixed" && !el.offsetParent) clip = [0, 0, width, tallest];
     const rect = el.getBoundingClientRect(), contents = css.display === "contents";
@@ -170,18 +174,25 @@ export function partsIn({ width, tallest }) {
     const across = x1 - x0, down = y1 - y0, seen = !contents && ((across > 1 && down > 1) || (Math.max(across, down) >= 8 && Math.min(across, down) >= 0.5 && looks(css))) && css.visibility !== "hidden" && !/^rect\(0px,? 0px,? 0px,? 0px\)$/.test(css.clip);
     const cuts = !contents && el !== document.body && (css.overflowX !== "visible" || css.overflowY !== "visible");
     // Out of what can be seen of a box that scrolls: there all the same
-    const off = !seen && !contents && !!clip[5] && Math.min(rect.width, rect.height) >= 0.5 && Math.max(rect.width, rect.height) > 1 && css.visibility !== "hidden" && (across <= 1 || down <= 1) && outside < 300;
+    // So is what the page's own top cuts off: what stands in the middle of a window too low for it
+    const above = !contents && rect.top + scrollY < -1 && rect.bottom + scrollY > -1000 && rect.right + scrollX > 1;
+    const off = !seen && !contents && (!!clip[5] || above) && Math.min(rect.width, rect.height) >= 0.5 && Math.max(rect.width, rect.height) > 1 && css.visibility !== "hidden" && (across <= 1 || down <= 1) && outside < 300;
     if (cuts && !seen && !off && css.visibility !== "hidden") return;
-    const scrolls = cuts && ((/auto|scroll/.test(css.overflowX) && el.scrollWidth > el.clientWidth + 1) || (/auto|scroll/.test(css.overflowY) && el.scrollHeight > el.clientHeight + 1));
+    const scrolls = cuts && ((/auto|scroll/.test(css.overflowX) && el.scrollWidth > el.clientWidth + 1) || (/auto|scroll/.test(css.overflowY) && el.scrollHeight > el.clientHeight + 1)
+      // One at the side as tall as the window that hides the rest is scrolled by a script
+      || (/hidden|clip/.test(css.overflowY) && el.clientHeight > innerHeight / 2 && rect.width < width / 3 && el.scrollHeight > el.clientHeight + 8));
     const within = off ? clip : cuts ? [x0, y0, x1, y1, Math.min(/%/.test(css.borderTopLeftRadius) ? Infinity : parseFloat(css.borderTopLeftRadius) || 0, Math.min(rect.width, rect.height) * (/%/.test(css.borderTopLeftRadius) ? Math.min(50, parseFloat(css.borderTopLeftRadius)) / 100 : 0.5)), scrolls || clip[5]] : clip;
     // A row to click is a row of its table still
     const given = tag === "TR" ? "row" : ROLE[el.getAttribute("role")];
     const text = line ? "" : wordsOf(el);
     let kind = null, words = "", whole = false, aside = "";
-    if (PICTURE.has(tag) && tag !== "PICTURE") { kind = "picture"; whole = true; }
+    // An icon cut out of its own colour by a picture (mask-image)
+    const cutOut = !el.childElementCount && !el.textContent.trim() && /url\(/.test(css.maskImage) && !clear(css.backgroundColor);
+    if ((PICTURE.has(tag) && tag !== "PICTURE") || cutOut) { kind = "picture"; whole = true; }
     else if (FIELD.has(tag) && !/^(?:submit|button|reset|hidden)$/.test(el.type)) {
       kind = "field"; whole = true;
       words = tag === "SELECT" ? squash(el.selectedOptions[0]?.textContent) : /^(?:checkbox|radio|range|file|color|password)$/.test(el.type) ? "" : squash(el.value || el.placeholder);
+      if (clearField) words = "";
     // A box to tick or a list to choose from, made of a button
     } else if (tag === "BUTTON" && given === "field") { kind = "field"; whole = true; words = /^(?:switch|checkbox|radio)$/.test(el.getAttribute("role")) ? "" : squash(el.innerText);
     } else if (tag === "BUTTON" || tag === "SUMMARY" || tag === "INPUT" || given === "button") kind = "button";
@@ -207,7 +218,9 @@ export function partsIn({ width, tallest }) {
       at = parts.length;
       const label = labelOf(el) || aside, id = idOf(el), part = { k: kind, p: parent, b: (off ? [rect.left + scrollX, rect.top + scrollY, rect.width, rect.height] : [x0, y0, x1 - x0, y1 - y0]).map((n) => Math.round(n * 10) / 10), s: styleOf(css, [rect.width, rect.height], kind === "picture" && clip[4] && x0 - clip[0] < 1 && y0 - clip[1] < 1 && clip[2] - x1 < 1 && clip[3] - y1 < 1 ? clip[4] : 0, kind === "field" && words && !el.value && el.placeholder ? getComputedStyle(el, "::placeholder").color : undefined) };
       if (hidden) part.v = 1;
-      if (off) { part.v = 2; outside++; } else if (clip[5] && (rect.width - across > 1 || rect.height - down > 1)) part.w = [rect.width, rect.height].map(px);
+      // Laid behind the page for its looks (a glow, a pattern): no one's to click or read
+      if (kind === "picture" && behind(el)) part.bg = 1;
+      if (off) { part.v = 2; outside++; } else if ((clip[5] || above) && (rect.width - across > 1 || rect.height - down > 1)) part.w = [rect.width, rect.height].map(px);
       const cell = parts[parent].k === "row" && el.closest("td,th");
       if (cell) part.c = cell.cellIndex;
       if (words) part.x = words;
@@ -215,7 +228,12 @@ export function partsIn({ width, tallest }) {
       else if (!label && !words && /^(?:switch|checkbox|radio)$/.test(el.getAttribute("role") ?? "")) { const near = besideIt(el); if (near) part.n = near; }
       if (id) part.id = id;
       if (tag === "IMG" && el.currentSrc) part.i = /^blob:/.test(el.currentSrc) ? "here" : /^data:/.test(el.currentSrc) ? `here ${el.currentSrc.length} ${printOf(el.currentSrc)}` : el.currentSrc;
-      if (kind === "picture" && tag !== "IMG") part.d = printOf(tag === "SVG" ? `${[css.fill === "none", css.stroke === "none", css.strokeWidth].join(" ")} ${el.innerHTML}`.replace(/\s(?:id|class|data-[\w-]+)="[^"]*"|url\(["']?#[^)]*\)|href="#[^"]*"/g, "").replace(/\s+/g, " ").slice(0, 20000) : window.__vibegardenDrawn?.get(el) || (el.currentSrc || el.src || "").replace(location.origin, "")); // each version has a port of its own
+      if (cutOut) {
+        const { shape, ...rest } = styles[part.s].m ?? {}, style = { ...styles[part.s], c: styles[part.s].g, g: "", i: "" }, key = (Object.keys(rest).length ? style.m = rest : delete style.m, JSON.stringify(style));
+        if (!numbers.has(key)) { numbers.set(key, styles.length); styles.push(style); }
+        part.s = numbers.get(key);
+        part.d = printOf(css.maskImage.replace(/https?:\/\/[^/"')]+|\?[^"')]*/g, ""));
+      } else if (kind === "picture" && tag !== "IMG") part.d = printOf(tag === "SVG" ? `${[css.fill === "none", css.stroke === "none", css.strokeWidth].join(" ")} ${el.innerHTML}`.replace(/\s(?:id|class|data-[\w-]+)="[^"]*"|url\(["']?#[^)]*\)|href="#[^"]*"/g, "").replace(/\s+/g, " ").slice(0, 20000) : window.__vibegardenDrawn?.get(el) || (el.currentSrc || el.src || "").replace(location.origin, "")); // each version has a port of its own
       // Ticked, chosen or on, or not: what it is set to is no words of it
       const set = tag === "INPUT" ? { checkbox: "ticked", radio: "chosen" }[el.type] : { switch: "on", checkbox: "ticked", radio: "chosen" }[el.getAttribute("role")];
       if (set && (kind === "field" || el.hasAttribute("aria-checked"))) part.q = [set, (tag === "INPUT" ? el.checked : el.getAttribute("aria-checked") === "true") ? 1 : 0];
@@ -229,7 +247,7 @@ export function partsIn({ width, tallest }) {
       // (change-pins.mjs); a field set in it says nothing of it
       if (kind === "field" && el.labels?.length) {
         const own = (node) => (node.nodeType === 3 ? node.textContent : node.nodeType === 1 && !FIELD.has(node.tagName) ? [...node.childNodes].map(own).join(" ") : "");
-        const words = squash([...el.labels].map(own).join(" ")).slice(0, 80);
+        const words = squash([...new Set([...el.labels].map((one) => squash(own(one))))].join(" ")).slice(0, 80);
         if (words) part.l = words;
       }
       if (words && !whole) { const runs = runsOf(el, css); if (runs.length) part.t = runs; }

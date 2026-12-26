@@ -153,6 +153,10 @@ test("a copy finds its app's server in the scripts its dev script runs, and serv
   assert.deepEqual(await linkedArgs(await at("16.0.1", ""), "next"), ["--webpack"]);
   assert.deepEqual(await linkedArgs(await at("15.6.0-canary.59", "program.command('dev').option('--turbopack', 'x').option('--webpack', 'Starts development mode using webpack.')"), "next"), ["--webpack"], "a canary that serves with Turbopack");
   assert.deepEqual(await linkedArgs(await at("15.1.0", "program.command('dev').option('--turbo', 'x')"), "next"), []);
+  // One whose script asks for Turbopack, which takes no linked package, serves with webpack without it
+  const { dir: turbo } = await appOf({ "package.json": { name: "app", scripts: { dev: "next dev --turbopack -p 3001", "dev:web": "FAST=1 next dev --turbo", build: "next build --turbopack" } }, "node_modules/next/package.json": { name: "next", version: "15.1.0" } });
+  assert.deepEqual(await linkedArgs(turbo, "next"), []);
+  assert.deepEqual(JSON.parse(await readFile(join(turbo, "package.json"), "utf8")).scripts, { dev: "next dev -p 3001", "dev:web": "FAST=1 next dev", build: "next build --turbopack" });
   // The same rule as 16's Turbopack rules in withVibegarden: 15.6 by its version alone
   assert.deepEqual(await linkedArgs(await at("15.6.0-canary.12", ""), "next"), ["--webpack"]);
   assert.deepEqual([[16, 0], [15, 6], [15, 5], [14, 2], []].map(nextLikeSixteen), [true, true, false, false, false]);
