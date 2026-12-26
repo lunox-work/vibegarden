@@ -47,7 +47,7 @@ test("a refusal is what it stops for: added, narrowed, or worded otherwise", () 
   each([
     ["added", "", 'if (!name) return new Response("Name is required", { status: 400 });', "can now answer “that isn’t right” (400), now stops without “name”"],
     ["gone", 'if (!name) return new Response("Name is required", { status: 400 });', "", "can no longer answer “that isn’t right” (400), no longer stops without “name”"],
-    ["narrowed", 'if (!content) throw new Error("Nothing given");\n  await send(content);', 'if (!content && !name) throw new Error("Nothing given");\n  await send(content);', ""],
+    ["narrowed", 'if (!content) throw new Error("Nothing given");\n  await send(content);', 'if (!content && !name) throw new Error("Nothing given");\n  await send(content);', "now takes “name”"],
     ["left quietly before", "if (!content) return;\n  await send(content);", 'if (!content) return new Response("No", { status: 503 });\n  await send(content);', "can now answer “not available now” (503)"],
     ["asked by a helper", "", 'if (!(await isTeamAdmin(userId))) return new Response("No", { status: 403 });', "can now answer “not allowed” (403), now asks “is team admin” first"],
     ["another helper", 'if (!(await isTeamMember(userId))) throw new ApiError(403, "Forbidden");', 'if (!(await isTeamAdmin(userId))) throw new ApiError(403, "Forbidden");', "now asks “is team admin” first, not “is team member”"],
@@ -120,4 +120,18 @@ test("where something newly leads, and what it says, are told by its own words",
   const tell = (fails, works = "") => view(`  const submit = async () => { try { await save();${works} } catch { toast.error("${fails}"); } };`);
   assert.deepEqual(rules(tell("Could not save"), tell("Try again")), ["Submit says: “Could not save” → “Try again”"]);
   assert.deepEqual(rules(tell("Could not save"), tell("Try again", ' toast.success("Could not save");')), [], "told still, elsewhere in it");
+});
+
+test("a line for the log is no change, wherever it is; a package brought in the older way isn't one either", () => {
+  assert.deepEqual(change('if (!name) return new Response("No", { status: 400 });', 'if (!name) {\n    console.error("no name", content);\n    return new Response("No", { status: 400 });\n  }'), []);
+  const mail = (top) => `${top}\nexport async function POST(req) {\n  await mailer.send(1);\n  return Response.json({});\n}\n`;
+  assert.deepEqual(said("app/api/mail/route.ts", mail('const mailer = require("mailer");'), mail('import mailer from "mailer";')), []);
+});
+
+test("which model answers, what a part goes on for, and what a key store keeps", () => {
+  const ask = (model) => `import { ChatOpenAI } from "@langchain/openai";\nexport async function POST(req) {\n  const model = new ChatOpenAI({ modelName: "${model}", temperature: 0 });\n  return Response.json(await model.invoke("hi"));\n}\n`;
+  assert.deepEqual(said("app/api/chat/route.ts", ask("gpt-3.5-turbo"), ask("gpt-4o")), ["/api/chat, “model name”: gpt-3.5-turbo → gpt-4o"]);
+  assert.deepEqual(change("if (name) await db.note.update({ where: { id: 1 }, data: { name } });", "if (name && canRename) await db.note.update({ where: { id: 1 }, data: { name } });"), ["does part of it only when “can rename”"]);
+  const kept = (body) => `"use server";\nimport { kv } from "@vercel/kv";\nexport async function mark(id) {\n  ${body}\n}\n`;
+  assert.deepEqual(said("app/actions.ts", kept("return 1;"), kept("await kv.set(`wishlist-${id}`, 1);")), ["Action mark: changed, can now save to wishlist"]);
 });

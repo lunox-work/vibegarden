@@ -50,6 +50,7 @@ function localsOf(node, once = null) {
   })(node);
   return names;
 }
+const isLog = (n) => ts.isExpressionStatement(n) && ts.isCallExpression(n.expression) && ts.isPropertyAccessExpression(n.expression.expression) && ts.isIdentifier(n.expression.expression.expression) && n.expression.expression.expression.text === "console";
 const isLoop = (n) => ts.isForStatement(n) || ts.isForOfStatement(n) || ts.isForInStatement(n) || ts.isWhileStatement(n);
 const isMade = (n) => !!n && (ts.isArrowFunction(n) || ts.isFunctionExpression(n));
 // const hashed = await hash(password), used in one place alone: read where it
@@ -85,8 +86,8 @@ function piecesOf(node, taken = null, values = null, fixed = null) {
   function walk(n) {
     if (taken?.has(n)) { out.push("#"); return; }
     // What is only written to the log
-    if (ts.isExpressionStatement(n) && ts.isCallExpression(n.expression) && ts.isPropertyAccessExpression(n.expression.expression) && ts.isIdentifier(n.expression.expression.expression) && n.expression.expression.expression.text === "console") return;
-    if (ts.isBlock(n) && n.statements.length === 1 && (ts.isIfStatement(n.parent) || isLoop(n.parent))) { walk(n.statements[0]); return; }
+    if (isLog(n)) return;
+    if (ts.isBlock(n) && (ts.isIfStatement(n.parent) || isLoop(n.parent))) { const all = n.statements.filter((s) => !isLog(s)); if (all.length === 1) { walk(all[0]); return; } }
     if (ts.isFunctionDeclaration(n) && n.name && n.body) { made(locals.get(n.name.text)?.trim() ?? n.name.text, n, n); return; }
     if (ts.isVariableStatement(n) && n.declarationList.declarations.length === 1 && ts.isIdentifier(n.declarationList.declarations[0].name) && isMade(n.declarationList.declarations[0].initializer) && !taken?.has(n.declarationList.declarations[0].initializer)) { const { name, initializer } = n.declarationList.declarations[0]; made(locals.get(name.text)?.trim() ?? name.text, n, initializer); return; }
     if (isMade(n)) { body(n); return; }
@@ -153,7 +154,10 @@ function partsOf(file, text, called = null) {
     if (old) { old.said += ` ${said}`; for (const [at, of] of values) old.values.set(old.pieces.length + at, of); old.pieces.push(...pieces); }
     else out.set(name, { said, pieces, values, from: node.getStart(source), to: node.getEnd(), facts: () => factsIn(node, skip) });
   };
+  // const mailer = require("nodemailer"), brought in the older way
+  const required = (node) => ts.isVariableStatement(node) && node.declarationList.declarations.every((d) => d.initializer && /^require\(\s*["'][^"']+["']\s*\)$/.test(d.initializer.getText(source)));
   for (const unit of unitsIn(source)) {
+    if (required(unit.node)) continue;
     // Told where it is used
     if (unit.names.length === 1 && fixed.has(unit.names[0])) continue;
     const as = unit.names.map((name) => called?.get(name) ?? name);
@@ -400,15 +404,22 @@ export function toldBy(rules, file) {
   const its = rules.filter((rule) => rule.file === file && WHOLE.test(rule.name));
   const about = (re) => its.some((rule) => re.test(rule.name)), to = new Set(its.filter((rule) => rule.name.endsWith(" leads to")).flatMap((rule) => [rule.before, rule.after]));
   const asks = about(/ sign-in$/), who = about(/ (?:lets in|role checked)$/);
-  return (fact) => (asks && /^(?:answer 401$|stop .*(?:unauth|sign(?:ed)?.?in|log(?:ged)?.?in)|send \/(?:[\w-]+\/)*(?:log-?in|sign-?in|auth)\b)/i.test(fact)) || (who && /^(?:answer 40[13]$|stop .*(?:forbidden|unauth|not allowed|permission|admin|owner))/i.test(fact)) || (fact.startsWith("send ") && to.has(fact.slice(5)));
+  return (fact) => (fact.startsWith("env ") && rules.some((rule) => /^App settings? /.test(rule.name) && rule.name.includes(fact.slice(4)))) || (asks && /^(?:answer 401$|stop .*(?:unauth|sign(?:ed)?.?in|log(?:ged)?.?in)|send \/(?:[\w-]+\/)*(?:log-?in|sign-?in|auth)\b)/i.test(fact)) || (who && /^(?:answer 40[13]$|stop .*(?:forbidden|unauth|not allowed|permission|admin|owner))/i.test(fact)) || (fact.startsWith("send ") && to.has(fact.slice(5)));
 }
 // What stops somebody may be said in words only one version writes out:
 // throw new Error(t("full")) where it was "Full"
 // and "Unauthorized", an answer of 401
 const plainly = (text) => text.toLowerCase().replace(/[^\p{L}\d ]/gu, "").trim();
-const sureOf = (fact, without, having) => {
+// What had to be there is handed to a check of its own now: validatePassword(password)
+function handedOn(fact, before, after) {
+  if (!fact.startsWith("need ")) return false;
+  const asks = (text) => new Set([...(text ?? "").matchAll(/\b\w*(?:valid|check|assert|ensure|require|parse|verify)\w*\(([^()]*)\)/gi)].filter((m) => m[1].split(/[^\w$]+/).some((name) => wordsOf(name) === fact.slice(5))).map((m) => m[0])), had = asks(before);
+  return [...asks(after)].some((call) => !had.has(call));
+}
+export const sureOf = (fact, without, having) => {
   if (fact.startsWith("unsaid ")) return false;
   if (without.has(`unsaid ${fact}`)) return false;
+  if (/^(?:takes|model) /.test(fact) && without.has(`unsaid ${fact.slice(0, fact.indexOf(" "))}`)) return false;
   if (!fact.startsWith("stop ")) return true;
   const words = plainly(fact.slice(5));
   if (without.has("unsaid stop") && !having.has("unsaid stop")) return false;
@@ -456,7 +467,9 @@ function askedOf(text) {
   })(source);
   return { procedures, before };
 }
-export function backendLines({ files, rules = [], migrated = false, called = null }) {
+// deep: a part's line is wanted before anything is known of it, for what it
+// calls in other files is still to be read
+export function backendLines({ files, rules = [], migrated = false, called = null, deep = false }) {
   const out = [];
   // Lines a rule has said already, on each side
   const said = { before: new Map(), after: new Map() };
@@ -526,8 +539,9 @@ export function backendLines({ files, rules = [], migrated = false, called = nul
       if (asks.length) { for (const [name, on] of asks) line("config", null, { label: `Function ${name}`, state, value: { called: "sign-in asked first", before: on ? "no" : "yes", after: on ? "yes" : "no" }, ...code(hunks[0]) }); continue; }
       if (state === "changed" && isSource(file)) {
         // Whose pictures may be shown
-        const [had, has] = [before, after].map((text) => new Set([...text.matchAll(/\bhostname\s*:\s*["'`]([^"'`]+)["'`]/g)].map((m) => m[1]))), said = (all) => (all.size ? [...all].sort().join(", ") : "none"), [x, y] = [before, after].map(settingsOf);
-        if (/\bimages\b/.test(after) && said(had) !== said(has) && [said(had), said(has)].every((v) => v.length <= 90)) { line("config", null, { label: "Pictures", state, value: { called: "may load from", before: said(had), after: said(has) }, ...code(hunks.find((h) => linesOf(after).slice(...h.b).some((l) => /hostname/.test(l))) ?? hunks[0]) }); if (settingsOf(before, true) === settingsOf(after, true)) continue; }
+        const [had, has] = [before, after].map((text) => new Set([...text.matchAll(/\bhostname\s*:\s*["'`]([^"'`]+)["'`]/g)].map((m) => m[1]).concat([...text.matchAll(/\bdomains\s*:\s*\[([^\]]*)\]/g)].flatMap((m) => [...m[1].matchAll(/["'`]([^"'`]+)["'`]/g)].map((one) => one[1]))))), said = (all) => (all.size ? [...all].sort().join(", ") : "none"), [x, y] = [before, after].map(settingsOf);
+        if (said(had) === said(has) && had.size && settingsOf(before, true) === settingsOf(after, true)) continue;
+        if (/\bimages\b/.test(after) && said(had) !== said(has) && [said(had), said(has)].every((v) => v.length <= 90)) { line("config", null, { label: "Pictures", state, value: { called: "may load from", before: said(had), after: said(has) }, ...code(hunks.find((h) => linesOf(after).slice(...h.b).some((l) => /hostname|domains/.test(l))) ?? hunks[0]) }); if (settingsOf(before, true) === settingsOf(after, true)) continue; }
         // How it is put together, and what only shows while it is built
         if (x === y) continue;
       }
@@ -553,7 +567,7 @@ export function backendLines({ files, rules = [], migrated = false, called = nul
     const aside = toldBy(rules, file);
     const meaning = (names, had, has) => ({
       ...(state === "changed" ? { value: oneValue(names, a?.units, b?.units) } : {}),
-      gains: [...has].filter((f) => !had.has(f) && !aside(f) && sureOf(f, had, has)), losses: [...had].filter((f) => !has.has(f) && !aside(f) && sureOf(f, has, had)),
+      gains: [...has].filter((f) => !had.has(f) && !aside(f) && sureOf(f, had, has)), losses: [...had].filter((f) => !has.has(f) && !aside(f) && sureOf(f, has, had) && !handedOn(f, before, after)),
     });
     const NONE = new Set(), one = (units, name) => units?.get(name)?.facts() ?? NONE;
 
@@ -577,7 +591,8 @@ export function backendLines({ files, rules = [], migrated = false, called = nul
       if (!keys.size) {
         const units = differ(a.units, b.units).filter((name) => name !== "(imports)"), at = gains.length || losses.length ? show(units) : null;
         // The run of lines that does it, not the first that differs
-        if (at) line("part", null, { label: partSaid(file, b, gains), state, gains, losses, in: units, ...code(at) });
+        const other = at || !deep ? null : units.length ? show(units) : null;
+        if (at || other) line("part", null, { label: partSaid(file, b, gains), state, gains, losses, in: units, ...code(at ?? other) });
         continue;
       }
       const places = [...x].filter(([k]) => !y.has(k)).map(([, at]) => ({ side: "a", ...at })).concat([...y].filter(([k]) => !x.has(k)).map(([, at]) => ({ side: "b", ...at }))), hunk = hunks.find((h) => within(h, places) && unsaid(h));
@@ -605,6 +620,8 @@ export function backendLines({ files, rules = [], migrated = false, called = nul
       if (more.gains) more.gains = more.gains.filter((f) => !(f.startsWith("look ") && more.gains.includes(`send ${f.slice(5)}`)));
       const ASKS = /\bprotect\(|redirectToSignIn|\bauthMiddleware\(|\bwithAuth\(|\bgetToken\(|\bget(?:Server)?Session\(|\bgetUser\(|\bgetClaims\(|\buserId\b|\bredirect\(/, lets = (more.gains ?? []).filter((f) => f.startsWith("open "));
       if (lets.length && ASKS.test(after ?? "") && !ASKS.test(before ?? "")) more.gains = [...more.gains.filter((f) => !f.startsWith("open ")), ...lets.map((f) => `apart ${f.slice(5)}`)];
+      // authMiddleware({}) asks everywhere, told or not
+      if (/\bauthMiddleware\(/.test(after ?? "") && !/publicRoutes|ignoredRoutes/.test(after) && !ASKS.test(before ?? "")) more.gains = [...more.gains ?? [], "apart "];
       line("guard", null, { ...more, label: "Check before pages open", matcher: matcherOf(after), was: matcherOf(before), only: names.every((name) => /^config(?:\.|$)/.test(name)) });
       continue;
     }
@@ -637,7 +654,7 @@ export function backendLines({ files, rules = [], migrated = false, called = nul
     const each = (about, of, labelOf) => { for (const name of of) { const own = show([name]), means = own && meaning([name], one(a?.units, name), one(b?.units, name)); if (own && !toldAll(own, means)) line(about, null, { label: labelOf(name), ...code(own), places: own.more, in: [name], unit: name, ...means, state: stateOf(name, a?.units, b?.units) }); } };
     if ((b ?? a).serves) {
       const actions = others.filter((name) => (b ?? a).shown.has(name) || a?.shown.has(name));
-      each("action", actions, (name) => (name === "default" ? "Form action" : `Action ${wordsOf(name)}`));
+      each("action", actions.filter((name) => !(JSX.test(file) && /^[A-Z][a-z]/.test(name))), (name) => (name === "default" ? "Form action" : `Action ${wordsOf(name)}`));
       if (!actions.length) line("server", null, more);
       continue;
     }
@@ -663,7 +680,7 @@ export function backendLines({ files, rules = [], migrated = false, called = nul
 // already is only now brought in, or what is loaded for its own sake is
 // another: an import that nothing used says nothing
 function bringsOther(before, after, called) {
-  const read = (text, as) => { const names = new Map(), alone = new Set(), source = ts.createSourceFile("a.tsx", text, ts.ScriptTarget.Latest, false, ts.ScriptKind.TSX); for (const one of source.statements) if (ts.isImportDeclaration(one) && !one.importClause?.isTypeOnly) { const from = one.moduleSpecifier.text, own = /^(?:[.~]|@\/|#|\$)/.test(from); if (!one.importClause) { if (!/\.(?:css|scss)$/.test(from)) alone.add(own ? from.split("/").at(-1) : from); continue; } if (own) continue; const { name, namedBindings: many } = one.importClause; for (const e of [name, ...(many?.elements?.map((x) => x.name) ?? [many?.name])]) if (e) names.set(as?.get(e.text) ?? e.text, from); } const text2 = source.statements.filter((s) => !ts.isImportDeclaration(s)).map((s) => s.getText(source)).join("\n"), all = new Set(source.statements.filter(ts.isImportDeclaration).flatMap((s) => [s.importClause?.name?.text, ...(s.importClause?.namedBindings?.elements?.map((e) => e.name.text) ?? [s.importClause?.namedBindings?.name?.text])]).filter(Boolean).map((n) => as?.get(n) ?? n)); return { names, alone, all, uses: (n) => new RegExp(`(?<![\\w$.])${n.replace(/\$/g, "\\$")}(?![\\w$])`).test(text2) }; };
+  const read = (text, as) => { const names = new Map(), alone = new Set(), source = ts.createSourceFile("a.tsx", text.replace(/^(?:const|let|var)\s+(\w+|\{[^}]*\})\s*=\s*require\(\s*(["'][^"']+["'])\s*\)/gm, "import $1 from $2"), ts.ScriptTarget.Latest, false, ts.ScriptKind.TSX); for (const one of source.statements) if (ts.isImportDeclaration(one) && !one.importClause?.isTypeOnly) { const from = one.moduleSpecifier.text, own = /^(?:[.~]|@\/|#|\$)/.test(from); if (!one.importClause) { if (!/\.(?:css|scss)$/.test(from)) alone.add(own ? from.split("/").at(-1) : from); continue; } if (own) continue; const { name, namedBindings: many } = one.importClause; for (const e of [name, ...(many?.elements?.map((x) => x.name) ?? [many?.name])]) if (e) names.set(as?.get(e.text) ?? e.text, from); } const text2 = source.statements.filter((s) => !ts.isImportDeclaration(s)).map((s) => s.getText(source)).join("\n"), all = new Set(source.statements.filter(ts.isImportDeclaration).flatMap((s) => [s.importClause?.name?.text, ...(s.importClause?.namedBindings?.elements?.map((e) => e.name.text) ?? [s.importClause?.namedBindings?.name?.text])]).filter(Boolean).map((n) => as?.get(n) ?? n)); return { names, alone, all, uses: (n) => new RegExp(`(?<![\\w$.])${n.replace(/\$/g, "\\$")}(?![\\w$])`).test(text2) }; };
   const [x, y] = [read(before, called), read(after)];
   return [...y.all].some((name) => !x.all.has(name) && x.uses(name)) || [...x.names].some(([name, from]) => y.names.has(name) && y.names.get(name) !== from) || [...x.alone, ...y.alone].some((from) => x.alone.has(from) !== y.alone.has(from));
 }

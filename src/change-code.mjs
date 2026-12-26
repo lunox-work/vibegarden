@@ -13,7 +13,7 @@ import { execFile, spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { addressOf, backendParts, everyPart, partsCalled } from "./behind.mjs";
-import { backendLines, calledOtherwise, functionOf, guardFile, matched, mayBeBehind, named, setsUpSignIn, toldBy, wordsOf } from "./change-backend.mjs";
+import { backendLines, calledOtherwise, functionOf, guardFile, matched, mayBeBehind, named, setsUpSignIn, sureOf, toldBy, wordsOf } from "./change-backend.mjs";
 import { factsIn, factsSaid, stillWritten, writtenIn } from "./change-facts.mjs";
 import { constantsChanged, rulesReader } from "./change-rules.mjs";
 import { hidden, hiddenCode } from "./change-secrets.mjs";
@@ -32,7 +32,8 @@ const MAX_FILES = 400, MAX_USERS = 60;
 // those kept before are read again (2: the code that holds each, and what it
 // is on the page; 3: what its migrations do; 4: the code behind the pages, and which part
 // of a file a rule is in; 5: what that code means, and no key shown; 6: limits
-// and checks that came or went, and who is let in)
+// and checks that came or went, and who is let in; 7: moved files and tidying;
+// 8: what a query asks for, what a guard asks first and what a part can do)
 const READ = 8;
 // What a change with migrations says where the SQL reader isn't installed
 export const SQL_MISSING = "The database setup changed. It couldn’t be read here.";
@@ -234,7 +235,7 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
   // with it, the line says only that it changed
   async function sure(entry, lines, versions, { texts, load, rules }) {
     // A check of the app's own that came or went is in what the code calls
-    const calls = (line) => line.state === "changed" && ["api", "action", "function", "guard", "server"].includes(line.about) && !line.value;
+    const calls = (line) => line.state === "changed" && ["api", "action", "function", "guard", "server", "part"].includes(line.about) && !line.value;
     const has = (line) => line.state === "changed" && (line.gains?.length || line.losses?.length || calls(line));
     if (!lines.some(has)) return lines;
     // Gained in one file and lost in another: moved
@@ -250,10 +251,12 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
       const ctx = { files, has: (f) => files.has(f), aliases: today.aliases, read: async (f) => { if (!of.has(f)) for (const [path, text] of await textsOf(versions[i], [f])) of.set(path, text); return of.get(f); } };
       return { ctx, reach: codeReach(ctx, { names: false }) };
     });
-    const known = async ({ reach, ctx }, { file, unit }) => {
+    const known = async ({ reach, ctx }, { file, unit, about }) => {
       const out = new Set(), written = new Set(), calls = new Set(), { units } = ctx.has(file) ? await reach.from([{ file, ...(unit ? { unit } : {}) }]) : { units: new Map() };
       let whole = true;
       for (const [path, names] of units) {
+        // Another part on the page says for itself what it does
+        if (about === "part" && path !== file && /\.(?:[jt]sx|vue|svelte|astro)$/.test(path)) continue;
         const here = await reach.at(path);
         if (!here) { whole = false; continue; }
         // What another file does as it is loaded, and how people sign in, is
@@ -264,6 +267,9 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
       }
       return { out, written, calls, whole };
     };
+    // What a part it brings in does is that part's to say
+    const own = new Map(); for (const l of lines) for (const f of l.gains ?? []) if (!own.has(f)) own.set(f, l);
+    const told = (line, f) => line.about === "part" && !line.gains?.includes(f) && own.has(f) && own.get(f) !== line;
     const done = [];
     for (const line of lines) {
       // Code of its own now for what another part did: moved, no news of it
@@ -271,10 +277,10 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
       if (!has(line)) { done.push(line); continue; }
       const [was, is] = await Promise.all(sides.map((side) => known(side, line).catch(() => ({ out: new Set(), written: new Set(), calls: new Set(), whole: false }))));
       const less = (a, b) => [...a.calls].every((name) => b.calls.has(name));
-      const more = (a, b) => (calls(line) && a.whole && b.whole ? [...a.out].filter((f) => /^(?:answer|stop|send) /.test(f) && !b.out.has(f)) : []), all = (own, others) => [...new Set([...own ?? [], ...others])];
+      const more = (a, b) => (calls(line) && a.whole && b.whole ? [...a.out].filter((f) => (line.about === "part" ? /^(?:does|call|keep) / : /^(?:answer|stop|send|does) /).test(f) && !b.out.has(f)) : []), all = (own, others) => [...new Set([...own ?? [], ...others])];
       // A package may refuse in its own words, and never reads the app's tables
-      const PLAIN = /^(?:query|need|check|bar|header|env|math|filter|search|cookie|method|field|apart|does|call|keep|read|add|change|save|delete|ask) /, may = (a, b) => { const same = less(a, b); return (f) => same || PLAIN.test(f); };
-      const gains = was.whole ? all(line.gains, more(is, was)).filter((f) => !was.out.has(f) && !was.out.has(`unsaid ${f}`) && !lost.has(f) && !stillWritten(f, was.written)).filter(may(was, is)) : [], losses = is.whole ? all(line.losses, more(was, is)).filter((f) => !is.out.has(f) && !is.out.has(`unsaid ${f}`) && !gained.has(f) && !stillWritten(f, is.written)).filter(may(is, was)) : [];
+      const PLAIN = /^(?:query|need|check|bar|header|env|math|filter|search|cookie|method|field|apart|model|takes|gate|does|call|keep|read|add|change|save|delete|ask) /, may = (a, b) => { const same = less(a, b); return (f) => same || PLAIN.test(f); };
+      const gains = was.whole ? all(line.gains, more(is, was)).filter((f) => !was.out.has(f) && !was.out.has(`unsaid ${f}`) && !lost.has(f) && sureOf(f, was.out, is.out) && !told(line, f) && !stillWritten(f, was.written)).filter(may(was, is)) : [], losses = is.whole ? all(line.losses, more(was, is)).filter((f) => !is.out.has(f) && !is.out.has(`unsaid ${f}`) && !gained.has(f) && sureOf(f, is.out, was.out) && !stillWritten(f, is.written)).filter(may(is, was)) : [];
       const aside = toldBy(rules, line.file);
       done.push(named({ ...line, gains: gains.filter((f) => !aside(f)), losses: losses.filter((f) => !aside(f)) }));
       await new Promise((go) => { setImmediate(go); });
@@ -324,7 +330,7 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
       const from = was.get(file);
       if (from && (before.get(from) === after.get(file) || (guardFile(file) && calledProxy(before.get(from)) === calledProxy(after.get(file))))) continue;
       // One that can't be parsed or lined up says nothing, and stops no other
-      try { found.push(...backendLines({ files: [{ file, before: before.get(from ?? file), after: after.get(file) }], rules, migrated, called })); } catch { /* the rest */ }
+      try { found.push(...backendLines({ files: [{ file, before: before.get(from ?? file), after: after.get(file) }], rules, migrated, called, deep: true })); } catch { /* the rest */ }
       await new Promise((go) => { setImmediate(go); });
     }
     return settled(found);

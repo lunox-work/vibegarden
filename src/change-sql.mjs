@@ -483,6 +483,7 @@ export function sqlLines({ added, older }) {
             if (keys.length) { if (!takeDrop("unique", (d) => d.table === table && String([...d.keys].sort()) === String([...keys].sort()))) out.push(line(item, `${T(table)}: ${quoted(keys)}: no two rows the same`, { on })); }
             else unread = true;
           } else if (c.subtype === "AT_AddConstraint" && c.def?.Constraint?.contype === "CONSTR_FOREIGN") {
+            if (madeHere.has(table)) continue;
             const def = c.def.Constraint, keys = svals(def.fk_attrs), old = takeDrop("link", (d) => d.table === table && String(d.keys) === String(keys));
             // Made again: what differs is what happens to its rows
             if (old) { if (old.to && old.to !== def.pktable.relname) out.push(line(item, `${T(table)}: ${quoted(keys)} must be in`, { before: T(old.to), after: T(def.pktable.relname), was: old.wasItem, on })); if (old.act !== actOf(def)) out.push(line(item, `${T(table)}, when its ${T(def.pktable.relname)} row is deleted`, { before: ACTS[old.act], after: ACTS[actOf(def)], was: old.wasItem, on })); continue; }

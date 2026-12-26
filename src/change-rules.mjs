@@ -611,7 +611,7 @@ function rulesIn(code, file) {
     if (no ? !SIGNED.test(wordsOf(of)) : !/["']unauthenticated["']/.test(node.right.getText(here.source))) return;
     if (!ts.isIfStatement(parent) || parent.expression !== at || !where(node)) return;
     // Refused in other words: asked all the same
-    if (!TO_SIGN_IN.test(parent.thenStatement.getText(here.source))) { if (refuses(node) && tells(node) && pressed(node)) { add(node, "signin press", `${handler(around(node).at(-1))} asks to sign in first`, "yes", "limit", { cut: "signin", sided: true, none: "no", as: "signin", subject: of }); return; } if (refuses(node)) for (const how of ["signin", "signin press"]) unread.add(`${around(node).join(" > ")}|${how}`); return; }
+    if (!TO_SIGN_IN.test(parent.thenStatement.getText(here.source))) { if ((refuses(node) || parent.elseStatement) && tells(node) && pressed(node)) { add(node, "signin press", `${handler(around(node).at(-1))} asks to sign in first`, "yes", "limit", { cut: "signin", sided: true, none: "no", as: "signin", subject: of }); return; } if (refuses(node)) for (const how of ["signin", "signin press"]) unread.add(`${around(node).join(" > ")}|${how}`); return; }
     // What a click does, and not the page
     const last = around(node).at(-1);
     if (pressed(node)) { add(node, "signin press", `${handler(last)} asks to sign in first`, "yes", "limit", { cut: "signin", sided: true, none: "no", as: "signin", subject: of }); return; }

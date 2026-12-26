@@ -32,6 +32,7 @@ const PRISMA = { findMany: "read", findUnique: "read", findFirst: "read", findUn
 const SUPABASE = { insert: "add", upsert: "save", update: "change", delete: "delete" }, DRIZZLE = { insert: "add", update: "change", delete: "delete" };
 const FIRESTORE = { addDoc: "add", setDoc: "save", updateDoc: "change", deleteDoc: "delete", getDoc: "read", getDocs: "read", onSnapshot: "read", getCountFromServer: "read" };
 const MONGOOSE = { find: "read", findOne: "read", findById: "read", countDocuments: "read", create: "add", insertMany: "add", updateOne: "change", updateMany: "change", findByIdAndUpdate: "change", findOneAndUpdate: "change", deleteOne: "delete", deleteMany: "delete", findByIdAndDelete: "delete", findOneAndDelete: "delete" };
+const KEPT = { get: "read", hgetall: "read", hget: "read", smembers: "read", lrange: "read", zrange: "read", set: "save", hset: "save", sadd: "save", lpush: "save", rpush: "save", zadd: "save", del: "delete", hdel: "delete", srem: "delete" };
 const KNEX = { insert: "add", update: "change", del: "delete", delete: "delete", select: "read", first: "read", where: "read" };
 // import { shares as sharesTable }: what a name was where it is written; and
 // which names are a database's models, by the folder they come from
@@ -77,6 +78,13 @@ export function dataOf(node) {
   if (table) { const does = chain.slice(from + 1).find((c) => c.args && SUPABASE[c.name]); return does ? { verb: SUPABASE[does.name], table, how: "supabase", rest: chain.slice(from + 1), does } : chain.slice(from + 1).some((c) => c.args && c.name === "select") ? { verb: "read", table, how: "supabase", rest: chain.slice(from + 1) } : null; }
   if (chain.length === 1 && chain[0].args && Object.hasOwn(FIRESTORE, chain[0].name ?? "")) { const of = kept(chain[0].args[0]); return of && { verb: FIRESTORE[chain[0].name], table: of.table, how: "firestore", asks: of.asks, given: chain[0].args[1] }; }
   if (chain[0].name && chain[1]?.args && Object.hasOwn(MONGOOSE, chain[1].name) && broughtIn(node.getSourceFile()).models.has(chain[0].name)) return { verb: MONGOOSE[chain[1].name], table: chain[0].name, how: "mongoose", does: chain[1], rest: chain.slice(2) };
+  // kv.get(`wishlist-${userId}`): by what its keys are called
+  if (chain.length >= 2 && /^(?:kv|redis|redisClient)$/i.test(chain[0].name ?? "") && chain[1].args && Object.hasOwn(KEPT, chain[1].name) && /@vercel\/kv|@upstash\/redis|ioredis|["']redis["']/.test(node.getSourceFile().text)) {
+    let key = bare(chain[1].args[0]);
+    while (key && ts.isBinaryExpression(key)) key = bare(key.left);
+    const text = key && ts.isTemplateExpression(key) ? key.head.text : textOf(key), name = /^[a-z][a-z_ -]*[a-z]/i.exec(text ?? "")?.[0];
+    return { verb: KEPT[chain[1].name], table: name ?? "the key store", how: "kv", rest: [] };
+  }
   // db("users").where({ email }).first()
   const named = chain[0].args?.length === 1 && CLIENT.test(chain[0].name ?? "") ? textOf(chain[0].args[0]) : null;
   if (named) { const does = chain.slice(1).find((c) => c.args && KNEX[c.name] && KNEX[c.name] !== "read") ?? chain.slice(1).find((c) => c.args && KNEX[c.name]); return does ? { verb: KNEX[does.name], table: named, how: "knex", rest: chain.slice(1), does } : null; }

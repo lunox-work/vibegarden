@@ -29,7 +29,7 @@ const REPLY = /^(?:json|text|html|body|Response|NextResponse)$/, FAILS = /^(?:er
 const DOES = [[/\b(?:emails|sgMail|mailer|mail|resend|postmark)\.(?:send|sendEmail)$|\.sendMail$/i, "send an email"], [/\bmessages\.create$/, "send a message", /twilio/i], [/\bcheckout\.sessions\.create$/, "start a payment"], [/\brefunds\.create$/, "refund a payment"], [/\bsubscriptions\.(?:cancel|del)$/, "cancel a subscription"], [/\bbillingPortal\.sessions\.create$/, "open the billing page"],
   [/^emailjs\.send(?:Form)?$/, "send an email"], [/^(?:generateText|streamText|generateObject|streamObject)$|\bchat\.completions\.(?:create|parse|stream)$|\bresponses\.create$|\bmessages\.stream$|\breplicate\.run$|\bgenerateContent(?:Stream)?$/, "ask an AI model", /from\s+["'](?:ai|openai|@anthropic-ai\/|@google\/|@ai-sdk\/|replicate|groq-sdk)|require\(["'](?:openai|replicate)/], [/\bimages\.generate$/, "make an image with AI", /openai/],
   [/\bsendNotification$/, "send a notification", /web-push/], [/\b(?:updateUserMetadata|updateUser)$/, "change a person’s account", /@clerk\//], [/\bdeleteUser$/, "delete a person’s account", /@clerk\/|supabase|firebase/],
-  [/\bgetUserMedia$|\bdecodeFrom(?:Constraints|VideoDevice)$/, "use the camera or microphone"], [/^navigator\.geolocation\.(?:getCurrentPosition|watchPosition)$/, "ask where somebody is"], [/^Notification\.requestPermission$/, "ask to send notifications"], [/^navigator\.clipboard\.write(?:Text)?$/, "copy to the clipboard"], [/^navigator\.share$/, "share through the device"], [/^window\.print$/, "print"]];
+  [/\bgetUserMedia$|\bdecodeFrom(?:Constraints|VideoDevice)$/, "use the microphone", /\baudio\s*:\s*(?:true|\{)/], [/\bgetUserMedia$|\bdecodeFrom(?:Constraints|VideoDevice)$/, "use the camera", /\bvideo\s*:\s*(?:true|\{)|decodeFrom/], [/^navigator\.geolocation\.(?:getCurrentPosition|watchPosition)$/, "ask where somebody is"], [/^Notification\.requestPermission$/, "ask to send notifications"], [/^navigator\.clipboard\.write(?:Text)?$/, "copy to the clipboard"], [/^navigator\.share$/, "share through the device"], [/^window\.print$/, "print"]];
 
 // What a page's own code asks of a sign-in, a file bucket or the app's server
 const SIGNS = { signUp: "sign people up", createUserWithEmailAndPassword: "sign people up", signInWithPassword: "sign people in with a password", signInWithEmailAndPassword: "sign people in with a password", signInWithOtp: "sign people in with an emailed code or link", sendSignInLinkToEmail: "sign people in with an emailed code or link", signInAnonymously: "let people in without an account", resetPasswordForEmail: "send a password reset email", sendPasswordResetEmail: "send a password reset email", forgetPassword: "send a password reset email", requestPasswordReset: "send a password reset email", updatePassword: "change a password", changePassword: "change a password", confirmPasswordReset: "change a password", sendEmailVerification: "send an email to confirm an address", deleteUser: "delete an account", signOut: "sign people out" };
@@ -95,6 +95,19 @@ function asksAlone(node, out) {
   const words = call.arguments.map(textOf).filter((text) => text && /^[\w:.\- ]{2,30}$/.test(text));
   out.add(`check ${[tableSaid(of), ...words.map(tableSaid)].join(" ")}`);
 }
+// The names a part of the code goes on for, where that part does something
+const AI_FROM = /from\s+["'](?:ai|openai|replicate|groq-sdk|@?langchain[\w/-]*|@ai-sdk\/[\w-]+|@anthropic-ai\/[\w-]+|@google\/[\w-]+)/;
+function gatedBy(node, out) {
+  const body = node.thenStatement.getText(), last = ts.isBlock(node.thenStatement) ? node.thenStatement.statements.at(-1) : node.thenStatement;
+  if (!last || ts.isReturnStatement(last) || ts.isThrowStatement(last) || !/\bawait\b|\.(?:update|save|delete|insert|create|send|mutate)\(/.test(body)) return;
+  (function each(n) {
+    n = bare(n);
+    if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) { each(n.left); each(n.right); return; }
+    const no = ts.isPrefixUnaryExpression(n) && n.operator === ts.SyntaxKind.ExclamationToken, of = no ? bare(n.operand) : n;
+    if ((ts.isIdentifier(of) || ts.isPropertyAccessExpression(of)) && /^(?:is|has|can|allow|enable|should|must)[A-Z]/.test(nameOf(of)) && !/loading|pending|open|mounted|error|valid/i.test(nameOf(of))) { out.add(`gate ${no ? "not " : ""}“${tableSaid(nameOf(of))}”`); return; }
+    if (ts.isBinaryExpression(n) && /^={2,3}$/.test(n.operatorToken.getText())) { const [a, text] = [bare(n.left), textOf(n.right)]; if (text && /^[\w -]{2,30}$/.test(text) && (ts.isIdentifier(a) || ts.isPropertyAccessExpression(a)) && !/method|type|key|event/i.test(nameOf(a))) out.add(`gate “${tableSaid(nameOf(a))}” is “${text}”`); }
+  })(node.expression);
+}
 // price × quantity: what is worked out of sums a person sees or pays
 const SUMS = /\b(?:price|prices|amount|total|subtotal|qty|quantity|cost|tax|vat|discount|fee|fees|balance|rate|score|points|credits|calories|percent|percentage|hours|units|seats|budget|revenue|salary)\b/;
 function worksOut(node, out) {
@@ -119,7 +132,7 @@ function narrows(node, out) {
   (function walk(m) {
     if (ts.isBinaryExpression(m) && /^[!=]==?$/.test(m.operatorToken.getText())) { const f = field(m.left) ?? field(m.right); if (f && (state(m.left) || state(m.right))) out.add(`filter ${tableSaid(f)}`); return; }
     // x.title.toLowerCase().includes(search.toLowerCase())
-    if (ts.isCallExpression(m) && nameOf(m.expression) === "includes" && ts.isPropertyAccessExpression(m.expression) && m.arguments[0]) { const f = field(m.expression.expression), g = field(m.arguments[0]); if (f && state(m.arguments[0])) out.add(`search ${tableSaid(f)}`); else if (g && state(m.expression.expression)) out.add(`filter ${tableSaid(g)}`); return; }
+    if (ts.isCallExpression(m) && nameOf(m.expression) === "includes" && ts.isPropertyAccessExpression(m.expression) && m.arguments[0]) { const f = field(m.expression.expression), g = field(m.arguments[0]); const by = state(m.arguments[0]); if (f && by) out.add(`${/toLowerCase|toLocaleLowerCase/.test(m.getText()) || /search|query|term|keyword|text|^q$/i.test(by) ? "search" : "filter"} ${tableSaid(f)}`); else if (g && state(m.expression.expression)) out.add(`filter ${tableSaid(g)}`); return; }
     ts.forEachChild(m, walk);
   })(fn.body);
 }
@@ -154,8 +167,8 @@ export function factsIn(root, skip = null, out = new Set()) {
         const data = !(ts.isPropertyAccessExpression(node.parent) && ts.isCallExpression(node.parent.parent)) ? dataOf(node) : null;
         if (data) { out.add(`${data.verb} ${tableSaid(data.table)}`); out.add(queryIn(node, data)); }
         clientDoes(node, chain, out);
-        const way = chain.map((c) => c.name ?? "").join("."), does = DOES.find(([re, , from]) => re.test(way) && (!from || from.test(node.getSourceFile().text)));
-        if (does) out.add(`does ${does[1]}`);
+        const way = chain.map((c) => c.name ?? "").join("."), does = DOES.filter(([re, , from]) => re.test(way) && (!from || from.test(node.getSourceFile().text)));
+        for (const one of does) out.add(`does ${one[1]}`);
         if (/^(?:permanentR|r)edirect$/.test(name)) {
           // Without what it carries along: ?redirect=… is told by its rule
           const to = bare(args[0]), at = to && ts.isNewExpression(to) && nameOf(to.expression) === "URL" ? bare(to.arguments?.[0]) : to, path = at && ts.isTemplateExpression(at) ? (at.head.text.includes("?") ? at.head.text : null) : textOf(at);
@@ -167,6 +180,18 @@ export function factsIn(root, skip = null, out = new Set()) {
     if (ts.isExpressionStatement(node)) asksAlone(node, out);
     if (ts.isBinaryExpression(node)) worksOut(node, out);
     if (ts.isCallExpression(node)) { narrows(node, out); cookieIn(node, out); for (const f of savedDoc(node)) out.add(f); }
+    // tls: { rejectUnauthorized: false }
+    if (ts.isPropertyAssignment(node) && keyOf(node) === "rejectUnauthorized" && node.initializer.kind === ts.SyntaxKind.FalseKeyword) out.add("does trust any certificate");
+    // new ChatOpenAI({ modelName: "gpt-4o" }): which model answers
+    if (ts.isPropertyAssignment(node) && /^(?:model|modelName|modelId|model_name)$/.test(keyOf(node) ?? "") && AI_FROM.test(node.getSourceFile().text)) { const of = textOf(node.initializer); if (of && /^[\w./:@-]{3,60}$/.test(of)) out.add(`model ${of}`); else if (!of) out.add("unsaid model"); }
+    // formData.get("priceId"), const { name } = await req.json()
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "get" && /^(?:formData|searchParams|data|form|url\.searchParams|req(?:uest)?\.nextUrl\.searchParams)$/.test(node.expression.expression.getText()) && textOf(node.arguments[0]) && /formdata|searchparams/i.test(node.getSourceFile().text)) out.add(`takes ${tableSaid(textOf(node.arguments[0]))}`);
+    if (ts.isVariableDeclaration(node) && node.initializer && /^(?:await\s+)?\w*req(?:uest)?\.(?:json\(\)|body)$|^JSON\.parse\(\w*(?:req|event)\w*\.body\)$/.test(node.initializer.getText())) {
+      if (ts.isObjectBindingPattern(node.name)) { const text = node.getSourceFile().text; for (const e of node.name.elements) { const name = ts.isIdentifier(e.name) ? e.name.text : null; if (e.dotDotDotToken) out.add("unsaid takes"); else if (name && text.split(new RegExp(`(?<![\\w$])${name.replace(/\$/g, "\\$")}(?![\\w$])`)).length > 2) out.add(`takes ${tableSaid(e.propertyName?.getText() ?? name)}`); } }
+      else out.add("unsaid takes");
+    }
+    // if (user && canChangeEmail) await …: what it goes on only for
+    if (ts.isIfStatement(node)) gatedBy(node, out);
     // case "DELETE": and req.method === "DELETE", of a handler for them all
     const method = ts.isCaseClause(node) && /\bmethod$/.test(node.parent.parent.expression.getText()) ? textOf(node.expression) : ts.isBinaryExpression(node) && /^={2,3}$/.test(node.operatorToken.getText()) && /\breq(?:uest)?\.method$/.test(node.left.getText()) ? textOf(node.right) : null;
     if (/^(?:GET|POST|PUT|PATCH|DELETE)$/.test(method ?? "")) out.add(`method ${method}`);
@@ -223,15 +248,15 @@ export function factsIn(root, skip = null, out = new Set()) {
 export function writtenIn(root, skip = null, out = new Set()) {
   (function walk(node) {
     if (skip?.has(node)) return;
-    if (ts.isStringLiteralLike(node) || ts.isNumericLiteral(node) || ts.isTemplateHead(node)) { if (!(ts.isCallExpression(node.parent) && nameOf(node.parent.expression) === "from")) out.add(node.text.trim()); }
+    if (ts.isStringLiteralLike(node) || ts.isNumericLiteral(node) || ts.isTemplateHead(node)) { if (ts.isTemplateHead(node)) out.add(`${node.text}…`); if (!(ts.isCallExpression(node.parent) && /^(?:from|revalidateTag|updateTag|cacheTag|unstable_cacheTag)$/.test(nameOf(node.parent.expression)))) out.add(node.text.trim()); }
     ts.forEachChild(node, walk);
   })(root);
   return out;
 }
 export function stillWritten(fact, written) {
   const at = fact.indexOf(" "), kind = fact.slice(0, at), what = fact.slice(at + 1);
-  if (kind === "answer" || kind === "stop" || kind === "send" || kind === "hear") return written.has(what);
-  if (["does", "open", "guard", "look", "query", "need", "call", "keep", "check", "bar", "header", "env", "math", "filter", "search", "cookie", "method", "field", "apart"].includes(kind)) return false;
+  if (kind === "answer" || kind === "stop" || kind === "send" || kind === "hear") return written.has(what) || (kind === "stop" && [...written].some((text) => text.length > 12 && text.endsWith("…") && what.startsWith(text.slice(0, -1))));
+  if (["does", "open", "guard", "look", "query", "need", "call", "keep", "check", "bar", "header", "env", "math", "filter", "search", "cookie", "method", "field", "apart", "model", "takes", "gate"].includes(kind)) return false;
   return [...written].some((text) => (kind === "ask" ? text.toLowerCase().includes(what) : tableSaid(text) === what));
 }
 
@@ -257,6 +282,7 @@ export function factsSaid({ state, gains = [], losses = [] }) {
   const needs = (facts) => { const told = facts.filter((f) => f.startsWith("stop ")).join(" ").toLowerCase(), of = facts.filter((f) => f.startsWith("need ") && !told.includes(f.slice(5))).map((f) => `“${f.slice(5)}”`); return of.length ? and(of.length > 3 ? [...of.slice(0, 2), `${of.length - 2} more`] : of) : null; }, [needed, dropped] = state === "changed" ? [needs(gains), needs(losses)] : [];
   // How what it reads and saves is another comes after what it can do at all
   const other = state === "changed" ? queriesSaid(gains, losses) : [], only = (kind) => [gains, losses].map((facts) => facts.filter((f) => f.startsWith(`${kind} `)).map((f) => `“${f.slice(kind.length + 1)}”`)), [asks, asked] = only("check"), [bars, barred] = only("bar");
+  let lately = null;
   if (state === "changed") {
     if (barred.length) other.unshift(`no longer stops when ${and(barred)}`);
     if (bars.length) other.unshift(`now stops when ${and(bars)}`);
@@ -267,6 +293,12 @@ export function factsSaid({ state, gains = [], losses = [] }) {
     if (filters.length) other.push(`can now be narrowed by ${and(filters)}`); if (unfiltered.length) other.push(`can no longer be narrowed by ${and(unfiltered)}`);
     if (finds.length) other.push(`can now be searched by ${and(finds)}`); if (unfound.length) other.push(`can no longer be searched by ${and(unfound)}`);
     const plain = (list) => and(list.map((f) => f.slice(1, -1))), few = (list) => and(list.length > 4 ? [...list.slice(0, 3), `${list.length - 3} more`] : list);
+    const [given] = only("takes"), [models, model] = only("model"), bareOf = (kind) => [gains, losses].map((facts) => facts.filter((f) => f.startsWith(`${kind} `)).map((f) => f.slice(kind.length + 1))), [gates, open] = bareOf("gate");
+    if (models.length) other.unshift(`now uses the model ${and(models)}${model.length ? `, not ${and(model)}` : ""}`);
+    // Said where nothing says what becomes of it
+    lately = given.length ? `now takes ${few(given)}` : null;
+    // Where it does what it did, and only for some now
+    if (!more && !less && gates.length) other.push(`does part of it only when ${and(gates)}${open.length ? `, not when ${and(open)}` : ""}`); else if (!more && !less && open.length) other.push(`does part of it whether or not ${and(open)}`);
     if (takes.length) other.push(`now takes ${plain(takes)} requests`); if (took.length) other.push(`no longer takes ${plain(took)} requests`);
     if (fields.length) other.push(`now also sends ${few(fields)}`); if (lost.length) other.push(`no longer sends ${few(lost)}`);
     const jar = (facts) => { const by = new Map(); for (const f of facts) if (f.startsWith("cookie ")) { const [name, how] = f.slice(7).split("\t"); by.set(name, [...by.get(name) ?? [], how]); } return by; };
@@ -279,9 +311,10 @@ export function factsSaid({ state, gains = [], losses = [] }) {
   // A check that had let everyone in: what it leaves open is no news, but
   // that it now asks everywhere else is
   const apart = gains.filter((f) => f.startsWith("apart ")).map((f) => f.slice(6));
-  if (apart.length) other.unshift(`${state === "new" ? "asks" : "now asks"} people to sign in first, except at ${and(apart.length > 4 ? [...apart.slice(0, 3), `${apart.length - 3} more`] : apart)}`);
+  if (apart.length) other.unshift(`${state === "new" ? "asks" : "now asks"} people to sign in first${apart.some(Boolean) ? ", except at " : ""}${and(apart.length > 4 ? [...apart.slice(0, 3), `${apart.length - 3} more`] : apart)}`);
   // A setting it reads is said where nothing says more of it
   const [envs, unread] = only("env");
+  if (lately && !more && !less && !needed && !dropped && !other.length) other.push(lately);
   if (!more && !less && !needed && !dropped && !other.length && state === "changed") { if (envs.length) other.push(`now reads the setting${envs.length > 1 ? "s" : ""} ${and(envs)}`); else if (unread.length) other.push(`no longer reads the setting${unread.length > 1 ? "s" : ""} ${and(unread)}`); }
   return [...(more ? [state === "new" ? `can ${more}` : `can now ${more}`] : []), ...(less && state === "changed" ? [`can no longer ${less}`] : []), ...(needed ? [`now stops without ${needed}`] : []), ...(dropped ? [`no longer stops without ${dropped}`] : []), ...other.slice(0, MOST_SAID), ...(other.length > MOST_SAID ? [`and ${other.length - MOST_SAID} more`] : [])].join(", ");
 }
