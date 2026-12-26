@@ -1,51 +1,78 @@
-// ---------- Christmas: a star, lights and a little snow ----------------------------------------
-// Through the season (December to Twelfth Night, 6 January, by this
-// computer's clock) the tree is a fir (fir.js) and wears three things and no
-// more: a gold star on its point, small warm lights among the needles, and a
-// few flakes falling behind everything. Decoration only: never hit, no words,
-// and nothing that could be read as a mark. So no baubles (a page's node is
-// a circle), no garlands (a line is a route), and no red but Santa's coat. The lights lie
-// under the lines, nodes and labels and keep clear of the nodes.
-// The switch in the footer, whose knob is the star, takes it all off and puts it back; the choice is
-// kept for every garden in this browser. VIBEGARDEN_CHRISTMAS=0
-// keeps the season away and 1 has it all year (src/render.mjs), for tests and
-// previews. Out of season there is no switch and nothing here draws
-const FESTIVE_KEY = "vibegarden:christmas", FESTIVE_MS = 600;
+// ---------- Dressed for the season: Christmas and Chinese New Year ------------------------------
+// Christmas (December to Twelfth Night, 6 January, by this computer's clock)
+// makes the tree a fir (fir.js) that wears three things and no more: a gold
+// star on its point, small warm lights among the needles, and a few flakes
+// falling behind everything. Chinese New Year (two weeks either side of the
+// day) makes it a plum in flower, with red pockets, ingots and petals
+// (plum.js, new-year.js). Decoration only: never hit, no words, and nothing
+// that could be read as a mark. So no baubles but the pages' own, no garlands
+// (a line is a route), and at Christmas no red but Santa's coat. The lights
+// lie under the lines, nodes and labels and keep clear of the nodes.
+// Each has a switch in the footer, a star and a red lantern, and one at most is
+// on: turning one on turns the other off. Both are there from December until
+// the Lantern Festival, so either can be had through the whole of it; in its
+// own season each is on by itself until turned off. Only what differs from
+// that is kept, for every garden in this browser. VIBEGARDEN_CHRISTMAS=0 and
+// VIBEGARDEN_LUNAR_NEW_YEAR=0 take one away, and 1 has it on all year
+// (src/render.mjs), for tests and previews. The rest of the year there are no
+// switches and nothing here draws
+const FESTIVE_MS = 600;
 const inSeason = (d = new Date()) => d.getMonth() === 11 || (d.getMonth() === 0 && d.getDate() <= 6);
-const festiveButton = $("festive"), season = CHRISTMAS === "1" || (CHRISTMAS !== "0" && inSeason());
-let festive = season && (() => { try { return localStorage.getItem(FESTIVE_KEY) !== "off"; } catch { return true; } })();
+// From December to the Lantern Festival
+const inFestivities = (d = new Date()) => d.getMonth() === 11 || (newYearDays(d) != null && newYearDays(d) <= 14);
+const LOOKS = {
+  christmas: { button: $("festive"), key: "vibegarden:christmas", set: CHRISTMAS, name: "Christmas", now: inSeason() },
+  newYear: { button: $("festiveNewYear"), key: "vibegarden:new-year", set: NEW_YEAR, name: "Chinese New Year", now: inNewYear() },
+};
+const always = Object.keys(LOOKS).find((k) => LOOKS[k].set === "1") ?? null;
+const offered = Object.keys(LOOKS).filter((k) => LOOKS[k].set !== "0" && (always || inFestivities()));
+// The one this time of year has on by itself, if any
+const seasonal = always ?? offered.find((k) => LOOKS[k].now) ?? null;
+const keptLook = (k) => { try { return localStorage.getItem(LOOKS[k].key); } catch { return null; } };
+const keepLook = (k, v) => { try { if (v) localStorage.setItem(LOOKS[k].key, v); else localStorage.removeItem(LOOKS[k].key); } catch {} };
+// What the tree is dressed for: "christmas", "newYear" or null
+let festive = seasonal && keptLook(seasonal) !== "off" ? seasonal : offered.find((k) => k !== seasonal && keptLook(k) === "on") ?? null;
 // How far each has come in, 0 to 1: the snow, and with it what the people
-// wear (dressedUp); and the lights, which go while Traffic is on, whose marks
-// glow too
-let snowK = festive ? 1 : 0, lightsK = 0, festiveT = 0;
+// wear (dressedUp); the petals; and the lights, which go while Traffic is on,
+// whose marks glow too
+let snowK = festive === "christmas" ? 1 : 0, petalsK = festive === "newYear" ? 1 : 0, lightsK = 0, festiveT = 0;
 
 function syncFestive() {
-  festiveButton.hidden = !season;
-  app.toggleAttribute("data-season", season);
-  festiveButton.setAttribute("aria-checked", String(festive));
-  festiveButton.title = festive ? "Turn Christmas off" : "Turn Christmas on";
+  $("festiveLooks").hidden = !offered.length;
+  app.toggleAttribute("data-season", offered.length > 0);
+  for (const [k, { button, name }] of Object.entries(LOOKS)) {
+    button.hidden = !offered.includes(k);
+    button.setAttribute("aria-checked", String(festive === k));
+    button.title = festive === k ? `Turn ${name} off` : `Turn ${name} on`;
+  }
 }
-festiveButton.addEventListener("click", () => {
-  festive = !festive;
-  try { localStorage.setItem(FESTIVE_KEY, festive ? "on" : "off"); } catch {}
+function setFestive(next) {
+  // Kept as it differs from the season's own: that one off, another on
+  for (const k of offered) keepLook(k, k === seasonal ? (next === k ? null : "off") : next === k ? "on" : null);
+  festive = next;
   syncFestive();
   // The tree moves into its other shape, as it does into a new snapshot's
   const from = reshapeFx?.last ?? model;
   if (from && !from.empty) refreshRole({ from, camFrom: { ...cam }, moved: false, growing: false, grew: growStart, rolesChanged: false });
   markWho();
   treeNeedsPaint = true;
-});
+}
+for (const [k, { button }] of Object.entries(LOOKS)) button.addEventListener("click", () => setFestive(festive === k ? null : k));
 syncFestive();
 
 // Moves them on, once a frame; true while any is coming or going
 function festiveTick(now) {
-  if (!season) return false;
-  const dt = festiveT ? Math.min(now - festiveT, 100) : 16, was = snowK + lightsK;
+  if (!offered.length) return false;
+  const dt = festiveT ? Math.min(now - festiveT, 100) : 16, was = [snowK, petalsK, lightsK];
   festiveT = now;
-  const ease = (v, on) => (reduceMotion ? +on : clamp(v + (on ? dt : -dt) / FESTIVE_MS, 0, 1));
-  snowK = ease(snowK, festive);
-  lightsK = ease(lightsK, festive && !trafficOn);
-  return snowK + lightsK !== was;
+  const ease = (v, on, ms) => (reduceMotion ? +on : clamp(v + (on ? dt : -dt) / ms, 0, 1));
+  // Snow and petals pass into one another as the tree turns (season-move.js)
+  snowK = ease(snowK, festive === "christmas", SEASON_MS);
+  petalsK = ease(petalsK, festive === "newYear", SEASON_MS);
+  lightsK = ease(lightsK, festive === "christmas" && !trafficOn, FESTIVE_MS);
+  // Once the tree has grown, what a switch to Chinese New Year will show
+  if (festive !== "newYear" && offered.includes("newYear") && now > growStart + GROW_MS) readyIngots(model);
+  return snowK !== was[0] || petalsK !== was[1] || lightsK !== was[2];
 }
 
 // Snow, first of all, so the tree, the lawn and every label are in front of
@@ -103,37 +130,54 @@ function softDot(name) {
 // growth: a tree going under or coming up (nursery.js), whose leaves say how
 // much of them shows
 function drawFestive(now, growth) {
-  if (!lightsK && !model.fir) return;
-  // The open plot's young trees and what lies on the ground go undressed
+  if (!model.fir) return;
+  const young = model.branches.filter((n) => n.sapRoot && inOpenBed(n));
+  if (young.length) { for (const n of young) drawYoungFestive(n, now, growth); ctx.globalAlpha = 1; return; }
+  // What lies on the ground goes undressed
   const standing = model.branches.filter((n) => n.segment && !groundRootOf(n));
   if (!standing.length) return;
   const F = crownScale(model), glow = softDot("lightGlow"), core = Math.max(1.7 * F, crownLight(model).r * 0.0035), R = core * 5.3;
-  const shows = (n) => crownAlpha(n) * (growth?.get(n)?.leaves ?? 1);
-  if (lightsK) for (const n of standing) {
-    const a = lightsK * shows(n) * smooth(0.5, 1, n.leafG ?? 0);
-    if (a <= 0.02) continue;
-    for (const { sprig, own } of lightsOf(n, F)) {
-      // Where the air has its sprig (sway.js), or at rest
-      const x = n.sway ? sprig.at_[4] : sprig.to.x, y = n.sway ? sprig.at_[5] : sprig.to.y;
-      // Its glow brightens and dims slowly, in its own time
-      const lit = reduceMotion ? 0.85 : 0.78 + 0.22 * Math.sin((now / 1000) * (0.7 + 0.7 * own) + own * TAU);
-      ctx.globalAlpha = a * lit;
-      ctx.drawImage(glow, x - R, y - R, R * 2, R * 2);
-      ctx.globalAlpha = a;
-      ctx.fillStyle = col("lightCore");
-      ctx.beginPath(); ctx.arc(x, y, core, 0, TAU); ctx.fill();
-    }
-  }
-  if (model.fir) drawStar(F, glow, growth);
+  if (lightsK) for (const n of standing) drawLights(n, lightsOf(n, F), now, growth, glow, core, R);
+  drawStar(model.root, { x: 0, y: model.fir.apex }, Math.max(13 * F, crownLight(model).r * 0.03), glow, growth);
   ctx.globalAlpha = 1;
+}
+// The same on a young fir of an open plot (n: its first page): its own star
+// and a few lights on its skirts
+const YOUNG_LIGHTS = 7;
+function drawYoungFestive(n, now, growth) {
+  const { tree, scale: k, foot } = n.lie, c = crownOf(n), glow = softDot("lightGlow");
+  if (!tree.fir) return;
+  if (!c.lights) {
+    const rnd = mulberry32(hash(`${n.page.path}:lights`)), rims = c.sprigs.filter((sp) => sp.skirt && Math.hypot(sp.to.x - n.pos.x, sp.to.y - n.pos.y) > 24 * k);
+    c.lights = rims.length ? Array.from({ length: YOUNG_LIGHTS }, (_, i) => ({ sprig: rims[Math.floor(((i + rnd()) / YOUNG_LIGHTS) * rims.length)], own: rnd() })) : [];
+  }
+  const core = 2.4 * k;
+  if (lightsK) drawLights(n, c.lights, now, growth, glow, core, core * 5.3);
+  drawStar(n, { x: foot.x, y: foot.y + tree.fir.apex * k }, 17 * k, glow, growth);
+}
+function drawLights(n, lights, now, growth, glow, core, R) {
+  const a = lightsK * crownAlpha(n) * (growth?.get(n)?.leaves ?? 1) * smooth(0.5, 1, n.leafG ?? 0);
+  if (a <= 0.02) return;
+  for (const { sprig, own } of lights) {
+    // Where the air has its sprig (sway.js), or at rest
+    const x = n.sway ? sprig.at_[4] : sprig.to.x, y = n.sway ? sprig.at_[5] : sprig.to.y;
+    // Its glow brightens and dims slowly, in its own time
+    const lit = reduceMotion ? 0.85 : 0.78 + 0.22 * Math.sin((now / 1000) * (0.7 + 0.7 * own) + own * TAU);
+    ctx.globalAlpha = a * lit;
+    ctx.drawImage(glow, x - R, y - R, R * 2, R * 2);
+    ctx.globalAlpha = a;
+    ctx.fillStyle = col("lightCore");
+    ctx.beginPath(); ctx.arc(x, y, core, 0, TAU); ctx.fill();
+  }
 }
 
 // The star, a part of the fir's point: its size is the tree's own, whatever
 // the zoom; it opens as the needles under it do, and mutes and stands still
 // with them (the skirts, leaves.js), so it never moves apart from the tree
-function drawStar(F, glow, growth) {
-  const n = model.root, open = clamp((Math.min(n.leafG ?? 0, growth?.get(n)?.leaves ?? 1) - 0.7) / 0.3, 0, 1);
-  const R = Math.max(13 * F, crownLight(model).r * 0.03), p = { x: 0, y: model.fir.apex + R * 0.28 };
+// n: the page that carries it, R: its size, tip: the fir's point
+function drawStar(n, tip, R, glow, growth) {
+  const open = clamp((Math.min(n.leafG ?? 0, growth?.get(n)?.leaves ?? 1) - 0.7) / 0.3, 0, 1);
+  const p = { x: tip.x, y: tip.y + R * 0.28 };
   const r = R * leafOpen(open), a = clamp(open * 3, 0, 1) * crownAlpha(n);
   if (!open || r <= 0 || a <= 0.02) return;
   ctx.globalAlpha = a * 0.7;
@@ -264,16 +308,16 @@ function drawHeadwear(w, coat, { h, hx, hy, hr, by, side, front, rear, t, seed }
 // box seen from its corner and a little above, a square of its floor for
 // each seedling (one, two or three in a row, four as two by two, and so on),
 // under a lid, a ribbon round it both ways and a bow on top, in one of a few
-// papers, none of them pale. open, 0 to 1, as its plot opens (nursery.js):
+// papers, none of them pale, each turned its own way. open, 0 to 1, as its plot opens (nursery.js):
 // the lid is tossed off and the box falls away, for the young trees to grow
 // out of where it stood
 const GIFT_WRAPS = [["gift0", "knit0"], ["gift1", "knit1"], ["gift2", "knit1"], ["gift3", "knit0"]];
-// The presents of tree m: { key, fs, lead, at, cols, rows, unit }, the
+// The presents of tree m, or its ingots, by what it is dressed for: { key, fs, lead, at, cols, rows, unit }, the
 // farthest first. lead: its seedling nearest the front, which says when it
 // is drawn
-function giftsOf(m) {
-  if (m.gifts) return m.gifts;
-  const by = new Map(), tallOf = (k) => Math.hypot(k.pos.x - k.lie.foot.x, k.pos.y - k.lie.foot.y);
+function giftsOf(m, dress = festive) {
+  if (dress === festive && m.gifts) return m.gifts;
+  const by = new Map(), tallOf = (k) => (k.lie.tree ? restOf(k.lie.tree).trunk * k.lie.scale : Math.hypot(k.pos.x - k.lie.foot.x, k.pos.y - k.lie.foot.y));
   for (const k of m.ground) {
     if (k.lie?.kind !== "sapling") continue;
     const key = k.lie.bed?.group ?? k.page.id;
@@ -281,20 +325,33 @@ function giftsOf(m) {
     by.get(key).push(k);
   }
   const unit = Math.max(0, ...[...by.values()].flat().map(tallOf)) * 0.78;
-  m.gifts = [...by].map(([key, fs]) => {
+  const gifts = [...by].map(([key, fs]) => {
     const n = fs.length, rows = n < 4 ? 1 : n < 9 ? 2 : 3;
-    return { key, fs, lead: fs.reduce((a, b) => (b.lie.foot.y < a.lie.foot.y ? b : a)), at: { x: fs.reduce((t, k) => t + k.lie.foot.x, 0) / n, y: fs.reduce((t, k) => t + k.lie.foot.y, 0) / n }, cols: Math.ceil(n / rows), rows, unit };
+    return { key, dress, fs, lead: fs.reduce((a, b) => (b.lie.foot.y < a.lie.foot.y ? b : a)), at: { x: fs.reduce((t, k) => t + k.lie.foot.x, 0) / n, y: fs.reduce((t, k) => t + k.lie.foot.y, 0) / n }, cols: Math.ceil(n / rows), rows, unit };
   }).sort((a, b) => b.at.y - a.at.y);
-  return m.gifts;
+  if (dress === "newYear") standIngots(gifts, m);
+  if (dress === festive) m.gifts = gifts;
+  return gifts;
 }
 // How a step along either side of a present's floor lies on the page
 const GIFT_CX = 0.8, GIFT_CY = 0.44;
-const giftTall = (gift) => gift.unit * (0.92 + ((hash(`gift:${gift.key}`) >> 4) % 3) * 0.1);
+// No two stand quite the same way: how far a plot's present is turned on the
+// grass, in radians, always the same for the same plot. Never so far that
+// another two of its sides would show
+const GIFT_TURN = 0.58;
+const giftTurn = (gift) => (((hash(`turn:${gift.key}`) >>> 3) % 1000) / 500 - 1) * GIFT_TURN;
+// A step along each side of its floor on the page, a to the right, b to the left
+function giftSteps(gift) {
+  const t = giftTurn(gift), c = Math.cos(t), s = Math.sin(t);
+  return { a: { x: GIFT_CX * (c - s), y: GIFT_CY * (c + s) }, b: { x: -GIFT_CX * (c + s), y: GIFT_CY * (c - s) } };
+}
+const giftTall = (gift) => gift.dress === "newYear" ? ingotWide(gift) * INGOT_TALL : gift.unit * (0.92 + ((hash(`gift:${gift.key}`) >> 4) % 3) * 0.1);
 // A present's outline on the lawn, in the tree's own measures: its two near
 // sides and its top. The pointer takes the present there, and it glows there
 function giftOutline(gift) {
+  if (gift.dress === "newYear") return ingotOutline(gift);
   const la = gift.unit * gift.cols, lb = gift.unit * gift.rows, h = giftTall(gift);
-  const x = gift.at.x - GIFT_CX * (la - lb) / 2, y = gift.at.y - GIFT_CY * (la + lb) / 2, ax = GIFT_CX * la, ay = GIFT_CY * la, bx = -GIFT_CX * lb, by = GIFT_CY * lb;
+  const { a, b } = giftSteps(gift), ax = a.x * la, ay = a.y * la, bx = b.x * lb, by = b.y * lb, x = gift.at.x - (ax + bx) / 2, y = gift.at.y - (ay + by) / 2;
   return [[x, y], [x + ax, y + ay], [x + ax, y + ay + h], [x + ax + bx, y + ay + by + h], [x + bx, y + by + h], [x + bx, y + by]];
 }
 // The present under a point of the tree's own measures, the nearest first: its plot's key, or null
@@ -308,24 +365,26 @@ function giftAt(m, w) {
   return null;
 }
 function drawPresent(gift, g, px, now, open = 0) {
+  if (gift.dress === "newYear") return drawIngotGift(gift, g, px, open);
   if (!g || !gift.unit) return;
   const up = smooth(0, 1, g), seed = hash(`gift:${gift.key}`), [wrap, band] = GIFT_WRAPS[seed % GIFT_WRAPS.length];
   // Its height and its lid's
-  const u = gift.unit, cx = GIFT_CX, cy = GIFT_CY, tall = giftTall(gift), lid = tall * 0.28;
+  const u = gift.unit, { a, b } = giftSteps(gift), lit = Math.sin(giftTurn(gift)), tall = giftTall(gift), lid = tall * 0.28;
   const was = ctx.globalAlpha * Math.min(1, up * 1.6), gone = smooth(0.3, 0.85, open), off = smooth(0, 0.7, open), lean = seed % 2 ? 1 : -1;
   const quad = (fill, ...p) => { ctx.fillStyle = fill; ctx.beginPath(); ctx.moveTo(p[0], p[1]); for (let i = 2; i < 8; i += 2) ctx.lineTo(p[i], p[i + 1]); ctx.closePath(); ctx.fill(); };
   // A box from its near corner (x, y): la along its right side, lb along
   // its left, hh tall. Its left side in shade, its right lit, its top the
   // lightest, the ribbon over all three
   const box = (x, y, la, lb, hh) => {
-    const ax = cx * la, ay = cy * la, bx = -cx * lb, by = cy * lb, paper = col(wrap), bow = col(band), ra = Math.min(0.3, rib / la), rb = Math.min(0.3, rib / lb);
+    const ax = a.x * la, ay = a.y * la, bx = b.x * lb, by = b.y * lb, paper = col(wrap), bow = col(band), ra = Math.min(0.3, rib / la), rb = Math.min(0.3, rib / lb);
     const side = (ex, ey, r, shade) => {
       quad(paper, x, y, x + ex, y + ey, x + ex, y + ey + hh, x, y + hh);
       quad(bow, x + ex * (0.5 - r), y + ey * (0.5 - r), x + ex * (0.5 + r), y + ey * (0.5 + r), x + ex * (0.5 + r), y + ey * (0.5 + r) + hh, x + ex * (0.5 - r), y + ey * (0.5 - r) + hh);
       if (shade) quad(col("baubleShade", shade), x, y, x + ex, y + ey, x + ex, y + ey + hh, x, y + hh);
     };
-    side(bx, by, rb, 0.34);
-    side(ax, ay, ra, 0.1);
+    // Lighter the more it is turned to the light, on the right
+    side(bx, by, rb, 0.34 - 0.12 * lit);
+    side(ax, ay, ra, 0.1 - 0.08 * lit);
     const t = y + hh, top = (a0, a1, b0, b1, fill) => quad(fill, x + ax * a0 + bx * b0, t + ay * a0 + by * b0, x + ax * a1 + bx * b0, t + ay * a1 + by * b0, x + ax * a1 + bx * b1, t + ay * a1 + by * b1, x + ax * a0 + bx * b1, t + ay * a0 + by * b1);
     top(0, 1, 0, 1, paper);
     top(0.5 - ra, 0.5 + ra, 0, 1, bow);
@@ -335,11 +394,11 @@ function drawPresent(gift, g, px, now, open = 0) {
   };
   // Half its ribbon's width, and its bow: more on a bigger box
   const la = u * gift.cols, lb = u * gift.rows, big = Math.sqrt(gift.cols * gift.rows), rib = u * 0.09 * (0.55 + 0.45 * big);
-  groundPool(gift.at.x, (la + lb) * cx * 0.62 * up, (la + lb) * cy * 0.62 * up, 0.36 * (1 - gone) * Math.min(1, up * 1.6), gift.at.y);
+  groundPool(gift.at.x, (la + lb) * GIFT_CX * 0.62 * up, (la + lb) * GIFT_CY * 0.62 * up, 0.36 * (1 - gone) * Math.min(1, up * 1.6), gift.at.y);
   ctx.save();
   // Its floor's middle is where its seedlings stood
   ctx.translate(gift.at.x, gift.at.y); ctx.scale(up, up);
-  ctx.translate(-cx * (la - lb) / 2, -cy * (la + lb) / 2);
+  ctx.translate(-(a.x * la + b.x * lb) / 2, -(a.y * la + b.y * lb) / 2);
   if (gone < 1) {
     // The box: its sides fold down to the ground as it goes
     ctx.save();
@@ -355,7 +414,7 @@ function drawPresent(gift, g, px, now, open = 0) {
     ctx.globalAlpha = was * lidA;
     ctx.translate(lean * off * u * 1.6, tall - lid + off * u * 2.6 * (1 - 0.45 * off));
     ctx.rotate(lean * off * -0.7);
-    const c = box(0, -2 * cy * o, la + 2 * o, lb + 2 * o, lid), w = u * 0.3 * (0.6 + 0.4 * big);
+    const c = box(-(a.x + b.x) * o, -(a.y + b.y) * o, la + 2 * o, lb + 2 * o, lid), w = u * 0.3 * (0.6 + 0.4 * big);
     ctx.fillStyle = col(band);
     for (const s of [-1, 1]) { ctx.beginPath(); ctx.ellipse(c.x + s * w * 0.8, c.y + w * 0.42, w * 0.8, w * 0.4, s * 0.5, 0, TAU); ctx.fill(); }
     ctx.fillStyle = col("baubleShade", 0.2);
@@ -364,13 +423,13 @@ function drawPresent(gift, g, px, now, open = 0) {
   }
   ctx.restore();
   // Under the pointer or the keyboard the present glows, not the ground
-  if (!open && up >= 1 && gift.key === bedHotKey()) {
-    const p = giftOutline(gift);
-    ctx.save();
-    ctx.globalAlpha = 1;
-    ctx.beginPath(); p.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath();
-    ctx.fillStyle = col("plotGlow", 0.3); ctx.fill();
-    ctx.lineJoin = "round"; ctx.strokeStyle = col("plotGlow", 0.95); ctx.lineWidth = px * 2; ctx.stroke();
-    ctx.restore();
-  }
+  if (!open && up >= 1 && gift.key === bedHotKey()) giftGlow(giftOutline(gift), px);
+}
+function giftGlow(p, px) {
+  ctx.save();
+  ctx.globalAlpha = 1;
+  ctx.beginPath(); p.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath();
+  ctx.fillStyle = col("plotGlow", 0.3); ctx.fill();
+  ctx.lineJoin = "round"; ctx.strokeStyle = col("plotGlow", 0.95); ctx.lineWidth = px * 2; ctx.stroke();
+  ctx.restore();
 }

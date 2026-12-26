@@ -4,6 +4,11 @@ What changed in each release of the [`vibegarden`](https://www.npmjs.com/package
 
 ## Unreleased
 
+- **Chinese New Year has a tree of its own:** a plum in flower, its trunk winding and its crown swept to one side, with a red pocket marked 福 for each page and a gold ingot for each group of helper pages. It comes by itself two weeks before the day and stays until the Lantern Festival. Its lantern switch stands beside the Christmas star from December, so you can have either.
+- **The tree turns from one season's into another's** instead of swapping halfway: a fir rises out of the leaves from the foot up, leaves close and open again as blossom, and nodes, presents and ingots shrink away and grow in. Switch back on the way and it turns back from where it is.
+- **Helper pages dress for the season too:** open a present and its pages stand on small firs, each with a star, lights and silver baubles; open an ingot and they are small plums in flower, hung with red pockets.
+- Each Christmas present is turned its own way on the grass.
+- **A two-finger swipe goes back again:** swiping sideways on a trackpad is the browser's back and forward, instead of sliding the tree. Drag the tree to move it; pinch or scroll to zoom.
 - **A change's card counts what it changed:** "4 visual" for pages that look different, "2 logic" for rules, migrations and the code behind the pages. The count of logic turns the card over, in place of pointing at the time. A click anywhere else on the card opens its pages before and after, and its date puts the tree at that change.
 - Over a before and after, each page with a logic change has a button of its own, and **Behind the scenes** has what changed on no page. The heading **Backend** is now **Logic change**.
 - **Every place that looks different says why:** "Looks different here" is gone. A very small one is shown five times larger beside its place.

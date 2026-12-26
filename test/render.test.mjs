@@ -16,6 +16,7 @@ import { sampleGraph, withBackendChanges, withChanges, withNursery } from "./fix
 
 // The ordinary tree whatever the date: Christmas has its own tests (festive.test.mjs)
 process.env.VIBEGARDEN_CHRISTMAS ??= "0";
+process.env.VIBEGARDEN_LUNAR_NEW_YEAR ??= "0";
 
 // ---------- Helpers -----------------------------------------------------------------------------
 const pagesOf = (graph, role) => graph.nodes.filter((n) => n.type === "page" && (!role || n.role === role));
@@ -676,6 +677,20 @@ test("a page is found by its node: hovered, clicked and focused there, never on 
   await page.mouse.wheel(0, 300);
   await page.waitForTimeout(200);
   assert.deepEqual(await page.evaluate(() => ({ role: vibegardenTest.role, ...vibegardenTest.cam })), fitted);
+  // A sideways swipe is the browser's, to go back: the tree neither moves nor
+  // takes it, nor zooms by the little up and down along its way. After a
+  // rest, an up and down scroll zooms
+  await page.evaluate(() => { window.taken = []; addEventListener("wheel", (e) => taken.push(e.defaultPrevented)); });
+  for (const [x, y] of [[-40, 4], [-90, -12], [-6, -14], [60, 0]]) await page.evaluate(([deltaX, deltaY]) => document.getElementById("tree").dispatchEvent(new WheelEvent("wheel", { deltaX, deltaY, bubbles: true, cancelable: true })), [x, y]);
+  assert.deepEqual(await page.evaluate(() => ({ role: vibegardenTest.role, ...vibegardenTest.cam })), fitted);
+  assert.deepEqual(await page.evaluate(() => taken), [false, false, false, false]);
+  assert.deepEqual(await page.evaluate(() => [document.documentElement, document.body].map((el) => getComputedStyle(el).overscrollBehaviorX)), ["auto", "auto"]);
+  await page.waitForTimeout(250);
+  await page.mouse.wheel(0, -120);
+  await page.waitForFunction((k) => vibegardenTest.cam.k > k, fitted.k);
+  assert.equal(await page.evaluate(() => taken.at(-1)), true);
+  await page.keyboard.press("f");
+  await page.waitForFunction((k) => vibegardenTest.cam.k === k, fitted.k);
 
   // Leaving the node unmutes the labels
   await page.mouse.move(4, 4);

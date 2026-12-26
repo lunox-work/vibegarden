@@ -257,9 +257,10 @@ function veinPaintOrder(veins) {
   return order;
 }
 
-// The lines, grown as far as fr, drawn after the leaves
-function drawRoutes(fr, px) {
-  if (fr < 0 || muteA >= 1) return;
+// The lines, grown as far as fr, drawn after the leaves. veil: how much of
+// the tree they are on shows, in a move (season-move.js)
+function drawRoutes(fr, px, veil = 1) {
+  if (fr < 0 || muteA >= 1 || !veil) return;
   // The casing first, all at once, so where veins meet at a fork it does
   // not cut across the vein that was there before
   const casing = new Path2D(), dashCasing = new Path2D();
@@ -287,7 +288,7 @@ function drawRoutes(fr, px) {
     }
   }
   ctx.save();
-  ctx.globalAlpha = (1 - muteA) * (routeHover ? 0.45 : 1);
+  ctx.globalAlpha = (1 - muteA) * (routeHover ? 0.45 : 1) * veil;
   const paper = col("paper", 0.6);
   ctx.fillStyle = paper; ctx.fill(casing);
   if (dashed.length) {
@@ -298,14 +299,14 @@ function drawRoutes(fr, px) {
     ctx.stroke(dashCasing);
     ctx.lineWidth = width;
     for (const { n, pending, path, focused } of dashed) {
-      ctx.globalAlpha = routeAlpha(pending, focused);
+      ctx.globalAlpha = routeAlpha(pending, focused) * veil;
       ctx.strokeStyle = pending.pendingColor ? routeStyle(pending.pendingColor) : col("nodeMuted");
       swayed(n, () => ctx.stroke(path));
     }
   }
   for (const w of veinPaintOrder(veins)) {
     const { n, path, focused } = veins.get(w);
-    ctx.globalAlpha = routeAlpha(n, focused) * (w.lineA ?? 1);
+    ctx.globalAlpha = routeAlpha(n, focused) * (w.lineA ?? 1) * veil;
     ctx.fillStyle = lineStyle(w);
     swayed(n, () => ctx.fill(path));
   }
@@ -329,24 +330,35 @@ const nodeR = () => NODE_R * (0.6 + 0.4 * routeZoom());
 // its bough by a thread, swinging a little in its own time: bigger than a
 // node, matt, under a small cap. It says what a node says: a ball in its
 // line's colour for a page the browser opened, a clear one, its rim alone,
-// for a pending page
+// for a pending page. On a plum (plum.js) it is a red pocket hung the same way
+// (drawPocket, new-year.js)
 const BAUBLE_R = 1.7, BAUBLE_THREAD = 12;
-const baubled = (n) => !!model?.fir && !n.lie && !groundRootOf(n);
+const hungNodes = () => !!model?.fir || inPlum();
+// What lies on the ground hangs nothing; the young trees of an open plot do
+const hangs = (n) => !groundRootOf(n) || !!saplingOf(n);
+const baubled = (n) => hungNodes() && hangs(n);
 // A bauble is a thing on the tree, so it grows with the tree as the view
 // comes closer: how many times its size at the whole tree's view, and its
 // radius on the screen now
-const baubleZoom = () => clamp(cam.k / fitView().k, 1, 8);
+// (smaller on the short plums of an open plot, so their trunks are seen)
+const baubleZoom = () => clamp(cam.k / treeView().k, 1, 8) * (bedOpen && inPlum() ? 0.78 : 1);
 const baubleR = () => nodeR() * BAUBLE_R * baubleZoom();
+// Half as wide, and as tall, as what hangs there: a bauble or a red pocket
+const hungWide = () => baubleR() * (inPlum() ? POCKET_W : 1), hungTall = () => baubleR() * (inPlum() ? POCKET_H : 1);
 // How far round its thread a bauble has swung now, in radians
 function baubleSwing(n) {
   if (reduceMotion) return 0;
   const own = (hash(`bauble:${n.page.path}`) % 1000) / 1000, t = performance.now() / 1000;
   return 0.075 * Math.sin(t * (1.5 + 0.5 * own) + own * TAU) + 0.03 * Math.sin(t * 0.63 + own * 9);
 }
-// Where a page's node is: the end of its stem, or hung under it
+// Where a page's node is: the end of its stem, or hung under it, or, as the
+// tree turns into another season's, on its way between the two
 function stopSpot(n) {
   const p = n.segment.to;
-  return baubled(n) ? { x: p.x, y: p.y - (BAUBLE_THREAD * baubleZoom() + baubleR()) / cam.k } : p;
+  if (!hangs(n)) return p;
+  const drop = (as) => (!as ? 0 : as === "newYear" ? BAUBLE_THREAD * 0.75 * baubleZoom() + baubleR() * POCKET_H : BAUBLE_THREAD * baubleZoom() + baubleR());
+  const t = n.turn, down = t ? lerp(drop(t.from), drop(t.to), smooth(0, 1, t.v)) : drop(dressOf(model));
+  return down ? { x: p.x, y: p.y - down / cam.k } : p;
 }
 // A node's alpha: the page in hand at full strength, the rest fading under a
 // hover and a search that doesn't match them
@@ -362,18 +374,25 @@ function drawStops(vf, px) {
     if (hushed(n)) return;
     const s = n.segment;
     // The farthest page's node is whole once the veins have reached the end of the wood
-    const come = vf >= model.maxArc ? 1 : clamp((vf - s.arc1) / 24, 0, 1);
+    const look = nodeLook(n), come = (vf >= model.maxArc ? 1 : clamp((vf - s.arc1) / 24, 0, 1)) * Math.min(1, look.k * 2);
     if (!come) return;
     let p = stopSpot(n);
-    const ball = baubled(n), colour = s.shade ?? (n.routeColor ? routeStyle(n.routeColor) : col("nodeMuted"));
+    const ball = !!look.as && hangs(n), colour = s.shade ?? (n.routeColor ? routeStyle(n.routeColor) : col(ball && look.as === "christmas" && saplingOf(n) ? "silver" : "nodeMuted"));
     const held = n === hotSec || n === focusSec || n.page === selectedPage() || n === routeHover?.source;
-    const R = (held ? 1.3 : 1) * (ball ? baubleR() : r) * px;
+    const R = (held ? 1.3 : 1) * (ball ? baubleR() : r) * px * look.k;
     ctx.globalAlpha = nodeAlpha(n) * come * (n.fade ?? 1);
+    const traced = routeHover?.pages.has(n), pocket = ball && look.as === "newYear";
     if (ball) {
       // Swung about the end of its bough, on its thread, under its cap
-      const sw = baubleSwing(n), len = s.to.y - p.y;
+      const sw = baubleSwing(n), len = Math.max(s.to.y - p.y, px);
       p = { x: s.to.x + Math.sin(sw) * len, y: s.to.y - Math.cos(sw) * len };
       const q = px * baubleZoom(), ux = (s.to.x - p.x) / len, uy = (s.to.y - p.y) / len, cap = { x: p.x + ux * (R + 1.2 * q), y: p.y + uy * (R + 1.2 * q) };
+      if (pocket) {
+        ctx.strokeStyle = col("ingotShade"); ctx.lineWidth = 0.8 * q; ctx.lineCap = "butt";
+        ctx.beginPath(); ctx.moveTo(s.to.x, s.to.y); ctx.lineTo(p.x + ux * R * POCKET_H, p.y + uy * R * POCKET_H); ctx.stroke();
+        drawPocket(p, { x: ux, y: uy }, R, px, { colour, opened: n.page.status === "observed", solid: come * (n.fade ?? 1), ring: held || traced ? col(traced ? "flowStrand" : "nodeHeld") : null });
+        return;
+      }
       ctx.strokeStyle = col("baubleCap", 0.9); ctx.lineWidth = 0.7 * q; ctx.lineCap = "butt";
       ctx.beginPath(); ctx.moveTo(s.to.x, s.to.y); ctx.lineTo(cap.x, cap.y); ctx.stroke();
       ctx.lineWidth = 2.6 * q; ctx.beginPath(); ctx.moveTo(p.x + ux * (R - 0.4 * q), p.y + uy * (R - 0.4 * q)); ctx.lineTo(cap.x, cap.y); ctx.stroke();
@@ -388,16 +407,15 @@ function drawStops(vf, px) {
     if (n.page.status === "observed") { ctx.fillStyle = colour; ctx.beginPath(); ctx.arc(p.x, p.y, R, 0, Math.PI * 2); ctx.fill(); }
     else {
       ctx.strokeStyle = colour; ctx.lineWidth = NODE_RING * px;
-      ctx.beginPath(); ctx.arc(p.x, p.y, R - (NODE_RING / 2) * px, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.arc(p.x, p.y, Math.max(0, R - (NODE_RING / 2) * px), 0, Math.PI * 2); ctx.stroke();
     }
     if (ball) {
       // Matt, and round: lit softly from up and to the left, in shade below
       const k = n.page.status === "observed" ? 1 : 0.5, round = ctx.createRadialGradient(p.x - R * 0.32, p.y + R * 0.36, R * 0.05, p.x - R * 0.1, p.y + R * 0.12, R * 1.08);
       round.addColorStop(0, col("baubleGlint", 0.26 * k)); round.addColorStop(0.5, col("baubleGlint", 0)); round.addColorStop(0.62, col("baubleShade", 0)); round.addColorStop(1, col("baubleShade", 0.34 * k));
       ctx.fillStyle = round; ctx.beginPath(); ctx.arc(p.x, p.y, R, 0, Math.PI * 2); ctx.fill();
-      ctx.strokeStyle = col("baubleShade", 0.22); ctx.lineWidth = 0.6 * px; ctx.beginPath(); ctx.arc(p.x, p.y, R - 0.3 * px, 0, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = col("baubleShade", 0.22); ctx.lineWidth = 0.6 * px; ctx.beginPath(); ctx.arc(p.x, p.y, Math.max(0, R - 0.3 * px), 0, Math.PI * 2); ctx.stroke();
     }
-    const traced = routeHover?.pages.has(n);
     if (held || traced) {
       ctx.strokeStyle = col(traced ? "flowStrand" : "nodeHeld"); ctx.lineWidth = NODE_RING * px;
       ctx.beginPath(); ctx.arc(p.x, p.y, R + (NODE_RIM + NODE_RING / 2) * px, 0, Math.PI * 2); ctx.stroke();

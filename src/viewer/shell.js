@@ -127,7 +127,7 @@ function fillAppMenu() {
 const COAT_FIGURE = '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="6.6" r="3.3"/><path d="M3.6 17.6c.4-4.2 2.9-6.3 6.4-6.3s6 2.1 6.4 6.3z"/></svg>';
 function coatMark(p) {
   const mark = el("span", "coat");
-  const [day, night] = PALETTE[p.locked ? "silhouette" : coatOf(p, festive)];
+  const [day, night] = PALETTE[p.locked ? "silhouette" : coatOf(p, festive === "christmas")];
   mark.style.setProperty("--coat-day", day);
   mark.style.setProperty("--coat-night", night);
   mark.innerHTML = COAT_FIGURE;
