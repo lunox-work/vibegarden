@@ -1,6 +1,7 @@
 :root{--device-r-tablet:16px;--device-r-phone:26px;interpolate-size:allow-keywords;--sans:"Overpass",ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;view-transition-name:none;--side:288px;--list:clamp(var(--side),25vw,420px);--morph:.38s;--sheet:cubic-bezier(.32,.72,0,1);--ease-out:cubic-bezier(.23,1,.32,1);--dock:0px}
 *{box-sizing:border-box}
-html,body{height:100%;overflow:hidden;overscroll-behavior:none}
+/* Sideways it is the browser's: a two-finger swipe goes back or forward (input.js) */
+html,body{height:100%;overflow:hidden;overscroll-behavior:auto none}
 body{margin:0;background:var(--paper);color:var(--ink);font-family:var(--sans);-webkit-font-smoothing:antialiased}
 button,input,select{font:inherit;color:inherit}
 button{cursor:pointer}
@@ -720,7 +721,7 @@ button.change-chip:active{transform:scale(.97)}
 .controls button:disabled{opacity:.32;cursor:default}
 @media(hover:hover){.controls button:not(:disabled):hover{background:var(--hover)}}
 .panel-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding:13px 10px 11px 18px;border-bottom:1px solid var(--line)}
-.panel-body{position:relative;flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:6px 16px 10px 8px}
+.panel-body{position:relative;flex:1;min-height:0;overflow:auto;overscroll-behavior:auto contain;scrollbar-width:thin;padding:6px 16px 10px 8px}
 .close{flex:none;border:0;background:transparent;width:28px;height:28px;margin:-4px 0;border-radius:50%;font-size:20px;line-height:1;color:var(--muted);transition:background-color .15s ease}
 @media(hover:hover){.close:hover{background:var(--hover-3);color:var(--ink)}}
 .glide{position:absolute;left:0;top:0;z-index:0;pointer-events:none;border-radius:4px;background:var(--glide);opacity:0;transition:transform .34s var(--sheet),width .34s var(--sheet),height .34s var(--sheet),opacity .2s ease}
@@ -1090,7 +1091,7 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 .traffic-controls button[hidden],.traffic-panel[hidden]{display:none}
 .summary:has(#trafficToggle:not([hidden])) .line{padding-left:55px}
 .summary:has(#trafficCounts:not([hidden])) .line{padding-left:102px}
-.traffic-panel{position:absolute;left:9px;bottom:calc(100% + 8px);width:min(390px,calc(100vw - 18px));max-height:min(430px,45dvh);padding:13px 15px;text-align:left;background:var(--paper-2);border:1px solid var(--line);border-radius:9px;box-shadow:0 16px 28px -16px var(--shade);overflow:auto;overscroll-behavior:contain}
+.traffic-panel{position:absolute;left:9px;bottom:calc(100% + 8px);width:min(390px,calc(100vw - 18px));max-height:min(430px,45dvh);padding:13px 15px;text-align:left;background:var(--paper-2);border:1px solid var(--line);border-radius:9px;box-shadow:0 16px 28px -16px var(--shade);overflow:auto;overscroll-behavior:auto contain}
 .traffic-panel h2{font:500 18px var(--sans);margin:0 0 3px}
 .traffic-provenance,.traffic-sample{color:var(--muted);font-size:12px;margin:4px 0;overflow-wrap:anywhere}
 .traffic-sample{color:var(--traffic-ink)}

@@ -88,21 +88,20 @@ function zoomAt(sx, sy, k) {
   cam.x += before.x - after.x; cam.y += before.y - after.y;
   settleOnFit(k0);
 }
+// A pinch (ctrl) or an up and down scroll zooms; a drag pans. A sideways swipe
+// on a trackpad is the browser's own, back or forward a page (viewer.css lets
+// it through), so it is left alone, all of it: which way a scroll goes is
+// settled as it starts, and holds until it has been still for a moment
+const SWIPE_REST_MS = 150;
+let swipe = { sideways: false, at: -Infinity };
 stage.addEventListener("wheel", (e) => {
   if (mode === "replay") return;
+  const pinching = e.ctrlKey || e.metaKey, going = e.timeStamp - swipe.at < SWIPE_REST_MS;
+  swipe = { sideways: !pinching && (going ? swipe.sideways : Math.abs(e.deltaX) >= Math.abs(e.deltaY)), at: e.timeStamp };
+  if (swipe.sideways) return;
   e.preventDefault();
-  if (bedFx) return;
+  if (bedFx || !e.deltaY) return;
   setRouteHover(null);
-  // A sideways scroll on a trackpad pans, as a drag does, and its little
-  // up and down along the way never zooms; a pinch (ctrl) or an up and
-  // down scroll zooms
-  const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? H : 1;
-  if (!e.ctrlKey && !e.metaKey && Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
-    camAnim = null; userMovedCamera = true;
-    cam.x += (e.deltaX * unit) / cam.k;
-    pointsFollow();
-    return;
-  }
   if (e.deltaY > 0 && cam.k <= treeView().k * 1.001) { if (bedOpen) closeBed(); return; }
   camAnim = null; userMovedCamera = true;
   const r = stage.getBoundingClientRect();
