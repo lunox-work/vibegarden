@@ -73,6 +73,18 @@ function heldBy(node) {
 }
 
 // What a chain of calls does to which table: { verb, table, how, … } or null
+// SQL written as text, for a call or a tag that runs it: prepare("DELETE FROM
+// todos …"), sql`select … from todos`: what it does and to which table
+const RUNS = /^(?:prepare|query|execute|exec|raw|unsafe|sql|all|get|run|one|many|none|any|\$queryRaw|\$executeRaw|\$queryRawUnsafe|\$executeRawUnsafe)$/;
+export function sqlIn(node) {
+  const tag = ts.isTaggedTemplateExpression(node), by = tag ? node.tag : ts.isCallExpression(node) ? node.expression : null, of = tag ? node.template : by && node.arguments[0] && bare(node.arguments[0]);
+  if (!by || !of || !RUNS.test(nameOf(by) ?? "") || !(ts.isStringLiteralLike(of) || ts.isTemplateExpression(of))) return null;
+  const text = of.getText().slice(1, -1).replace(/\\n/g, " ").replace(/--[^\n]*/g, "").trim();
+  const m = /^(?:insert\s+(or\s+replace\s+)?into|update(?=\s+\S+\s+set\b)|delete\s+from|select\b[\s\S]*?\sfrom)\s+["`[\\]*(?:\w+["`\]\\]*\.["`[\\]*)?([a-z_]\w*)/i.exec(text);
+  if (!m) return null;
+  const verb = /^i/i.test(text) ? (m[1] || /\bon\s+conflict\b[\s\S]*\bdo\s+update\b|\bon\s+duplicate\s+key\b/i.test(text) ? "save" : "add") : /^u/i.test(text) ? "change" : /^d/i.test(text) ? "delete" : "read";
+  return { verb, table: m[2] };
+}
 export function dataOf(node) {
   let chain = chainOf(node);
   const from = chain.findIndex((c) => c.name === "from" && c.args), table = from > 0 && chain[from - 1].name !== "storage" ? textOf(chain[from].args[0]) : null;
@@ -198,7 +210,7 @@ function saved(node, add) {
     for (const [field, value] of all) add(field, value);
     return;
   }
-  for (const p of members(node)) { if (ts.isSpreadAssignment(p)) { const of = bare(p.expression), from = ts.isIdentifier(of) ? bare(heldBy(of)) : of; if (from && ts.isObjectLiteralExpression(from)) saved(from, add); else add("*", ""); continue; } const key = keyOf(p); if (/^\$(?:set|inc|push|setOnInsert)$/.test(key ?? "")) { saved(p.initializer, add); continue; } if (key) add(said(key), ts.isPropertyAssignment(p) ? valueIn(p.initializer) : ""); }
+  for (const p of members(node)) { if (ts.isSpreadAssignment(p)) { const of = bare(p.expression), from = ts.isIdentifier(of) ? bare(heldBy(of)) : of; if (from && ts.isObjectLiteralExpression(from)) saved(from, add); else add("*", ""); continue; } const key = keyOf(p); if (/^\$(?:set|inc|push|pull|pullAll|addToSet|unset|setOnInsert)$/.test(key ?? "")) { saved(p.initializer, add); continue; } if (key?.startsWith("$")) { add("*", ""); continue; } if (key) add(said(key), ts.isPropertyAssignment(p) ? valueIn(p.initializer) : ""); }
 }
 
 // A query in one line, for a set: "query read|projects|by user id is own|…",

@@ -16,7 +16,7 @@ import { definedLines } from "./change-schema.mjs";
 import { hidden, hiddenSettings } from "./change-secrets.mjs";
 import { DRIZZLE, keysIn, unitsIn } from "./code-reach.mjs";
 import { COMPONENT, scriptAt } from "./last-change.mjs";
-import { hasJsx, parseCode } from "./parse-code.mjs";
+import { draws, hasJsx, parseCode } from "./parse-code.mjs";
 import { isSource } from "./source-files.mjs";
 import { cronWords } from "./sql-words.mjs";
 import { isObj, squash } from "./util.mjs";
@@ -426,11 +426,16 @@ function handedOn(fact, before, after) {
   const asks = (text) => new Set([...(text ?? "").matchAll(/\b\w*(?:valid|check|assert|ensure|require|parse|verify)\w*\(([^()]*)\)/gi)].filter((m) => m[1].split(/[^\w$]+/).some((name) => wordsOf(name) === fact.slice(5))).map((m) => m[0])), had = asks(before);
   return [...asks(after)].some((call) => !had.has(call));
 }
+const setsOf = (query) => query.split("|").filter((part) => part.startsWith("set ")).sort().join("|");
 export const sureOf = (fact, without, having) => {
   if (fact.startsWith("unsaid ")) return false;
   if (without.has(`unsaid ${fact}`)) return false;
   if (/^(?:press|fill|cut) /.test(fact)) return !sameControl(fact, without);
   if (fact.startsWith("query read|") && without.has(`unsaid more ${fact.split("|")[1]}`)) return false;
+  // reads and asks further now, before it does it or not at all
+  const asked = fact.startsWith("query ") ? fact.split("|").slice(0, 2).join("|") : null;
+  if (asked && without.has(`unsaid ${asked}`)) return false;
+  if (/^query (?:delete|change)\|/.test(fact) && [...without].some((f) => f.split("|").slice(0, 2).join("|") === asked && setsOf(f) === setsOf(fact)) && [...without].some((f) => f.startsWith("query read|") && f.split("|")[1] === fact.split("|")[1]) !== [...having].some((f) => f.startsWith("query read|") && f.split("|")[1] === fact.split("|")[1])) return false;
   if (/^(?:takes|model|pick) /.test(fact) && without.has(`unsaid ${fact.slice(0, fact.indexOf(" "))}`)) return false;
   if (!fact.startsWith("stop ")) return true;
   const words = plainly(fact.slice(5));
@@ -595,7 +600,7 @@ export function backendLines({ files, rules = [], migrated = false, called = nul
     }
     if (!isSource(file) && !COMPONENT.test(file)) continue;
 
-    const a = before === null ? null : partsOf(file, scriptAt(file, before), called), b = after === null ? null : partsOf(file, scriptAt(file, after)), jsx = (JSX.test(file) || COMPONENT.test(file)) && !addressOf(file) && !functionOf(file) && !(b ?? a).serves;
+    const a = before === null ? null : partsOf(file, scriptAt(file, before), called), b = after === null ? null : partsOf(file, scriptAt(file, after)), jsx = draws(file, before, after) && !addressOf(file) && !functionOf(file) && !(b ?? a).serves;
     const differ = (x, y) => [...new Set([...x?.keys() ?? [], ...y?.keys() ?? []])].filter((name) => x?.get(name)?.said !== y?.get(name)?.said);
     // The run of lines to show: the first in what changed, that no rule has said
     const lineOf = (text, pos) => text.slice(0, pos).split("\n").length - 1;
@@ -729,7 +734,7 @@ export function backendLines({ files, rules = [], migrated = false, called = nul
       // What it gives that is no function is none: a schema, a list
       const isCode = (name) => [[a, before], [b, after]].some(([side, text]) => { const at = side?.units.get(name); return at && /\bfunction\b|=>|\w\(/.test(text.slice(at.from, at.to)) && !/^(?:export\s+)?const\s+\w+\s*(?::[^=]+)?=\s*(?:z|yup|Yup|v|t)\.\w+\(/.test(text.slice(at.from, at.to)); });
       const actions = others.filter((name) => ((b ?? a).shown.has(name) || a?.shown.has(name)) && isCode(name));
-      each("action", actions.filter((name) => !(JSX.test(file) && /^[A-Z][a-z]/.test(name))), (name) => (name === "default" ? "Form action" : `Action ${wordsOf(name)}`));
+      each("action", actions.filter((name) => !(draws(file, before, after) && /^[A-Z][a-z]/.test(name))), (name) => (name === "default" ? "Form action" : `Action ${wordsOf(name)}`));
       if (!actions.length) line("server", null, more);
       continue;
     }

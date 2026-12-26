@@ -59,11 +59,14 @@ function pressed(node, tag, out) {
   const type = textOf(valueOf(given(tag, /^type$/))), on = given(tag, DOES);
   let does = on ? doneBy(valueOf(on)) : null;
   if (does === null && (type === "submit" || tag.tagName.getText() === "button")) for (let at = node.parent; at; at = at.parent) if (ts.isJsxElement(at) && /(?:^|\.)[Ff]orm$/.test(at.openingElement.tagName.getText())) { const form = given(at.openingElement, /^(?:onSubmit|action)$/); does = form ? doneBy(valueOf(form)) : ""; break; }
-  if (does === null) return;
+  // One that does nothing yet is there all the same
+  if (does === null) { if (tag.tagName.getText() === "button" || /Button$/.test(tag.tagName.getText())) for (const words of wordsOn(node).map(tidy)) if (words) out.add(`unsaid pressed ${words.toLowerCase()}`); return; }
   // onClick={logout}: handed over, and never called here
   if (LEAVES.test(does)) out.add("does sign people out");
   const all = wordsOn(node).map(tidy).filter(Boolean);
-  for (const words of all) if (!PLAIN.test(words)) out.add(`press ${words}\t${does}`);
+  const what = said(does).replace(/^(?:handle|on) /, "");
+  // “Delete”, of deleteComment, says of what
+  for (const words of all) if (/^(?:delete|remove|edit)$/i.test(words) && /^[A-Za-z]\w*$/.test(does) && new RegExp(`^${words} [a-z]{3}`, "i").test(what)) out.add(`press ${words[0].toUpperCase()}${words.slice(1).toLowerCase()} ${what.split(" ").slice(1).join(" ")}\t${does}`); else if (!PLAIN.test(words)) out.add(`press ${words}\t${does}`);
   if (!all.length) out.add(`unsaid press ${does}`);
 }
 const LEAVES = /^(?:handle|on)?_?(?:sign|log)_?out(?:Fn|Function|User|Action|Mutation)?$/i;
@@ -74,8 +77,21 @@ function filled(node, tag, out) {
   const by = spread && ts.isCallExpression(bare(spread.expression)) && /register$|getInputProps$|field$/i.test(nameOf(bare(spread.expression).expression)) ? textOf(bare(spread.expression).arguments[0]) : null;
   if (by) { if (/^[a-z][\w.-]*$/i.test(by)) out.add(`field ${said(by.split(".").at(-1))}`); return; }
   if (!held && !on) return;
-  const wrote = (test) => textOf(valueOf(given(tag, test)));
-  fill((valueOf(held) ?? valueOf(on))?.getText() ?? "", wrote(/^(?:aria-label|label|title|accessibilityLabel)$/), wrote(/^placeholder$/), out);
+  const wrote = (test) => textOf(valueOf(given(tag, test))), from = bare(valueOf(held) ?? valueOf(on));
+  // value={list.group ?? "none"}: what it falls back on is no name of it
+  const it = from && ts.isBinaryExpression(from) && [ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken].includes(from.operatorToken.kind) ? from.left : from;
+  fill(it?.getText() ?? "", wrote(/^(?:aria-label|label|title|accessibilityLabel)$/) ?? labelOf(node), wrote(/^placeholder$/), out);
+}
+// <label>Grouping</label><Select />, <label><Checkbox /> Flagged</label>
+function labelOf(node) {
+  const isLabel = (n) => n && ts.isJsxElement(n) && /(?:^|\.)(?:label|\w*Label)$/.test(n.openingElement.tagName.getText()), words = (n) => { const of = n.children.filter(ts.isJsxText).map((c) => c.text).join(" "); return squash(of).replace(/[\s*:]+$/, "") || null; };
+  let up = node.parent;
+  if (isLabel(up)) return words(up);
+  for (let at = node, deep = 0; up && ts.isJsxElement(up) && deep < 2; at = up, up = up.parent, deep++) {
+    const kids = up.children.filter((c) => !(ts.isJsxText(c) && !c.text.trim())), i = kids.indexOf(at);
+    if (i > 0) return isLabel(kids[i - 1]) ? words(kids[i - 1]) : null;
+  }
+  return null;
 }
 // By its label; without one by what holds it, for a placeholder may be an
 // example of what to write, unless it reads as one sentence
@@ -120,7 +136,7 @@ export function controlsInMarkup(text, out = new Set()) {
 export function controlsIn(node, out) {
   if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node)) {
     const tag = ts.isJsxElement(node) ? node.openingElement : node, name = tag.tagName.getText();
-    if (BUTTON.test(name)) pressed(node, tag, out); else if (FIELD.test(name)) filled(node, tag, out);
+    if (BUTTON.test(name) || (/^(?:span|div|p|li|a)$/.test(name) && ts.isJsxElement(node) && given(tag, /^onClick$/) && node.children.every((c) => !ts.isJsxElement(c)))) pressed(node, tag, out); else if (FIELD.test(name)) filled(node, tag, out);
   } else if (ts.isCallExpression(node)) {
     if (ts.isIdentifier(node.expression) && LEAVES.test(node.expression.text)) out.add("does sign people out");
     firstOf(node, out);
@@ -132,6 +148,7 @@ export function sameControl(fact, without) {
   if (kind === "cut") return without.has(`unsaid cut ${words}`) || [...without].some((f) => f.startsWith("cut ") && f.split("\t")[1] === does);
   if (kind !== "press" && kind !== "fill") return false;
   if (does && without.has(`unsaid ${kind} ${does}`)) return true;
+  if (kind === "press" && without.has(`unsaid pressed ${words.toLowerCase()}`)) return true;
   // One that has a name to be sent by now, or no longer
   if (kind === "fill" && without.has(`field ${said(words)}`)) return true;
   const plain = (text) => text.toLowerCase().replace(/[^\p{L}\d]+/gu, " ").trim();

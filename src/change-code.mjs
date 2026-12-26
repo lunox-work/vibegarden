@@ -23,7 +23,7 @@ import { isMigration, sqlLines } from "./change-sql.mjs";
 import { blobsOf, isKept } from "./change-tree.mjs";
 import { codeReach } from "./code-reach.mjs";
 import { COMPONENT, importsReader, pageFiles, scriptAt, sharedFiles } from "./last-change.mjs";
-import { parseCode } from "./parse-code.mjs";
+import { draws, parseCode } from "./parse-code.mjs";
 import { resolveImport } from "./routes/imports.mjs";
 import { isSource } from "./source-files.mjs";
 import { sqlReader } from "./sql-read.mjs";
@@ -268,7 +268,7 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
       for (const [path, names] of units) {
         // Another part on the page says for itself what it does
         // (one that came or went with the change may be what was here, or is)
-        if (about === "part" && path !== file && /\.(?:[jt]sx|vue|svelte|astro)$/.test(path) && !(changed.has(path) && !both(path))) continue;
+        if (about === "part" && path !== file && !(changed.has(path) && !both(path)) && draws(path, await ctx.read(path))) continue;
         const here = await reach.at(path);
         if (!here) { whole = false; continue; }
         // What another file does as it is loaded, and how people sign in, is
@@ -282,11 +282,14 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
     };
     // What a component that went with the change did, or one that came does:
     // taken apart or put together, whoever brings it in (Nuxt does by itself)
-    const parts = lines.some((line) => /^(?:part|data)$/.test(line.about)) ? sides.map(({ ctx }, i) => { const out = new Set(); for (const path of changed) if (/\.(?:[jt]sx|vue|svelte|astro)$/.test(path) && ctx.has(path) && !both(path)) { const text = scriptAt(path, texts[i].get(path) ?? null); if (text) factsIn(parseCode(text, true), null, out); if (COMPONENT.test(path)) controlsInMarkup(texts[i].get(path) ?? "", out); } return out; }) : [new Set(), new Set()];
+    const parts = lines.some((line) => /^(?:part|data)$/.test(line.about)) ? sides.map(({ ctx }, i) => { const out = new Set(); for (const path of changed) if (ctx.has(path) && !both(path) && draws(path, texts[i].get(path))) { const text = scriptAt(path, texts[i].get(path) ?? null); if (text) factsIn(parseCode(text, true), null, out); if (COMPONENT.test(path)) controlsInMarkup(texts[i].get(path) ?? "", out); } return out; }) : [new Set(), new Set()];
     const stays = (line, side) => (f) => !/^(?:part|data)$/.test(line.about) || !(parts[side].has(f) || sameControl(f, parts[side]));
     // What a part it brings in does is that part's to say
     const own = new Map(); for (const l of lines) for (const f of l.gains ?? []) if (!own.has(f)) own.set(f, l);
     const told = (line, f) => line.about === "part" && !line.gains?.includes(f) && own.has(f) && own.get(f) !== line;
+    // forgetPassword(), which sent to /api/forget-password, is now the sign-in
+    // package's requestPasswordReset(): the same asked another way
+    const swapped = (line) => { const [a, b] = texts.map((of) => new Set([...(of.get(line.file) ?? "").matchAll(/\bawait\s+(?:\w+\.)*(\w+)\s*\(/g)].map((m) => m[1]))), words = new Set([...b].filter((n) => !a.has(n)).flatMap((n) => n.split(/(?=[A-Z])|_/).map((w) => w.toLowerCase())).filter((w) => w.length > 4)); return (f) => /^does send to \//.test(f) && f.split("/").at(-1).split(/\W+/).some((w) => words.has(w)); };
     const done = [];
     for (const line of lines) {
       // Code of its own now for what another part did: moved, no news of it
@@ -299,8 +302,8 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
       // A package may refuse in its own words, and never reads the app's tables
       const PLAIN = /^(?:query|need|check|bar|header|env|math|filter|search|cookie|method|field|apart|model|takes|gate|pick|link|press|fill|cut|does|call|keep|read|add|change|save|delete|ask) /, may = (a, b) => { const same = less(a, b); return (f) => same || PLAIN.test(f); };
       const gains = was.whole ? all(line.gains, more(is, was)).filter((f) => !was.out.has(f) && !was.out.has(`unsaid ${f}`) && !lost.has(f) && !sameControl(f, lost) && sureOf(f, was.out, is.out) && !told(line, f) && !stillWritten(f, was.written)).filter(may(was, is)) : [], losses = is.whole ? all(line.losses, more(was, is)).filter((f) => !is.out.has(f) && !is.out.has(`unsaid ${f}`) && !gained.has(f) && !sameControl(f, gained) && sureOf(f, is.out, was.out) && !stillWritten(f, is.written)).filter(may(is, was)) : [];
-      const aside = toldBy(rules, line.file);
-      done.push(named({ ...line, gains: gains.filter((f) => !aside(f)).filter(stays(line, 0)), losses: losses.filter((f) => !aside(f)).filter(stays(line, 1)) }));
+      const aside = toldBy(rules, line.file), again = swapped(line);
+      done.push(named({ ...line, gains: gains.filter((f) => !aside(f)).filter(stays(line, 0)), losses: losses.filter((f) => !aside(f) && !again(f)).filter(stays(line, 1)) }));
       await new Promise((go) => { setImmediate(go); });
     }
     return done;

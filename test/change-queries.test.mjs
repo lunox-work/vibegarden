@@ -230,3 +230,17 @@ test("a Vue or Svelte file's markup says what there is to press and fill in", ()
   assert.match(JSON.stringify(backendLines({ files: [{ file: "pages/people.vue", before: page(""), after: page(form) }] })), /Add person/);
   assert.deepEqual(of(form, form.replace("Add person", "Add a person")), []);
 });
+
+test("what was there in other words is no news: SQL as text, a table joined, a filter that is a check now", () => {
+  const route = (body) => `export async function DELETE(req, { params }) {\n  const session = await getServerSession();\n${body}\n}\n`, of = (before, after) => backendLines({ files: [{ file: "app/api/todos/route.ts", before: route(before), after: route(after) }] }).flatMap((l) => [...l.gains ?? [], ...l.losses ?? []]);
+  assert.deepEqual(of(`  db.prepare("DELETE FROM todos WHERE id = ?").run(params.id);`, `  await db.delete(todos).where(eq(todos.id, params.id));`), []);
+  assert.ok(of("", "  await sql`insert into todos (title) values (${req.title})`;").includes("add todos"));
+  assert.deepEqual(of(`  await supabase.from("lists").select("id"); await supabase.from("todos").select("id");`, `  await supabase.from("todos").select("id, list:lists!inner(name)");`).filter((f) => f === "read lists"), []);
+});
+
+test("a part written in a plain .js file is a part, its fields go by their labels, and a button there before is not new", () => {
+  const part = (body) => `import React from "react";\nexport default function Comment({ comment, group, deleteComment }) {\n  return (<div>${body}</div>);\n}\n`, of = (before, after) => backendLines({ files: [{ file: "src/Comment.js", before: part(before), after: part(after) }] }).flatMap((l) => l.gains ?? []);
+  assert.deepEqual(of("<p>Hi</p>", "<p>Hi</p><span onClick={() => deleteComment(comment)}>Delete</span>"), ["press Delete comment\tdeleteComment"]);
+  assert.deepEqual(of("<p>Hi</p>", `<p>Hi</p><label>Grouping</label><select value={group.by ?? "none"} onChange={go} />`), ["fill Grouping\tgroup.by"]);
+  assert.deepEqual(of("<button>New visit</button>", "<button onClick={open}>New visit</button>"), []);
+});

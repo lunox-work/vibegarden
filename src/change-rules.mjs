@@ -567,6 +567,8 @@ function rulesIn(code, file) {
     const but = nots.length > 0;
     if (but) all.push(...nots);
     if (!all.length || (test && eachOf(test, rootIn(squash(bare(test).getText(here.source)))) && !asks.length)) return;
+    // <Provider client={…}><Trends /></Provider>: what is inside it
+    for (let kids; ts.isJsxElement(given) && /(?:Provider|Boundary|Suspense)$/.test(given.openingElement.tagName.getText(here.source)) && (kids = given.children.filter((c) => !(ts.isJsxText(c) && !c.text.trim()))).length === 1 && (ts.isJsxElement(kids[0]) || ts.isJsxSelfClosingElement(kids[0]));) given = kids[0];
     const other = ts.isConditionalExpression(node) && drawn(node.whenFalse) ? pressedIn(node.whenFalse) : new Set(), pressed = entries?.size ? entries : new Set([...pressedIn(given)].filter((words) => !other.has(words)));
     const own = ts.isJsxElement(given) ? given.openingElement.tagName.getText(here.source) : ts.isJsxSelfClosingElement(given) ? given.tagName.getText(here.source) : "", part = /^[A-Z]\w*(?:Panel|Section|Menu|Form|Actions|Tools|Controls|Settings|Card|Table|List|Dialog|Tab|Chart|Report|Editor|Dashboard)$/.test(own) ? own : null;
     for (const n of asks) shows.add(n);
@@ -687,7 +689,9 @@ function rulesIn(code, file) {
   }
   // A button nothing is asked of: in no form, no link and no trigger round it
   function idle(tag) {
-    if (!/^(?:button|Button)$/.test(tag.tagName.getText(here.source)) || tag.attributes.properties.some((p) => ts.isJsxSpreadAttribute(p) || /^(?:on[A-Z]\w*|type|asChild|href|to|as|form\w*|disabled|component|render)$/.test(p.name.getText(here.source)))) return false;
+    if (!/^(?:button|Button)$/.test(tag.tagName.getText(here.source)) || tag.attributes.properties.some((p) => ts.isJsxSpreadAttribute(p) || /^(?:on[A-Z]\w*|asChild|href|to|as|form\w*|disabled|component|render)$/.test(p.name.getText(here.source)))) return false;
+    // One that is all of its part sends the form it is put in, elsewhere
+    if (attribute(tag, "type") && !ts.isJsxElement((ts.isJsxOpeningElement(tag) ? tag.parent : tag).parent)) return false;
     for (let at = (ts.isJsxOpeningElement(tag) ? tag.parent : tag).parent; at; at = at.parent) if (ts.isJsxElement(at) && /^(?:form|a)$|Form$|Link$|Trigger$|Close$|Action$|Cancel$/.test(at.openingElement.tagName.getText(here.source))) return false;
     return true;
   }

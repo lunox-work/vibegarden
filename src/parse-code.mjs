@@ -17,3 +17,6 @@ export function parseCode(text, jsx) {
 }
 // By a file's name: JSX is written in plain .js too, as Create React App has it
 export const hasJsx = (file) => /(?:x|\.[cm]?js)$/.test(file);
+// Whether a file draws a part of a page: by its name, or a plain .js file by
+// the JSX it gives
+export const draws = (file, ...texts) => /\.(?:[jt]sx|vue|svelte|astro)$/.test(file) || (/\.js$/.test(file) && texts.some((text) => text && /(?:\breturn|=>|\?|&&)\s*\(?\s*<(?:[A-Za-z][\w.]*[\s/>]|>)/.test(text)));

@@ -258,3 +258,8 @@ test("what works only for those who pay, and what only some are shown, is told b
   const home = (link) => `export function Home({ user }) { return <main>${link}</main>; }`, link = `<Link to="/register">Create account</Link>`;
   assert.deepEqual(said(home(link), home(`{!user && (${link})}`)), ["“Create account” shown to: everyone → signed-out people"]);
 });
+
+test("a part put inside a provider is shown to whom it was", () => {
+  const page = (tab) => `export function Page({ hasPro }) { return <main>{hasPro ? ${tab} : <Locked />}</main>; }`;
+  assert.deepEqual(said(page("<TrendsTab />"), page("<QueryClientProvider client={client}><TrendsTab /></QueryClientProvider>")), []);
+});

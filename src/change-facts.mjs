@@ -7,7 +7,7 @@
 // Spec: docs/specs/2026-12-23-backend-changes-design.md
 import ts from "typescript";
 import { controlsIn } from "./change-controls.mjs";
-import { bare, chainOf, dataOf, keyOf, isOwn, nameOf, ownAlone, queriesSaid, queryIn, savedDoc, said as tableSaid, textOf } from "./change-queries.mjs";
+import { bare, chainOf, dataOf, keyOf, isOwn, nameOf, ownAlone, queriesSaid, queryIn, savedDoc, said as tableSaid, sqlIn, textOf } from "./change-queries.mjs";
 
 const ANSWERS = { 400: "that isn’t right", 401: "sign in first", 402: "pay first", 403: "not allowed", 404: "not found", 409: "already there", 413: "too large", 422: "that isn’t right", 429: "too many requests", 503: "not available now" };
 const TRPC = { UNAUTHORIZED: 401, FORBIDDEN: 403, NOT_FOUND: 404, CONFLICT: 409, BAD_REQUEST: 400, TOO_MANY_REQUESTS: 429, PAYLOAD_TOO_LARGE: 413 };
@@ -214,6 +214,7 @@ function allIn(root, skip, out) {
   const said = (node) => { const words = textOf(node)?.trim(); if (words && REFUSES.test(words)) out.add(`stop ${words.replace(/[.!]$/, "")}`); else if (words && words.length <= 80 && / /.test(words)) out.add(`stop ${words}`); else if (node && !words) out.add("unsaid stop"); };
   (function walk(node) {
     if (skip?.has(node)) return;
+    if (ts.isTaggedTemplateExpression(node)) { const text = sqlIn(node); if (text) out.add(`${text.verb} ${tableSaid(text.table)}`).add(`unsaid more ${tableSaid(text.table)}`).add(`unsaid query ${text.verb}|${tableSaid(text.table)}`); }
     if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
       const name = nameOf(node.expression), args = node.arguments ?? [], add = (code) => { if (code) out.add(`answer ${code}`); };
       const statusIn = (arg) => { arg = bare(arg); if (arg && ts.isObjectLiteralExpression(arg)) for (const p of arg.properties) if (ts.isPropertyAssignment(p) && /^status(?:Code)?$/.test(keyOf(p) ?? "")) add(codeOf(p.initializer)); };
@@ -229,6 +230,12 @@ function allIn(root, skip, out) {
         if (data) { out.add(`${data.verb} ${tableSaid(data.table)}`); const asks = queryIn(node, data); out.add(asks);
           // What one of several things lets in may be what another asks for alone
           if (/^query read\|/.test(asks ?? "") && asks.includes("|by one of several things")) out.add(`unsaid more ${tableSaid(data.table)}`); }
+        // What it adds or changes, it may read back: insert(…).returning()
+        if (data && data.verb !== "read" && chain.some((c) => /^(?:returning|select)$/.test(c.name ?? ""))) out.add(`unsaid read ${tableSaid(data.table)}`);
+        const text = sqlIn(node);
+        if (text) out.add(`${text.verb} ${tableSaid(text.table)}`).add(`unsaid more ${tableSaid(text.table)}`).add(`unsaid query ${text.verb}|${tableSaid(text.table)}`);
+        // from("tasks").select("title, list:lists!inner(name)"): lists are read too
+        if (data?.how === "supabase") for (const c of data.rest) if (c.name === "select") for (const m of (textOf(c.args?.[0]) ?? "").matchAll(/([a-z_]\w*)(?:!\w+)*\s*\(/gi)) if (!/^(?:count|sum|avg|min|max)$/.test(m[1])) out.add(`unsaid read ${tableSaid(m[1])}`);
         clientDoes(node, chain, out);
         const asked = mutates(node, chain);
         if (asked) out.add(`does ${asked}`);
