@@ -207,6 +207,6 @@ function markReplayStep() {
   markSizes(s);
   markPoint(s);
   markAsk(s);
-  showAddress(replay.change?.path ?? s.page.path ?? "");
+  showAddress(steppedOn(replay.change?.path ?? s.page.path));
   markLive();
 }

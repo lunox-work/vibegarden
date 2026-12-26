@@ -50,6 +50,7 @@ When you change what this app does or shows, finish by writing one new file, \`$
 - \`says\`: what is different for the people who use the app, in one plain sentence, with the old value where there was one. Say what the code does now, not what was asked for.
 - \`file\` and \`code\`: the file, and a short piece copied exactly from a line you changed. For something you removed, copy the code that went. A line whose code isn't in the change is left out.
 - \`page\`: the page's route. Leave it out where no page shows it.
+- \`replay\`: optional, beside \`lines\`, and only where it takes a click to see the change (a dialog, an error, a second step). The steps to it, like \`"replay": [{ "goto": "/checkout" }, { "click": { "role": "button", "name": "Details" } }]\`. Also \`fill\` and \`select\`, each with a \`value\`, and \`press\`, a key. Name a thing by its \`role\` and \`name\`, or by \`label\`, \`text\` or \`placeholder\`. Vibegarden plays them in throwaway copies of the app. End before a step that saves, pays, sends or deletes.
 - Write none for a refactor, tests, docs or formatting. Don't edit older files there. Never put a key, a password or personal data in one.
 
 ${END}`;

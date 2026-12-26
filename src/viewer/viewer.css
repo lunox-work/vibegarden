@@ -1496,7 +1496,7 @@ button.dev-user-head{cursor:pointer}
 .changed-group .changed-line.placed:not(.rule-line){padding-left:33px}
 .changed-group .changed-line.placed:not(.rule-line)::before{left:10px;top:calc(5px + .7em - 4.5px)}
 .changed-group .changed-line:not(.rule-line):is(:hover,.lit){border-color:var(--lift);background:color-mix(in srgb,var(--lift) 9%,transparent)}
-.changed-loose{margin:10px 0 0;font-size:12px}
+.changed-loose,.changed-steps{margin:10px 0 0;font-size:12px}
 /* Before and after, three ways (compare.js). The names at the two outer ends, After's mirrored; one under the other, both at the left */
 @media(min-width:681px){.changed-side ~ .changed-side > figcaption{flex-direction:row-reverse}}
 .changed-views{display:flex;justify-self:end;align-self:start;width:max-content}

@@ -6,7 +6,7 @@
 // One opened from Changes may be in no tree today (removedPage, ready.js).
 // A page with a sketch (page.js) was opened, but with a demo login only
 const PENDING_WHY = { "source-only": "found in the code, never opened", blocked: "couldn’t get in" };
-const pendingText = (p) => (p.removed ? "Not in your app today" : p.status === "observed" ? null : `Pending, ${sketchOf(p) ? "opened only with a demo login" : PENDING_WHY[p.status] ?? p.status}`);
+const pendingText = (p) => (p.removed ? (steppedPath(p.path) ? null : "Not in your app today") : p.status === "observed" ? null : `Pending, ${sketchOf(p) ? "opened only with a demo login" : PENDING_WHY[p.status] ?? p.status}`);
 
 // What to do about a pending page, in one line under why it is pending: a
 // command to run, or what to ask the agent for. Null when nothing is. The

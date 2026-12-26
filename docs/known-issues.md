@@ -107,6 +107,7 @@ Open problems found on real-app runs ([first run](runs/2026-12-05-first-real-run
 - **A moving canvas is left empty.** A 3D scene, a map or anything drawn on without end differs from one moment to the next, so a change of it isn't seen. A chart that grows and then rests is drawn as it ended.
 - **A shared package beside the app isn't followed.** In a monorepo a change to `packages/ui` names no page of `apps/web`. *Proposed:* resolve the workspace's packages as imports are resolved.
 - **Two tests fail now and then on a busy machine,** and pass alone: "a history of 300 merges is read with as many git processes as one of 3" (`test/changes.test.mjs`) and "a prompt goes to the session it was sent to, once" (`test/send.test.mjs`).
+- **Steps in an agent's note can reach what an app saves on a GET.** Every other request, and what a page sends over a socket, is stopped while they are played (`src/change-replay.mjs`), but a GET that saves looks like one that reads. A copy has its own SQLite file; a hosted database is the person's. The note asks the agent to end before a step that saves.
 - **A thing added and removed in one change is said twice,** once each way, since each new statement is a line of its own.
 - **A garden set up before the SQL reader says a change's migrations couldn't be read** until `vibegarden init` is run again, since a garden in the dev server never installs anything itself.
 - The list of changes is opened or closed by width when the garden loads (open on a wide screen); resizing across a width doesn't open or close it again.

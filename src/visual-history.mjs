@@ -42,6 +42,7 @@ import { changesBetween, inOneLine, movesBetween } from "./change-match.mjs";
 import { createPackages, nearestModules } from "./change-packages.mjs";
 import { accountIn } from "./no-refresh.mjs";
 import { createRules } from "./change-code.mjs";
+import { isFrame } from "./change-replay.mjs";
 import { drawnBy, formattingOnly } from "./change-formatting.mjs";
 import { pinsOf } from "./change-pins.mjs";
 import { drawnFrom, undrawn } from "./change-stops.mjs";
@@ -276,7 +277,10 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   // rules: change → its rules, each with the pages it is on.
   // later: change → journey → the pages not compared beforehand, another of
   // its pages having shown something: compared when they are opened
-  let settled = {}, why = {}, whole = {}, ahead = {}, words = {}, rules = {}, later = {}, saidText = "";
+  let settled = {}, why = {}, whole = {}, ahead = {}, words = {}, rules = {}, later = {}, frames = {}, saidText = "";
+  // frames: the pages the steps of an agent's note lead to that show
+  // something, change → path → { page, said }; each stands among the change's
+  // pages above, by a path of its own (isFrame)
   // The journeys compared as Visitor on the pages Visitor has (likeVisitor)
   let asVisitor = [];
 
@@ -320,15 +324,18 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
     const today = new Map(pageNodes(graph).map((n) => [shapeOf(n.path), n.path]));
     return [...between].map(([shape, { path }]) => today.get(shape) ?? (/[:*[\]]/.test(path) ? null : path)).filter((path) => path && !Object.hasOwn(entry.byPage ?? {}, path)).sort();
   }
-  async function jobOf({ entry, path, role, graph, between = null, ruled = [] }) {
-    const address = addressOf(graph, path, role);
+  // frame: a page the steps of the agent's note lead to (change-replay.mjs), in
+  // place of one of the change's pages
+  async function jobOf({ entry, path, role, graph, between = null, ruled = [], frame = null }) {
+    const address = frame?.address ?? addressOf(graph, path, role), page = frame?.page ?? path;
     const r = (graph?.roles ?? []).find((x) => x.name === role);
     // The account that opens it: a context's is the user it belongs to
     const who = userOf(graph, role);
     const job = { id: entry.id, title: changeName(entry), path, role, who, address, at: clockOf(entry.at), journeys: (graph?.roles ?? []).map((x) => x.name).sort() };
-    job.kind = between?.get(shapeOf(path))?.kind ?? null;
-    job.rules = ruled.filter((rule) => rule.pages.includes(path));
-    job.key = digest([job.id, entry.recipe, address, who, job.at, job.kind, ...(entry.notes ? [entry.notes] : [])]);
+    job.kind = between?.get(shapeOf(page))?.kind ?? null;
+    job.rules = frame ? [] : ruled.filter((rule) => rule.pages.includes(path));
+    if (frame) Object.assign(job, { page, steps: frame.steps, said: frame.said });
+    job.key = digest([job.id, entry.recipe, address, who, job.at, job.kind, ...(entry.notes ? [entry.notes] : []), ...(frame ? [frame.steps] : [])]);
     job.lost = /[:*[\]\\]/.test(address) || address.startsWith("//");
     if (job.lost) {
       // Sent elsewhere in this journey, as its browser saw: that is why
@@ -346,15 +353,17 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   // a demo login's or null for nobody signed in, then { held }, the person's
   // own. With one saved, a demo login is tried in one way only
   const NOBODY = { way: null, held: null };
-  function attempts(job, held) {
+  function attempts(job, saved) {
     if (!job.who) return [NOBODY];
+    // Steps click, and never as the person
+    const held = job.steps ? null : saved;
     // Compared beforehand for a user no copy was asked for: no copy
-    const named = sketching ? ways(job.who, job.path, { held: !!held }).filter((way) => !(job.noCopy && wayNamed(way)?.copy)).slice(0, held ? 1 : undefined) : [];
+    const named = sketching ? ways(job.who, job.page ?? job.path, { held: !!held }).filter((way) => !(job.noCopy && wayNamed(way)?.copy)).slice(0, held ? 1 : undefined) : [];
     // No demo login gets in there: straight to the person's own
     if (held && named[0] === PERSON_ALONE) return [{ way: null, held }];
     return [...(named.length ? named.map((way) => ({ way, held: null })) : [NOBODY]), ...(held ? [{ way: null, held }] : [])];
   }
-  const openedAs = (job, { way, held }) => [job.address, job.at, job.who, job.who ? job.journeys : null, held ? `signin${held.whose ? ` ${held.whose}` : ""}` : way ? `demo ${way}` : sketching && !job.who ? "open" : "visitor", ...(reads().length ? [[...reads()].sort()] : [])];
+  const openedAs = (job, { way, held }) => [job.address, job.at, job.who, job.who ? job.journeys : null, held ? `signin${held.whose ? ` ${held.whose}` : ""}` : way ? `demo ${way}` : sketching && !job.who ? "open" : "visitor", ...(reads().length ? [[...reads()].sort()] : []), ...(job.steps ? [{ steps: job.steps }] : [])];
   // Worked out once for a comparison, however often it is looked at
   function keysOf(job, version, how) {
     const known = (job.keys ??= new Map()), as = openedAs(job, how), name = `${JSON.stringify(as.slice(4))} ${version.key}`;
@@ -460,7 +469,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
               if (!want) return;
               const { job, held, way } = want;
               const page = row.row(`${job.role} ${job.address}`);
-              const shoot = () => capture(browser, version, { row: page, address: job.address, at: job.at, role: job.who ?? "guest", journeys: job.journeys, held, way, apart: apart(), reads: reads(), outside, ahead: true });
+              const shoot = () => capture(browser, version, { row: page, address: job.address, at: job.at, role: job.who ?? "guest", journeys: job.journeys, held, way, steps: job.steps ?? null, apart: apart(), reads: reads(), outside, ahead: true });
               // A version's first page waits for its packages to be prepared:
               // one that ran out of time is opened again while the version
               // still runs
@@ -562,7 +571,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
 
   // A page that stopped at a sign-in is opened again once one is saved (signedIn)
   function remember(job, sides) {
-    if (job.who && sides.some((s) => s.signin)) {
+    if (job.who && !job.steps && sides.some((s) => s.signin)) {
       asked.set(job.key, job);
       if (asked.size > MAX_ASKED) asked.delete(asked.keys().next().value);
     } else asked.delete(job.key);
@@ -651,9 +660,9 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
     const onPart = given && ((part) => { if (!stop.aborted) given(part); });
     const said = {};
     let saying = Promise.resolve();
-    const side = ({ html, setup: _, never: __, whole: ___, ...more }, i, page) => {
+    const side = ({ html, setup: _, never: __, whole: ___, stuck, ...more }, i, page) => {
       const { rev, files } = job.versions[i];
-      return { ...(page !== null ? { html: page } : html ? { reason: "The browser couldn’t finish opening this page.", retry: true } : {}), ...more, ...(html && !files ? { revision: rev.slice(0, 8) } : {}) };
+      return { ...(page !== null ? { html: page } : html ? { reason: "The browser couldn’t finish opening this page.", retry: true } : {}), ...more, ...(stuck ? { absent: true } : {}), ...(html && !files ? { revision: rev.slice(0, 8) } : {}) };
     };
     let told = false;
     const shown = onPart && ((sides, installing = false) => {
@@ -686,7 +695,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
         const { html: _, ...rest } = whole;
         return { ...rest, shown: true };
       });
-      const kind = job.kind ?? (boxes?.length ? "changed" : alike && job.rules.length ? "rule" : null);
+      const kind = job.kind ?? steppedKind(job, sides) ?? (boxes?.length ? "changed" : alike && job.rules.length ? "rule" : null);
       const rules = job.rules.length ? await pinnedRules(job.rules, sides) : null;
       if (!gone?.()) { note(job, sides); say(); }
       return { viewport, before, after, boxes, ...(boxes?.length && groups?.length ? { groups } : {}), ...(rules ? { rules } : {}), ...(kind ? { kind } : {}), ...(alike ? { alike } : {}) };
@@ -732,7 +741,23 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
     const left = (later[job.id] ??= {})[job.role] ??= [];
     if (!left.includes(job.path)) left.push(job.path);
   }
+  // Steps that lead somewhere in one version alone, as the change brought it
+  // or took it away: the other says what it had nothing for
+  const steppedKind = (job, [a, b]) => (!job.steps ? null : a.stuck && b.html ? "new" : a.html && b.stuck ? "gone" : null);
+  // The pages steps lead to are said where they show something, and nothing is
+  // said of the rest: the note stands without them
+  function noteFrame(job, sides) {
+    const state = steppedKind(job, sides) ?? standing(job, sides);
+    delete settled[job.id]?.[job.role]?.[job.path];
+    delete words[job.id]?.at[job.role]?.[job.path];
+    if (!["ready", "new", "gone"].includes(state)) { log.count(["same", "unsure"].includes(state) ? "steps that showed no difference" : "steps that couldn’t be played"); return; }
+    ((settled[job.id] ??= {})[job.role] ??= {})[job.path] = state;
+    (frames[job.id] ??= {})[job.path] = { page: job.page, said: job.said };
+    const lines = state === "ready" ? linesFor(words, job, sides) : [];
+    if (lines.length) (words[job.id].at[job.role] ??= {})[job.path] = lines;
+  }
   function note(job, sides) {
+    if (job.steps) return noteFrame(job, sides);
     if (sides.some((s) => !s.html && !s.absent && s.retry)) {
       leave(job);
       return;
@@ -757,7 +782,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   // Every open page hears of it, once
   let going = false;
   function say() {
-    const text = JSON.stringify([going, [...planned], elsewhere || byHand || !!slow, settled, why, whole, ahead, words, rules, later, asVisitor]);
+    const text = JSON.stringify([going, [...planned], elsewhere || byHand || !!slow, settled, why, whole, ahead, words, rules, later, asVisitor, frames]);
     if (text === saidText) return;
     saidText = text;
     push();
@@ -836,6 +861,15 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
       // A page or two over isn't worth opening both versions again for
       const lost = jobs.filter((job) => job.lost).length, first = lost + FIRST_PAGES + (jobs.length - lost > FIRST_PAGES + OVER ? 0 : OVER);
       item.parts = [jobs.slice(0, first), jobs.slice(first)];
+      // Then the pages its note's steps lead to, in each journey that has the
+      // one they start from
+      for (const frame of await rulesOf.frames(entry)) {
+        if (!inJourney(frame.page)) continue;
+        const job = Object.assign(await jobOf({ entry, path: frame.path, role, graph, between, frame }), { noCopy: !copyAhead(graph, role), signed: signedFor(graph, role) });
+        if (job.lost || tried.has(triedKey(job))) continue;
+        tried.add(triedKey(job));
+        item.parts[1].push(job);
+      }
     } catch (error) {
       if (signal.aborted) throw error;
       item.outcome = { state: "failed", why: firstLine(error) };
@@ -871,7 +905,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
       // But where none of the first few opened at all: the version is as shut
       // to the rest, and each is a page to wait for
       if (!(item.shut > 1 && !item.opens)) return;
-      for (const job of rest) ((later[item.entry.id] ??= {})[item.role] ??= []).push(job.path);
+      for (const job of rest) if (!job.steps) ((later[item.entry.id] ??= {})[item.role] ??= []).push(job.path);
     }
     conclude(item, run);
   }
@@ -882,7 +916,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   function settle(job, sides, item, run) {
     if (item.ended || !item.open.has(job) || item.settling.has(job)) return;
     item.settling.add(job);
-    if (!job.lost) if (opened(sides) === 2 || (job.kind && opened(sides))) item.opens = true; else item.shut++;
+    if (!job.lost && !job.steps) if (opened(sides) === 2 || (job.kind && opened(sides))) item.opens = true; else item.shut++;
     const work = (async () => {
       if (!outlined(sides)) {
         const release = await run.outlines.take();
@@ -1243,7 +1277,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
       if (was === undefined || was === now) continue;
       finished.delete(entry.id);
       for (const keys of [done, unopened]) for (const key of keys) if (key.startsWith(`${entry.id} `)) keys.delete(key);
-      for (const said of [settled, why, whole, ahead, words, rules, later]) delete said[entry.id];
+      for (const said of [settled, why, whole, ahead, words, rules, later, frames]) delete said[entry.id];
     }
   }
   // The changes asked for (ids), a block at a time: each block's changes planned in every journey, then walked by version
@@ -1480,7 +1514,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
       for (const kept of [failed, unlike, tried, ruleRead, installed, installFailed]) kept.clear();
       pagesOf.clear();
       outside = createOutside();
-      [settled, why, whole, ahead, words, rules, later] = [{}, {}, {}, {}, {}, {}, {}];
+      [settled, why, whole, ahead, words, rules, later, frames] = [{}, {}, {}, {}, {}, {}, {}, {}];
       for (const kept of [done, seen, finished, planned, unopened]) kept.clear();
       await store.load({ again: true });
       if (!closed) ({ signal } = controller = new AbortController());
@@ -1516,7 +1550,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
     // which the list shows as on their way. asOpened: nothing is compared
     // beforehand here (another process holds this app's comparisons, or the
     // machine couldn't keep up): a page is compared as it is opened
-    get comparisons() { return { going, pages: settled, why, ...(planned.size ? { planned: [...planned] } : {}), ...(elsewhere || byHand || slow ? { asOpened: true } : {}), ...(Object.keys(whole).length ? { whole } : {}), ...(Object.keys(ahead).length ? { prefetch: ahead } : {}), ...(asVisitor.length ? { asVisitor } : {}), ...(Object.keys(later).length ? { later } : {}), words, rules }; },
+    get comparisons() { return { going, pages: settled, why, ...(planned.size ? { planned: [...planned] } : {}), ...(elsewhere || byHand || slow ? { asOpened: true } : {}), ...(Object.keys(whole).length ? { whole } : {}), ...(Object.keys(ahead).length ? { prefetch: ahead } : {}), ...(asVisitor.length ? { asVisitor } : {}), ...(Object.keys(later).length ? { later } : {}), ...(Object.keys(frames).length ? { frames } : {}), words, rules }; },
     // Settles once all that was under way has ended, its versions with it
     close() {
       closing ??= (async () => {
@@ -1561,8 +1595,9 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
         const answer = (async () => {
           await prepare();
           const versions = await versionsOf(entry.recipe), [between, ruled] = await Promise.all([pagesOf.between(versions, signal), rulesOf.between(entry, versions)]);
-          if (!has(entry) && !ruled.some((rule) => rule.pages.includes(path)) && !pagesBeside(entry, graph, between).includes(path)) return null;
-          const job = await jobOf({ entry, path, role, graph, between, ruled });
+          const frame = isFrame(path) ? (await rulesOf.frames(entry)).find((one) => one.path === path) : null;
+          if (!frame && !has(entry) && !ruled.some((rule) => rule.pages.includes(path)) && !pagesBeside(entry, graph, between).includes(path)) return null;
+          const job = await jobOf({ entry, path, role, graph, between, ruled, frame });
           // A page's own commit says no rule of the change: its rules are the list's
           if (entry !== inside) noteRules(entry.id, ruled);
           return search.has("moving") ? moving(job, gone, stop) : body(job, heard, gone, stop);

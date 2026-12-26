@@ -131,13 +131,13 @@ function wholeShared(change) {
 function wholePart(change, c, path, n) {
   const box = el("section", "changed-part"), part = { id: c.id, path, role: n.role, frame: box };
   part.name = () => {
-    const head = el("h2", "changed-name"), go = el("button");
+    const head = el("h2", "changed-name"), go = el("button"), on = steppedOn(path);
     go.append(pageMark(), n.label);
     go.type = "button";
-    go.title = `${seeWords()}: ${path}`;
+    go.title = `${seeWords()}: ${on}`;
     go.onclick = () => openChangedPage(changedNode(c, path) ?? removedPage(c, path) ?? n, c);
     head.append(go);
-    if (n.label !== path) head.append(el("code", null, path));
+    if (n.label !== on) head.append(el("code", null, on));
     return head;
   };
   box.append(part.name());

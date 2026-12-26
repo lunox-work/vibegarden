@@ -7,6 +7,7 @@
 import { createHash } from "node:crypto";
 import { contextOptions } from "./browser.mjs";
 import { takeTab } from "./ready-tab.mjs";
+import { play } from "./change-replay.mjs";
 import { guardWrites, isRenewal, maySave, readMatcher } from "./guard.mjs";
 import { isTracker } from "./change-outside.mjs";
 import { partsIn } from "./change-elements.mjs";
@@ -367,7 +368,7 @@ function copyOf(partsOf) {
 // inside: reached from the app's start, as a click would. no: how the app
 // would say the page isn't this user's (refusalsTo). frozen(): called just
 // before what it shows is copied
-async function freeze(page, address, at, { as = null, dir = null, away = () => null, inside = false, no = null, row = NO_ROW, answerMs = ANSWER_MS, asking = () => false, frozen = () => {} } = {}) {
+async function freeze(page, address, at, { as = null, act = null, dir = null, away = () => null, inside = false, no = null, row = NO_ROW, answerMs = ANSWER_MS, asking = () => false, frozen = () => {} } = {}) {
   const assets = new Map(), kept = new Map(), receiving = [], asked = new Set(), fontsAsked = new Set(), own = new URL(address).origin;
   page.on("request", (request) => {
     if (request.url().startsWith(`${own}/`)) asked.add(request.url().split("?")[0]);
@@ -571,6 +572,21 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
     const instead = (await (as === "demo" ? inItsPlace : stoppedAt)(page, wanted, no)) ?? (as === "visitor" && passwords === 1 ? STOPPED.signin : null);
     if (instead) throw stop(instead === STOPPED.signin ? "This version asked for a sign-in." : `This version ${instead}.`, { signin: true });
   }
+  if (act) {
+    row.phase("the steps of the agent’s note", "app");
+    // The browser says once that it is idle, so what a step asks for is counted here
+    const still = async () => {
+      const since = Date.now();
+      await page.waitForTimeout(150);
+      await page.waitForLoadState("load", { timeout: waits.load }).catch(() => {});
+      while (pending > 0 && Date.now() - since < DATA_MS) await page.waitForTimeout(50);
+      await page.evaluate(() => window.__vibegardenHurry()).catch(() => {});
+      await settled(page, !pending);
+    };
+    const go = (to) => { const next = new URL(to, address); return within ? moveInside(page, next.pathname + next.search) : page.goto(next.href, { waitUntil: "load", timeout: waits.load }); };
+    await act({ go, still });
+    if (away()) throw stop("This step leaves the app, so it stopped there.");
+  }
   await reveal(page, row);
   // Every picture, those further down too: one still on its way would be in
   // the page on one run and not on the next
@@ -718,15 +734,18 @@ export function versionAt(url, dir, framework = null, furnished = null) {
 // way its demo login is tried in (change-demo.mjs), or null for nobody signed
 // in. reads: the requests that read through POST (settings.reads), the only
 // ones let through that aren't a GET. outside(): what it asks of other sites
-// (change-outside.mjs). ahead: more pages are on their way, so a tab is
+// (change-outside.mjs). steps: an agent's, played once
+// the page is there (change-replay.mjs), and then unsaved: one of them would
+// have saved something and was stopped, or stuck: this version has nothing for
+// one. ahead: more pages are on their way, so a tab is
 // opened for one of them now (ready-tab.mjs)
-export async function capture(browser, { url, dir, demo }, { address, at, role, journeys, held = null, way = null, apart = false, reads = [], outside = async () => false, ahead = false, answerMs = ANSWER_MS, row = NO_ROW }) {
+export async function capture(browser, { url, dir, demo }, { address, at, role, journeys, held = null, way = null, steps = null, apart = false, reads = [], outside = async () => false, ahead = false, answerMs = ANSWER_MS, row = NO_ROW }) {
   const made = role === "guest" || held || !way ? null : await demo(), how = made && wayNamed(way);
   // How a signed-in user's page is opened: "demo", "visitor" or "signin"
   const as = role === "guest" ? null : held ? "signin" : how ? "demo" : "visitor";
   const opened = as ? { as } : {};
   let answering = null;
-  let context = null, tab = null, left = null, partial = false, failed = false;
+  let context = null, tab = null, left = null, partial = false, failed = false, acting = false, unsaved = false;
   // Asked for and not answered yet. A stream that has begun to answer has
   const unanswered = new Set();
   const isRead = readMatcher(reads), data = (request) => ["fetch", "xhr"].includes(request.resourceType()) && !isTracker(new URL(request.url()));
@@ -740,11 +759,19 @@ export async function capture(browser, { url, dir, demo }, { address, at, role, 
     context.on("requestfailed", (request) => { unanswered.delete(request); if (data(request) && !/ERR_ABORTED|BLOCKED_BY_CLIENT/.test(request.failure()?.errorText ?? "")) partial = failed = true; });
     context.on("response", (response) => { unanswered.delete(response.request()); if (response.status() >= 500 && data(response.request())) partial = failed = true; });
     if (held) await holdSignin(context, url, held);
+    // Steps to play (change-replay.mjs): from the first of them on, nothing a
+    // page sends over a socket leaves the browser, for a save sent so is no
+    // request the guard sees; and a window of its own is shut
+    if (steps) {
+      await context.routeWebSocket(() => true, (socket) => { const server = socket.connectToServer(); socket.onMessage((message) => { if (!acting) server.send(message); }); });
+      context.on("page", (other) => { if (other !== tab) other.close().catch(() => {}); });
+    }
     await context.route("**/*", async (route) => {
       const request = route.request(), target = new URL(request.url());
       if (request.isNavigationRequest() && !request.frame().parentFrame() && /^https?:$/.test(target.protocol) && target.origin !== url.origin) left = target;
       if (request.isNavigationRequest() && target.origin !== url.origin) return route.abort("blockedbyclient");
       if (maySave(request, isRead)) {
+        if (acting && !isTracker(target)) unsaved = true;
         // Data may be read so, or a visit counted: there is no telling
         if (data(request) && !isRenewal(request.method(), request.url(), request.postData() ?? "")) partial = true;
         return route.abort("blockedbyclient");
@@ -753,9 +780,10 @@ export async function capture(browser, { url, dir, demo }, { address, at, role, 
       if (!await outside(route)) return route.fallback();
     });
     if (how) answering = await openDemo(context, made, role, how, { baseUrl: url.href, journeys, apart, onSample: () => { opened.samples = true; } });
-    const side = await freeze(tab, new URL(address, url).href, at, { as, dir, away: () => left, row, answerMs, asking: () => [...unanswered].some((request) => new URL(request.url()).origin === url.origin), frozen: () => { if (unanswered.size) partial = true; }, ...(how ? { inside: !!how.inside, no: refusalsTo(role, journeys, made) } : {}) });
+    const act = steps && ((tools) => { acting = true; left = null; return play(tab, steps, { ...tools, stop }); });
+    const side = await freeze(tab, new URL(address, url).href, at, { as, act, dir, away: () => left, row, answerMs, asking: () => [...unanswered].some((request) => new URL(request.url()).origin === url.origin), frozen: () => { if (unanswered.size) partial = true; }, ...(how ? { inside: !!how.inside, no: refusalsTo(role, journeys, made) } : {}) });
     if (failed) return { ...opened, reason: NO_DATA, retry: true };
-    return { ...side, ...(partial ? { partial } : {}), ...opened };
+    return { ...side, ...(partial ? { partial } : {}), ...(unsaved ? { unsaved } : {}), ...opened };
   } catch (error) {
     return { ...opened, ...whyNot(error) };
   } finally { answering?.close(); await context?.close().catch(() => {}); tape?.close({ partial: partial || failed }); }
@@ -763,10 +791,10 @@ export async function capture(browser, { url, dir, demo }, { address, at, role, 
 // Why a page, or a whole version, didn't open
 export function whyNot(error) {
   const text = String(error?.message ?? error), browserFailed = /^(?:page|browser|browserContext|locator)\./.test(text) || /has been closed/.test(text);
-  const { signin = false, broke = false, late = false, retry = browserFailed || /took too long|stopped before/.test(text), detail = "" } = error?.why ?? {};
+  const { signin = false, broke = false, late = false, stuck = false, retry = browserFailed || /took too long|stopped before/.test(text), detail = "" } = error?.why ?? {};
   // detail: what the installer itself said last (change-packages.mjs), after the sentence
   const said = typeof detail === "string" && detail.trim() ? ` It said: “${detail.trim().replaceAll("“", "\"").replaceAll("”", "\"")}”` : "";
-  return { reason: browserFailed ? "The browser couldn’t finish opening this page." : `${text.split("\n")[0]}${said}`, ...(signin ? { signin: true } : retry ? { retry: true } : {}), ...(broke ? { broke } : {}), ...(late ? { late } : {}) };
+  return { reason: browserFailed ? "The browser couldn’t finish opening this page." : `${text.split("\n")[0]}${said}`, ...(signin ? { signin: true } : retry ? { retry: true } : {}), ...(broke ? { broke } : {}), ...(late ? { late } : {}), ...(stuck ? { stuck } : {}) };
 }
 
 // Whether two frozen pages are drawn alike whatever else they say. A frozen
