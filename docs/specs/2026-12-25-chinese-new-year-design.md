@@ -1,12 +1,13 @@
 # Chinese New Year on the tree
 
-Status: built on 25 December 2026. The tree got its own shape, and one ingot a plot in place of piles, on 26 December.
+Status: built on 25 December 2026. The tree got its own shape, and one ingot a plot in place of piles, on 26 December, and so did the young trees of an open plot, in both seasons.
 
 The tree dresses for Chinese New Year as it does for Christmas: decoration that changes nothing the tree says.
 
 - **A plum in flower.** Plum blossom opens around the New Year, and its branches are hung with red pockets. Its outline is that of the trees in New Year paintings: a trunk that winds, and a crown wider and lower than the ordinary tree's that sweeps to one side. It is the ordinary layout reshaped, so each page keeps its neighbours. The wood is darker and bends more, and leaves are blossom. A kumquat, as traditional, would have looked like the ordinary green tree with orange dots; a peach can't be told from a plum at this size.
 - **Red pockets are the nodes.** Hung by a thread, as a fir's baubles are. All are red, with 福 (good fortune) in gold as a round paper cut, drawn as a shape since not every computer has a font for it. The seal on the flap carries the page's line colour. A pending page's is an outline.
 - **Gold ingots are the presents.** One for each plot, about as large as its present at Christmas (small for one page, larger for more), solid and seen from the presents' angle. Each is turned its own way, from its plot's name, never so far that an end hides the other, and they stand clear of one another. Presents are turned the same way. It tumbles off as the plot opens. Piles of an ingot a page were too small to read.
+- **An open plot is in season too.** Its young trees are small plums in flower with a red pocket for each page, as at Christmas they are small firs with a star, lights and silver baubles. They grow where the ingot lay. A tree of one page would be a bare pole with a tuft, so it gets boughs that only carry blossom.
 - **Petals** fall behind everything in place of snow. No star, lights, lanterns or costumes.
 
 ## When

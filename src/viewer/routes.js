@@ -334,11 +334,14 @@ const nodeR = () => NODE_R * (0.6 + 0.4 * routeZoom());
 // (drawPocket, new-year.js)
 const BAUBLE_R = 1.7, BAUBLE_THREAD = 12;
 const hungNodes = () => !!model?.fir || inPlum();
-const baubled = (n) => hungNodes() && !n.lie && !groundRootOf(n);
+// What lies on the ground hangs nothing; the young trees of an open plot do
+const hangs = (n) => !groundRootOf(n) || !!saplingOf(n);
+const baubled = (n) => hungNodes() && hangs(n);
 // A bauble is a thing on the tree, so it grows with the tree as the view
 // comes closer: how many times its size at the whole tree's view, and its
 // radius on the screen now
-const baubleZoom = () => clamp(cam.k / fitView().k, 1, 8);
+// (smaller on the short plums of an open plot, so their trunks are seen)
+const baubleZoom = () => clamp(cam.k / treeView().k, 1, 8) * (bedOpen && inPlum() ? 0.78 : 1);
 const baubleR = () => nodeR() * BAUBLE_R * baubleZoom();
 // Half as wide, and as tall, as what hangs there: a bauble or a red pocket
 const hungWide = () => baubleR() * (inPlum() ? POCKET_W : 1), hungTall = () => baubleR() * (inPlum() ? POCKET_H : 1);
@@ -352,7 +355,7 @@ function baubleSwing(n) {
 // tree turns into another season's, on its way between the two
 function stopSpot(n) {
   const p = n.segment.to;
-  if (n.lie || groundRootOf(n)) return p;
+  if (!hangs(n)) return p;
   const drop = (as) => (!as ? 0 : as === "newYear" ? BAUBLE_THREAD * 0.75 * baubleZoom() + baubleR() * POCKET_H : BAUBLE_THREAD * baubleZoom() + baubleR());
   const t = n.turn, down = t ? lerp(drop(t.from), drop(t.to), smooth(0, 1, t.v)) : drop(dressOf(model));
   return down ? { x: p.x, y: p.y - down / cam.k } : p;
@@ -374,7 +377,7 @@ function drawStops(vf, px) {
     const look = nodeLook(n), come = (vf >= model.maxArc ? 1 : clamp((vf - s.arc1) / 24, 0, 1)) * Math.min(1, look.k * 2);
     if (!come) return;
     let p = stopSpot(n);
-    const ball = !!look.as && !n.lie && !groundRootOf(n), colour = s.shade ?? (n.routeColor ? routeStyle(n.routeColor) : col("nodeMuted"));
+    const ball = !!look.as && hangs(n), colour = s.shade ?? (n.routeColor ? routeStyle(n.routeColor) : col(ball && look.as === "christmas" && saplingOf(n) ? "silver" : "nodeMuted"));
     const held = n === hotSec || n === focusSec || n.page === selectedPage() || n === routeHover?.source;
     const R = (held ? 1.3 : 1) * (ball ? baubleR() : r) * px * look.k;
     ctx.globalAlpha = nodeAlpha(n) * come * (n.fade ?? 1);

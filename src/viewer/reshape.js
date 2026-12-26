@@ -90,9 +90,10 @@ function blendSeedling(shape, id, a, b, beds, e) {
   const slot = (seat, edge) => edge ? (seat.a - edge.a0) / (edge.a1 - edge.a0) : 0.5;
   const x = first ? slot(first, beds.from.get(key)) : slot(last, beds.to.get(key));
   const y = last ? slot(last, beds.to.get(key)) : x;
-  const young = (last ? to : from).lie.tree;
-  const height = (n) => n.lie.tree.root.pos.y * n.lie.bed.k;
-  const k = first && last ? lerp(height(from), height(to), e) / young.root.pos.y : (last ?? first).k;
+  // The seedlings a move draws are the leafy ones (drawTurningPlots, season-move.js)
+  const young = ([last && to, first && from].find((n) => n && !dressOf(n.lie.tree)) || (last ? to : from)).lie.tree;
+  const height = (n) => restOf(n.lie.tree).trunk * n.lie.bed.k;
+  const k = first && last ? lerp(height(from), height(to), e) / restOf(young).trunk : (last ?? first).k;
   const seat = { group: key, a: lerp(plot.a0, plot.a1, lerp(x, y, e)), r: (plot.r0 + plot.r1) / 2, k };
   const foot = bedAt(seat.a, seat.r, 0);
   const t = changingGroup ? (e < 0.5 ? e * 2 : e * 2 - 1) : e;

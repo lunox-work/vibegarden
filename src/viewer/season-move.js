@@ -155,3 +155,60 @@ function drawTurningPlots(fs, now, px) {
   }
   ctx.globalAlpha = whole;
 }
+
+// ---------- An open plot from one season to another ---------------------------------------------
+// With a plot open its young trees turn, and the tree they left waits as it
+// is: each draws into its foot, its node with it, and the new season's grows
+// out there, as the plot goes to the size those need and the camera with it.
+// Turned again on the way, it carries on from what stands there
+let plotTurn = null;
+const plotTurnE = (now) => SEASON_EASE(clamp((now - plotTurn.t0) / SEASON_MS, 0, 1));
+// What is seen at e of it: the old tree or the new one, and how large
+const plotTurnLook = (e) => (e < 0.5 ? { m: plotTurn.from, k: plotTurn.k * (1 - smooth(0, 0.5, e)) } : { m: model, k: smooth(0.5, 1, e) });
+// From tree `old`, whose plot was drawn L a cell, to the one shown now
+function startPlotTurn(old, L) {
+  if (!SEASON_MS) { if (!userMovedCamera) Object.assign(cam, bedFit()); return; }
+  const now = moveStart(), seen = plotTurn ? plotTurnLook(plotTurnE(now)) : null, from = seen?.m === model ? old : seen?.m ?? old;
+  const goal = userMovedCamera ? null : bedFit();
+  plotTurn = { from, k: seen?.k ?? 1, L0: L, L1: bedOpen.grid.L, t0: now };
+  hidePointsNow();
+  app.dataset.nursery = "moving";
+  if (goal) flyTo(goal, SEASON_MS, SEASON_EASE);
+}
+// The open plot with its cells L wide: its fence and stones are laid again (fence.js)
+function plotCells(L) {
+  bedOpen.grid = { ...bedOpen.grid, L, sides: null };
+  bedOpen.plot = null;
+}
+function endPlotTurn() {
+  if (!plotTurn) return;
+  if (bedOpen?.grid) plotCells(plotTurn.L1);
+  plotTurn = null;
+  // Its nodes stay on from the turn's last frame, and its labels come back
+  if (bedOpen && !bedFx) { app.dataset.nursery = "open"; positionPoints(); showPoints(); }
+  treeNeedsPaint = true;
+}
+// Once a frame, before the plot is drawn: how large its cells are now
+function plotTurnTick(now) {
+  if (!plotTurn) return;
+  if (!bedOpen || now - plotTurn.t0 >= SEASON_MS) { endPlotTurn(); return; }
+  plotCells(lerp(plotTurn.L0, plotTurn.L1, plotTurnE(now)));
+}
+// Its young trees, back to front. draw: one tree, the model set to it
+function drawPlotTurn(now, draw) {
+  const e = plotTurnE(now), { m, k } = plotTurnLook(e), was = model, shown = pointsShown, grid = bedOpen.grid;
+  if (k < 0.02) return;
+  const { x, y, k: k0 } = cam, L = treeLayers(m);
+  const feet = new Map(grid.cells.map((c) => [c.path, gridAt(grid, (c.c + 0.5) * grid.L, (c.r + 0.5) * grid.L)]));
+  pointsShown = true;
+  try {
+    for (const f of [...L.growing].sort((a, b) => b.lie.foot.y - a.lie.foot.y)) {
+      const foot = f.lie.foot, to = feet.get(f.page.path) ?? foot;
+      for (const n of offUnder(f)) n.turn = { from: dressOf(plotTurn.from), to: dressOf(was), v: e };
+      cam.k = k0 * k; cam.x = foot.x - (to.x - x) / k; cam.y = foot.y - (to.y - y) / k;
+      model = L.each.get(f);
+      draw();
+      for (const n of offUnder(f)) n.turn = null;
+    }
+  } finally { model = was; pointsShown = shown; Object.assign(cam, { x, y, k: k0 }); worldTransform(); }
+}

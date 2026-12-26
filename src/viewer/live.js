@@ -64,7 +64,8 @@ function refreshTree({ from, camFrom, moved, growing, grew, rolesChanged }, runn
   model = buildModel(role);
   // A stone open whose saplings are planted on the tree meanwhile, or gone:
   // the whole tree again, at once (nursery.js)
-  const wasOpen = bedOpenOn(old), lost = wasOpen && !bedKeep(model);
+  const wasOpen = bedOpenOn(old), cell = wasOpen ? bedOpen.grid?.L : 0, lost = wasOpen && !bedKeep(model);
+  if (plotTurn && !lost) plotTurn.L1 = bedOpen.grid.L;
   if (wasOpen && !lost) bedPose(model, performance.now());
   layoutGarden();
   reshapeFx = null;
@@ -103,6 +104,7 @@ function refreshTree({ from, camFrom, moved, growing, grew, rolesChanged }, runn
   if (first) { growStart = freshStart(); camAnim = null; Object.assign(cam, treeView()); positionPoints(); return; }
   // A stone opening or closing, or open: the camera carries on, and the
   // tree takes its new shape where it lands
+  if (wasOpen && !lost && !bedFx && dressOf(old) !== dressOf(model)) startPlotTurn(old, cell);
   if (bedFx || (wasOpen && !lost)) { renderStones(); positionPoints({ decide: false }); treeNeedsPaint = true; return; }
   // Still growing: the camera glides on to fit the bigger tree, if it no
   // longer fits where the camera is going

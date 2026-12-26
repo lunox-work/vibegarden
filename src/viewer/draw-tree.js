@@ -43,6 +43,7 @@ function frame(now) {
     else if (pointsMoved) positionPoints({ decide: false });
   }
   pointsMoved = false;
+  plotTurnTick(now);
   // A stone's move in or out has landed (nursery.js)
   bedTick(now);
   if (mode === "tree" || treeNeedsPaint || cameraMoving || festiveMoving || !pointsShown || reshapeFx || (!reduceMotion && selFx)) {
@@ -96,7 +97,7 @@ function draw(now) {
   welcomeTick(now);
   showTurfNote();
   // Labels come in once the view has landed
-  if (!reshapeFx && !bedFx && front(now) >= model.maxArc && !pointsShown) showPoints();
+  if (!reshapeFx && !bedFx && !plotTurn && front(now) >= model.maxArc && !pointsShown) showPoints();
 }
 // On the garden's lawn the ground is seen from above, so no roots
 // show under it. Drawn in layers (drawTreeLayers, nursery.js), a pass may

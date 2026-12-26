@@ -54,7 +54,7 @@ let gustSize = 200, gustSpeed = 100;
 let windW = 0, windV = 0;
 
 function swayWanted() {
-  return !reduceMotion && !swayOff && mode === "tree" && pointsShown && !reshapeFx && !camAnim && !hotSec && !lit.size && !focusSec && !secFlash && !query && !selectedPage() && !trafficOn && front(performance.now()) >= model.maxArc && veinFront(performance.now()) === Infinity;
+  return !reduceMotion && !swayOff && !plotCrowded() && mode === "tree" && pointsShown && !reshapeFx && !camAnim && !hotSec && !lit.size && !focusSec && !secFlash && !query && !selectedPage() && !trafficOn && front(performance.now()) >= model.maxArc && veinFront(performance.now()) === Infinity;
 }
 
 // Smooth noise, 0 to 1, the same at the same place: what the air is made of

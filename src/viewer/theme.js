@@ -83,6 +83,8 @@ const PALETTE = {
   // A present's paper (festive.js): a deep green, a deep blue, a mustard and a teal, none pale
   gift0: ["#2f6a4e", "#3f8262"], gift1: ["#2f4b80", "#48679f"], gift2: ["#c9932e", "#d3a044"], gift3: ["#237a80", "#3b9299"],
   // A bauble (routes.js): its gold cap and thread, the shade and glint of its glass
+  // silver on the young firs, whose pages have no line to take a colour from
+  silver: ["#c3ccd2", "#b3bec6"],
   baubleCap: ["#c79a3a", "#e0bd62"], baubleShade: ["rgba(20,26,40,1)", "rgba(8,10,16,1)"], baubleGlint: ["rgba(255,255,255,1)", "rgba(255,255,255,1)"],
   star: ["#f0bf45", "#f6cf6a"], starShade: ["#cf9527", "#d59f3a"],
   // The earth a sapling comes up out of (ground.js), the side facing the

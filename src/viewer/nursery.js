@@ -235,6 +235,7 @@ function hidePointsNow() {
 function closeBed({ then = null } = {}) {
   if (!bedOpen) { then?.(); return; }
   if (bedFx?.dir < 0) { if (then) bedFx.then = then; return; }
+  endPlotTurn();
   setHotSection(null);
   clearRouteHover();
   focusSec = null;
@@ -274,6 +275,7 @@ function landBed(then) {
 // tree's buttons and trail itself (a live snapshot, live.js)
 function dropBed({ cam: back = false, quiet = false } = {}) {
   if (!bedOpen) return;
+  endPlotTurn();
   const was = back ? bedBackCam() : null, lens0 = bedOpen.lens0;
   bedOpen = null;
   bedFx = null;
@@ -591,11 +593,13 @@ function treeLayers(m) {
   const was = model;
   model = m;
   try { for (const n of m.branches) crownOf(n); } finally { model = was; }
-  const part = (keep) => ({ ...m, branches: m.branches.filter(keep), segments: m.segments.filter((s) => keep(s.node ?? s.owner)), ground: m.ground.filter(keep), crownMerge: null, layers: null });
+  const part = (keep) => ({ ...m, branches: m.branches.filter(keep), segments: m.segments.filter((s) => keep(s.node ?? s.owner)), ground: m.ground.filter(keep), crownMerge: null, stillArts: null, layers: null });
   const wooded = (t) => { t.allWood = new Path2D(); for (const n of t.branches) if (n.secPath) t.allWood.addPath(n.secPath); return t; };
-  const opened = up.size ? wooded({ ...part((n) => up.has(n)), fir: null, plum: 0 }) : null;
+  // Of the season they were grown in, which a move changes halfway
+  const dress = growing[0] ? { fir: growing[0].lie.tree.fir, plum: growing[0].lie.tree.plum } : null;
+  const opened = up.size ? wooded({ ...part((n) => up.has(n)), ...dress }) : null;
   // Each young tree alone too, to push up out of the ground at its own foot
-  const each = new Map(growing.map((f) => { const own = new Set(offUnder(f)); return [f, wooded({ ...part((n) => own.has(n)), fir: null, plum: 0 })]; }));
+  const each = new Map(growing.map((f) => { const own = new Set(offUnder(f)); return [f, wooded({ ...part((n) => own.has(n)), ...dress })]; }));
   return (m.layers = { key, main: part((n) => !rest.has(n) && !up.has(n)), up: opened, each, back, front, growing });
 }
 // The tree without what lies on the ground or stands by the trunk: its
@@ -611,7 +615,7 @@ function standingTree(m) {
     model = m;
     try { for (const n of m.branches) crownOf(n); } finally { model = was; }
     const keep = (n) => !groundRootOf(n, m.info);
-    part = { ...m, branches: m.branches.filter(keep), segments: m.segments.filter((s) => keep(s.node ?? s.owner)), ground: [], crownMerge: null, layers: null, standing: null };
+    part = { ...m, branches: m.branches.filter(keep), segments: m.segments.filter((s) => keep(s.node ?? s.owner)), ground: [], crownMerge: null, stillArts: null, layers: null, standing: null };
     part.allWood = new Path2D();
     for (const n of part.branches) if (n.secPath) part.allWood.addPath(n.secPath);
   }
@@ -761,7 +765,8 @@ function drawTreeLayers(now, m, inGarden) {
     drawBurrowHole(F, h * 0.24, seed.down, true, px);
     drawSoilSpray(F, h * 0.5, seed.age, `burrow:seed:${f.page.path}`, 12, BURROW.seed[1] - BURROW.seed[0], px);
   }
-  if (rises.length && rises.every((o) => o.t >= 1)) {
+  if (plotTurn && rises.every((o) => o.t >= 1)) drawPlotTurn(now, () => drawTree(now, { ...rest, marks: true }));
+  else if (rises.length && rises.every((o) => o.t >= 1)) {
     try {
       model = L.up;
       drawTree(now, { ...rest, marks: !bedFx, quiet: !!bedFx });

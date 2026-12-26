@@ -169,15 +169,15 @@ test("the tree moves between all three with every page on it, and the people kee
 });
 
 test("one season's tree turns into another a little at a time, and back again from where it is", async (t) => {
-  const { page, errors, star, flower } = await gardenOn(t, "2026-12-25", { reducedMotion: "no-preference", file: "plots.html" });
+  const { page, errors, flower } = await gardenOn(t, "2026-12-25", { reducedMotion: "no-preference", file: "plots.html" });
   // Between a plum and a fir: how much of each tree's leaves, wood and nodes shows
   await flower.click();
   await page.waitForFunction(() => !vibegardenTest.reshaping);
-  await star.click();
-  const seen = await page.evaluate(() => Array.from({ length: 49 }, (_, i) => {
+  // Pressed and looked at in one go: the move is over in half a second
+  const seen = await page.evaluate(() => (document.getElementById("festive").click(), Array.from({ length: 49 }, (_, i) => {
     const m = vibegardenTest.moveFrame((i + 1) / 50), open = (x) => x.branches.reduce((s, n) => s + x.foliage.get(n).leaves, 0) / x.branches.length;
     return { fir: open(m), plum: open(m.twin), wood: Math.max(m.foliage.veil, m.twin.foliage.veil), apex: m.fir.apex, turned: m.branches.reduce((s, n) => s + n.turn.v, 0) / m.branches.length };
-  }));
+  })));
   for (let i = 1; i < seen.length; i++) for (const k of ["fir", "plum", "turned"]) assert.ok(Math.abs(seen[i][k] - seen[i - 1][k]) < 0.12, `${k} jumps at ${i}: ${seen[i - 1][k]} to ${seen[i][k]}`);
   assert.ok(seen[0].plum > 0.95 && seen[0].fir < 0.05 && seen.at(-1).plum < 0.05 && seen.at(-1).fir > 0.95, JSON.stringify([seen[0], seen.at(-1)]));
   assert.ok(seen.every((s) => s.fir + s.plum > 0.6 && s.wood === 1), "the tree never stands bare");
@@ -190,5 +190,34 @@ test("one season's tree turns into another a little at a time, and back again fr
     await page.waitForFunction(() => !vibegardenTest.reshaping);
     assert.equal(await kind(page), tree, ids.join(", "));
   }
+  assert.deepEqual(errors, []);
+});
+
+test("an open plot's young trees are the season's, at rest the ingots and presents where they were, and a switch turns them", async (t) => {
+  const { page, errors, star, flower } = await gardenOn(t, "2026-12-25", { reducedMotion: "no-preference", file: "plots.html" });
+  const trees = () => page.evaluate(() => vibegardenTest.model.ground.filter((f) => f.lie.bed?.group === vibegardenTest.bedOpen?.key).map((f) => (f.lie.tree.fir ? "fir" : f.lie.tree.plum ? "plum" : "leafy")));
+  const seats = () => page.evaluate(() => vibegardenTest.model.ground.filter((f) => f.lie.bed).map((f) => [f.page.path, f.lie.bed.group, ...[f.lie.foot.x, f.lie.foot.y, f.lie.bed.k].map((v) => +v.toFixed(3))]));
+  const settled = async (tree) => { await page.waitForFunction(() => !vibegardenTest.reshaping && document.querySelector(".app").dataset.nursery !== "moving"); assert.equal(await kind(page), tree); };
+  await settled("fir");
+  const fir = await seats();
+  await star.click(); await settled("leafy");
+  assert.deepEqual(await seats(), fir, "a plot rests in the same place, at the same size, in every season");
+  await flower.click(); await settled("plum");
+  assert.deepEqual(await seats(), fir);
+  const key = await page.evaluate(() => { const g = vibegardenTest.model.gifts.find((g) => g.fs.length > 1); vibegardenTest.openBed(g.key); return g.key; });
+  await page.waitForFunction(() => vibegardenTest.bedOpen && !vibegardenTest.bedMoving);
+  assert.ok((await trees()).length > 1 && (await trees()).every((k) => k === "plum"), `${await trees()}`);
+  // Turned with the plot open, twice on the way too: it stays open, its trees the new season's
+  await star.click();
+  await settled("fir");
+  assert.ok((await trees()).every((k) => k === "fir"), `${await trees()}`);
+  await page.evaluate(async () => { for (const id of ["festiveNewYear", "festive", "festive"]) { document.getElementById(id).click(); await new Promise((r) => setTimeout(r, 200)); } });
+  await settled("leafy");
+  assert.ok((await trees()).every((k) => k === "leafy"), `${await trees()}`);
+  await flower.click(); await settled("plum");
+  assert.equal(await page.evaluate(() => vibegardenTest.bedOpen?.key), key);
+  // Each page is under its pocket, hung from its young tree
+  const at = await page.evaluate(() => { const f = vibegardenTest.model.ground.find((f) => f.lie.bed?.group === vibegardenTest.bedOpen.key), p = vibegardenTest.nodeOnScreen(f), end = vibegardenTest.toScreen(f.pos.x, f.pos.y); return { x: p.x, y: p.y, drop: p.y - end.y, path: f.page.path, hit: vibegardenTest.nodeAt(p.x, p.y)?.page.path }; });
+  assert.ok(at.drop > 8 && at.hit === at.path, JSON.stringify(at));
   assert.deepEqual(errors, []);
 });

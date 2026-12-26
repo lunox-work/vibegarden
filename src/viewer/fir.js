@@ -7,7 +7,7 @@
 // a picture is in needles, a pending one is a bare bough. model.js grows the
 // wood from the places given here; leaves.js draws the needles as it draws
 // leaves, so they grow, mute and sway the same way. The young trees of an
-// open plot stay as they are
+// open plot are small firs, grown the same way
 // How much of the pole one page at the end of a bough takes, the point above
 // them all, and how wide the foot is, as a share of the height
 const FIR_STEP = 36, FIR_POINT = 84, FIR_WIDE = 0.44;
@@ -25,7 +25,8 @@ const firHalf = (f, y) => f.wide * clamp(1 - (y - f.foot) / (f.apex - f.foot), 0
 // the pole as tall as the pages on it, on whichever side stands lower, the
 // biggest first, so big sections are the wide boughs at the foot. attach:
 // the height it leaves the pole at
-function layFir(R, onTree) {
+// young: a young tree's, whose skirts hang low enough to hide its trunk
+function layFir(R, onTree, young = false) {
   const byWeight = (a, b) => b.span - a.span || a.page.path.localeCompare(b.page.path);
   const side = { "-1": 0, 1: 0 }, boughs = [], poles = [];
   (function climb(n) {
@@ -47,7 +48,7 @@ function layFir(R, onTree) {
     for (const s of [-1, 1]) side[s] = Math.max(side[s], lead.unit - 0.2);
     climb(lead);
   })(R);
-  const units = Math.max(side[-1], side[1], 3.4), foot = R.pos.y + 16;
+  const units = Math.max(side[-1], side[1], 3.4), foot = young ? Math.min(R.pos.y - 14, 46) : R.pos.y + 16;
   const f = { foot, apex: foot + units * FIR_STEP + FIR_POINT, wide: 0 };
   f.wide = (f.apex - foot) * FIR_WIDE;
   const heightOf = (u) => foot + 14 + u * FIR_STEP;
@@ -132,7 +133,7 @@ function firCrown(n, was) {
   if (n === model.root && f) {
     // Bigger sprays on a very tall fir, which is drawn small: fewer to draw,
     // and still needles to the eye
-    const H = f.apex - f.foot, K = F * clamp(H / (560 * F), 1, 1.9), tiers = was?.skirts?.tiers ?? clamp(Math.round(H / (50 * K)), 5, 12);
+    const H = f.apex - f.foot, K = F * (model.sapling ? 1.5 : clamp(H / (560 * F), 1, 1.9)), tiers = was?.skirts?.tiers ?? clamp(Math.round(H / (50 * K)), 5, 12);
       // A move's frames keep the tiers and fronds of the tree they are of, however tall it stands in them
       const skirts = was?.skirts ?? (plan.skirts = { tiers, rows: [], fronds: [] });
       let row = 0;

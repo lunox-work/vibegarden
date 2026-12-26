@@ -7,7 +7,7 @@
 // unchanged: a page with a picture is in flower, a pending one is a bare
 // branch. The blossom is the page's own leaves turned (crownOf, leaves.js),
 // so it grows, mutes, sways and moves with the wood as they do. The young
-// trees of an open plot stay leafy. m.plum: how far tree m is one, 0 to 1,
+// trees of an open plot are small plums. m.plum: how far tree m is one, 0 to 1,
 // in between only in a move (reshape.js)
 // Of a page's leaves, the share that turn into flowers and into buds; the
 // rest fall, since a plum in flower has no leaves and shows its branches
@@ -53,6 +53,35 @@ function layPlum(R, crown, k, place) {
   // Straight out of the ground, so its foot sits level, then over and back
   R.c1 = bent(R.c1, 0.03, 0.46); R.c2 = bent(R.c2, -0.44, 0.6); R.endDir = unitV(0.42 * k, 1);
   R.len = R.arc1 = curveLen({ from: R.from, c1: R.c1, c2: R.c2, to: R.pos });
+}
+
+// The boughs of a young plum of an open plot, on its first page's trunk: a
+// few long ones that part below its top, bow and turn up, with shoots off
+// both sides, so a tree of one page has a crown to flower on. One with
+// more pages has theirs
+function youngBoughs(n, F, twigs, clumps, groups) {
+  const s = n.segment, rnd = mulberry32(hash(`${n.page.path}:boughs`)), count = 6;
+  const twig = (from, d, bow, len, r0, at, g) => {
+    // Out the way it leaves, then up to the light
+    const e = unitV(d.x * 0.8, d.y + 0.5), mid = { x: from.x + d.x * len * 0.5 + d.y * bow, y: from.y + d.y * len * 0.5 - d.x * bow };
+    const to = { x: mid.x + e.x * len * 0.5, y: mid.y + e.y * len * 0.5 };
+    const w = { from, c1: { x: from.x + d.x * len * 0.3 + d.y * bow, y: from.y + d.y * len * 0.3 - d.x * bow }, c2: { x: to.x - e.x * len * 0.3, y: to.y - e.y * len * 0.3 }, to, r0, r1: r0 * 0.3, len, at, g };
+    twigs.push(w);
+    return { w, e };
+  };
+  for (let i = 0; i < count; i++) {
+    // Round from one side to the other, the crown swept a little to the right
+    const u = (i / (count - 1)) * 2 - 1, a = u * 1.36 + 0.1 + (rnd() - 0.5) * 0.24, t = 0.84 - Math.abs(u) * 0.3 * (0.7 + rnd() * 0.3);
+    const from = bez(s, t), d = { x: Math.sin(a), y: Math.cos(a) }, len = (50 + rnd() * 14) * (1 + 0.14 * u) * F * 1.35, at = s.arc0 + t * s.len;
+    const g = groups.push({ x: from.x, y: from.y, dx: d.x * len, dy: d.y * len }) - 1;
+    const { w, e } = twig(from, d, (rnd() - 0.5) * len * 0.22, len, Math.min(radAt(s, t) * 0.62, 2.2), at, g);
+    clumps.push({ x: w.to.x + e.x * 4 * F, y: w.to.y + e.y * 4 * F, r: 19 * F, dir: e, at: at + len, on: w, span: 0.4, g });
+    for (let j = 0; j < 3; j++) {
+      const v = 0.36 + j * 0.2, side = (i + j) % 2 ? 1 : -1, p = bez(w, v), o = turn(bezTan(w, v), side * (0.7 + rnd() * 0.3)), l = len * (0.42 - j * 0.07);
+      const { w: q, e: f } = twig(p, o, 0, l, w.r0 * 0.5, at + len * v, g);
+      clumps.push({ x: q.to.x + f.x * 3 * F, y: q.to.y + f.y * 3 * F, r: 15 * F, dir: f, at: at + len * v + l, on: q, span: 0.5, g });
+    }
+  }
 }
 
 // Turns a page's leaves into blossom, k of the way, each in a moment of its

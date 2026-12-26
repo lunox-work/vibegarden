@@ -131,36 +131,53 @@ function softDot(name) {
 // much of them shows
 function drawFestive(now, growth) {
   if (!model.fir) return;
-  // The open plot's young trees and what lies on the ground go undressed
+  const young = model.branches.filter((n) => n.sapRoot && inOpenBed(n));
+  if (young.length) { for (const n of young) drawYoungFestive(n, now, growth); ctx.globalAlpha = 1; return; }
+  // What lies on the ground goes undressed
   const standing = model.branches.filter((n) => n.segment && !groundRootOf(n));
   if (!standing.length) return;
   const F = crownScale(model), glow = softDot("lightGlow"), core = Math.max(1.7 * F, crownLight(model).r * 0.0035), R = core * 5.3;
-  const shows = (n) => crownAlpha(n) * (growth?.get(n)?.leaves ?? 1);
-  if (lightsK) for (const n of standing) {
-    const a = lightsK * shows(n) * smooth(0.5, 1, n.leafG ?? 0);
-    if (a <= 0.02) continue;
-    for (const { sprig, own } of lightsOf(n, F)) {
-      // Where the air has its sprig (sway.js), or at rest
-      const x = n.sway ? sprig.at_[4] : sprig.to.x, y = n.sway ? sprig.at_[5] : sprig.to.y;
-      // Its glow brightens and dims slowly, in its own time
-      const lit = reduceMotion ? 0.85 : 0.78 + 0.22 * Math.sin((now / 1000) * (0.7 + 0.7 * own) + own * TAU);
-      ctx.globalAlpha = a * lit;
-      ctx.drawImage(glow, x - R, y - R, R * 2, R * 2);
-      ctx.globalAlpha = a;
-      ctx.fillStyle = col("lightCore");
-      ctx.beginPath(); ctx.arc(x, y, core, 0, TAU); ctx.fill();
-    }
-  }
-  drawStar(F, glow, growth);
+  if (lightsK) for (const n of standing) drawLights(n, lightsOf(n, F), now, growth, glow, core, R);
+  drawStar(model.root, { x: 0, y: model.fir.apex }, Math.max(13 * F, crownLight(model).r * 0.03), glow, growth);
   ctx.globalAlpha = 1;
+}
+// The same on a young fir of an open plot (n: its first page): its own star
+// and a few lights on its skirts
+const YOUNG_LIGHTS = 7;
+function drawYoungFestive(n, now, growth) {
+  const { tree, scale: k, foot } = n.lie, c = crownOf(n), glow = softDot("lightGlow");
+  if (!tree.fir) return;
+  if (!c.lights) {
+    const rnd = mulberry32(hash(`${n.page.path}:lights`)), rims = c.sprigs.filter((sp) => sp.skirt && Math.hypot(sp.to.x - n.pos.x, sp.to.y - n.pos.y) > 24 * k);
+    c.lights = rims.length ? Array.from({ length: YOUNG_LIGHTS }, (_, i) => ({ sprig: rims[Math.floor(((i + rnd()) / YOUNG_LIGHTS) * rims.length)], own: rnd() })) : [];
+  }
+  const core = 2.4 * k;
+  if (lightsK) drawLights(n, c.lights, now, growth, glow, core, core * 5.3);
+  drawStar(n, { x: foot.x, y: foot.y + tree.fir.apex * k }, 17 * k, glow, growth);
+}
+function drawLights(n, lights, now, growth, glow, core, R) {
+  const a = lightsK * crownAlpha(n) * (growth?.get(n)?.leaves ?? 1) * smooth(0.5, 1, n.leafG ?? 0);
+  if (a <= 0.02) return;
+  for (const { sprig, own } of lights) {
+    // Where the air has its sprig (sway.js), or at rest
+    const x = n.sway ? sprig.at_[4] : sprig.to.x, y = n.sway ? sprig.at_[5] : sprig.to.y;
+    // Its glow brightens and dims slowly, in its own time
+    const lit = reduceMotion ? 0.85 : 0.78 + 0.22 * Math.sin((now / 1000) * (0.7 + 0.7 * own) + own * TAU);
+    ctx.globalAlpha = a * lit;
+    ctx.drawImage(glow, x - R, y - R, R * 2, R * 2);
+    ctx.globalAlpha = a;
+    ctx.fillStyle = col("lightCore");
+    ctx.beginPath(); ctx.arc(x, y, core, 0, TAU); ctx.fill();
+  }
 }
 
 // The star, a part of the fir's point: its size is the tree's own, whatever
 // the zoom; it opens as the needles under it do, and mutes and stands still
 // with them (the skirts, leaves.js), so it never moves apart from the tree
-function drawStar(F, glow, growth) {
-  const n = model.root, open = clamp((Math.min(n.leafG ?? 0, growth?.get(n)?.leaves ?? 1) - 0.7) / 0.3, 0, 1);
-  const R = Math.max(13 * F, crownLight(model).r * 0.03), p = { x: 0, y: model.fir.apex + R * 0.28 };
+// n: the page that carries it, R: its size, tip: the fir's point
+function drawStar(n, tip, R, glow, growth) {
+  const open = clamp((Math.min(n.leafG ?? 0, growth?.get(n)?.leaves ?? 1) - 0.7) / 0.3, 0, 1);
+  const p = { x: tip.x, y: tip.y + R * 0.28 };
   const r = R * leafOpen(open), a = clamp(open * 3, 0, 1) * crownAlpha(n);
   if (!open || r <= 0 || a <= 0.02) return;
   ctx.globalAlpha = a * 0.7;
@@ -300,7 +317,7 @@ const GIFT_WRAPS = [["gift0", "knit0"], ["gift1", "knit1"], ["gift2", "knit1"], 
 // is drawn
 function giftsOf(m, dress = festive) {
   if (dress === festive && m.gifts) return m.gifts;
-  const by = new Map(), tallOf = (k) => Math.hypot(k.pos.x - k.lie.foot.x, k.pos.y - k.lie.foot.y);
+  const by = new Map(), tallOf = (k) => (k.lie.tree ? restOf(k.lie.tree).trunk * k.lie.scale : Math.hypot(k.pos.x - k.lie.foot.x, k.pos.y - k.lie.foot.y));
   for (const k of m.ground) {
     if (k.lie?.kind !== "sapling") continue;
     const key = k.lie.bed?.group ?? k.page.id;

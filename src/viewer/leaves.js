@@ -199,6 +199,12 @@ function crownOf(n) {
     for (let i = c0; i < clumps.length; i++) clumps[i].piece = p;
     p.leaf = 0;
   }
+  // A young plum of one page has boughs of its own (plum.js)
+  if (model.sapling && model.plum && n === model.root && !n.kids.length) {
+    const c0 = clumps.length, piece = plan.pieces[0];
+    youngBoughs(n, F, twigs, clumps, groups);
+    for (let i = c0; i < clumps.length; i++) clumps[i].piece = piece;
+  }
   // On a fallen branch they lie in the grass, not up in the air (ground.js)
   const lying = groundRootOf(n)?.lie;
   if (lying?.kind === "fallen") lieInGrass(twigs, clumps, groups, lying.rest ? -Infinity : undefined);
@@ -652,6 +658,42 @@ function groupPaths(c) {
   return (c.groupPaths = paths);
 }
 
+// Leaves that hold still, painted once for the view and shown as a picture
+// until it changes: a fir's needles, and the blossom of a plot of many young
+// plums, are thousands of shapes, too many to fill every frame. In a view's
+// first frame, and so all through a camera move, they are painted as they are
+function stillArt(slot, pages, paint) {
+  const arts = (model.stillArts ??= {}), a = (arts[slot] ??= {}), view = [cam.x, cam.y, cam.k, W, H, DPR, paletteV].join();
+  if (a.view !== view) { a.view = view; a.key = null; paint(); return; }
+  const key = pages.map((n) => n.page.id).join("\n");
+  if (a.key !== key) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const n of pages) for (const l of crownOf(n).leaves) { x0 = Math.min(x0, l[0] - l[4] * 1.2); x1 = Math.max(x1, l[0] + l[4] * 1.2); y0 = Math.min(y0, l[1] - l[4] * 1.2); y1 = Math.max(y1, l[1] + l[4] * 1.2); }
+    const p = toScreen(x0, y1), q = toScreen(x1, y0);
+    a.x = Math.max(0, Math.floor(p.x * DPR) - 1); a.y = Math.max(0, Math.floor(p.y * DPR) - 1);
+    const wide = Math.min(Math.ceil(W * DPR), Math.ceil(q.x * DPR) + 1) - a.x, tall = Math.min(Math.ceil(H * DPR), Math.ceil(q.y * DPR) + 1) - a.y;
+    a.key = key;
+    a.art = wide > 0 && tall > 0 ? a.art ?? document.createElement("canvas") : null;
+    if (a.art) {
+      a.art.width = wide; a.art.height = tall;
+      const shown = ctx;
+      ctx = a.art.getContext("2d");
+      try { ctx.setTransform(cam.k * DPR, 0, 0, -cam.k * DPR, (W / 2 - cam.x * cam.k) * DPR - a.x, (H / 2 + cam.y * cam.k) * DPR - a.y); paint(); } finally { ctx = shown; }
+    }
+  }
+  if (!a.art) return;
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.drawImage(a.art, a.x, a.y);
+  ctx.restore();
+}
+// Whether the open plot has more young trees in season than can sway: they
+// stand still (sway.js)
+const PLOT_CROWD = 8;
+const plotCrowded = () => !!festive && bedOpenOn(model) && bedOpen.ids.size > PLOT_CROWD;
+// The pages that carry a fir's skirts: Home, or, in an open plot, the first
+// page of each young tree
+const firRoots = () => model.branches.filter((n) => n === model.root || (n.sapRoot && inOpenBed(n)));
 // One layer of leaves. Pages in full leaf are filled together, a green at
 // a time, so the lit leaves of one page lie over the shaded leaves of the
 // next whether the tree is still or swaying; a page growing or muted is
@@ -660,10 +702,10 @@ function drawLeafLayer(back, growth) {
   const still = [], moving = [];
   // A fir's skirts hang on its pole, which hardly moves: once grown they are
   // drawn first and from one kept shape, however the rest sways
-  const skirts = model.fir && !growth && model.root.leafG >= 1 && crownAlpha(model.root) === 1 ? model.root : null;
-  if (skirts) fillTones(fullLeaves(crownOf(skirts), back));
+  const skirts = model.fir && !growth ? firRoots().filter((n) => n.leafG >= 1 && crownAlpha(n) === 1) : [];
+  if (skirts.length) stillArt(back ? "skirtsBack" : "skirts", skirts, () => { for (const n of skirts) fillTones(fullLeaves(crownOf(n), back)); });
   for (const n of model.branches) {
-    if (n === skirts) continue;
+    if (skirts.includes(n)) continue;
     const stage = growth?.get(n), c = crownOf(n);
     const g = stage ? Math.min(n.leafG ?? 0, stage.leaves) : n.leafG;
     const o = stage ? 0 : n.leafO, lead = !stage && n.leafLead;
@@ -683,7 +725,8 @@ function drawLeafLayer(back, growth) {
     if (g < 1 && (o > 0 || lead)) strokeLines(leafLines(c.leaves, back, g, o, n.leafPhase, pose, lead), a);
   }
   ctx.globalAlpha = 1;
-  fillTones(merged(back ? "back" : "front", still, (ps) => mergePaths(ps.map((n) => fullLeaves(crownOf(n), back)))));
+  const rested = () => fillTones(merged(back ? "back" : "front", still, (ps) => mergePaths(ps.map((n) => fullLeaves(crownOf(n), back)))));
+  if (still.length && plotCrowded()) stillArt(back ? "restBack" : "rest", still, rested); else rested();
   if (moving.length) {
     const paths = Array.from({ length: LEAF_PATHS }, () => null);
     for (const n of moving) leafPaths(crownOf(n).leaves, back, 1, leafPose(n), paths);

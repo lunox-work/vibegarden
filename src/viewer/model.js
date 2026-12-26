@@ -164,11 +164,13 @@ const TALL = 1.3;
 function buildModel(roleName, shape = null) {
   return buildTree(roleName, shape, null, true);
 }
+const YOUNG_TRUNK = { christmas: 104, newYear: 128 };
 // The whole tree
 const treeModel = () => model;
 
 // only: a sapling's pages alone ({ id, ids }), grown as a young tree of
-// their own with its first page as the trunk and nothing on its ground
+// their own with its first page as the trunk and nothing on its ground;
+// plain: the ordinary leafy one, whatever the season
 function buildTree(roleName, shape = null, only = null, whole = false) {
   const salt = "";
   const mix = shape?.mix ?? { from: salt, to: salt, e: 1 };
@@ -277,7 +279,9 @@ function buildTree(roleName, shape = null, only = null, whole = false) {
   (function span(n) { for (const k of n.kids) span(k); const ks = onTree(n); n.span = ks.length ? ks.reduce((s, k) => s + k.span, 0) : 1; return n.span; })(R);
   const A = clamp(0.4 + 0.1 * R.span, 0.7, 1.05);
   const crown = Math.max(120, (R.span * 28) / (2 * A));
-  const trunkLen = shape ? shape.pos.get(R.page.id).y : clamp(crown * 0.36, 56, 100);
+  // A young tree of one page is all trunk: taller in season, to carry its fir or its boughs of blossom
+  const dressed = !!only && !only.plain && !!festive;
+  const trunkLen = shape ? shape.pos.get(R.page.id).y : dressed && !R.kids.length ? YOUNG_TRUNK[festive] : clamp(crown * 0.36, 56, 100);
   // Its lean is a plum's alone (layPlum, plum.js)
   R.pos = { x: shape ? shape.pos.get(R.page.id).x : 0, y: trunkLen }; R.angle = 0; R.theta = 0; R.depth = 0;
   // The trunk rises straight out of the ground, so its foot sits level, then
@@ -286,11 +290,11 @@ function buildTree(roleName, shape = null, only = null, whole = false) {
   R.len = curveLen({ from: R.from, c1: R.c1, c2: R.c2, to: R.pos }); R.arc0 = 0; R.arc1 = R.len; R.limbs = [];
   // The crown spreads from the first fork, a little wider than it is tall
   const O = R.pos;
-  // At Christmas the tree is a fir (fir.js); a sapling's own tree never is.
+  // At Christmas the tree is a fir (fir.js), and so is a sapling's own tree.
   // In a move it is the one it is leaving, then the one it is becoming
-  const fir = shape ? shape.fir : festive === "christmas" && !only ? layFir(R, onTree) : null;
+  const fir = shape ? shape.fir : festive === "christmas" && !only?.plain ? layFir(R, onTree, !!only) : null;
   // At Chinese New Year it is a plum (plum.js), all of it or, in a move, so far
-  const plum = shape ? shape.plum ?? 0 : festive === "newYear" && !only ? 1 : 0;
+  const plum = shape ? shape.plum ?? 0 : festive === "newYear" && !only?.plain ? 1 : 0;
   if (shape && fir) for (const n of info.values()) { n.pole = n === R || shape.pole.has(n.page.id); n.attach = shape.attach.get(n.page.id) ?? null; }
   if (shape) (function place(n) { for (const k of n.kids) { k.depth = n.depth + 1; k.theta = shape.theta.get(k.page.id); k.pos = shape.pos.get(k.page.id); place(k); } })(R);
   const fan = (n, a0, a1, all = n.kids) => {
@@ -504,7 +508,13 @@ function buildTree(roleName, shape = null, only = null, whole = false) {
   breakOff(R);
   // Then down onto the ground beneath the crown, a sapling grown as a tree
   // of its own first so it can be planted small
-  if (!shape) for (const n of info.values()) if (n.off === "sapling") n.young = buildTree(roleName, null, { id: n.page.id, ids: new Set(offUnder(n).map((k) => k.page.id)) }, whole);
+  if (!shape) for (const n of info.values()) if (n.off === "sapling") {
+    const own = { id: n.page.id, ids: new Set(offUnder(n).map((k) => k.page.id)) };
+    n.young = buildTree(roleName, null, own, whole);
+    // In season it rests as it would on any day, so its plot keeps its place
+    // and its present or ingot its size (restOf, ground.js)
+    if (festive) n.young.rest = restOf(buildTree(roleName, null, { ...own, plain: true }, whole));
+  }
   // In a move, what is left of the way each stem and limb was bent before it
   // began, and what there is so far of the way it will be (reshape.js)
   shape?.settle?.(info, limbs);
@@ -582,7 +592,7 @@ function buildTree(roleName, shape = null, only = null, whole = false) {
   const m = { empty: false, role: roleName, whole, salt, all, byId, pages, info, linksFrom, root: R, branches, segments, roots, maxArc, rMax, ground, bed: shape ? shape.bed ?? null : ground.bed ?? null, sapling: only ? { id: root.id } : null, fir, plum };
   // Room round the tips for the leaves (leaves.js), which reach further on a
   // bigger crown
-  const pad = 40 * Math.max(1, crownScale(m));
+  const pad = dressed && plum && !R.kids.length ? 76 : 40 * Math.max(1, crownScale(m));
   // A sapling by the trunk keeps its own young tree's room, drawn small
   // (ground.js), never the main crown's
   for (const n of branches) {
