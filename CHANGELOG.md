@@ -4,6 +4,7 @@ What changed in each release of the [`vibegarden`](https://www.npmjs.com/package
 
 ## Unreleased
 
+- **Your coding agent writes down what it changes.** `vibegarden init` leaves a short note in `AGENTS.md` (and for Claude Code, Replit and Bolt where they look) that asks for a small file with each change, and **Changes** shows its lines under **From your agent’s note**, beside what the garden finds in the code by itself. A line whose code isn't in the change is left out. It holds for changes made from now on: run `vibegarden init` again in an app that has Vibegarden. `"changes": "deterministic"` in your settings goes by the code alone.
 - **Chinese New Year has a tree of its own:** a plum in flower, its trunk winding and its crown swept to one side, with a red pocket marked 福 for each page and a gold ingot for each group of helper pages. It comes by itself two weeks before the day and stays until the Lantern Festival. Its lantern switch stands beside the Christmas star from December, so you can have either.
 - **The tree turns from one season's into another's** instead of swapping halfway: a fir rises out of the leaves from the foot up, leaves close and open again as blossom, and nodes, presents and ingots shrink away and grow in. Switch back on the way and it turns back from where it is.
 - **Helper pages dress for the season too:** open a present and its pages stand on small firs, each with a star, lights and silver baubles; open an ingot and they are small plums in flower, hung with red pockets.

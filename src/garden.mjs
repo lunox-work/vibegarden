@@ -75,6 +75,7 @@ import { firstLine, isLocalUrl, listed, writeWhole } from "./util.mjs";
 import { syncArchive } from "./archive.mjs";
 import { saveWorking } from "./working-tree.mjs";
 import { buildChanges, changesForGraph, writeChanges } from "./changes.mjs";
+import { isNote } from "./change-notes.mjs";
 import { createPageHistories } from "./page-history.mjs";
 import { promptsPrint } from "./transcripts.mjs";
 import { NO_LOG, createWorkLog } from "./work-log.mjs";
@@ -2036,7 +2037,9 @@ export function createGarden({
         if (ignored.size) log(`files git ignores, not read again: ${listed([...ignored])}`);
         if (!files.length) continue;
         work.settings = files.some((f) => SETTINGS_FILE.test(f));
-        work.code = files.some((f) => !SETTINGS_FILE.test(f));
+        work.code = files.some((f) => !SETTINGS_FILE.test(f) && !isNote(f));
+        // An agent's note is read with the history (workingSoon), and changes no page
+        if (!work.settings && !work.code) continue;
         const tl = timeline, gen = generation, allowed = [];
         // A dev sign-in set or changed is tried in a pass of its own
         const devWas = JSON.stringify(settings.devSignin ?? null);

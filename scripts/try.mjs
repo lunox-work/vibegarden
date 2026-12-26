@@ -220,7 +220,9 @@ check(installed === source.version, `installed vibegarden ${source.version}`, in
 // A range, or the exact version where pnpm 12 holds back one published moments ago
 check(Boolean(JSON.parse(readText("package.json")).devDependencies?.vibegarden), "package.json has vibegarden as a devDependency");
 check(readText("vite.config.ts").includes("vibegarden"), "vite.config.ts has the plugin");
-check(!readText("AGENTS.md").includes("<!-- vibegarden:start -->"), "AGENTS.md is left alone");
+// A published version from before the notes writes none
+if (!published) check(readText("AGENTS.md").includes("<!-- vibegarden:changes:start -->"), "AGENTS.md asks the coding agent to write down its changes");
+check(!readText("AGENTS.md").includes("<!-- vibegarden:start -->"), "AGENTS.md has no note of 0.5.0's");
 check(/bin\/hook\.mjs\\" turn-start/.test(readText(".claude/settings.json")) && /bin\/hook\.mjs\\" turn-end/.test(readText(".claude/settings.json")), ".claude/settings.json has the Claude Code hook");
 
 step("Starting the app's own dev server, against the lab's stand-in backend");

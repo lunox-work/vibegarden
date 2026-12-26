@@ -9,6 +9,8 @@
 // otherwise it changes nothing at all, prints the lines to add and exits 0.
 // It also writes the Claude Code hook (claudeHooks) in the repository's
 // .claude/settings.json; --no-hook leaves it out, or takes it out.
+// It leaves the coding agent a few lines in AGENTS.md (agentWrites): to write
+// down what it changes, which Changes shows.
 // Run again, it changes nothing.
 //
 // A bare `vibegarden` a person runs at a terminal runs it by itself the
@@ -34,8 +36,11 @@ import { createRequire } from "node:module";
 import { delimiter, dirname, join, relative, resolve, sep } from "node:path";
 import { lastLines, runQuietly, stillInstalling, whyStopped, wontStart } from "./optional.mjs";
 import ts from "typescript";
+import { instructionWrites } from "./agent-instruction.mjs";
+import { NOTES_FOLDER } from "./change-notes.mjs";
 import { findApp } from "./routes/detect.mjs";
-import { LOCKFILES, VITE_CONFIGS, appLocation, markSetUp, wasSetUp } from "./suite-paths.mjs";
+import { LOCKFILES, VITE_CONFIGS, appLocation, markSetUp, suitePaths, wasSetUp } from "./suite-paths.mjs";
+import { loadSettings } from "./settings.mjs";
 import { exists, firstLine } from "./util.mjs";
 
 const INIT_USAGE = "vibegarden init [<app folder>] [--preview] [--no-open] [--no-hook] [--once]";
@@ -66,19 +71,11 @@ const optionalText = (path) => readFile(path, "utf8").catch((error) => {
 
 // What Vibegarden 0.5.0's init wrote for before and after, set aside on
 // 2026-12-12: a marked note in AGENTS.md (and CLAUDE.md when it stood
-// alone) and four Claude Code hooks running bin/hook.mjs. A later init
+// alone; src/agent-instruction.mjs) and four Claude Code hooks running bin/hook.mjs. A later init
 // takes out exactly those, so the agent isn't sent to commands that are
 // refused, and writes today's two hooks (claudeHooks); the person's own
 // words, hooks and settings stay as they are, and no file is removed
-const NOTE_START = "<!-- vibegarden:start -->", NOTE_END = "<!-- vibegarden:end -->";
 export const HOOK_MARK = "node_modules/vibegarden/bin/hook.mjs";
-// The file without the note, or null when it has none
-function withoutAgentNote(text) {
-  const from = text?.indexOf(NOTE_START) ?? -1, to = text?.indexOf(NOTE_END) ?? -1;
-  if (from < 0 || to < from) return null;
-  const before = text.slice(0, from).replace(/\s*$/, ""), after = text.slice(to + NOTE_END.length).replace(/^\s*/, "");
-  return [before, after].filter(Boolean).join("\n\n") + (before || after ? "\n" : "");
-}
 const isOurs = (hook) => String(hook?.command ?? "").includes(HOOK_MARK);
 // The app a hook of ours is for: --app's folder, "" for the repository's own
 const appOf = (hook) => { const m = / --app ("(?:[^"\\]|\\.)*"|\S+?)(?:;|\s|$)/.exec(hook.command); return m ? m[1].replace(/^"|"$/g, "") : ""; };
@@ -142,12 +139,15 @@ export function withClaudeHooks(text, wanted, app = null, { oldOnly = false } = 
   if (JSON.stringify(out) === JSON.stringify(settings)) return { unchanged: true };
   return { text: JSON.stringify(out, null, indent) + (text.endsWith("\n") ? "\n" : ""), had, old };
 }
-async function retiredWrites(dir, shown) {
-  const writes = [];
-  for (const name of ["AGENTS.md", "CLAUDE.md"]) {
-    const path = join(dir, name), next = withoutAgentNote(await optionalText(path));
-    if (next !== null) writes.push({ path, text: next, said: `Took the old Vibegarden note out of ${shown(path)}: recording every change before and after is set aside for now` });
-  }
+// The note for the coding agent (src/agent-instruction.mjs), unless the app's
+// settings go by the code alone. Where git ignores what the agent would write,
+// it never comes in with a change: said
+async function agentWrites(dir, shown, say, { preview }) {
+  const { repo, app } = await appLocation(dir), at = app ? app.split(sep).join("/") : "";
+  const { settings } = await suitePaths(repo, join(dir, ".vibegarden"), null, app || null).then(loadSettings);
+  const on = settings.changes !== "deterministic", folder = join(dir, NOTES_FOLDER);
+  const writes = await instructionWrites({ dir, at, shown, on, preview });
+  if (on && writes.length && await runQuietly("git", ["check-ignore", "-q", join(folder, "a.json")], { cwd: repo, timeoutMs: 5000 }).then((r) => r.code === 0, () => false)) say(`git ignores ${shown(folder)}, where your coding agent writes down its changes, so Changes can’t show them.`);
   return writes;
 }
 // Where the app loads the hook's file from, from the repository's root: its
@@ -922,7 +922,7 @@ async function setUp(argv, { say = console.log, cwd = process.cwd(), run = runQu
     return { changed: [] };
   }
 
-  writes.push(...await retiredWrites(dir, shown), ...await hookWrites(dir, shown, say, { hook, preview }));
+  writes.push(...await agentWrites(dir, shown, say, { preview }), ...await hookWrites(dir, shown, say, { hook, preview }));
 
   // Missing, or older than this init: the plugin it writes needs this
   // version in the app. A copy linked from a checkout is the person's own

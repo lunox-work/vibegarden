@@ -38,6 +38,19 @@ Some changes show on no page: an upload limit, a field that is now required, whe
 
 A change that adds a database migration (in `supabase/migrations`, `prisma/migrations` or `drizzle`) is said the same way, “From the migrations”: one line for each new statement, such as “Projects: who can read: signed-in people: their own → signed-in people: their own and admins” or “Projects: “name”: optional → required”, with its SQL. Supabase’s lines go on the pages whose code uses that table, function or file bucket. Statements it can’t say are counted as not read, never left out. Nothing asks the database, so a change made in Supabase’s dashboard isn’t seen. The SQL reader (PostgreSQL’s own parser, about 2 MB) is installed by `vibegarden init`; a garden in your dev server never installs it itself, and says a change’s migrations couldn’t be read until it is there.
 
+### From your agent’s note
+
+The code alone doesn't always say what a change means. So `vibegarden init` leaves a short note in the file your coding agent reads its instructions from (`AGENTS.md`, and `CLAUDE.md`, `replit.md` or `.bolt/prompt`), asking it to write down each change that does or shows something else, in `.vibegarden/changes/`: one small file for each change, committed with it. Its lines stand under **From your agent’s note**, on the card and over the two pages.
+
+- **It is the agent's word.** The garden checks that the code a line names is in what the change added or took out, and leaves the line out where it isn't. It can't check that the line describes that code rightly, which is why it says whose line it is.
+- **It adds to what the garden finds.** The lines from the code are there with a note or without one. What both say is said once, or counted once.
+- **Nothing makes the agent do it.** A change with no note, one from before the note or a hand edit, is read from the code alone.
+- **Your git has to keep the files.** Where it ignores `.vibegarden/`, `init` says so, and Changes can’t show them.
+
+`"changes": "deterministic"` in your [settings](settings.md#the-settings-file) turns it off: the garden leaves the notes aside, and the next `vibegarden init` takes its own out of your agent's files. Vibegarden calls no model either way: the notes are your own agent's.
+
+### Pages that came or went
+
 A page that a change added or removed says **New** or **Removed**, and opens beside an empty frame, or in Morph comes out of nothing or fades into it. That comes from the routes of both revisions, never from how a page failed to open.
 
 Where several pages of a change showed the same content, such as one screen asking for a setting before any page opens, they stand once, as “/docs/*” where they are all the changed pages under that address, or else under all their names. Menus around the content don’t count; a different heading, dialog or listed change keeps a page apart.

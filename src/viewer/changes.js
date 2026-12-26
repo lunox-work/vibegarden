@@ -538,7 +538,7 @@ function changeTime(c) {
 // card's foot. The card opens its pages before and after wherever it is
 // clicked; the count of logic also turns it over to a line each (logicList,
 // rule-views.js), and back. A change with one of the two shows that one
-const FACE_WORDS = { logic: "Logic", example: "Behaviour", commit: "See the commit" };
+const FACE_WORDS = { logic: "Logic", example: "Behaviour", note: "Agent’s note", commit: "See the commit" };
 // The two kinds, drawn as a pair: one grid, one line, one part filled. An eye
 // for what is seen, and a step that leads one way or another for logic
 const VISUAL = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8Z"/><circle class="full" cx="8" cy="8" r="2"/></svg>';
@@ -555,8 +555,9 @@ function changeFace(c) {
 // another rule is a logic change alone
 const visualPages = (c) => shownPages(c).filter((path) => !(changedRules(c).length && ruledPage(c, path)));
 // Its pages with a logic change on them, and what is left on none of those
-const logicPages = (c) => { const on = new Set(changedRules(c).flatMap((rule) => rule.pages ?? [])); return openPages(c).filter((path) => on.has(path)); };
-const pagelessRules = (c) => { const on = new Set(logicPages(c)); return changedRules(c).filter((rule) => !rule.pages?.some((path) => on.has(path))); };
+// One that looks the same is there for its line alone, whatever that is of
+const logicPages = (c) => { const on = new Set(logicRules(c).flatMap((rule) => rule.pages ?? [])); return openPages(c).filter((path) => on.has(path) || ruledPage(c, path)); };
+const pagelessRules = (c) => { const on = new Set(openPages(c)); return changedRules(c).filter((rule) => !rule.pages?.some((path) => on.has(path))); };
 // "4 visual" once each was seen to look different, "4 pages" while
 // the code alone says so; null with none, or none in yet
 function visualWords(c) {
@@ -567,8 +568,8 @@ function visualWords(c) {
 // none to count, what the list is of
 function logicWords(c) {
   const states = compared?.logic?.states ?? {};
-  const n = changedRules(c).filter((rule) => !["sql-unread", "sql-missing"].includes(rule.kind)).length + (hasLogic(c) ? c.logic.filter((item) => states[item.key] === "changed").length : 0);
-  return n ? `${n} logic` : changedRules(c).length ? FACE_WORDS.logic : hasExample(c) ? FACE_WORDS.example : null;
+  const n = logicRules(c).filter((rule) => !rule.also && !["sql-unread", "sql-missing"].includes(rule.kind)).length + (hasLogic(c) ? c.logic.filter((item) => states[item.key] === "changed").length : 0);
+  return n ? `${n} logic` : logicRules(c).length ? FACE_WORDS.logic : hasExample(c) ? FACE_WORDS.example : changedRules(c).length ? FACE_WORDS.note : null;
 }
 function countOf(kind, words, onclick) {
   const count = el(onclick ? "button" : "span", `change-count ${kind}`);

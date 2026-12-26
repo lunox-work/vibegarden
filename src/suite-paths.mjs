@@ -1,7 +1,7 @@
 // Where an app's files are: its suite in the app, its output outside it
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { realpath, stat, statfs } from "node:fs/promises";
+import { readdir, realpath, stat, statfs } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { exists } from "./util.mjs";
@@ -102,6 +102,7 @@ async function suiteFile(dir, name) {
   for (const file of [name, OLD_NAMES[name]]) if (await isFile(join(dir, file))) return join(dir, file);
   return null;
 }
+const onlyNotes = (dir) => readdir(dir).then((names) => names.includes("changes") && names.every((n) => n === "changes" || n === ".DS_Store"), () => false);
 const isDir = (path) => stat(path).then((s) => s.isDirectory(), () => false);
 // app: the app's folder in the repository ("apps/web"), whose own
 // .vibegarden folder comes first; then the repository's
@@ -109,6 +110,8 @@ export async function suitePaths(repo, out, tests = null, app = null) {
   let folder = join(repo, app ?? "", ".vibegarden");
   for (const dir of [...new Set([join(repo, app ?? ""), repo])]) {
     const current = join(dir, ".vibegarden"), old = join(dir, ".flow-tree");
+    // One that only holds what agents wrote of their changes (src/change-notes.mjs) has no settings to read
+    if (await onlyNotes(current)) continue;
     if (await isDir(current)) { folder = current; break; }
     if (await isDir(old)) { folder = old; break; }
   }

@@ -37,6 +37,11 @@ test("builders.md installs the version this package is", async () => {
   assert.ok(builders.includes(`"vibegarden": "^${version}"`), `builders.md should say "vibegarden": "^${version}"`);
 });
 
+test("builders.md gives the note for the coding agent as init writes it", async () => {
+  const { instruction } = await import("../src/agent-instruction.mjs");
+  assert.ok((await read("skills/vibegarden/builders.md")).includes(`\n${instruction()}\n`));
+});
+
 test("the plugin manifests are the version this package is", async () => {
   const { version } = JSON.parse(await read("package.json"));
   for (const path of [".claude-plugin/plugin.json", ".codex-plugin/plugin.json"]) {
