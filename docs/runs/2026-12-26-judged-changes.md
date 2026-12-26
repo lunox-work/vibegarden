@@ -41,10 +41,74 @@ Nine edits each. The two engines were given the same pages.
 - **What follows from a change was listed as one:** what scrolled out of a list, what the page's own height moved, a switch's knob, a glow behind the page, the frame of a field.
 - **Some lines said too little.** "Restyled" says what is seen first. "Box added", four times, is "Box “New orders” and 3 more added". Buttons say that they went to the other side of their form or fill it, and an icon that it went from above its title to beside it.
 
+## Later the same day: more kinds of apps, and faster
+
+Five more rounds, on apps of other kinds. The engine on `main` is still the one of 581affe.
+
+| App | Stack | Pairs |
+|---|---|---|
+| [material-kit-react](https://github.com/minimal-ui-kit/material-kit-react) | Vite, React, Material UI | 8 |
+| [tailwind-nextjs-starter-blog](https://github.com/timlrx/tailwind-nextjs-starter-blog) | Next.js, contentlayer | 5 |
+| [flowbite-svelte-admin-dashboard](https://github.com/themesberg/flowbite-svelte-admin-dashboard) | SvelteKit | 8 |
+| [astro-paper](https://github.com/satnaing/astro-paper) | Astro | 4 |
+| [portfolio](https://github.com/dillionverma/portfolio) | Next.js, Motion | 5 |
+| [vuestic-admin](https://github.com/epicmaxco/vuestic-admin) | Vite, Vue, Vuestic | 9 |
+| [antd-multipurpose-dashboard](https://github.com/design-sparx/antd-multipurpose-dashboard) | Vite, React, Ant Design | 6 |
+
+### Judged before any fix had seen them
+
+| App | On `main` | New | Missed | Wrong | Needless | Unclear |
+|---|---|---|---|---|---|---|
+| Svelte, before its pages ran their own code | 20 | 19 | 0 → 0 | 5 → 8 | 12 → 11 | 3 → 0 |
+| Material UI | 20 | 16 | 4 → 2 | 4 → 3 | 6 → 4 | 6 → 7 |
+| Blog | 10 | 10 | 1 → 1 | 1 → 1 | 8 → 8 | 0 → 0 |
+| Vuestic, after two rounds on those | 12 | 9 | 0 → 0 | 6 → 0 | 3 → 3 | 3 → 6 |
+| Ant Design, after three rounds on those | 10 | 8 | 1 → 1 | 5 → 4 | 2 → 0 | 2 → 3 |
+
+Material UI, Vuestic and Ant Design got better before anything had been fixed for them, the last by little. The blog didn't, and Svelte's pages had more wrong lines than before. The numbers are small: read them as a direction. The faults found were then fixed like the others', so no app is unseen after the last round. Nine changes were made to the Ant Design app and six could be judged: two named a page with no address of its own, and one page was reached by no code the garden followed then.
+
+### Judged after their lines had been looked at
+
+These lines were read while the rules were written, though no judge's count was. They say what was fixed, not how it does elsewhere.
+
+| App | On `main` | New |
+|---|---|---|
+| Svelte, once its pages ran their own code | 18 | 6 |
+| Astro | 22 | 5 |
+| Portfolio | 8 | 2 |
+
+### What opens now
+
+- **Material UI and the blog had no before and after at all.** One imports `src/…` by its `baseUrl`, so no change reached a page; the other's dev script begins with `cross-env`. All 13 changes open.
+- **No SvelteKit page ran any of its own code in an old version.** Vite refused the files it asked for by address, with the packages linked from outside the app's folder. A page was its server's first answer, without styles its script brings.
+- **Astro opens**, in about 5 s for a first page. It needs its packages inside its folder, and from an agent's shell Astro 7 goes to the background and leaves, which one option stops.
+- **Pages that fade their words in** (Motion, AOS) could be frozen empty on one side. Words in the page's flow that can't be seen yet are waited for, up to 4 s, and scrolled to further down.
+
+### Time
+
+| | Before | Now |
+|---|---|---|
+| Three pairs of a Next.js app, one after another | 13.4, 10.4, 15.1 s | 12.1, 5.0, 6.0 s |
+| Reading and comparing two pictures | 237 ms | 124 ms |
+
+A Next app's old version is kept running and switched in place, as a Vite app's was. Held against copies started from nothing, no part of the six pages differed and the lines were the same. What is left is mostly the waits that make a picture the same each time, kept on purpose.
+
+### What was wrong, and is fixed
+
+- **Icons nobody named.** "Icon changed" says whose: a link's, a button's or a card's. An icon written as a word in a font that draws it ("account_circle", Material Symbols) was read as that word.
+- **The same change, many times.** Ten dates written another way were ten lines, and three new links three.
+- **What follows from a layout.** Boxes put one below another also said where each line of words broke, and that every picture was wider.
+- **A shorter page.** What stood past its new end in a fixed sidebar was said to be gone.
+- **Copies that didn't stand as the page did.** Every frozen page's parts were measured again and held against those of the live page, over some 350 pages. Fields of Ant Design forms stood beside each other in the copy and not one below another, and a last margin that reaches out of its box was lost (8 or 16 px on some pages). Both are right now. Left are a scrolled box, let out on purpose, and one page whose three columns the browser breaks differently from one load to the next.
+- **Containers named by a figure** ("$24 K", "$ 9.99/per month"), and round corners said to have changed on a panel that only came first in its stack.
+- **The wrong one of two.** Where two columns changed places, the one between them was said to have moved.
+
 ## Still open
 
-- **An app that isn't Vite or Next has no before and after.** [astro-paper](https://github.com/satnaing/astro-paper) was to be a fourth app kept aside, and none of its pages could be opened.
+- **A changed article reaches no page** where the app keeps its articles as Markdown or MDX apart from its pages (Astro's collections, contentlayer): nothing in the code of a page names the file.
+- **An app that isn't Vite, Next or Astro has no before and after** ([known issue](../known-issues.md#history-of-changes)).
 - **A file an app writes as it is installed is missing from its old versions** ([known issue](../known-issues.md#history-of-changes)). The Vue app does this; its file was put into its copy's history to compare it at all.
 - **A list rebuilt as a table** is "Redesigned" and says nothing of the words that changed with it.
+- **A number in a badge** is "“8” → “3”", without what it counts.
 - **Four icons to press** are "4 buttons removed": an icon with no name has nothing to be called by.
 - **A glow drawn by an element inside a button** can be "Drawn otherwise, 200 × 80 px" when the button moves with the page's foot.
