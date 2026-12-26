@@ -195,12 +195,53 @@ function ingotShape(turn) {
   return solid;
 }
 // The ingot painted, turned one way, for a palette and a size on the screen: kept, since it
-// is hundreds of faces. INGOT_BOX: the page it covers, in lengths
-const INGOT_BOX = { x: -0.64, y: -0.22, wide: 1.28, tall: 0.92 }, ingotArts = new Map();
+// is thousands of faces, tens of milliseconds' work. So none is painted in a
+// move: they are ready before Chinese New Year is switched on (readyIngots),
+// and one wanted at another size is shown as it is until that size is painted,
+// one at a time while nothing moves. INGOT_BOX: the page it covers, in lengths
+const INGOT_BOX = { x: -0.64, y: -0.22, wide: 1.28, tall: 0.92 }, ingotArts = new Map(), ingotsDue = new Map();
+let ingotsReady = { m: null, v: -1 }, ingotsSoon = false;
+// Twice as large as it is shown, so its edge is smooth
+const ingotPx = (size) => 2 ** Math.ceil(Math.log2(clamp(size * 2, 64, 1024)));
 function ingotArt(turn, size) {
-  // Twice as large as it is shown, so its edge is smooth
-  const px = 2 ** Math.ceil(Math.log2(clamp(size * 2, 64, 1024))), key = `${turn} ${px}`, had = ingotArts.get(key);
+  const px = ingotPx(size), key = `${turn} ${px}`, had = ingotArts.get(key);
   if (had?.v === paletteV) return had.art;
+  const other = [...ingotArts.values()].filter((a) => a.turn === turn && a.v === paletteV).sort((a, b) => b.px - a.px)[0];
+  if (!other) return paintIngot(turn, px);
+  ingotsDue.set(key, { turn, px });
+  paintIngotsSoon();
+  return other.art;
+}
+function paintIngotsSoon() {
+  if (ingotsSoon || !ingotsDue.size) return;
+  ingotsSoon = true;
+  const next = () => {
+    ingotsSoon = false;
+    if (reshapeFx || camAnim) { ingotsSoon = true; setTimeout(next, 120); return; }
+    const [[key, { turn, px }]] = ingotsDue;
+    ingotsDue.delete(key);
+    if (ingotArts.get(key)?.v !== paletteV) {
+      // Read back, so it is painted now and not in the frame that first shows it
+      paintIngot(turn, px).getContext("2d").getImageData(0, 0, 1, 1);
+      treeNeedsPaint = true;
+    }
+    paintIngotsSoon();
+  };
+  if (window.requestIdleCallback) requestIdleCallback(next, { timeout: 400 }); else setTimeout(next, 40);
+}
+// The ingots tree m would have, painted before Chinese New Year is switched on
+function readyIngots(m) {
+  if (reshapeFx || camAnim || !m?.ground || (ingotsReady.m === m && ingotsReady.v === paletteV)) return;
+  ingotsReady = { m, v: paletteV };
+  for (const gift of giftsOf(m, "newYear")) {
+    if (!gift.unit) continue;
+    const turn = ingotTurn(gift), px = ingotPx(ingotWide(gift) * cam.k * DPR), key = `${turn} ${px}`;
+    if (ingotArts.get(key)?.v !== paletteV) ingotsDue.set(key, { turn, px });
+  }
+  paintIngotsSoon();
+}
+function paintIngot(turn, px) {
+  const key = `${turn} ${px}`, had = ingotArts.get(key);
   const art = had?.art ?? document.createElement("canvas"), g = art.getContext("2d");
   art.width = Math.ceil(INGOT_BOX.wide * px); art.height = Math.ceil(INGOT_BOX.tall * px);
   g.setTransform(px, 0, 0, -px, -INGOT_BOX.x * px, (INGOT_BOX.y + INGOT_BOX.tall) * px);
@@ -219,7 +260,7 @@ function ingotArt(turn, size) {
     g.fillStyle = g.strokeStyle = css(f.light > 1 ? glint : blend(c0, c1, (f.light - l0) / (l1 - l0))); g.lineWidth = 0.7 / px;
     trace(f); g.fill(); g.stroke();
   }
-  ingotArts.set(key, { v: paletteV, art });
+  ingotArts.set(key, { v: paletteV, turn, px, art });
   return art;
 }
 // One ingot, w long, the middle of its foot at the origin

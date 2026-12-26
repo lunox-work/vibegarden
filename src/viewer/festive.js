@@ -70,6 +70,8 @@ function festiveTick(now) {
   snowK = ease(snowK, festive === "christmas", SEASON_MS);
   petalsK = ease(petalsK, festive === "newYear", SEASON_MS);
   lightsK = ease(lightsK, festive === "christmas" && !trafficOn, FESTIVE_MS);
+  // Once the tree has grown, what a switch to Chinese New Year will show
+  if (festive !== "newYear" && offered.includes("newYear") && now > growStart + GROW_MS) readyIngots(model);
   return snowK !== was[0] || petalsK !== was[1] || lightsK !== was[2];
 }
 

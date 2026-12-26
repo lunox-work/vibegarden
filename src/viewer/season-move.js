@@ -1,8 +1,8 @@
 // ---------- From one season's tree to another ----------------------------------------------------
 // Turning Christmas or Chinese New Year on or off (festive.js) turns the tree
 // into another kind: leafy, a fir (fir.js) or a plum (plum.js). That is a
-// bigger change than a live snapshot's (reshape.js), so it has longer, and
-// nothing in it swaps in one frame:
+// bigger change than a live snapshot's (reshape.js), so it has a move of its
+// own, about as quick, and nothing in it swaps in one frame:
 // - To or from a fir both trees are drawn, the old under the new, every page
 //   in one place on both (twin). The new one's foliage opens from the foot
 //   up as the old one's folds away just behind it, so the tree never stands
@@ -16,7 +16,7 @@
 // Turned back on the way, it plays backwards from where it is; turned on to
 // the third, it carries on from what is on screen (cut). A live snapshot's
 // move stays as quick as it was
-const SEASON_MS = reduceMotion ? 0 : 1200, SEASON_EASE = easeFrom(0.7);
+const SEASON_MS = reduceMotion ? 0 : 600, SEASON_EASE = easeFrom(0.7);
 // What tree m is dressed as: "christmas", "newYear" or null, as festive says it
 const dressOf = (m) => (m?.fir ? "christmas" : inPlum(m) ? "newYear" : null);
 // How far a part of the tree is through its own turn at e of the move: it
