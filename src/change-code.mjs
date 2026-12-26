@@ -273,8 +273,8 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
       const less = (a, b) => [...a.calls].every((name) => b.calls.has(name));
       const more = (a, b) => (calls(line) && a.whole && b.whole ? [...a.out].filter((f) => /^(?:answer|stop|send) /.test(f) && !b.out.has(f)) : []), all = (own, others) => [...new Set([...own ?? [], ...others])];
       // A package may refuse in its own words, and never reads the app's tables
-      const PLAIN = /^(?:query|need|check|bar|header|env|does|call|keep|read|add|change|save|delete|ask) /, may = (a, b) => { const same = less(a, b); return (f) => same || PLAIN.test(f); };
-      const gains = was.whole ? all(line.gains, more(is, was)).filter((f) => !was.out.has(f) && !lost.has(f) && !stillWritten(f, was.written)).filter(may(was, is)) : [], losses = is.whole ? all(line.losses, more(was, is)).filter((f) => !is.out.has(f) && !gained.has(f) && !stillWritten(f, is.written)).filter(may(is, was)) : [];
+      const PLAIN = /^(?:query|need|check|bar|header|env|math|filter|search|cookie|method|field|apart|does|call|keep|read|add|change|save|delete|ask) /, may = (a, b) => { const same = less(a, b); return (f) => same || PLAIN.test(f); };
+      const gains = was.whole ? all(line.gains, more(is, was)).filter((f) => !was.out.has(f) && !was.out.has(`unsaid ${f}`) && !lost.has(f) && !stillWritten(f, was.written)).filter(may(was, is)) : [], losses = is.whole ? all(line.losses, more(was, is)).filter((f) => !is.out.has(f) && !is.out.has(`unsaid ${f}`) && !gained.has(f) && !stillWritten(f, is.written)).filter(may(is, was)) : [];
       const aside = toldBy(rules, line.file);
       done.push(named({ ...line, gains: gains.filter((f) => !aside(f)), losses: losses.filter((f) => !aside(f)) }));
       await new Promise((go) => { setImmediate(go); });
@@ -387,7 +387,11 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
       // The garden may live in the app's own dev server: never held for long
       await new Promise((go) => { setImmediate(go); });
     }
-    return rulesOf.settled(rules).map((rule) => ({ ...rule, ...(rule.within ? { in: rule.within } : {}) }));
+    // Where a check before every page asks already, a page that asks too is no news
+    const guard = [...scan().ctx.files].find(guardFile);
+    if (guard && rules.some((rule) => / sign-in$/.test(rule.name))) await load([guard]);
+    const asked = guard && texts.every((of) => /\bauthMiddleware\(/.test(of.get(guard) ?? ""));
+    return rulesOf.settled(rules).filter((rule) => !(asked && !guardFile(rule.file) && / sign-in$/.test(rule.name) && [rule.before, rule.after].includes("not needed"))).map((rule) => ({ ...rule, ...(rule.within ? { in: rule.within } : {}) }));
   }
 
   // What a change's rules were and are: [{ kind, name, before, after, file,

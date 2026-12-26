@@ -6,7 +6,7 @@
 // Pure: which code a version reaches is src/change-code.mjs's to say.
 // Spec: docs/specs/2026-12-23-backend-changes-design.md
 import ts from "typescript";
-import { bare, chainOf, dataOf, keyOf, isOwn, nameOf, ownAlone, queriesSaid, queryIn, said as tableSaid, textOf } from "./change-queries.mjs";
+import { bare, chainOf, dataOf, keyOf, isOwn, nameOf, ownAlone, queriesSaid, queryIn, savedDoc, said as tableSaid, textOf } from "./change-queries.mjs";
 
 const ANSWERS = { 400: "that isn’t right", 401: "sign in first", 402: "pay first", 403: "not allowed", 404: "not found", 409: "already there", 413: "too large", 422: "that isn’t right", 429: "too many requests", 503: "not available now" };
 const TRPC = { UNAUTHORIZED: 401, FORBIDDEN: 403, NOT_FOUND: 404, CONFLICT: 409, BAD_REQUEST: 400, TOO_MANY_REQUESTS: 429, PAYLOAD_TOO_LARGE: 413 };
@@ -26,7 +26,10 @@ const ASKS = /^(?:fetch|\$fetch|ofetch|ky|got|axios)$/;
 const REPLY = /^(?:json|text|html|body|Response|NextResponse)$/, FAILS = /^(?:error|fail|createError|HTTPException)$/;
 
 // What some packages' calls do, by how they are written
-const DOES = [[/\b(?:emails|sgMail|mailer|mail|resend|postmark)\.(?:send|sendEmail)$|\.sendMail$/i, "send an email"], [/\bmessages\.create$/, "send a message", /twilio/i], [/\bcheckout\.sessions\.create$/, "start a payment"], [/\brefunds\.create$/, "refund a payment"], [/\bsubscriptions\.(?:cancel|del)$/, "cancel a subscription"]];
+const DOES = [[/\b(?:emails|sgMail|mailer|mail|resend|postmark)\.(?:send|sendEmail)$|\.sendMail$/i, "send an email"], [/\bmessages\.create$/, "send a message", /twilio/i], [/\bcheckout\.sessions\.create$/, "start a payment"], [/\brefunds\.create$/, "refund a payment"], [/\bsubscriptions\.(?:cancel|del)$/, "cancel a subscription"], [/\bbillingPortal\.sessions\.create$/, "open the billing page"],
+  [/^emailjs\.send(?:Form)?$/, "send an email"], [/^(?:generateText|streamText|generateObject|streamObject)$|\bchat\.completions\.(?:create|parse|stream)$|\bresponses\.create$|\bmessages\.stream$|\breplicate\.run$|\bgenerateContent(?:Stream)?$/, "ask an AI model", /from\s+["'](?:ai|openai|@anthropic-ai\/|@google\/|@ai-sdk\/|replicate|groq-sdk)|require\(["'](?:openai|replicate)/], [/\bimages\.generate$/, "make an image with AI", /openai/],
+  [/\bsendNotification$/, "send a notification", /web-push/], [/\b(?:updateUserMetadata|updateUser)$/, "change a person’s account", /@clerk\//], [/\bdeleteUser$/, "delete a person’s account", /@clerk\/|supabase|firebase/],
+  [/\bgetUserMedia$|\bdecodeFrom(?:Constraints|VideoDevice)$/, "use the camera or microphone"], [/^navigator\.geolocation\.(?:getCurrentPosition|watchPosition)$/, "ask where somebody is"], [/^Notification\.requestPermission$/, "ask to send notifications"], [/^navigator\.clipboard\.write(?:Text)?$/, "copy to the clipboard"], [/^navigator\.share$/, "share through the device"], [/^window\.print$/, "print"]];
 
 // What a page's own code asks of a sign-in, a file bucket or the app's server
 const SIGNS = { signUp: "sign people up", createUserWithEmailAndPassword: "sign people up", signInWithPassword: "sign people in with a password", signInWithEmailAndPassword: "sign people in with a password", signInWithOtp: "sign people in with an emailed code or link", sendSignInLinkToEmail: "sign people in with an emailed code or link", signInAnonymously: "let people in without an account", resetPasswordForEmail: "send a password reset email", sendPasswordResetEmail: "send a password reset email", forgetPassword: "send a password reset email", requestPasswordReset: "send a password reset email", updatePassword: "change a password", changePassword: "change a password", confirmPasswordReset: "change a password", sendEmailVerification: "send an email to confirm an address", deleteUser: "delete an account", signOut: "sign people out" };
@@ -48,9 +51,9 @@ function clientDoes(node, chain, out) {
   if (name === "setItem" && chain.at(-2)?.name === "localStorage" && textOf(first)) out.add(`keep ${tableSaid(textOf(first))}`);
   // fetch("/api/x", { method: "POST" }), axios.post("/api/x"): what is sent, never what is only read
   const sends = /^(?:post|put|patch|delete)$/i.test(name) && chain.length > 1 ? name : ASKS.test(name) || /^(?:apiRequest|apiFetch)$/.test(name) ? textOf(option(last.args[1], "method")) : null;
-  const head = first && ts.isTemplateExpression(first) ? `${first.head.text}…` : textOf(first), to = head && /^\/(?!\/)[\w\-/.…]*/.exec(head)?.[0];
+  const spelled = (of) => (of && ts.isTemplateExpression(of) ? of.head.text + of.templateSpans.map((span) => `…${span.literal.text}`).join("") : textOf(of)), to = /^\/(?!\/)[\w\-/.…]*/.exec(spelled(first) ?? "")?.[0];
   // useChat({ api: "/api/chat" }), useCompletion(…): what is written is sent there
-  const chats = /^use(?:Chat|Completion|Object)$/.test(name) ? option(first, "api") : null, at2 = chats && (ts.isTemplateExpression(bare(chats)) ? `${bare(chats).head.text}…` : textOf(chats));
+  const chats = /^use(?:Chat|Completion|Object)$/.test(name) ? option(first, "api") : null, at2 = chats && spelled(bare(chats));
   if (at2?.startsWith("/")) out.add(`call send to ${at2}`);
   if (sends && !/^get$/i.test(sends) && to && to.length > 1) out.add(`call ${/^delete$/i.test(sends) ? "delete through" : "send to"} ${to}`);
 }
@@ -59,7 +62,14 @@ const SIGNED = /\b(?:user|session|signed in|logged in|authenticated|user id|uid|
 function needsOf(node, out) {
   if (!ts.isIfStatement(node)) return;
   const last = ts.isBlock(node.thenStatement) ? node.thenStatement.statements.at(-1) : node.thenStatement;
-  if (!last || !(ts.isThrowStatement(last) || (ts.isReturnStatement(last) && last.expression && /\b4\d\d\b|error|unauthor|forbidden|invalid|success\s*:\s*false/i.test(last.expression.getText())))) return;
+  const leaves = last && (ts.isThrowStatement(last) || ts.isReturnStatement(last) || (ts.isExpressionStatement(last) && ts.isCallExpression(last.expression) && /^(?:permanentR|r)edirect$|^notFound$|^redirectTo/.test(nameOf(last.expression.expression))));
+  if (!leaves) return;
+  // It leaves some other way than by refusing: no news where it now refuses
+  const loud = ts.isThrowStatement(last) || (ts.isReturnStatement(last) && last.expression && /\b[45]\d\d\b|error|unauthor|forbidden|invalid|success\s*:\s*false/i.test(last.expression.getText()));
+  if (!loud) { const quiet = new Set(); refusedBy(node.expression, quiet); for (const f of quiet) out.add(f.startsWith("unsaid ") ? f : `unsaid ${f}`); return; }
+  refusedBy(node.expression, out);
+}
+function refusedBy(expression, out) {
   (function each(n) {
     n = bare(n);
     if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.BarBarToken) { each(n.left); each(n.right); return; }
@@ -74,7 +84,55 @@ function needsOf(node, out) {
     if (!of || !(ts.isIdentifier(of) || ts.isPropertyAccessExpression(of)) || isOwn(of)) return;
     const words = tableSaid(nameOf(of));
     if (/[a-z]{2}/.test(words) && !SIGNED.test(words) && !/^(?:ok|success|is |has |can )|\b(?:response|result|res|data|valid)$/.test(words)) out.add(`need ${words}`);
-  })(node.expression);
+  })(expression);
+}
+// await requireRole("admin"), throwIfNotAllowed(member, "team", "delete"): asked
+// by a call alone. That somebody is signed in is told by its own line
+const ASKS_ALONE = /^(?:require|ensure|assert|authorize|throwIfNot|throwUnless|checkIs|enforce)([A-Z]\w*)$/;
+function asksAlone(node, out) {
+  const call = bare(node.expression), name = call && ts.isCallExpression(call) ? nameOf(call.expression) : "", of = ASKS_ALONE.exec(name)?.[1];
+  if (!of || /^(?:Auth\w*|User|Session|SignedIn|LoggedIn|Token|Jwt|Env|Defined|Equal|True|Ok|Valid\w*|Never)$/.test(of) || /\b(?:node:)?assert\b/.test(name)) return;
+  const words = call.arguments.map(textOf).filter((text) => text && /^[\w:.\- ]{2,30}$/.test(text));
+  out.add(`check ${[tableSaid(of), ...words.map(tableSaid)].join(" ")}`);
+}
+// price × quantity: what is worked out of sums a person sees or pays
+const SUMS = /\b(?:price|prices|amount|total|subtotal|qty|quantity|cost|tax|vat|discount|fee|fees|balance|rate|score|points|credits|calories|percent|percentage|hours|units|seats|budget|revenue|salary)\b/;
+function worksOut(node, out) {
+  const sign = { [ts.SyntaxKind.AsteriskToken]: "×", [ts.SyntaxKind.SlashToken]: "÷", [ts.SyntaxKind.MinusToken]: "−", [ts.SyntaxKind.PlusToken]: "+" }[node.operatorToken?.kind];
+  if (!sign || (node.parent && ts.isBinaryExpression(node.parent))) return;
+  const side = (n) => { n = bare(n); return ts.isNumericLiteral(n) ? n.text : ts.isIdentifier(n) || ts.isPropertyAccessExpression(n) ? tableSaid(nameOf(n)) : null; }, [a, b] = [side(node.left), side(node.right)];
+  if (!a || !b || ![a, b].some((x) => SUMS.test(x)) || [a, b].some((x) => /\b(?:index|width|height|size|length|page|ms)\b/.test(x)) || (sign === "+" && [a, b].some((x) => !SUMS.test(x))) || (/^[×÷]$/.test(sign) && [a, b].includes("100") && [a, b].some((x) => /amount|price|total|cost/.test(x)))) return;
+  out.add(`math ${a} ${sign} ${b}`);
+}
+// items.filter((x) => x.format === format), of a choice held in state
+const states = new WeakMap();
+function statesOf(source) {
+  if (!states.has(source)) states.set(source, new Set([...source.text.matchAll(/\bconst\s*\[\s*(\w+)\s*,[^\]]*\]\s*=\s*(?:React\.)?useState\b/g)].map((m) => m[1])));
+  return states.get(source);
+}
+function narrows(node, out) {
+  if (nameOf(node.expression) !== "filter" || !ts.isPropertyAccessExpression(node.expression)) return;
+  const fn = node.arguments[0] && bare(node.arguments[0]), held = statesOf(node.getSourceFile());
+  if (!fn || !(ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) || !fn.parameters[0] || !ts.isIdentifier(fn.parameters[0].name) || !held.size) return;
+  const one = fn.parameters[0].name.text, within = (n, test) => { let found = null; (function walk(m) { if (found) return; found = test(m); if (!found) ts.forEachChild(m, walk); })(n); return found; };
+  const field = (n) => within(n, (m) => (ts.isPropertyAccessExpression(m) && ts.isIdentifier(m.expression) && m.expression.text === one ? m.name.text : null)), state = (n) => within(n, (m) => (ts.isIdentifier(m) && held.has(m.text) && !(ts.isPropertyAccessExpression(m.parent) && m.parent.name === m) ? m.text : null));
+  (function walk(m) {
+    if (ts.isBinaryExpression(m) && /^[!=]==?$/.test(m.operatorToken.getText())) { const f = field(m.left) ?? field(m.right); if (f && (state(m.left) || state(m.right))) out.add(`filter ${tableSaid(f)}`); return; }
+    // x.title.toLowerCase().includes(search.toLowerCase())
+    if (ts.isCallExpression(m) && nameOf(m.expression) === "includes" && ts.isPropertyAccessExpression(m.expression) && m.arguments[0]) { const f = field(m.expression.expression), g = field(m.arguments[0]); if (f && state(m.arguments[0])) out.add(`search ${tableSaid(f)}`); else if (g && state(m.expression.expression)) out.add(`filter ${tableSaid(g)}`); return; }
+    ts.forEachChild(m, walk);
+  })(fn.body);
+}
+// cookies().set("session", token, { httpOnly: true, secure: true })
+const COOKIE = { httpOnly: ["hidden from scripts", "readable by scripts"], secure: ["sent over HTTPS only", "sent over HTTP too"] };
+function cookieIn(node, out) {
+  if (!/^(?:set|cookie|setCookie)$/.test(nameOf(node.expression)) || node.arguments.length > 4) return;
+  const given = node.arguments.map((arg) => bare(arg)).filter((arg) => ts.isObjectLiteralExpression(arg)).at(-1), props = new Map((given?.properties ?? []).filter(ts.isPropertyAssignment).map((p) => [keyOf(p), bare(p.initializer)]));
+  if (![...props.keys()].some((k) => /^(?:httpOnly|sameSite)$/.test(k))) return;
+  const name = textOf(node.arguments[0]) ?? textOf(props.get("name")), of = name ? `“${name}”` : "it sets";
+  for (const [key, [yes, no]] of Object.entries(COOKIE)) { const v = props.get(key); if (v) { if (v.kind === ts.SyntaxKind.TrueKeyword) out.add(`cookie ${of}\t${yes}`); else if (v.kind === ts.SyntaxKind.FalseKeyword) out.add(`cookie ${of}\t${no}`); } }
+  const same = textOf(props.get("sameSite"))?.toLowerCase();
+  if (same) out.add(`cookie ${of}\t${{ strict: "never sent from other sites", lax: "sent from other sites only by a link", none: "sent from other sites" }[same] ?? same}`);
 }
 
 // The words that only say a status over again
@@ -106,6 +164,24 @@ export function factsIn(root, skip = null, out = new Set()) {
       }
     }
     needsOf(node, out);
+    if (ts.isExpressionStatement(node)) asksAlone(node, out);
+    if (ts.isBinaryExpression(node)) worksOut(node, out);
+    if (ts.isCallExpression(node)) { narrows(node, out); cookieIn(node, out); for (const f of savedDoc(node)) out.add(f); }
+    // case "DELETE": and req.method === "DELETE", of a handler for them all
+    const method = ts.isCaseClause(node) && /\bmethod$/.test(node.parent.parent.expression.getText()) ? textOf(node.expression) : ts.isBinaryExpression(node) && /^={2,3}$/.test(node.operatorToken.getText()) && /\breq(?:uest)?\.method$/.test(node.left.getText()) ? textOf(node.right) : null;
+    if (/^(?:GET|POST|PUT|PATCH|DELETE)$/.test(method ?? "")) out.add(`method ${method}`);
+    // <input type="file" accept="image/*">, <input name="portion">
+    if ((ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) && /^(?:input|select|textarea|Input|Select|Textarea|TextArea)$/.test(node.tagName.getText())) {
+      const has = (key) => { const p = node.attributes.properties.find((x) => ts.isJsxAttribute(x) && x.name.getText() === key)?.initializer; return p ? textOf(ts.isJsxExpression(p) ? p.expression : p) : null; }, takes = has("accept");
+      if (has("type") === "file") out.add(`does take ${/^image\//.test(takes ?? "") ? "a picture" : /^video\//.test(takes ?? "") ? "a video" : "a file"}`);
+      else if (/^[a-z][\w-]*$/i.test(has("name") ?? "")) out.add(`field ${tableSaid(has("name"))}`);
+    } else if (ts.isJsxAttribute(node) && node.name.getText() === "name" && node.initializer) {
+      // A field of the app's own making: the same one, drawn by a part
+      const of = textOf(ts.isJsxExpression(node.initializer) ? node.initializer.expression : node.initializer);
+      if (of) out.add(`unsaid field ${tableSaid(of)}`);
+    }
+    // Asked through a package this doesn't know the calls of
+    if (ts.isImportDeclaration(node) || (ts.isCallExpression(node) && /^(?:invoke|call|run|stream|generate|predict|complete|createCompletion|createChatCompletion)$/.test(nameOf(node.expression)))) { if (/from\s+["'](?:@?langchain|openai|replicate|cohere|@huggingface|@google\/|@anthropic-ai)/.test(node.getSourceFile().text)) out.add("unsaid does ask an AI model"); }
     // "Cache-Control": "private, no-store", and .set("Cache-Control", …)
     const header = ts.isPropertyAssignment(node) ? [keyOf(node), textOf(node.initializer)] : ts.isCallExpression(node) && /^(?:set|setHeader|append|header)$/.test(nameOf(node.expression)) ? [textOf(node.arguments[0]), textOf(node.arguments[1])] : null;
     if (header?.[0] && header[1] && /^(?:cache-control|access-control-allow-origin|content-security-policy|x-frame-options|content-disposition|x-robots-tag)$/i.test(header[0]) && header[1].length <= 60) out.add(`header ${header[0]}\t${header[1]}`);
@@ -155,7 +231,7 @@ export function writtenIn(root, skip = null, out = new Set()) {
 export function stillWritten(fact, written) {
   const at = fact.indexOf(" "), kind = fact.slice(0, at), what = fact.slice(at + 1);
   if (kind === "answer" || kind === "stop" || kind === "send" || kind === "hear") return written.has(what);
-  if (["does", "open", "guard", "look", "query", "need", "call", "keep", "check", "bar", "header", "env"].includes(kind)) return false;
+  if (["does", "open", "guard", "look", "query", "need", "call", "keep", "check", "bar", "header", "env", "math", "filter", "search", "cookie", "method", "field", "apart"].includes(kind)) return false;
   return [...written].some((text) => (kind === "ask" ? text.toLowerCase().includes(what) : tableSaid(text) === what));
 }
 
@@ -185,10 +261,25 @@ export function factsSaid({ state, gains = [], losses = [] }) {
     if (barred.length) other.unshift(`no longer stops when ${and(barred)}`);
     if (bars.length) other.unshift(`now stops when ${and(bars)}`);
     if (asks.length || asked.length) other.unshift(asks.length && asked.length ? `now asks ${and(asks)} first, not ${and(asked)}` : asks.length ? `now asks ${and(asks)} first` : `no longer asks ${and(asked)} first`);
+    // What it works out, narrows by, takes and sets
+    const [math, sums] = only("math"), [filters, unfiltered] = only("filter"), [finds, unfound] = only("search"), [takes, took] = only("method"), [fields, lost] = only("field");
+    if (math.length) other.push(`now works out ${and(math)}${sums.length ? `, not ${and(sums)}` : ""}`); else if (sums.length) other.push(`no longer works out ${and(sums)}`);
+    if (filters.length) other.push(`can now be narrowed by ${and(filters)}`); if (unfiltered.length) other.push(`can no longer be narrowed by ${and(unfiltered)}`);
+    if (finds.length) other.push(`can now be searched by ${and(finds)}`); if (unfound.length) other.push(`can no longer be searched by ${and(unfound)}`);
+    const plain = (list) => and(list.map((f) => f.slice(1, -1))), few = (list) => and(list.length > 4 ? [...list.slice(0, 3), `${list.length - 3} more`] : list);
+    if (takes.length) other.push(`now takes ${plain(takes)} requests`); if (took.length) other.push(`no longer takes ${plain(took)} requests`);
+    if (fields.length) other.push(`now also sends ${few(fields)}`); if (lost.length) other.push(`no longer sends ${few(lost)}`);
+    const jar = (facts) => { const by = new Map(); for (const f of facts) if (f.startsWith("cookie ")) { const [name, how] = f.slice(7).split("\t"); by.set(name, [...by.get(name) ?? [], how]); } return by; };
+    for (const [name, how] of jar(gains)) other.push(`the cookie ${name} is now ${and(how)}`);
+    for (const [name, how] of jar(losses)) if (!jar(gains).has(name)) other.push(`the cookie ${name} is no longer ${and(how)}`);
     const [heads, had] = ["header"].flatMap((k) => [gains, losses].map((facts) => facts.filter((f) => f.startsWith(`${k} `)).map((f) => f.slice(k.length + 1).split("\t"))));
     for (const [name, value] of heads) other.push(`now answers with ${name} “${value}”${had.some(([n]) => n === name) ? `, not “${had.find(([n]) => n === name)[1]}”` : ""}`);
     for (const [name] of had) if (!heads.some(([n]) => n === name)) other.push(`no longer answers with ${name}`);
   }
+  // A check that had let everyone in: what it leaves open is no news, but
+  // that it now asks everywhere else is
+  const apart = gains.filter((f) => f.startsWith("apart ")).map((f) => f.slice(6));
+  if (apart.length) other.unshift(`${state === "new" ? "asks" : "now asks"} people to sign in first, except at ${and(apart.length > 4 ? [...apart.slice(0, 3), `${apart.length - 3} more`] : apart)}`);
   // A setting it reads is said where nothing says more of it
   const [envs, unread] = only("env");
   if (!more && !less && !needed && !dropped && !other.length && state === "changed") { if (envs.length) other.push(`now reads the setting${envs.length > 1 ? "s" : ""} ${and(envs)}`); else if (unread.length) other.push(`no longer reads the setting${unread.length > 1 ? "s" : ""} ${and(unread)}`); }

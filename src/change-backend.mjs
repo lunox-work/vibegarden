@@ -52,8 +52,6 @@ function localsOf(node, once = null) {
 }
 const isLoop = (n) => ts.isForStatement(n) || ts.isForOfStatement(n) || ts.isForInStatement(n) || ts.isWhileStatement(n);
 const isMade = (n) => !!n && (ts.isArrowFunction(n) || ts.isFunctionExpression(n));
-// fixed: the file's own constants, each by the value it has: 20 and
-// PAGE_SIZE are one, wherever the 20 is written
 // const hashed = await hash(password), used in one place alone: read where it
 // is used, for one written out there is the same. name → what it is given
 function onceIn(node) {
@@ -66,8 +64,10 @@ function onceIn(node) {
   })(node);
   return new Map([...made].filter(([name]) => uses.get(name) === 1 && !twice.has(name)));
 }
+// fixed: the file's own constants, each by the value it has: 20 and
+// PAGE_SIZE are one, wherever the 20 is written
 function piecesOf(node, taken = null, values = null, fixed = null) {
-  const out = [], once = taken ? new Map() : onceIn(node), locals = localsOf(node, once);
+  const out = [], once = new Map([...onceIn(node)].filter(([, at]) => !taken?.has(at) && !taken?.has(at.parent.parent))), locals = localsOf(node, once);
   const named = (n) => { const up = n.parent; return !(ts.isPropertyAccessExpression(up) && up.name === n) && !((ts.isPropertyAssignment(up) || ts.isMethodDeclaration(up) || ts.isPropertyDeclaration(up) || ts.isJsxAttribute(up)) && up.name === n) && !(ts.isBindingElement(up) && up.propertyName === n); };
   // export async function GET() {} and export const GET = async () => {}
   const made = (name, holder, fn) => {
@@ -128,7 +128,8 @@ function fixedIn(source) {
   return all;
 }
 // One name in a line's piece, as the other version has it
-const calledNow = (piece, called) => { if (!called?.size) return piece; const name = /^(?:made\(\S* )?([\w$]+) $/.exec(piece)?.[1]; return name && called.has(name) ? piece.replace(`${name} `, `${called.get(name)} `) : piece; };
+// Next's two names for one thing: what was kept is read again
+const calledNow = (piece, called) => { if (piece === "updateTag ") return "revalidateTag "; if (!called?.size) return piece; const name = /^(?:made\(\S* )?([\w$]+) $/.exec(piece)?.[1]; return name && called.has(name) ? piece.replace(`${name} `, `${called.get(name)} `) : piece; };
 // Functions and constants called something else now, whose code is what it
 // was: old name → new. files: { file, before, after } of a whole change
 export function calledOtherwise(files) {
@@ -229,6 +230,19 @@ function optionIn(more, less) {
     if (its.length === 1) return its[0][1];
   }
   return null;
+}
+// Every setting a config writes, in one text; but: without its pictures'
+function settingsOf(text, but = false) {
+  const source = ts.createSourceFile("a.ts", text, ts.ScriptTarget.Latest, true), out = [];
+  (function walk(node) {
+    if (ts.isPropertyAssignment(node) || ts.isMethodDeclaration(node) || ts.isShorthandPropertyAssignment(node)) {
+      if (/^(?:newDevOverlay|devIndicators|allowedDevOrigins)$/.test(keyIn(node) ?? "") || (but && keyIn(node) === "images")) return;
+      if (!(node.initializer && ts.isObjectLiteralExpression(node.initializer))) { out.push(`${keyIn(node) ?? node.name.getText()}: ${shapeOf(node)}`); return; }
+      out.push(`${keyIn(node)}: {`);
+    }
+    ts.forEachChild(node, walk);
+  })(source);
+  return out.sort().join("\n");
 }
 // The settings of a config written as code: a value that is another, or an
 // option that came or went, all else the same
@@ -394,7 +408,7 @@ export function toldBy(rules, file) {
 const plainly = (text) => text.toLowerCase().replace(/[^\p{L}\d ]/gu, "").trim();
 const sureOf = (fact, without, having) => {
   if (fact.startsWith("unsaid ")) return false;
-  if (/^(?:need|bar) /.test(fact)) return !without.has(`unsaid ${fact}`);
+  if (without.has(`unsaid ${fact}`)) return false;
   if (!fact.startsWith("stop ")) return true;
   const words = plainly(fact.slice(5));
   if (without.has("unsaid stop") && !having.has("unsaid stop")) return false;
@@ -412,7 +426,9 @@ function pathsNamed(text) {
     if (ts.isVariableDeclaration(node)) { if (node.name.getText(source) === "config") return; name = node.name.getText(source); }
     if (ts.isStringLiteralLike(node) && /^\/(?!\/)/.test(node.text)) {
       const up = node.parent, list = ts.isArrayLiteralExpression(up), call = ts.isCallExpression(up) && /(?:startsWith|createRouteMatcher|includes)$/.test(up.expression.getText(source)), equal = ts.isBinaryExpression(up) && /^[!=]==?$/.test(up.operatorToken.getText(source));
-      if (list || call || equal) out.add(`${kindOf(name ?? "")} ${node.text.replace(/\(\.\*\)$|\/?:\w+\*$/, "") || "/"}`);
+      // const protectedRoutes = "/dashboard"
+      const alone = ts.isVariableDeclaration(up) && kindOf(name ?? "") !== "look" && /route|path|page/i.test(name);
+      if (list || call || equal || alone) out.add(`${kindOf(name ?? "")} ${node.text.replace(/\(\.\*\)$|\/?:\w+\*$/, "") || "/"}`);
     }
     ts.forEachChild(node, (child) => walk(child, name));
   })(source, null);
@@ -508,6 +524,13 @@ export function backendLines({ files, rules = [], migrated = false, called = nul
       if (state === "new" && /^(?:next|nuxt)\.config/.test(file)) continue;
       const [was, now] = file.endsWith(".toml") ? [askedIn(before), askedIn(after)] : [new Map(), new Map()], asks = [...now].filter(([name, on]) => (was.get(name) ?? true) !== on);
       if (asks.length) { for (const [name, on] of asks) line("config", null, { label: `Function ${name}`, state, value: { called: "sign-in asked first", before: on ? "no" : "yes", after: on ? "yes" : "no" }, ...code(hunks[0]) }); continue; }
+      if (state === "changed" && isSource(file)) {
+        // Whose pictures may be shown
+        const [had, has] = [before, after].map((text) => new Set([...text.matchAll(/\bhostname\s*:\s*["'`]([^"'`]+)["'`]/g)].map((m) => m[1]))), said = (all) => (all.size ? [...all].sort().join(", ") : "none"), [x, y] = [before, after].map(settingsOf);
+        if (/\bimages\b/.test(after) && said(had) !== said(has) && [said(had), said(has)].every((v) => v.length <= 90)) { line("config", null, { label: "Pictures", state, value: { called: "may load from", before: said(had), after: said(has) }, ...code(hunks.find((h) => linesOf(after).slice(...h.b).some((l) => /hostname/.test(l))) ?? hunks[0]) }); if (settingsOf(before, true) === settingsOf(after, true)) continue; }
+        // How it is put together, and what only shows while it is built
+        if (x === y) continue;
+      }
       line("config", null, { label: "App settings", state, value: file.endsWith(".json") ? oneSetting(before, after) : state === "changed" && isSource(file) ? settingIn(file, before, after) : null, ...code(hunks.find((h) => [...linesOf(before).slice(...h.a), ...linesOf(after).slice(...h.b)].some((l) => !NOTHING.test(l) && !IMPORTS.test(l))) ?? hunks[0]) });
       continue;
     }
@@ -547,14 +570,14 @@ export function backendLines({ files, rules = [], migrated = false, called = nul
       // What somebody can newly do on it, or no longer, whichever file asks
       const can = (of) => new Set([...of ?? []].filter((f) => before !== null ? !/^(?:need|send|hear) /.test(f) : /^(?:does|call|keep|add|change|save|delete) /.test(f))), [had, has] = [can(a?.facts), can(b.facts)], gains = [...has].filter((f) => !had.has(f) && sureOf(f, had, has)), losses = [...had].filter((f) => !has.has(f) && sureOf(f, has, had));
       if (before === null) {
-        if (gains.length && !PAGE.test(file)) { const at = show([...b.units.keys()].filter((name) => name !== "(imports)")); if (at) line("part", null, { label: partSaid(file, b), state, gains, losses, in: [...b.units.keys()].filter((name) => name !== "(imports)"), ...code(at) }); }
+        if (gains.length && !PAGE.test(file)) { const at = show([...b.units.keys()].filter((name) => name !== "(imports)")); if (at) line("part", null, { label: partSaid(file, b, gains), state, gains, losses, in: [...b.units.keys()].filter((name) => name !== "(imports)"), ...code(at) }); }
         continue;
       }
       const x = dataCalls(file, scriptAt(file, before)), y = dataCalls(file, scriptAt(file, after)), keys = new Set([...differ(new Map([...x].map(([k]) => [k, { said: 1 }])), new Map([...y].map(([k]) => [k, { said: 1 }])))].map((k) => (y.get(k) ?? x.get(k)).key));
       if (!keys.size) {
         const units = differ(a.units, b.units).filter((name) => name !== "(imports)"), at = gains.length || losses.length ? show(units) : null;
         // The run of lines that does it, not the first that differs
-        if (at) line("part", null, { label: partSaid(file, b), state, gains, losses, in: units, ...code(at) });
+        if (at) line("part", null, { label: partSaid(file, b, gains), state, gains, losses, in: units, ...code(at) });
         continue;
       }
       const places = [...x].filter(([k]) => !y.has(k)).map(([, at]) => ({ side: "a", ...at })).concat([...y].filter(([k]) => !x.has(k)).map(([, at]) => ({ side: "b", ...at }))), hunk = hunks.find((h) => within(h, places) && unsaid(h));
@@ -579,6 +602,9 @@ export function backendLines({ files, rules = [], migrated = false, called = nul
     if (GUARD.test(file)) {
       const [x, y] = [pathsNamed(before), pathsNamed(after)], place = (of) => of.slice(of.indexOf(" ") + 1), kept = (of, other) => [...of].filter((f) => !other.has(f) && (!f.startsWith("look ") || ![...other].some((o) => place(o) === place(f))));
       if (state === "changed") { more.gains = [...more.gains ?? [], ...kept(y, x)]; more.losses = [...more.losses ?? [], ...kept(x, y)]; }
+      if (more.gains) more.gains = more.gains.filter((f) => !(f.startsWith("look ") && more.gains.includes(`send ${f.slice(5)}`)));
+      const ASKS = /\bprotect\(|redirectToSignIn|\bauthMiddleware\(|\bwithAuth\(|\bgetToken\(|\bget(?:Server)?Session\(|\bgetUser\(|\bgetClaims\(|\buserId\b|\bredirect\(/, lets = (more.gains ?? []).filter((f) => f.startsWith("open "));
+      if (lets.length && ASKS.test(after ?? "") && !ASKS.test(before ?? "")) more.gains = [...more.gains.filter((f) => !f.startsWith("open ")), ...lets.map((f) => `apart ${f.slice(5)}`)];
       line("guard", null, { ...more, label: "Check before pages open", matcher: matcherOf(after), was: matcherOf(before), only: names.every((name) => /^config(?:\.|$)/.test(name)) });
       continue;
     }
@@ -643,8 +669,10 @@ function bringsOther(before, after, called) {
 }
 // A page's or part's own name: "feedback modal" → "Feedback modal"
 const PAGE = /(?:^|\/)(?:page|layout|template|\+page|\+layout|_app|_document|__root|root|app|App|main)\.(?:[jt]sx|vue|svelte|astro)$|(?:^|\/)pages\/.*\.(?:vue|astro)$/;
-function partSaid(file, of) {
-  const named = [...of.shown].find((name) => /^[A-Z][a-z]/.test(name)) ?? [...of.units.keys()].find((name) => /^[A-Z][a-z]/.test(name)), words = wordsOf(named && !/^(?:Page|Layout|Index|Default|Home|Route)$/.test(named) ? named : file.split("/").slice(/\/\+?(?:index|page|layout)\.\w+$/.test(file) ? -2 : -1)[0].replace(/\.\w+$/, "").replace(/[[\]()$.]+/g, " "));
+function partSaid(file, of, does = []) {
+  // The part that does what is said of it, before the first of the file
+  const its = [...of.units].filter(([name, at]) => /^[A-Z][a-z]/.test(name) && at.facts && does.some((f) => at.facts().has(f))).map(([name]) => name);
+  const named = its.find((name) => of.shown.has(name)) ?? its[0] ?? [...of.shown].find((name) => /^[A-Z][a-z]/.test(name)) ?? [...of.units.keys()].find((name) => /^[A-Z][a-z]/.test(name)), words = wordsOf(named && !/^(?:Page|Layout|Index|Default|Home|Route)$/.test(named) ? named : file.split("/").slice(/\/\+?(?:index|page|layout)\.\w+$/.test(file) ? -2 : -1)[0].replace(/\.\w+$/, "").replace(/[[\]()$.]+/g, " "));
   return words.replace(/^./, (c) => c.toUpperCase());
 }
 const placesIn = (units, places) => [...units].filter(([, at]) => places.some((p) => p.from >= at.from && p.to <= at.to)).map(([name]) => name);

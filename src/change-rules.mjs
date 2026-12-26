@@ -658,7 +658,7 @@ function rulesIn(code, file) {
   function does(tag, element) {
     const attr = attribute(tag, "onClick") ?? attribute(tag, "onSubmit"), name = attr && doneBy(attr), words = element && wordsIn(element);
     if (name && words && /button/i.test(tag.tagName.getText(here.source))) add(tag, `does ${words}`, `button “${short(words)}” does`, handler(name), "link", { at: { here, node: attr }, match: { k: "button", x: words }, does: name });
-    else if (!name && !attr && words && idle(tag)) add(tag, `does ${words}`, `button “${short(words)}” does`, "nothing", "link", { match: { k: "button", x: words }, still: true });
+    else if (!name && !attr && words && idle(tag)) add(tag, `link ${words}`, `button “${short(words)}” leads to`, "nowhere", "link", { match: { k: "button", x: words } }), add(tag, `does ${words}`, `button “${short(words)}” does`, "nothing", "link", { match: { k: "button", x: words } });
     // Off until something is agreed to
     const off = attribute(tag, "disabled") ?? attribute(tag, "isDisabled"), wants = off?.initializer && ts.isJsxExpression(off.initializer) && off.initializer.expression ? wantedBy(off.initializer.expression) : { names: new Set(), vague: false }, until = [...wants.names];
     if (words && /button/i.test(tag.tagName.getText(here.source))) add(tag, `off ${words}`, `button “${short(words)}” is off until`, until.length ? until.join(" and ") : "never", "limit", { at: { here, node: off ?? tag }, off: true, cut: [...until].sort().join("\n"), vague: wants.vague });
@@ -934,23 +934,35 @@ function rulesIn(code, file) {
   // chain is written there, so none is certain
   const HAS = { max: /^(?:max|lt|lte|length|negative|nonpositive)$/, min: /^(?:min|gt|gte|length|nonempty|positive|nonnegative)$/ };
   function schemaField(node) {
+    // z.object({ notes: noteText, ...shared }): fields asked for, written elsewhere
+    const all = node.arguments[0] && bare(node.arguments[0]);
+    if (/^(?:z|yup|Yup)\.(?:object|strictObject|looseObject)$|\.(?:extend|shape)$/.test(node.expression.getText(here.source)) && all && ts.isObjectLiteralExpression(all)) {
+      const path = [], scope = around(all).join(" > ");
+      for (let up = node; up; up = up.parent) if (ts.isPropertyAssignment(up) || ts.isVariableDeclaration(up)) path.unshift(up.name.getText(here.source));
+      for (const p of all.properties) {
+        if (ts.isPropertyAssignment(p) && /^(?:z|yup|Yup)\b/.test(p.initializer.getText(here.source))) continue;
+        unread.add(ts.isSpreadAssignment(p) ? `${scope}|${path[0]} *` : `${scope}|${[...path, p.name.getText(here.source)].join(".")} required`);
+      }
+    }
     if (ts.isPropertyAccessExpression(node.parent) || !ts.isPropertyAssignment(node.parent)) return;
     const calls = [];
     let at = node, first = null;
     while (ts.isCallExpression(at) && ts.isPropertyAccessExpression(at.expression)) { calls.push(at.expression.name.text); first = at; at = at.expression.expression; }
-    if (!ts.isIdentifier(at) || !/^(?:z|yup|Yup)$/.test(at.text) || !first) return;
+    if (!ts.isIdentifier(at) || !/^(?:z|yup|Yup)$/.test(at.text) || !first || /^(?:is|then|otherwise)$/.test(node.parent.name.getText(here.source))) return;
     // What yup asks for need not be given, unless it says so
     const loose = at.text !== "z";
     if (!filledIn(node)) {
       // DATABASE_URL: z.string().optional(), of the app's own settings
       const key = node.parent.name.getText(here.source).replace(/["']/g, "");
-      if (/^[A-Z][A-Z\d_]+$/.test(key) && !calls.some((name) => /^(?:pipe|transform|and|or|preprocess|catch)$/.test(name))) add(node, `setting ${key}`, `App setting ${key}`, calls.some((name) => /^(?:optional|nullish|default)$/.test(name)) ? "optional" : "required", "field", { at: { here, node } });
+      if (/^[A-Z][A-Z\d_]+$/.test(key) && !calls.some((name) => /^(?:pipe|transform|and|or|preprocess|catch)$/.test(name))) add(node, `setting ${key}`, `App setting ${key}`, calls.some((name) => /^(?:optional|nullish|default)$/.test(name)) ? "optional" : "required", "field", { at: { here, node }, cut: `${calls.some((name) => /^(?:optional|nullish|default)$/.test(name)) ? "optional" : "required"} ${key}`, sided: true, none: "not asked for", as: "asked", ...(rootNamed(node) ? { needs: rootNamed(node) } : {}) });
       return;
     }
     const path = [], words = wordsOf(node.parent.name.getText(here.source).replace(/["']/g, "")), about = calls.at(-1);
     for (let up = node.parent; up; up = up.parent) if (ts.isPropertyAssignment(up) || ts.isVariableDeclaration(up)) path.unshift(up.name.getText(here.source));
-    const place = { at: { here, node } };
-    if (!calls.some((name) => /^(?:pipe|transform|and|or|preprocess|catch)$/.test(name))) add(node, `${path.join(".")} required`, words, (loose ? !calls.includes("required") : calls.some((name) => /^(?:optional|nullish|default)$/.test(name))) ? "optional" : "required", "field", place);
+    const place = { at: { here, node } }, given = (loose ? !calls.includes("required") : calls.some((name) => /^(?:optional|nullish|default)$/.test(name))) ? "optional" : "required";
+    // One more field of a schema that was there: it is asked for now
+    if (!calls.some((name) => /^(?:pipe|transform|and|or|preprocess|catch)$/.test(name))) add(node, `${path.join(".")} required`, words, given, "field", { ...place, cut: `${given} ${words}`, sided: true, none: "not asked for", as: "asked", needs: path[0] });
+    else unread.add(`${around(node).join(" > ")}|${path.join(".")} required`);
     if (about === "boolean" || about === "literal") { const only = about === "literal" ? code.valueOf(here, first.arguments[0])?.value : null; if (about === "boolean" || only === true) add(node, `${path.join(".")} ticked`, `${words} must be ticked`, only === true ? "yes" : "no", "field", place); }
     for (let up = node; ts.isCallExpression(up); up = up.expression.expression) if (up.expression.name?.text === "default" && up.arguments[0]) { const of = code.valueOf(here, up.arguments[0]); if (of && String(of.value).trim() && String(of.value).length <= 60) add(node, `${path.join(".")} default`, `${words} default`, typeof of.value === "number" ? number(of.value) : String(of.value), "field", { at: of.at }); }
     if (about === "number") { const bound = calls.find((name) => /^(?:positive|nonnegative)$/.test(name)); if (bound) add(node, `${path.join(".")} min`, `${words} min`, bound === "positive" ? "more than 0" : "0", "limit", place); }
@@ -970,6 +982,7 @@ function rulesIn(code, file) {
     if (!["string", "number", "array"].includes(about) || unmetField(words) || calls.some((name) => /^(?:pipe|transform|and|or)$/.test(name))) return;
     for (const rule of ["min", "max"]) if (!calls.some((name) => HAS[rule].test(name))) add(node, `${path.join(".")} ${rule}`, `${words} ${rule}${{ string: " length", array: " items" }[about] ?? ""}`, "none", "limit", place);
   }
+  const rootNamed = (node) => { let name = null; for (let up = node.parent; up; up = up.parent) if (ts.isVariableDeclaration(up) && ts.isIdentifier(up.name)) name = up.name.text; return name; };
   // Not what the app's settings or a model's tool are made of
   function filledIn(node) {
     for (let at = node.parent; at; at = at.parent) {
@@ -1242,6 +1255,8 @@ export function rulesReader(before, after) {
     const drop = (a, b) => { if (a) left = left.filter((x) => x !== a); if (b) right = right.filter((x) => x !== b); };
     const pair = (a, b) => {
       drop(a, b);
+      // What it told is told still, elsewhere in the same: another was added
+      if (/^says /.test(a.what) && a.cut !== b.cut) { const [had, has] = [was, now].map((of) => of.at(file)?.source.text ?? ""); if (has.includes(a.cut) || had.includes(b.cut)) return; }
       // Another part than before, which may ask for it inside
       if (a.by !== b.by && ((a.gone && /^[A-Z]/.test(a.by ?? "")) || (b.gone && /^[A-Z]/.test(b.by ?? "")))) return;
       // Both functions are there in both: another is called, and none renamed
@@ -1289,6 +1304,9 @@ export function rulesReader(before, after) {
           if (!rule.sided || rule.quiet || !there.scopes.has(rule.scope) || others.unread.has(rule.key) || handed(rule, own, there)) continue;
           // A route that is new is no route that was opened up
           if (rule.needs && !there.paths.has(rule.needs) && !there.names.has(rule.needs)) continue;
+          // role: "owner" of a query, asked of what it read now: the same
+          if (/ checked$/.test(rule.name)) { const text = ((rules === left ? now : was).at(file)?.source.text ?? "").toLowerCase(); if (String(rule.value).toLowerCase().split(", ").every((v) => text.includes(`"${v}"`) || text.includes(`'${v}'`))) continue; }
+          if (rule.as === "asked" && others.unread.has(`${rule.scope}|${rule.needs} *`)) continue;
           if (rule.present && !there.words.has(rule.present) && !there.names.has(rule.present) && ![...there.paths].includes(`/${rule.present}`)) continue;
           // Sent elsewhere for the same: its address says so
           if (rule.as === "held" && others.some((x) => x.as === "held" && x.value === rule.value)) continue;
@@ -1344,6 +1362,9 @@ export function rulesReader(before, after) {
     const news = new Set(came.filter((x) => x.file === file).map((x) => x.rule));
     for (const rule of once(B)) if (pairs.has(rule)) tell(pairs.get(rule), rule); else if (news.has(rule)) tell(null, rule);
     for (const { file: of, rule } of went) if (of === file) tell(rule, null);
+    // Settings that came or went together
+    const kept = grouped(changed.filter((one) => /^App setting [A-Z]/.test(one.name)), (one) => `${one.before}\n${one.after}`);
+    for (const [first, ...more] of kept.values()) if (more.length) { const all = [first, ...more].map((one) => one.name.slice(12)); first.name = `App settings ${all.length > 3 ? `${all.slice(0, 2).join(", ")} and ${all.length - 2} more` : `${all.slice(0, -1).join(", ")} and ${all.at(-1)}`}`; for (const one of more) changed.splice(changed.indexOf(one), 1); }
     // Buttons shown to others all alike, pages asked for another role, and
     // links that all lead somewhere else
     for (const [ends, least] of [[/ shown to$/, 2], [/ role checked$/, 3], [/ leads to$/, 3]]) {

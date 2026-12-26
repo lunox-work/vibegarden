@@ -1,0 +1,123 @@
+// What a change did to what code asks of a database, to what it refuses, and
+// to what a part of a page can do: said as it is, and nothing of a rewrite.
+// docs/specs/2026-12-23-backend-changes-design.md
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { backendLines, calledOtherwise } from "../src/change-backend.mjs";
+import { rulesReader } from "../src/change-rules.mjs";
+
+const lines = (file, before, after, more = {}) => backendLines({ files: [{ file, before, after }], ...more });
+const said = (...args) => lines(...args).map((l) => (l.before ?? l.after ?? null) === null ? l.name : `${l.name}: ${l.before} → ${l.after}`);
+const api = (body) => `import { db } from "@/lib/db";\nimport { auth } from "@/lib/auth";\nexport async function POST(req) {\n  const { userId } = await auth();\n  const { name, content } = await req.json();\n${body}\n  return Response.json({ ok: true });\n}\n`;
+const change = (a, b) => said("app/api/notes/route.ts", api(a), api(b)).map((l) => l.replace(/^\/api\/notes(?:: changed)?(?:, )?/, ""));
+const each = (cases, read) => { for (const [id, a, b, ...expected] of cases) assert.deepEqual(read(a, b), expected, id); };
+
+test("a query is told by what it now asks for: whose, which, how many and in what order", () => {
+  each([
+    ["whose", "await db.note.findMany({ where: { archived: false } });", "await db.note.findMany({ where: { archived: false, userId } });", "now reads note only where “user id” is their own"],
+    ["how many", "await db.note.findMany({ take: 10 });", "await db.note.findMany({ take: 50 });", "“take”: 10 → 50"],
+    ["order", 'await db.note.findMany({ orderBy: { createdAt: "asc" } });', 'await db.note.findMany({ orderBy: { createdAt: "desc" } });', "“created at”: asc → desc"],
+    ["saved", "await db.note.create({ data: { name } });", "await db.note.create({ data: { name, content } });", "now also saves “content” in note"],
+    ["Supabase", 'await supabase.from("notes").select("*");', 'await supabase.from("notes").select("*").eq("user_id", userId).limit(20);', "now reads notes only where “user id” is their own, now reads 20 notes at most"],
+    ["Drizzle", "await db.select().from(notes);", "await db.select().from(notes).where(eq(notes.userId, userId));", "now reads notes only where “user id” is their own"],
+    ["another verb", "await db.note.findMany();", "await db.note.deleteMany({ where: { userId } });", "can now delete from note, can no longer read note"],
+  ], change);
+});
+
+test("a query put together elsewhere, or a record handed on whole, makes no claim", () => {
+  const model = (body) => `import Note from "@/models/note";\nexport async function PUT(req) {\n  const { id, phone } = await req.json();\n${body}\n  return Response.json({});\n}\n`;
+  const [line] = said("app/api/notes/route.ts", model("  await Note.findByIdAndUpdate(id, { done: true });"), model("  let filter;\n  if (id) filter = { _id: id };\n  await Note.findOneAndUpdate(filter, { done: true });"));
+  assert.equal(line, "/api/notes: changed");
+  assert.deepEqual(change("await db.note.create({ data: { name, content } });", "await db.note.create({ data: { ...input } });"), [""]);
+  // Kept by its own save()
+  assert.deepEqual(said("app/api/notes/route.ts", model("  const note = await Note.findById(id);\n  note.name = 1;\n  await note.save();"), model("  const note = await Note.findById(id);\n  note.name = 1;\n  if (phone) note.phone = phone;\n  await note.save();")), ["/api/notes: changed, now also saves “phone” in note"]);
+});
+
+test("a constant used once is what it is given, wherever it is written", () => {
+  assert.deepEqual(change("await db.note.create({ data: { name: content.trim() } });", "const clean = content.trim();\n  await db.note.create({ data: { name: clean } });"), []);
+  assert.equal(change("await send(content.trim());", "const clean = content.trim();\n  await send(clean);\n  await log(clean);").length, 1, "used twice, it is another thing");
+});
+
+test("whose rows they are comes from the sign-in, and from no request", () => {
+  const route = (from, where) => `import { db } from "@/lib/db";\nexport async function POST(req) {\n  ${from}\n  return Response.json(await db.note.findMany(${where}));\n}\n`;
+  for (const [from, words] of [["const { userId } = await auth();", "is their own"], ["const { userId } = await req.json();", "matches"], ["const userId = event.data.metadata.userId;", "matches"]]) assert.deepEqual(said("app/api/notes/route.ts", route(from, ""), route(from, "{ where: { userId } }")), [`/api/notes: changed, now reads note only where “user id” ${words}`], from);
+});
+
+test("a refusal is what it stops for: added, narrowed, or worded otherwise", () => {
+  each([
+    ["added", "", 'if (!name) return new Response("Name is required", { status: 400 });', "can now answer “that isn’t right” (400), now stops without “name”"],
+    ["gone", 'if (!name) return new Response("Name is required", { status: 400 });', "", "can no longer answer “that isn’t right” (400), no longer stops without “name”"],
+    ["narrowed", 'if (!content) throw new Error("Nothing given");\n  await send(content);', 'if (!content && !name) throw new Error("Nothing given");\n  await send(content);', ""],
+    ["left quietly before", "if (!content) return;\n  await send(content);", 'if (!content) return new Response("No", { status: 503 });\n  await send(content);', "can now answer “not available now” (503)"],
+    ["asked by a helper", "", 'if (!(await isTeamAdmin(userId))) return new Response("No", { status: 403 });', "can now answer “not allowed” (403), now asks “is team admin” first"],
+    ["another helper", 'if (!(await isTeamMember(userId))) throw new ApiError(403, "Forbidden");', 'if (!(await isTeamAdmin(userId))) throw new ApiError(403, "Forbidden");', "now asks “is team admin” first, not “is team member”"],
+    ["asked by a call alone", "", 'await requireRole("admin");', "now asks “role admin” first"],
+    ["there already", "", 'const nameTaken = await find(name);\n  if (nameTaken) throw new ApiError(400, "Bad request");', "can now answer “that isn’t right” (400), now stops when “name taken”"],
+  ], change);
+});
+
+test("headers, cookies, settings and methods are said by their names", () => {
+  each([
+    ["header", "", 'await send({ "Cache-Control": "private, no-store" });', "now answers with Cache-Control “private, no-store”"],
+    ["cookie", 'jar.set("session", name, { httpOnly: true });', 'jar.set("session", name, { httpOnly: true, secure: true, sameSite: "strict" });', "the cookie “session” is now sent over HTTPS only and never sent from other sites"],
+    ["setting", "await send(1);", "await send(process.env.MAIL_KEY);", "now reads the setting “MAIL_KEY”"],
+  ], change);
+  const pages = (more) => `export default async function handler(req, res) {\n  switch (req.method) {\n    case "GET": return res.json(await all());\n${more}  }\n}\n`;
+  assert.deepEqual(said("pages/api/notes.ts", pages(""), pages('    case "DELETE": return res.json(await gone());\n')), ["/api/notes: changed, now takes DELETE requests"]);
+});
+
+test("what a part of a page can newly do is said, and how it is built is not", () => {
+  const part = (body, view = "<div />") => `"use client";\nexport function Editor({ note }) {\n${body}\n  return ${view};\n}\n`;
+  each([
+    ["sends", part(""), part('  const save = () => fetch(`/api/notes/${note.id}/text`, { method: "PATCH", body: note });', "<button onClick={save}>Save</button>"), "Editor: changed, can now send to /api/notes/…/text"],
+    ["keeps", part(""), part('  const keep = () => localStorage.setItem("draft", note);', "<button onClick={keep}>Keep</button>"), "Editor: changed, can now remember in this browser “draft”"],
+    ["works out", part("", "<p>{money(note.price)}</p>"), part("", "<p>{money(note.price * note.quantity)}</p>"), "Editor: changed, now works out “price × quantity”"],
+    ["narrows", part('  const [kind, setKind] = useState("all");\n  const all = notes;'), part('  const [kind, setKind] = useState("all");\n  const all = notes.filter((n) => kind === "all" || n.kind === kind);'), "Editor: changed, can now be narrowed by “kind”"],
+    ["takes a file", part(""), part("", '<input type="file" accept="image/*" />'), "Editor: changed, can now take a picture"],
+    ["looks", part("  const [open, setOpen] = useState(false);"), part("  const [open, setOpen] = useState(false);\n  const wide = open ? 1 : 2;", "<div data-w={wide} />")],
+    ["a field drawn by a part", part("", '<input name="email" />'), part("", '<Field name="email" />')],
+  ], (a, b) => said("components/editor.tsx", a, b));
+});
+
+test("a function called something else, and SvelteKit's own names", () => {
+  const files = ["getNotes", "listNotes"].map((name) => [`export async function ${name}(id) { return db.note.findMany({ where: { id } }); }\n`, `import { ${name} } from "@/lib/notes";\nexport async function GET() { return Response.json(await ${name}(1)); }\n`]);
+  const both = ["lib/notes.ts", "app/api/notes/route.ts"].map((file, i) => ({ file, before: files[0][i], after: files[1][i] }));
+  assert.deepEqual(backendLines({ files: both, called: calledOtherwise(both) }), []);
+  const kit = (set) => `export const actions = {\n  updateProfile: async ({ locals: { supabase } }) => {\n    await supabase.from("profiles").update(${set}).eq("id", id);\n  },\n};\n`;
+  assert.deepEqual(said("src/routes/account/+page.server.ts", kit("{ name }"), kit("{ name, unsubscribed }")), ["Action update profile: changed, now also saves “unsubscribed” in profiles"]);
+});
+
+test("the check before pages: one that let everyone in now asks, and says where it doesn't", () => {
+  const open = "export default clerkMiddleware();\n", asks = 'const isPublic = createRouteMatcher(["/", "/sign-in(.*)"]);\nexport default clerkMiddleware(async (auth, req) => {\n  if (!isPublic(req)) await auth.protect();\n});\n';
+  assert.deepEqual(said("middleware.ts", open, asks), ["Check before pages open: changed, now asks people to sign in first, except at / and /sign-in"]);
+  const list = (of, test) => `const protectedRoutes = ${of};\nexport function middleware(req) {\n  if (${test} && !req.cookies.get("session")) return NextResponse.redirect("/sign-in");\n}\n`;
+  assert.deepEqual(said("middleware.ts", list('["/dashboard"]', "protectedRoutes.some((r) => req.url.startsWith(r))"), list('"/dashboard"', "req.url.startsWith(protectedRoutes)")), ["Check before pages open: changed"]);
+});
+
+test("a config says whose pictures may load, and nothing of how it is put together", () => {
+  const config = (more, top = "") => `${top}const nextConfig = {\n  poweredByHeader: false,\n${more}};\nexport default nextConfig;\n`;
+  assert.deepEqual(said("next.config.mjs", config(""), config('  images: { remotePatterns: [{ protocol: "https", hostname: "cdn.shop.dev" }] },\n')), ["Pictures, “may load from”: none → cdn.shop.dev"]);
+  assert.deepEqual(said("next.config.mjs", config("", 'import "./env.mjs";\n'), config("", 'import { load } from "loader";\nload("./env");\n')), []);
+  assert.deepEqual(said("next.config.mjs", config(""), config("  devIndicators: false,\n")), []);
+});
+
+test("a schema that was there says each field and setting it newly asks for", () => {
+  const side = (text) => ({ text: (file) => (file === "a.ts" ? text : null), resolve: () => null }), rules = (a, b) => rulesReader(side(a), side(b))("a.ts").map((r) => `${r.name}: ${r.before} → ${r.after}`);
+  const form = (more) => `const join = z.object({ email: z.string().email(),${more} });\n`, env = (more) => `export const Env = createEnv({ server: { API_KEY: z.string().min(1),${more} } });\n`;
+  assert.deepEqual(rules(form(""), form(" password: z.string().min(7)")), ["Password: not asked for → required"]);
+  assert.deepEqual(rules("const other = 1;\n", form("")), [], "all of a new one is new");
+  assert.deepEqual(rules(form(" ...shared"), form(" password: z.string().min(7)")).filter((l) => /asked for/.test(l)), [], "it may have been among those");
+  assert.deepEqual(rules(env(""), env(" MAIL_KEY: z.string(), MAIL_FROM: z.string()")), ["App settings MAIL_KEY and MAIL_FROM: not asked for → required"]);
+  assert.deepEqual(rules(env(" MAIL_KEY: z.string().optional()"), env(" MAIL_KEY: z.string()")), ["App setting MAIL_KEY: optional → required"]);
+});
+
+test("where something newly leads, and what it says, are told by its own words", () => {
+  const side = (text) => ({ text: (file) => (file === "a.tsx" ? text : null), resolve: () => null }), rules = (a, b) => rulesReader(side(a), side(b))("a.tsx").map((r) => `${r.name}: ${r.before} → ${r.after}`);
+  const view = (body, inside = "<p />") => `export function Plans({ save }) {\n${body}\n  return <main>${inside}</main>;\n}\n`;
+  assert.deepEqual(rules(view("", "<Button>Deploy</Button>"), view("", '<a href="https://host.dev/new"><Button>Deploy</Button></a>')), ["Link “Deploy” leads to: nowhere → https://host.dev/new"]);
+  const go = (to) => view(`  const start = () => { router.push(${to}); };`, "<Button onClick={start}>Go</Button>");
+  assert.deepEqual(rules(go('"/sign-up?back=plans"'), go("`/sign-up?back=plans&price=${id}`")), ["Start leads to: /sign-up?back=plans → /sign-up?back=plans&price=…"]);
+  const tell = (fails, works = "") => view(`  const submit = async () => { try { await save();${works} } catch { toast.error("${fails}"); } };`);
+  assert.deepEqual(rules(tell("Could not save"), tell("Try again")), ["Submit says: “Could not save” → “Try again”"]);
+  assert.deepEqual(rules(tell("Could not save"), tell("Try again", ' toast.success("Could not save");')), [], "told still, elsewhere in it");
+});

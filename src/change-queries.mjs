@@ -135,6 +135,9 @@ const OPS = { eq: "is", equals: "is", "==": "is", is: "is", neq: "not", ne: "not
 const members = (node) => { node = bare(node); if (node && ts.isIdentifier(node)) node = bare(heldBy(node)) ?? node; return node && ts.isObjectLiteralExpression(node) ? node.properties : []; };
 // { userId, status: { in: [...] }, AND: [...] } as Prisma and Mongoose write it
 function asked(node, add, before = "") {
+  // findOne(filter), put together elsewhere: whatever it asks for
+  const given = bare(node);
+  if (!before && given && !ts.isObjectLiteralExpression(given) && !(ts.isIdentifier(given) && ts.isObjectLiteralExpression(bare(heldBy(given)) ?? given))) { add("*", "any", ""); return; }
   for (const p of members(node)) {
     const key = keyOf(p);
     if (!key) continue;
@@ -208,6 +211,22 @@ export function queryIn(node, data = dataOf(node)) {
   return `query ${[`${verb}|${said(data.table)}`, ...[...parts].sort()].join("|")}`;
 }
 
+// const user = await User.findOne(…); user.phone = phone; await user.save(),
+// and new User({…}).save(): what a document kept that way is given
+export function savedDoc(node) {
+  if (!ts.isPropertyAccessExpression(node.expression) || node.expression.name.text !== "save" || !broughtIn(node.getSourceFile()).models.size) return [];
+  const on = bare(node.expression.expression), from = on && ts.isIdentifier(on) ? bare(heldBy(on)) : on, { models } = broughtIn(node.getSourceFile());
+  if (!from) return [];
+  const parts = new Set(), set = (field, value) => parts.add(`set ${field}\t${value}`), told = (verb, table) => [`${verb} ${said(table)}`, `query ${[`${verb}|${said(table)}`, ...[...parts].sort()].join("|")}`];
+  if (ts.isNewExpression(from) && models.has(nameOf(from.expression))) { if (from.arguments?.[0]) saved(from.arguments[0], set); return told("add", nameOf(from.expression)); }
+  const data = ts.isCallExpression(from) ? dataOf(from) : null;
+  if (data?.how !== "mongoose" || data.verb !== "read") return [];
+  let within = node.parent;
+  while (within && !ts.isFunctionLike(within)) within = within.parent;
+  (function walk(n) { if (ts.isBinaryExpression(n) && n.operatorToken.kind === K.EqualsToken && ts.isPropertyAccessExpression(n.left) && ts.isIdentifier(n.left.expression) && n.left.expression.text === on.text) set(said(n.left.name.text), valueIn(n.right)); ts.forEachChild(n, walk); })(within ?? node);
+  return told("change", data.table);
+}
+
 // ---- In words ----
 const DOES = { read: "reads", add: "adds", change: "changes", save: "saves", delete: "deletes" }, q = (field) => `“${field}”`;
 const and = (list) => (list.length < 2 ? list.join("") : `${list.slice(0, -1).join(", ")} and ${list.at(-1)}`);
@@ -225,7 +244,7 @@ const gives = (value) => (value.startsWith("=") ? (/^=-?[\d.]+$|^=(?:yes|no|noth
 // What one query does otherwise than another of the same table and kind
 function between(was, now) {
   const { verb, table } = now, out = [], kinds = (x, y) => (kind) => of(x.parts, kind).filter((p) => !of(y.parts, kind).includes(p)), more = kinds(now, was), less = kinds(was, now);
-  const [by, no] = [more("by"), less("by")];
+  const loose = [was, now].some((one) => of(one.parts, "by").some((p) => p.startsWith("*\t"))), [by, no] = loose ? [[], []] : [more("by"), less("by")];
   if (by.length && no.length) out.push(`now ${DOES[verb]} ${table} where ${some(by.map(asksFor))}, no longer where ${some(no.map(asksFor))}`);
   else if (by.length) out.push(`now ${DOES[verb]} ${table} only where ${some(by.map(asksFor))}`);
   else if (no.length) out.push(`now ${DOES[verb]} ${table} without asking that ${some(no.map(asksFor))}`);
@@ -234,7 +253,7 @@ function between(was, now) {
   // One handed on whole ({ ...values }) may hold any of them
   const open = (one) => of(one.parts, "set").some((p) => p.startsWith("*\t")), named = (f) => f !== "*";
   const extra = open(was) ? [] : [...set.keys()].filter((f) => !unset.has(f) && named(f)), gone = open(now) ? [] : [...unset.keys()].filter((f) => !set.has(f) && named(f));
-  if (told.length) out.push(`now saves ${some(told.map((f) => { const [a, b] = [gives(unset.get(f)), gives(set.get(f))]; return `${q(f)} as ${b ?? "something else"}${a ? `, not ${a}` : ""}`; }), 2)} in ${table}`);
+  if (told.length) out.push(`now saves ${some(told.map((f) => { const [a, b] = [gives(unset.get(f)), gives(set.get(f))]; return `${q(f)} as ${b === "their own" ? "their own id" : b ?? "something else"}${a ? `, not ${a}` : ""}`; }), 2)} in ${table}`);
   if (extra.length) out.push(`now also saves ${some(extra.map((f) => (/^=|^now$/.test(set.get(f)) ? `${q(f)} as ${gives(set.get(f))}` : q(f))))} in ${table}`);
   if (gone.length) out.push(`no longer saves ${some(gone.map(q))} in ${table}`);
   const [order, had] = [more("order"), less("order")];
@@ -247,7 +266,7 @@ function between(was, now) {
 }
 // A query its code didn't have, of a table it already reads or saves
 function onceMore({ verb, table, parts }) {
-  const [by, set, order] = ["by", "set", "order"].map((kind) => of(parts, kind)), where = by.length ? ` where ${some(by.map(asksFor))}` : "";
+  const [by, set, order] = ["by", "set", "order"].map((kind) => of(parts, kind).filter((p) => kind !== "by" || !p.startsWith("*"))), where = by.length ? ` where ${some(by.map(asksFor))}` : "";
   if (set.some((p) => !p.startsWith("*"))) return [`now also ${DOES[verb]} ${{ add: "to ", save: "to " }[verb] ?? ""}${table}${where}, saving ${some(set.filter((p) => !p.startsWith("*")).map((p) => q(p.split("\t")[0])))}`];
   return where || order.length ? [`now also ${DOES[verb]} ${{ delete: "from " }[verb] ?? ""}${table}${where}${order.length ? `${where ? "," : ""} by ${order.map(sorts).join(", then ")}` : ""}`] : [];
 }
