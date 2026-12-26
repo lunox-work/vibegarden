@@ -268,3 +268,29 @@ test("a new check before pages open says that it asks, and where not", () => {
   const [line] = backendLines({ files: [{ file: "proxy.ts", before: null, after: `const isPublic = createRouteMatcher(["/", "/preview(.*)"]);\nexport default clerkMiddleware(async (auth, req) => { if (!isPublic(req)) await auth.protect(); });\nexport const config = { matcher: ["/(.*)"] };\n` }] });
   assert.equal(factsSaid(line), "asks people to sign in first, except at / and /preview");
 });
+
+test("a procedure made to be asked less often says that, not who may call it; a field under another name is no field lost", () => {
+  const router = (kind) => `export const links = router({\n  trackClick: ${kind}.input(id).mutation(({ ctx, input }) => ctx.db.click.create({ data: { linkId: input } })),\n});\n`;
+  assert.deepEqual(said("server/routers/links.ts", router("publicProcedure"), router("rateLimitedProcedure")), ["Track click: now limited in how often it can be asked"]);
+  const part = (field) => `export function Item() {\n  const [value, setValue] = useState("");\n  return <div>${field}</div>;\n}\n`;
+  assert.deepEqual(said("components/Item.tsx", part(""), part('<input aria-label="City" value={value} onChange={(e) => setValue(e.target.value)} />')), ["Item: changed, now has the field “City”"]);
+  assert.ok(!said("components/Item.tsx", part('<input aria-label="City" value={value} onChange={(e) => setValue(e.target.value)} />'), part("<CityPicker value={value} onChange={setValue} />")).some((l) => /no longer/.test(l)));
+});
+
+test("a button given a label, a condition or a limit put otherwise and a record with less in it are nothing new", () => {
+  const part = (top, inside = "") => `export function Item({ id, level, isMember, remove }) {\n  ${top}\n  return <div>${inside}</div>;\n}\n`;
+  assert.deepEqual(said("components/Item.tsx", part("", "<button onClick={() => remove(id)}><Bin /></button>"), part("const handleDelete = useCallback(() => remove(id), [id]);", '<button onClick={handleDelete} aria-label="Delete item"><Bin /></button>')).filter((l) => /new|button/.test(l)), []);
+  assert.deepEqual(said("components/Item.tsx", part("let list; if (isMember && id) { list = await getList(); }"), part("const list = isMember && id ? await getList() : undefined;")).filter((l) => /whether|only when/.test(l)), []);
+  const create = (more) => `  if (content) await db.task.create({ data: { name, content, ownerId: userId } });\n  else await db.task.create({ data: { name, content${more} } });`;
+  assert.deepEqual(change(create(", listId: name, ownerId: userId"), create("")).filter((l) => /also adds/.test(l)), []);
+});
+
+test("a record's own user, a method of a word, and an import a new route needs are not mistaken for more", () => {
+  const read = (where) => `for (const sale of sales) await db.note.findMany({${where} });`;
+  assert.deepEqual(change(read(""), read(" where: { userId: sale.userId }")), ["now reads note only where “user id” matches"]);
+  assert.deepEqual(change(read(""), read(" where: { userId }")), ["now reads note only where “user id” is their own"]);
+  const list = (body) => `export function List({ words }) {\n  const [query, setQuery] = useState("");\n  return <ul>{${body}.map((w) => <li>{w}</li>)}</ul>;\n}\n`;
+  assert.deepEqual(said("components/List.tsx", list("words"), list("words.filter((w) => w.toLowerCase().includes(query.toLowerCase()))")).filter((l) => /lower/.test(l)), []);
+  const router = (names, more) => `import express from "express";\nimport { ${names} } from "./controller";\nconst router = express.Router();\nrouter.get("/", protect, list);\n${more}router.put("/:id", protect, change);\nexport default router;\n`;
+  assert.deepEqual(said("server/routes/notes.ts", router("list, change", ""), router("list, change, add", 'router.post("/:id/tickets", protect, add);\n')), ["/:id/tickets: new"]);
+});

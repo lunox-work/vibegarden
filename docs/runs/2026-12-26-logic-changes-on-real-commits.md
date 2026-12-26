@@ -26,7 +26,7 @@ Six times, on commits not used before, the same reader judged the lines of `main
 | | | new | 31 | 55% | 26% | 13% | 6% | | 33% | 16% | 51% |
 
 - **The second was worse than `main`.** 13 of 41 lines were wrong, six of them of one commit. Each had a cause that any app could meet, and each was mended: a file renamed read as all new, an edited migration read as its whole self, a call renamed read as another.
-- **The fifth was more wrong than `main` too.** 11 of 47 lines, four of them of one commit that moved from SQL written as text to a query builder. All but one had a cause that was mended before the sixth.
+- **The fifth was more wrong than `main` too.** 11 of 47 lines, five of them of one commit that moved from SQL written as text to a query builder. All but one had a cause that was mended before the sixth.
 - **Only the sixth is close to the engine as it is now,** but for what was mended after it (below). It is small: 31 lines, two of them wrong, where `main` had none wrong in 25. The others are of the engine on its way there.
 - **Most of what matters is still not said.** Of the last set, half have no line and a third have a right one.
 
@@ -40,12 +40,38 @@ After these, over the 299 commits, two lines differ: one of the noise is gone an
 
 Read now: access rules of Firestore and Storage; buttons and fields by their words, in Vue and Svelte markup too; what works only for those who pay; what signed-out people are shown; a list no longer cut short; numbers with a name; SQL written as text; tables joined to another; Convex's functions; links whose address has a name; a part written in a plain `.js` file. Mended: a part put inside a provider was said to be shown to everyone, a filter turned into a check was said to be a check lost, a fallback was taken for a field's name, sorts were said in the wrong order, and a setting a package reads by itself was said not to be read. The sixth set was not judged again after its own mends: over all the commits they took away the two wrong lines and one of the noise, and nine lines are new, which I read against their diffs.
 
-One wrong line of the fifth stands: a table the app's own code had made before (`CREATE TABLE IF NOT EXISTS` in a start-up file) and a migration makes now is said to be new.
+One wrong line of the fifth stood until the round below: a table the app's own code had made before (`CREATE TABLE IF NOT EXISTS` in a start-up file) and a migration makes now was said to be new. It is “now set up by a migration”.
+
+## Following a press to its end
+
+Asked after the sixth: would fewer lines be missed or wrong if each press were followed through hooks, stores and the app's own API to what it saves, sends or opens, and if “new” and “no longer” were said only where the other version reaches that result by no way at all? Both are built. They were judged on three more sets, against the engine as it was before them.
+
+| Set | Commits | Engine | Lines | Right | Vague | Noise | Wrong | Changes that matter | Said | Vaguely | Missed |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 7 | 40 | after | 17 | 41% | 24% | 18% | 18% | 34 | 21% | 12% | 68% |
+| 8 | 41 | before | 24 | 58% | 21% | 8% | 13% | 42 | 21% | 7% | 71% |
+| | | after | 27 | 52% | 19% | 7% | **22%** | | 21% | 7% | 71% |
+| 9 | 48 | before | 62 | 52% | 16% | 6% | **26%** | 69 | 26% | 6% | 68% |
+| | | after | 62 | 53% | 16% | 6% | **24%** | | 26% | 6% | 68% |
+
+Sets 7 and 8 had 48 commits each. 8 and 7 of them turned out to be of apps used before, cloned under another name, and are left out here. Set 9 is of twelve apps whose address was in no earlier set.
+
+- **It hardly moves the score.** In the ninth set the two engines differ on two commits of 48: one wrong line is gone, and one new page's buttons are said with what each is for. The share of what matters that is said is the same.
+- **Why:** few changes are of where a button that was there leads. Over the first 521 commits 25 were, and 94 new buttons and fields had an end that could be told.
+- **The eighth made it worse before the ninth.** Three wrong lines came with the new reading: a save that waits for something to change was said to happen “opening it” (twice, for it had moved from one part to another), and `setIsFormValid(true)` was read as opening a form. All three were mended, with all but one of those that both engines had, before the ninth was picked.
+- **What did go is wrong lines of the older sets.** Of all lines ever judged wrong in sets 1 to 8, one was still said when the ninth was picked.
+- **A new app still brings new mistakes.** 15 of 62 lines of the ninth were wrong, none of them told by a press. Five were mended after it and not judged again: over all 665 commits those mends changed three lines and took two away.
+
+The ten that stand: an error caught on the way up is said to stop the caller (three, one commit), a router's address without the `/tickets` it is mounted at (two), a check of one route of a catch-all file said of the whole, a schema of what is sent back read as what is asked for, a filter that moved to the server said to be gone, a setting written into `.env.example` alone, and a field called optional that its own check never lets be empty.
+
+One fault was found by the way, in `main` too: a file commented out from top to bottom made the look for `"use server"` run without end, which would have frozen the garden. It is read in one pass now.
+
+What is left to say is mostly not a press: what is shown when, a schema's rules, sort orders, values passed on, choices in a list, a loop that skips some.
 
 ## How long it takes
 
-Over 24 commits of the sixth set the engine took 550 ms in all, `main`'s 527 (a file is parsed once for all that read it, and each claim is held against the code it reaches in both versions). The slowest commit found, 13 form actions changed at once, took 1.1 to 1.4 s against 0.26.
+Over 24 commits of the sixth set the engine took 550 ms in all, `main`'s 527 (a file is parsed once for all that read it, and each claim is held against the code it reaches in both versions). The slowest commit found, 13 form actions changed at once, took 1.1 to 1.4 s against 0.26. Following each press made no difference that could be told from the noise: 20 commits took 1.0 to 1.1 s with and without it.
 
 ## Not said yet
 
-What a button waits for where it is kept in a store or put together from several; what a handler does through a hook; an error or an empty state that came or went; made-up values replaced by real ones; a changed sum; checks on a file in a form's schema; the options of a sign-in package; the rows a migration adds; and in a monorepo anything outside the app's own folder.
+What a button waits for where it is kept in a store or put together from several; an error or an empty state that came or went; made-up values replaced by real ones; a changed sum; checks on a file in a form's schema; the options of a sign-in package; the rows a migration adds; and in a monorepo anything outside the app's own folder.

@@ -103,15 +103,17 @@ function asksAlone(node, out) {
 // The names a part of the code goes on for, where that part does something
 const AI_FROM = /from\s+["'](?:ai|openai|replicate|groq-sdk|@?langchain[\w/-]*|@ai-sdk\/[\w-]+|@anthropic-ai\/[\w-]+|@google\/[\w-]+)/;
 function gatedBy(node, out) {
-  const body = node.thenStatement.getText(), last = ts.isBlock(node.thenStatement) ? node.thenStatement.statements.at(-1) : node.thenStatement;
+  // const list = isMember && user ? await get() : null: asked so, and no claim
+  const picks = ts.isConditionalExpression(node), then = picks ? node.whenTrue : node.thenStatement, put = (fact) => out.add(picks ? `unsaid ${fact}` : fact);
+  const body = then.getText(), last = ts.isBlock(then) ? then.statements.at(-1) : then;
   if (!last || ts.isReturnStatement(last) || ts.isThrowStatement(last) || !/\bawait\b|\.(?:update|save|delete|insert|create|send|mutate)\(/.test(body)) return;
   (function each(n) {
     n = bare(n);
     if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) { each(n.left); each(n.right); return; }
     const no = ts.isPrefixUnaryExpression(n) && n.operator === ts.SyntaxKind.ExclamationToken, of = no ? bare(n.operand) : n;
-    if ((ts.isIdentifier(of) || ts.isPropertyAccessExpression(of)) && /^(?:is|has|can|allow|enable|should|must)[A-Z]/.test(nameOf(of)) && !/loading|pending|open|mounted|error|valid/i.test(nameOf(of))) { out.add(`gate ${no ? "not " : ""}“${tableSaid(nameOf(of))}”`); return; }
-    if (ts.isBinaryExpression(n) && /^={2,3}$/.test(n.operatorToken.getText())) { const [a, text] = [bare(n.left), textOf(n.right)]; if (text && /^[\w -]{2,30}$/.test(text) && (ts.isIdentifier(a) || ts.isPropertyAccessExpression(a)) && !/method|type|key|event/i.test(nameOf(a))) out.add(`gate “${tableSaid(nameOf(a))}” is “${text}”`); }
-  })(node.expression);
+    if ((ts.isIdentifier(of) || ts.isPropertyAccessExpression(of)) && /^(?:is|has|can|allow|enable|should|must)[A-Z]/.test(nameOf(of)) && !/loading|pending|open|mounted|error|valid/i.test(nameOf(of))) { put(`gate ${no ? "not " : ""}“${tableSaid(nameOf(of))}”`); return; }
+    if (ts.isBinaryExpression(n) && /^={2,3}$/.test(n.operatorToken.getText())) { const [a, text] = [bare(n.left), textOf(n.right)]; if (text && /^[\w -]{2,30}$/.test(text) && (ts.isIdentifier(a) || ts.isPropertyAccessExpression(a)) && !/method|type|key|event/i.test(nameOf(a))) put(`gate “${tableSaid(nameOf(a))}” is “${text}”`); }
+  })(picks ? node.condition : node.expression);
 }
 // price × quantity: what is worked out of sums a person sees or pays
 const SUMS = /\b(?:price|prices|amount|total|subtotal|qty|quantity|cost|tax|vat|discount|fee|fees|balance|rate|score|points|credits|calories|percent|percentage|hours|units|seats|budget|revenue|salary)\b/;
@@ -133,7 +135,7 @@ function narrows(node, out) {
   const fn = node.arguments[0] && bare(node.arguments[0]), held = statesOf(node.getSourceFile());
   if (!fn || !(ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) || !fn.parameters[0] || !ts.isIdentifier(fn.parameters[0].name) || !held.size) return;
   const one = fn.parameters[0].name.text, within = (n, test) => { let found = null; (function walk(m) { if (found) return; found = test(m); if (!found) ts.forEachChild(m, walk); })(n); return found; };
-  const field = (n) => within(n, (m) => (ts.isPropertyAccessExpression(m) && ts.isIdentifier(m.expression) && m.expression.text === one ? m.name.text : null)), state = (n) => within(n, (m) => (ts.isIdentifier(m) && held.has(m.text) && !(ts.isPropertyAccessExpression(m.parent) && m.parent.name === m) ? m.text : null));
+  const field = (n) => within(n, (m) => (ts.isPropertyAccessExpression(m) && ts.isIdentifier(m.expression) && m.expression.text === one && !(ts.isCallExpression(m.parent) && m.parent.expression === m) ? m.name.text : null)), state = (n) => within(n, (m) => (ts.isIdentifier(m) && held.has(m.text) && !(ts.isPropertyAccessExpression(m.parent) && m.parent.name === m) ? m.text : null));
   (function walk(m) {
     if (ts.isBinaryExpression(m) && /^[!=]==?$/.test(m.operatorToken.getText())) { const f = field(m.left) ?? field(m.right); if (f && (state(m.left) || state(m.right))) out.add(`filter ${tableSaid(f)}`); return; }
     // x.title.toLowerCase().includes(search.toLowerCase())
@@ -279,7 +281,7 @@ function allIn(root, skip, out) {
     else if (ts.isStringLiteral(node) && /^esc(?:ape)?$/i.test(node.text)) out.add(ts.isCallExpression(node.parent) && /key|shortcut/i.test(nameOf(node.parent.expression)) ? "does act on the Escape key" : "unsaid does act on the Escape key");
     else if (ts.isIdentifier(node) && /^(?:Dialog|AlertDialog|Modal|Sheet|Drawer|Popover|DropdownMenu|Combobox|Select|Command)$/.test(node.text)) out.add("unsaid does act on the Escape key");
     // if (user && canChangeEmail) await …: what it goes on only for
-    if (ts.isIfStatement(node)) gatedBy(node, out);
+    if (ts.isIfStatement(node) || ts.isConditionalExpression(node)) gatedBy(node, out);
     // case "DELETE": and req.method === "DELETE", of a handler for them all
     const method = ts.isCaseClause(node) && /\bmethod$/.test(node.parent.parent.expression.getText()) ? textOf(node.expression) : ts.isBinaryExpression(node) && /^={2,3}$/.test(node.operatorToken.getText()) && /\breq(?:uest)?\.method$/.test(node.left.getText()) ? textOf(node.right) : null;
     if (/^(?:GET|POST|PUT|PATCH|DELETE)$/.test(method ?? "")) out.add(`method ${method}`);
@@ -347,7 +349,7 @@ export function stillWritten(fact, written) {
   const at = fact.indexOf(" "), kind = fact.slice(0, at), what = fact.slice(at + 1);
   if (kind === "link") return [...written].some((text) => text === what || text.includes(`//${what}`) || (what.startsWith("/") && text.startsWith(`${what}?`)));
   if (kind === "answer" || kind === "stop" || kind === "send" || kind === "hear") return written.has(what) || (kind === "stop" && [...written].some((text) => text.length > 12 && text.endsWith("…") && what.startsWith(text.slice(0, -1))));
-  if (["does", "open", "guard", "look", "query", "need", "call", "keep", "check", "bar", "header", "env", "math", "filter", "search", "cookie", "method", "field", "apart", "model", "takes", "gate", "pick", "press", "fill", "cut"].includes(kind)) return false;
+  if (["does", "open", "guard", "look", "query", "need", "call", "keep", "check", "bar", "header", "env", "math", "filter", "search", "cookie", "method", "field", "apart", "model", "takes", "gate", "pick", "press", "fill", "cut", "leads", "with"].includes(kind)) return false;
   return [...written].some((text) => (kind === "ask" ? text.toLowerCase().includes(what) : tableSaid(text) === what));
 }
 
@@ -356,6 +358,14 @@ const and = (list) => (list.length < 2 ? list.join("") : `${list.slice(0, -1).jo
 // What a person may lose by comes first
 const VERBS = [["answer", "answer"], ["stop", "stop with"], ["send", "send people to"], ["open", "let anyone open"], ["guard", "ask first at"], ["look", "look out for"], ["does", ""], ["call", ""], ["keep", "remember in this browser"], ["hear", "act on"], ["delete", "delete from"], ["change", "change"], ["save", "save to"], ["add", "add to"], ["ask", "contact"], ["read", "read"], ["pick", "pick out"]];
 const pickSaid = (of) => { const [what, ...terms] = of.split("\t"); return `${what} where ${and(terms.length > 3 ? [...terms.slice(0, 2), `${terms.length - 2} more things are so`] : terms)}`; };
+// Where a press ends (src/change-clicks.mjs): "go to /lists/…", "open the
+// login modal", in the words of the rest otherwise
+function endsSaid(facts) {
+  const own = [], rest = [];
+  for (const f of facts) { const at = f.indexOf(" "), [kind, what] = [f.slice(0, at), f.slice(at + 1)]; if (kind === "sure") own.unshift("ask to be sure first"); else if (kind === "go") own.push(`go to ${what === "/" ? "the first page" : what}`); else if (kind === "shows") own.push(`open the ${what}`); else if (kind === "offers") own.push(`offer “${what}” after it`); else rest.push(f); }
+  const words = clause(rest, "changed"), all = [...(words ? [words] : []), ...own];
+  return and(all.slice(0, 3));
+}
 const MOST = 2, MOST_SAID = 3;
 function clause(facts, state) {
   const said = [];
@@ -370,7 +380,7 @@ function clause(facts, state) {
 // "can now answer “sign in first” (401), can no longer delete from projects"
 export function factsSaid({ state, gains = [], losses = [] }) {
   // Of something new, what it does: that it can refuse is no news
-  const unpicked = (facts) => facts.filter((f) => !f.startsWith("pick ")), more = clause(state === "new" ? gains.filter((f) => !/^(?:answer|stop) /.test(f)) : unpicked(gains), state), less = clause(unpicked(losses), state);
+  const does = gains.some((f) => /^(?:leads|with) /.test(f)), unpicked = (facts) => facts.filter((f) => !f.startsWith("pick ") && !(does && f.startsWith("read "))), more = clause(state === "new" ? gains.filter((f) => !/^(?:answer|stop) /.test(f)) : unpicked(gains), state), less = clause(unpicked(losses), state);
   const needs = (facts) => { const told = facts.filter((f) => f.startsWith("stop ")).join(" ").toLowerCase(), of = facts.filter((f) => f.startsWith("need ") && !told.includes(f.slice(5))).map((f) => `“${f.slice(5)}”`); return of.length ? and(of.length > 3 ? [...of.slice(0, 2), `${of.length - 2} more`] : of) : null; }, [needed, dropped] = state === "changed" ? [needs(gains), needs(losses)] : [];
   // How what it reads and saves is another comes after what it can do at all
   const other = state === "changed" ? queriesSaid(gains, losses) : [], only = (kind) => [gains, losses].map((facts) => facts.filter((f) => f.startsWith(`${kind} `)).map((f) => `“${f.slice(kind.length + 1)}”`)), [asks, asked] = only("check"), [bars, barred] = only("bar");
@@ -409,11 +419,28 @@ export function factsSaid({ state, gains = [], losses = [] }) {
     for (const [name, value] of heads) other.push(`now answers with ${name}${value ? ` “${value}”` : ""}${had.some(([n]) => n === name) ? `, not “${had.find(([n]) => n === name)[1]}”` : ""}`);
     for (const [name] of had) if (!heads.some(([n]) => n === name)) other.push(`no longer answers with ${name}`);
   }
+  // What pressing, sending or filling in one of its controls leads to
+  if (state === "changed") {
+    const led = (facts) => { const by = new Map(); for (const f of facts) if (f.startsWith("leads ")) { const [of, end] = f.slice(6).split("\t"); by.set(of, [...by.get(of) ?? [], end]); } return by; }, [to, from] = [led(gains), led(losses)];
+    const same = new Map();
+    for (const of of new Set([...to.keys(), ...from.keys()])) { const [x, y] = [to, from].map((by) => (by.has(of) ? endsSaid(by.get(of)) : "")), way = [x && `can now ${x}`, y && `can no longer ${y}`].filter(Boolean).join(" and "); same.set(way, [...same.get(way) ?? [], of]); }
+    const called = (one) => ({ it: "pressing it", form: "sending its form", opening: "opening it" })[one] ?? `“${one.slice(one.indexOf(" ") + 1)}”`;
+    const ways = [...same].map(([way, of]) => `${and((of.length > 3 ? of.slice(0, 2) : of).map(called).concat(of.length > 3 ? [`${of.length - 2} more`] : []))} ${way}`);
+    other.unshift(...ways);
+  }
+  // What is new to press or fill in, with what it is for
+  const uses = new Map(), told = new Set();
+  for (const f of gains) if (f.startsWith("with ")) { const [of, end] = f.slice(5).split("\t"); uses.set(of, [...uses.get(of) ?? [], end]); }
+  const whys = new Map(), fresh = [];
+  for (const [of, ends] of uses) { const why = endsSaid(ends); if (!why) continue; const kind = of.slice(0, of.indexOf(" ")), key = `${kind}\t${why}`; whys.set(key, [...whys.get(key) ?? [], of.slice(kind.length + 1)]); told.add(`${kind} ${of.slice(kind.length + 1).toLowerCase()}`); }
+  for (const [key, names] of whys) { const [kind, why] = key.split("\t"), all = names.map((n) => `“${n}”`); fresh.push(`${state === "new" ? "has" : "now has"} the ${kind}${all.length > 1 ? "s" : ""} ${and(all.length > 4 ? [...all.slice(0, 3), `${all.length - 3} more`] : all)}, to ${why}`); }
+  other.unshift(...fresh);
+  const plainly = (f) => !told.has(`${f.startsWith("press ") ? "button" : "field"} ${f.slice(f.indexOf(" ") + 1).split("\t")[0].toLowerCase()}`);
   // What is newly there to press and fill in, and what went
   const onIt = (facts, kind) => { const all = [...new Set(facts.filter((f) => f.startsWith(`${kind} `)).map((f) => `“${f.slice(kind.length + 1).split("\t")[0]}”`))]; return all.length ? `${kind === "press" ? "button" : "field"}${all.length > 1 ? "s" : ""} ${and(all.length > 4 ? [...all.slice(0, 3), `${all.length - 3} more`] : all)}` : null; };
   // As many as went have come: they may be the same ones, in other words
   const many = (facts, kind) => facts.filter((f) => f.startsWith(`${kind} `)).length, kinds = ["press", "fill"].filter((kind) => state === "new" || many(gains, kind) !== many(losses, kind));
-  const [came, went] = [gains, losses].map((facts) => kinds.map((kind) => onIt(facts, kind)).filter(Boolean));
+  const [came, went] = [gains.filter(plainly), losses].map((facts) => kinds.map((kind) => onIt(facts, kind)).filter(Boolean));
   if (came.length) other.push(state === "new" ? `has the ${and(came)}` : `now has the ${and(came)}`);
   if (went.length && state === "changed") other.push(`no longer has the ${and(went)}`);
   // A check that had let everyone in: what it leaves open is no news, but

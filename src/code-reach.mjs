@@ -348,5 +348,5 @@ function makeReach(ctx, names) {
     if (base) out.push(`${(await filled(found.here, base)).replace(/\/+$/, "")}/${said.replace(/^\/+/, "")}`);
     return out;
   }
-  return { from, at };
+  return { from, at, given, meant };
 }

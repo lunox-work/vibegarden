@@ -20,3 +20,16 @@ export const hasJsx = (file) => /(?:x|\.[cm]?js)$/.test(file);
 // Whether a file draws a part of a page: by its name, or a plain .js file by
 // the JSX it gives
 export const draws = (file, ...texts) => /\.(?:[jt]sx|vue|svelte|astro)$/.test(file) || (/\.js$/.test(file) && texts.some((text) => text && /(?:\breturn|=>|\?|&&)\s*\(?\s*<(?:[A-Za-z][\w.]*[\s/>]|>)/.test(text)));
+// Whether a file's first word is "use server", past its comments: read a
+// comment at a time, for one pattern over them all takes forever on a file
+// that is commented out
+export function servesActions(text) {
+  let at = 0;
+  for (const space = /\s*/y; ;) {
+    space.lastIndex = at; at += space.exec(text)[0].length;
+    const end = text.startsWith("//", at) ? text.indexOf("\n", at) : text.startsWith("/*", at) ? text.indexOf("*/", at + 2) + 1 : null;
+    if (end === null) return /^["']use server["']/.test(text.slice(at, at + 12));
+    if (end <= 0) return false;
+    at = end + 1;
+  }
+}

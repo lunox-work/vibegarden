@@ -14,7 +14,7 @@ const given = (tag, test) => tag.attributes.properties.find((p) => ts.isJsxAttri
 const valueOf = (attr) => (attr?.initializer ? (ts.isJsxExpression(attr.initializer) ? attr.initializer.expression : attr.initializer) : null);
 // The words on it, each of them where it has one or the other, or none where they are the app's to work out. While it is
 // busy it may say something else: {saving ? "Saving…" : "Save"}
-function wordsOn(node) {
+export function wordsOn(node) {
   let words = "", sure = true, either = null;
   const put = (text) => { words += ` ${text}`; };
   const say = (n) => {
@@ -47,7 +47,7 @@ function wordsOn(node) {
   if (!words || !sure) { const tag = ts.isJsxElement(node) ? node.openingElement : node, label = textOf(valueOf(given(tag, /^(?:aria-label|title|label|tooltip|accessibilityLabel)$/))); return label ? [squash(label)] : !words && either ? either : []; }
   return [words];
 }
-const tidy = (words) => (words && words.length <= 40 && /\p{L}{2}/u.test(words) && !/[\t“”]/.test(words) ? words.replace(/[.:…!]+$/, "") : null);
+export const tidy = (words) => (words && words.length <= 40 && /\p{L}{2}/u.test(words) && !/[\t“”]/.test(words) ? words.replace(/[.:…!]+$/, "") : null);
 // What it does, in the code's own words
 function doneBy(node) {
   let of = bare(node);
@@ -96,7 +96,7 @@ function labelOf(node) {
 // By its label; without one by what holds it, for a placeholder may be an
 // example of what to write, unless it reads as one sentence
 function fill(held, label, placeholder, out) {
-  const is = squash(held).slice(0, 120), last = said(/([\w$]+)\W*$/.exec(is.replace(/\.toString\(\)$/, ""))?.[1] ?? "").replace(/^(?:is|has|new|input|current) | (?:value|input|text|draft|state)$/g, "");
+  const is = squash(held).slice(0, 120), last = said(/([\p{L}\d_$]+)[^\p{L}\d_$]*$/u.exec(is.replace(/\.toString\(\)$/, ""))?.[1] ?? "").replace(/^(?:is|has|new|input|current) | (?:value|input|text|draft|state)$/g, "");
   const name = /^[a-z][a-z ]{2,24}$/.test(last) && !/^(?:value|input|text|query|val|item|data|state|checked|enabled|to [a-z]+|undefined|null|true|false|event|target)$/.test(last) ? last : null;
   const example = placeholder && (!/^\p{Lu}[\p{L}’']* [\p{Ll}(]/u.test(placeholder) || /[@,/_\d]|^(?:e\.?g|ex|ej|z\.B)\b/i.test(placeholder));
   const words = tidy(label ? squash(label) : placeholder && !example ? squash(placeholder) : name);
@@ -136,7 +136,7 @@ export function controlsInMarkup(text, out = new Set()) {
 export function controlsIn(node, out) {
   if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node)) {
     const tag = ts.isJsxElement(node) ? node.openingElement : node, name = tag.tagName.getText();
-    if (BUTTON.test(name) || (/^(?:span|div|p|li|a)$/.test(name) && ts.isJsxElement(node) && given(tag, /^onClick$/) && node.children.every((c) => !ts.isJsxElement(c)))) pressed(node, tag, out); else if (FIELD.test(name)) filled(node, tag, out);
+    if (BUTTON.test(name) || (/^(?:span|div|p|li|a)$/.test(name) && ts.isJsxElement(node) && given(tag, /^onClick$/) && node.children.every((c) => !ts.isJsxElement(c)))) pressed(node, tag, out); else if (FIELD.test(name)) filled(node, tag, out); else if (/^[A-Z]/.test(name) && given(tag, /^value$/) && given(tag, /^on(?:Change|Input|ValueChange|ChangeText)$/)) out.add(`unsaid fill ${squash(valueOf(given(tag, /^value$/))?.getText() ?? "").slice(0, 120)}`);
   } else if (ts.isCallExpression(node)) {
     if (ts.isIdentifier(node.expression) && LEAVES.test(node.expression.text)) out.add("does sign people out");
     firstOf(node, out);

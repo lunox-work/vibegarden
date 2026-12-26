@@ -1245,7 +1245,7 @@ function shapeOf(here) {
     if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && /^[A-Z]/.test(node.tagName.getText(here.source))) gives(around(node).join(" > "), `<${node.tagName.getText(here.source)}`, [node.attributes]);
     ts.forEachChild(node, walk);
   })(here.source);
-  return { scopes, calls, names, paths, words, constants: here.constants };
+  return { scopes, calls, names, paths, words, constants: here.constants, text: here.source.text };
 }
 // Whether one version hands what a rule is about to a call the other doesn't
 // make: the rule may live on in there
@@ -1355,6 +1355,8 @@ export function rulesReader(before, after) {
           if (rule.all && rule.as !== "shown" && !rule.needs && others.some((x) => x.as === "shown" && x.cut === rule.cut)) continue;
           // A role is asked by its rank there
           if (rule.all && others.ranked) continue;
+          // State that is new was never optional
+          if (rule.as === "given" && rules === right && !there.names.has(rootOf(rule))) continue;
           // Asked for there too, and no more said of it
           if (rule.as === "given" && others.softly.has(rule.name.toLowerCase())) continue;
           // Asked or gone to by something it calls there
@@ -1372,6 +1374,8 @@ export function rulesReader(before, after) {
           if ([...there.names].some((name) => !own.names.has(name) && instead?.test(wordsOf(name)) && !(rule.needs && (SIGNS_IN.test(name) || FOR_STAFF.test(name))) && !(rule.as === "shown"))) continue;
           // What was written another way before may have been the same limit
           if (rule.op && there.names.has(rootOf(rule)) === false && own.names.has(rootOf(rule)) && rules === left) continue;
+          // Held against the same still, the other way round: level >= 2, level < 2
+          if (rule.op && /^[\w$.]+$/.test(rule.subject ?? "") && [...there.text.matchAll(new RegExp(`(?<![\\w$.])${rule.subject.replace(/[$.]/g, "\\$&")}\\s*([<>]=?)\\s*(\\d+)(?![\\w.])`, "g"))].some(([, op, n]) => String(Number(n) + (/^(?:<|>=)$/.test(op) ? -0.5 : 0.5)) === String(rule.cut))) continue;
           all.push({ file, rule });
         }
       }

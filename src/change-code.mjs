@@ -14,7 +14,8 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import ts from "typescript";
 import { addressOf, backendParts, everyPart, partsCalled } from "./behind.mjs";
-import { backendLines, calledOtherwise, ENV, envNames, functionOf, guardFile, matched, mayBeBehind, named, procedureIn, setsUpSignIn, sureOf, toldBy, unplaced, wordsOf } from "./change-backend.mjs";
+import { backendLines, calledOtherwise, codeAt, ENV, envNames, functionOf, guardFile, matched, mayBeBehind, named, procedureIn, setsUpSignIn, sureOf, toldBy, unplaced, wordsOf } from "./change-backend.mjs";
+import { clicksReader, newEnds, sameSites } from "./change-clicks.mjs";
 import { controlsInMarkup, sameControl } from "./change-controls.mjs";
 import { factsIn, factsSaid, stillWritten, writtenIn } from "./change-facts.mjs";
 import { constantsChanged, rulesReader } from "./change-rules.mjs";
@@ -23,7 +24,7 @@ import { isMigration, sqlLines } from "./change-sql.mjs";
 import { blobsOf, isKept } from "./change-tree.mjs";
 import { codeReach } from "./code-reach.mjs";
 import { COMPONENT, importsReader, pageFiles, scriptAt, sharedFiles } from "./last-change.mjs";
-import { draws, parseCode } from "./parse-code.mjs";
+import { draws, parseCode, servesActions } from "./parse-code.mjs";
 import { resolveImport } from "./routes/imports.mjs";
 import { isSource } from "./source-files.mjs";
 import { sqlReader } from "./sql-read.mjs";
@@ -141,7 +142,7 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
     for (const part of every) for (const file of part.own) if (isSource(file)) start(`${part.kind}:${part.name}`, { file, ...(part.unit ? { unit: part.unit } : {}) });
     for (const file of ctx.files) {
       if (guardFile(file)) start("guard:", { file });
-      else if (isSource(file) && /^\s*(?:(?:\/\/[^\n]*|\/\*[\s\S]*?\*\/)\s*)*["']use server["']/.test((await ctx.read(file)) ?? "")) for (const unit of (await reach.at(file))?.units ?? []) if (!unit.member) for (const name of unit.names) start(`action:${wordsOf(name)}`, { file, unit: name });
+      else if (isSource(file) && servesActions((await ctx.read(file)) ?? "")) for (const unit of (await reach.at(file))?.units ?? []) if (!unit.member) for (const name of unit.names) start(`action:${wordsOf(name)}`, { file, unit: name });
     }
     for (const [key, at] of starts) reached.set(key, await reach.from(at));
     // The pages that use each unit of a file and each file, and each table,
@@ -207,13 +208,13 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
       added.push({ file: rel(path), statements: now.statements.filter((s) => !had.has(oneLine(s))) });
     }
     if (!added.length) return [];
-    const older = [];
+    const older = [], mine = added.some((a) => a.statements?.some((s) => /^\s*create\s+table/i.test(s.text))) ? await madeByCode(versions[0]) : new Set();
     for (const path of inOrder(before)) {
       const read = await statementsOf(before.get(path));
       if (read.missing) return [{ kind: "sql-missing", file: rel(path), name: SQL_MISSING }];
       older.push({ file: rel(path), statements: read.statements ?? [] });
     }
-    return sqlLines({ added, older });
+    return sqlLines({ added, older }).map((l) => (/: new table$/.test(l.name) && mine.has(String(l.on ?? "").replace(/^table:/, "").toLowerCase()) ? { ...l, name: l.name.replace(/new table$/, "now set up by a migration") } : l));
   }
 
   async function read(entry, versions, now) {
@@ -222,7 +223,124 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
     const load = (paths) => Promise.all(versions.map(async (version, i) => { for (const [path, text] of await textsOf(version, paths.filter((path) => !texts[i].has(path)))) texts[i].set(path, text); }));
     const [rules, lines] = await Promise.all([readRules(entry, versions, now, { texts, load }), readSql(entry, versions)]);
     const behind = await readBehind(entry, versions, rules, lines, { texts, load });
-    return [...rules.map(addressed), ...lines, ...await sure(entry, behind, versions, { texts, load, rules })].map(keyless);
+    let made = null;
+    const bothOf = (...of) => (made ??= sidesOf(...of));
+    const held = await sure(entry, behind, versions, { texts, load, rules, bothOf });
+    const led = await clicked(entry, held, versions, now, { texts, load, bothOf, rules }).catch(() => held);
+    return [...rules.map(addressed), ...lines, ...led].map(keyless);
+  }
+  const changedIn = (entry) => new Set((entry.files ?? []).map((f) => f.path).filter((path) => path.startsWith(prefix)).map(rel));
+  // The code of each of the two versions, to be followed by name
+  function sidesOf(entry, versions, texts) {
+    const today = scan().ctx, changed = changedIn(entry);
+    return texts.map((of, i) => {
+      const files = new Set([...today.files].filter((f) => !changed.has(f) || of.get(f) !== null));
+      for (const f of changed) if (of.get(f) !== undefined && of.get(f) !== null) files.add(f);
+      const ctx = { files, has: (f) => files.has(f), aliases: today.aliases, read: async (f) => { if (!of.has(f)) for (const [path, text] of await textsOf(versions[i], [f])) of.set(path, text); return of.get(f); } };
+      return { ctx, reach: codeReach(ctx, { names: false }) };
+    });
+  }
+  // What pressing a button, sending a form or filling in a field leads to now
+  // and led to before (change-clicks.mjs), beside what the part's line says.
+  // Of the parts the change edits, and of those that use a hook, a store or a
+  // context it edits
+  const SHARES = /\buse[A-Z]\w*|\b(?:defineStore|createContext|createStore)\b/;
+  async function clicked(entry, lines, versions, now, { texts, load, bothOf, rules }) {
+    const changed = [...changedIn(entry)].filter((path) => isSource(path) || COMPONENT.test(path));
+    if (!changed.length || changed.length > MAX_FILES) return lines;
+    await load(changed);
+    const drawn = (path) => draws(path, texts[0].get(path), texts[1].get(path)), was = new Map(lines.filter((l) => l.from).map((l) => [l.file, l.from])), parts = changed.filter((path) => drawn(path) && texts[1].get(path));
+    // Up from what is shared to the parts that use it
+    const shared = changed.filter((path) => texts[1].get(path) && SHARES.test(path.split("/").at(-1) + texts[1].get(path)) && !(drawn(path) && !/\bcreateContext\b/.test(texts[1].get(path)))), users = new Map(), auto = changed.length && [...scan().ctx.files].some((f) => /^(?:app\/)?nuxt\.config\./.test(f));
+    let from = shared.map((path) => [path, path]);
+    for (let hop = 0; hop < 3 && from.length && users.size <= MAX_USERS; hop++) {
+      const next = [];
+      for (const [path, source] of from) for (const up of now.importers.get(path) ?? []) if (!users.has(up) && !parts.includes(up) && !shared.includes(up)) { users.set(up, source); next.push([up, source]); }
+      await load(next.map(([up]) => up));
+      from = next.filter(([up]) => !drawn(up));
+    }
+    const looked = [...parts.map((file) => [file, null]), ...(users.size <= MAX_USERS ? [...users].filter(([file]) => drawn(file)) : [])];
+    if (!looked.length) return lines;
+    const sides = bothOf(entry, versions, texts), givers = sides.map(() => null);
+    const readers = sides.map(({ ctx, reach }, i) => clicksReader(reach, {
+      read: ctx.read,
+      auto: !auto ? undefined : async (name) => {
+        if (!givers[i]) { givers[i] = new Map(); const all = [...ctx.files].filter((f) => /(?:^|\/)(?:composables|stores?|utils|hooks)\//.test(f) && isSource(f)).slice(0, 300); for (const f of all) for (const m of ((await ctx.read(f)) ?? "").matchAll(/\bexport\s+(?:async\s+)?(?:const|function)\s+(\w+)/g)) if (!givers[i].has(m[1])) givers[i].set(m[1], f); }
+        return givers[i].get(name) ?? null;
+      },
+      asks: serverDoes({ ctx, reach }),
+    }));
+    // An edit of the server's own is its line's to say
+    const told = new Set(lines.filter((l) => !/^(?:part|data)$/.test(l.about) && l.state === "changed").flatMap((l) => [...l.gains ?? [], ...l.losses ?? []])), out = [...lines];
+    for (const [file, by] of looked) {
+      const old = texts[0].get(file) ? file : was.get(file), before = Boolean(old), its = out.findIndex((l) => l.file === file && /^(?:part|data)$/.test(l.about) && l.state === (before ? "changed" : "new"));
+      if (!before && its < 0) continue;
+      const aside = toldBy(rules, file), nothing = { ends: new Set(), unknown: new Set(), also: new Set() }, keep = (f) => { const as = f.startsWith("go ") ? `send ${f.slice(3)}` : f; return !told.has(as) && !aside(as); };
+      // What it does by itself, when something changes, it does all the same
+      const itself = (parts) => new Set([...parts.values()].flatMap((one) => [...one.ends, ...one.also].map((f) => f.replace(/^unsaid /, ""))));
+      const [a, b, x0, y0] = await Promise.all([before ? readers[0].of(old) : [], readers[1].of(file), before ? readers[0].opening(old) : new Map(), before ? readers[1].opening(file) : new Map()]);
+      const gains = [], losses = [], places = [], pairs = sameSites(a, b), paired = new Set(pairs.map(([, y]) => y)), alone = [itself(x0), itself(y0)];
+      for (const [x, y] of pairs) {
+        const name = y.words ?? x.words, [more, less] = [newEnds(y, x).filter((f) => keep(f) && !alone[0].has(f)), newEnds(x, y).filter((f) => keep(f) && !alone[1].has(f))];
+        if (!more.length && !less.length) continue;
+        const of = name ? `${y.kind === "fill" ? "field" : "button"} ${name}` : b.filter((one) => one.ends.size && one.part === y.part && one.kind === y.kind).length === 1 && y.part ? (y.form ? "form" : "it") : null;
+        if (!of) continue;
+        for (const f of more) gains.push(`leads ${of}\t${f}`);
+        for (const f of less) losses.push(`leads ${of}\t${f}`);
+        places.push(y);
+      }
+      // What it does by itself as it opens, of a part both versions have
+      const lone = [...y0.keys()].filter((name) => x0.has(name)).filter((name) => [newEnds(y0.get(name), x0.get(name)), newEnds(x0.get(name), y0.get(name))].some((of) => of.filter(keep).length));
+      if (lone.length === 1) { const [x, y] = [x0.get(lone[0]), y0.get(lone[0])]; for (const f of newEnds(y, x).filter(keep)) gains.push(`leads opening\t${f}`); for (const f of newEnds(x, y).filter(keep)) losses.push(`leads opening\t${f}`); if (!places.length) places.push({ part: lone[0], at: null }); }
+      // Done as it opens now and by a control before, or the other way about:
+      // the same, by another way
+      const ends = (facts) => new Set(facts.filter((f) => f.startsWith("leads ")).map((f) => f.slice(f.indexOf("\t") + 1))), [up, down] = [ends(gains), ends(losses)], both = (f) => { const end = f.slice(f.indexOf("\t") + 1); return up.has(end) && down.has(end); };
+      for (const facts of [gains, losses]) facts.splice(0, facts.length, ...facts.filter((f) => !both(f)));
+      // What is new to press, where its line says it is new
+      if (its >= 0) for (const y of b) if (!paired.has(y) && y.words && y.ends.size && out[its].gains?.some((f) => f.startsWith(`${y.kind} ${y.words}\t`))) for (const f of newEnds(y, nothing)) gains.push(`with ${y.kind === "fill" ? "field" : "button"} ${y.words}\t${f}`);
+      if (!gains.length && !losses.length) continue;
+      const mine = its;
+      if (mine >= 0) {
+        // Said by the button that does it, and not once more of the part
+        const ended = (facts) => new Set(facts.map((f) => f.slice(f.indexOf("\t") + 1))), said = [ended(gains), ended(losses)], line = out[mine];
+        out[mine] = named({ ...line, gains: [...(line.gains ?? []).filter((f) => !said[0].has(f)), ...gains], losses: [...(line.losses ?? []).filter((f) => !said[1].has(f)), ...losses] });
+      } else {
+        const at = by ?? file, code = codeAt(at, texts[0].get(at === file ? old : at) ?? null, texts[1].get(at) ?? null, at === file ? places[0].at : null), part = places[0].part;
+        const label = wordsOf(part ?? file.split("/").at(-1).replace(/\.\w+$/, "")).replace(/^./, (c) => c.toUpperCase());
+        const units = ((await sides[1].reach.at(file))?.units ?? []).filter((u) => !part || u.names.includes(part)).flatMap((u) => u.names);
+        out.push(named({ kind: "backend", file, before: null, after: null, plain: true, about: "part", state: "changed", label, gains, losses, in: units, ...(code ? { code } : {}) }));
+      }
+    }
+    // What one part of the change no longer leads to and another does by now:
+    // it moved
+    const lead = (f) => (f.startsWith("leads ") ? f.slice(f.indexOf("\t") + 1) : null), by = (key) => { const all = new Map(); for (const l of out) for (const f of l[key] ?? []) if (lead(f)) all.set(lead(f), new Set([...all.get(lead(f)) ?? [], l.file])); return all; }, [came, went] = [by("gains"), by("losses")];
+    const moved = new Set([...came].filter(([end, files]) => [...went.get(end) ?? []].some((file) => !files.has(file))).map(([end]) => end));
+    if (!moved.size) return out;
+    return out.flatMap((l) => {
+      const [gains, losses] = [l.gains, l.losses].map((facts) => facts?.filter((f) => !moved.has(lead(f))));
+      if ((gains?.length ?? 0) === (l.gains?.length ?? 0) && (losses?.length ?? 0) === (l.losses?.length ?? 0)) return [l];
+      return gains?.length || losses?.length || lines.some((x) => x.file === l.file && x.about === l.about) ? [named({ ...l, gains, losses })] : [];
+    });
+  }
+  // What the app's server does at an address: the facts of the route's own
+  // method, for a press may do through it now what it did by itself
+  // reads: and what it reads, of any method
+  function serverDoes({ ctx, reach }, reads = false) {
+    let routes = null;
+    const kept = new Map();
+    return async (fact) => {
+      const m = /^(?:call|does) (send to|delete through) (\/.*)$/.exec(fact);
+      if (!m) return [];
+      if (!kept.has(fact)) kept.set(fact, (async () => {
+        routes ??= [...ctx.files].flatMap((f) => { const at = addressOf(f, true); return at ? [[at, f]] : []; });
+        const parts = m[2].replace(/\/$/, "").split("/"), out = new Set();
+        const file = routes.find(([at]) => { const its = at.split("/"); return its.length === parts.length && its.every((p, i) => p === parts[i] || p.startsWith(":") || parts[i].includes("…")); })?.[1];
+        if (!file) return [];
+        for (const [path, names] of (await reach.from([{ file }])).units) { const here = await reach.at(path); if (here) for (const one of here.units) if (!one.side && one.names.some((n) => names.has(n)) && !(!reads && path === file && /^(?:GET|HEAD|OPTIONS)$/.test(one.names[0])) && !setsUpSignIn(one.node.getText())) factsIn(one.node, one.skip, out); }
+        return [...out].filter((f) => (reads ? /^(?:does|add|change|save|delete|read) / : /^(?:does|add|change|save|delete) /).test(f));
+      })().catch(() => []));
+      return kept.get(fact);
+    };
   }
   // "Get sign-in" of a route's own file: said by its address
   const addressed = (rule) => {
@@ -241,7 +359,7 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
   // the other version: a check moved into a helper is no check that is gone.
   // Where what it calls can't be read, or a package's own call came or went
   // with it, the line says only that it changed
-  async function sure(entry, lines, versions, { texts, load, rules }) {
+  async function sure(entry, lines, versions, { texts, load, rules, bothOf }) {
     // A check of the app's own that came or went is in what the code calls
     const calls = (line) => line.state === "changed" && ["api", "action", "function", "guard", "server", "part"].includes(line.about) && !line.value;
     const has = (line) => line.state === "changed" && (line.gains?.length || line.losses?.length || calls(line));
@@ -249,16 +367,11 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
     // Gained in one file and lost in another: moved
     const [gained, lost] = ["gains", "losses"].map((k) => new Set(lines.filter(has).flatMap((l) => l[k] ?? [])));
     const dropped = new Set(lines.filter((l) => l.state !== "new").flatMap((l) => l.losses ?? []));
-    const today = scan().ctx, changed = new Set((entry.files ?? []).map((f) => f.path).filter((path) => path.startsWith(prefix)).map(rel));
+    const today = scan().ctx, changed = changedIn(entry);
     const reachNow = codeReach(today), near = new Set();
     for (const line of lines.filter(has)) for (const file of (await reachNow.from([{ file: line.file }])).units.keys()) near.add(file);
     if (near.size <= MAX_FILES) await load([...near]);
-    const sides = texts.map((of, i) => {
-      const files = new Set([...today.files].filter((f) => !changed.has(f) || of.get(f) !== null));
-      for (const f of changed) if (of.get(f) !== undefined && of.get(f) !== null) files.add(f);
-      const ctx = { files, has: (f) => files.has(f), aliases: today.aliases, read: async (f) => { if (!of.has(f)) for (const [path, text] of await textsOf(versions[i], [f])) of.set(path, text); return of.get(f); } };
-      return { ctx, reach: codeReach(ctx, { names: false }) };
-    });
+    const sides = bothOf(entry, versions, texts);
     const both = (path) => sides.every(({ ctx }) => ctx.has(path));
     const known = async ({ reach, ctx }, { file: now, from, unit: named, about, procedure }) => {
       // Before, a file renamed was another, and what it gave may have been too
@@ -283,6 +396,13 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
     // What a component that went with the change did, or one that came does:
     // taken apart or put together, whoever brings it in (Nuxt does by itself)
     const parts = lines.some((line) => /^(?:part|data)$/.test(line.about)) ? sides.map(({ ctx }, i) => { const out = new Set(); for (const path of changed) if (ctx.has(path) && !both(path) && draws(path, texts[i].get(path))) { const text = scriptAt(path, texts[i].get(path) ?? null); if (text) factsIn(parseCode(text, true), null, out); if (COMPONENT.test(path)) controlsInMarkup(texts[i].get(path) ?? "", out); } return out; }) : [new Set(), new Set()];
+    // "Please select a session" is t("select-a-session") now: the same words, by
+    // a key, or the other way about
+    const keyed = texts.map((of) => { const out = []; for (const path of changed) for (const m of (of.get(path) ?? "").matchAll(/\bt\w*\(\s*["'`]([\w.\-:]{6,80})["'`]/g)) out.push(new Set(wordsOf(m[1].split(/[.:]/).at(-1)).split(" ").filter((w) => w.length > 3))); return out; });
+    const translated = (f, side) => { if (!f.startsWith("stop ")) return false; const words = f.slice(5).toLowerCase().split(/[^\p{L}\d]+/u).filter((w) => w.length > 3); return words.length > 1 && keyed[side].some((key) => key.size > 1 && [...key].filter((w) => words.includes(w)).length >= Math.max(2, Math.ceil(Math.min(key.size, words.length) * 0.7))); };
+    // A setting the database's own schema named already: env("DATABASE_URL")
+    const schemas = await Promise.all(sides.map(async ({ ctx }) => (await Promise.all([...ctx.files].filter((f) => f.endsWith(".prisma")).slice(0, 5).map((f) => ctx.read(f)))).join("\n")));
+    const namedBefore = (f, side) => translated(f, side) || (f.startsWith("env ") && schemas[side].includes(`env("${f.slice(4)}")`));
     const stays = (line, side) => (f) => !/^(?:part|data)$/.test(line.about) || !(parts[side].has(f) || sameControl(f, parts[side]));
     // What a part it brings in does is that part's to say
     const own = new Map(); for (const l of lines) for (const f of l.gains ?? []) if (!own.has(f)) own.set(f, l);
@@ -291,21 +411,37 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
     // package's requestPasswordReset(): the same asked another way
     const swapped = (line) => { const [a, b] = texts.map((of) => new Set([...(of.get(line.file) ?? "").matchAll(/\bawait\s+(?:\w+\.)*(\w+)\s*\(/g)].map((m) => m[1]))), words = new Set([...b].filter((n) => !a.has(n)).flatMap((n) => n.split(/(?=[A-Z])|_/).map((w) => w.toLowerCase())).filter((w) => w.length > 4)); const text = texts[1].get(line.file) ?? "", brings = [...text.matchAll(/from\s+["'](@?[a-z][\w-]*)/g)].map((m) => m[1].replace("@", "").toUpperCase());
       // The setting of a package it still brings in: that reads it by itself
-      return (f) => (/^env /.test(f) && brings.some((name) => name.length > 3 && f.slice(4).replace(/^(?:NEXT_PUBLIC|NUXT_PUBLIC|NUXT|VITE|PUBLIC|REACT_APP|EXPO_PUBLIC)_/, "").startsWith(name))) || /^does send to \//.test(f) && f.split("/").at(-1).split(/\W+/).some((w) => words.has(w)); };
+      return (f) => (/^env /.test(f) && brings.some((name) => name.length > 3 && f.slice(4).replace(/^(?:NEXT_PUBLIC|NUXT_PUBLIC|NUXT|VITE|PUBLIC|REACT_APP|EXPO_PUBLIC)_/, "").startsWith(name))) || /^(?:call|does) send to \//.test(f) && f.split("/").at(-1).split(/\W+/).some((w) => words.has(w)); };
+    // What else of the change's own code does by now, or did: brought in anew
+    // from a file nobody edited, or written into another
+    const reached = await Promise.all(sides.map(async ({ ctx, reach }) => {
+      const out = new Map(), { units } = await reach.from([...changed].filter((path) => ctx.has(path) && (isSource(path) || COMPONENT.test(path))).map((file) => ({ file })), { ends: (one) => setsUpSignIn(one.node.getText()) });
+      for (const [path, names] of units) for (const one of (await reach.at(path))?.units ?? []) if (!one.side && one.names.some((name) => names.has(name))) out.set(`${path}\n${one.names[0]}`, factsIn(one.node, one.skip));
+      return out;
+    })).catch(() => [new Map(), new Map()]);
+    const came = [0, 1].map((side) => { const out = new Set(); for (const [unit, facts] of reached[side]) { const had = reached[1 - side].get(unit); if (facts !== had) for (const f of facts) if (!had?.has(f)) out.add(f); } return out; });
+    // One's own gains are among what came
+    const cameBy = (side) => (f) => came[side].has(f) && /^(?:does|call|keep|read|add|change|save|delete|ask|answer|stop|send|need|check|bar|env|hear|math) /.test(f);
+    const doing = sides.map((side) => serverDoes(side, true)), SENDS = /^(?:call|does) (?:send to|delete through) \//;
     const done = [];
     for (const line of lines) {
       // Code of its own now for what another part did: moved, no news of it
-      const came = (f) => dropped.has(f) || sameControl(f, dropped) || !stays(line, 0)(f);
-      if (line.state === "new" && line.gains?.some(came)) { done.push(named({ ...line, gains: line.gains.filter((f) => !came(f)) })); continue; }
+      const moved = (f) => dropped.has(f) || sameControl(f, dropped) || !stays(line, 0)(f);
+      if (line.state === "new" && line.gains?.some(moved)) { done.push(named({ ...line, gains: line.gains.filter((f) => !moved(f)) })); continue; }
       if (!has(line)) { done.push(line); continue; }
       const [was, is] = await Promise.all(sides.map((side) => known(side, line).catch(() => ({ out: new Set(), written: new Set(), calls: new Set(), whole: false }))));
       const less = (a, b) => [...a.calls].every((name) => b.calls.has(name));
       const more = (a, b) => (calls(line) && a.whole && b.whole ? [...a.out].filter((f) => (line.about === "part" ? /^(?:does|call|keep) / : /^(?:answer|stop|send|does) /).test(f) && !b.out.has(f)) : []), all = (own, others) => [...new Set([...own ?? [], ...others])];
       // A package may refuse in its own words, and never reads the app's tables
       const PLAIN = /^(?:query|need|check|bar|header|env|math|filter|search|cookie|method|field|apart|model|takes|gate|pick|link|press|fill|cut|does|call|keep|read|add|change|save|delete|ask) /, may = (a, b) => { const same = less(a, b); return (f) => same || PLAIN.test(f); };
-      const gains = was.whole ? all(line.gains, more(is, was)).filter((f) => !was.out.has(f) && !was.out.has(`unsaid ${f}`) && !lost.has(f) && !sameControl(f, lost) && sureOf(f, was.out, is.out) && !told(line, f) && !stillWritten(f, was.written)).filter(may(was, is)) : [], losses = is.whole ? all(line.losses, more(was, is)).filter((f) => !is.out.has(f) && !is.out.has(`unsaid ${f}`) && !gained.has(f) && !sameControl(f, gained) && sureOf(f, is.out, was.out) && !stillWritten(f, is.written)).filter(may(is, was)) : [];
+      const gains = was.whole ? all(line.gains, more(is, was)).filter((f) => !was.out.has(f) && !was.out.has(`unsaid ${f}`) && !lost.has(f) && !sameControl(f, lost) && sureOf(f, was.out, is.out) && !told(line, f) && !stillWritten(f, was.written)).filter(may(was, is)).filter((f) => !cameBy(0)(f) && !namedBefore(f, 0)) : [], losses = is.whole ? all(line.losses, more(was, is)).filter((f) => !is.out.has(f) && !is.out.has(`unsaid ${f}`) && !gained.has(f) && !sameControl(f, gained) && sureOf(f, is.out, was.out) && !stillWritten(f, is.written)).filter(may(is, was)).filter((f) => !cameBy(1)(f) && !namedBefore(f, 1)) : [];
       const aside = toldBy(rules, line.file), again = swapped(line);
-      done.push(named({ ...line, gains: gains.filter((f) => !aside(f)).filter(stays(line, 0)), losses: losses.filter((f) => !aside(f) && !again(f)).filter(stays(line, 1)) }));
+      // What it asked the app's own address for it does itself by now, or the
+      // other way about: the same is done
+      const through = async (facts, side) => new Set((await Promise.all(facts.filter((f) => SENDS.test(f)).map((f) => doing[side](f)))).flat()), did = (set) => (f) => { const q = /^query (\w+)\|([^|]+)/.exec(f); return set.has(q ? `${q[1]} ${q[2]}` : f); };
+      const [asked, asks] = [await through(losses, 0), await through(gains, 1)], still = (set, out) => (f) => set.size > 0 && SENDS.test(f) && [...set].filter((g) => !g.startsWith("read ")).every((g) => out.has(g));
+      const [newly, gone] = [gains.filter((f) => !did(asked)(f) && !still(asks, was.out)(f)), losses.filter((f) => !did(asks)(f) && !still(asked, is.out)(f))];
+      done.push(named({ ...line, gains: newly.filter((f) => !aside(f)).filter(stays(line, 0)), losses: gone.filter((f) => !aside(f) && !again(f)).filter(stays(line, 1)) }));
       await new Promise((go) => { setImmediate(go); });
     }
     return done;
@@ -367,12 +503,25 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
         .map((l) => (from ? { ...l, from } : l))); } catch { /* the rest */ }
       await new Promise((go) => { setImmediate(go); });
     }
+    // How people sign in, put into a file of its own from one that is edited or gone
+    if (paths.some((file) => setsUpSignIn(before.get(file) ?? ""))) for (const [i, l] of found.entries()) if (l.label === "How people sign in" && l.state === "new") found[i] = named({ ...l, state: "changed", gains: [], losses: [] });
     return settled(found);
+  }
+  // Tables the app's own code made as it started: CREATE TABLE IF NOT EXISTS
+  async function madeByCode(version) {
+    const found = await new Promise((done) => { execFile("git", ["-C", repo, "grep", "-hiE", "create table (if not exists )?", version.rev, "--", ...["ts", "js", "mjs", "tsx"].map((end) => `:(glob)${prefix}**/*.${end}`)], { maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => done(stdout ?? "")); });
+    return new Set([...found.matchAll(/create\s+table\s+(?:if\s+not\s+exists\s+)?["'`]?(\w+)/gi)].map((m) => m[1].toLowerCase()));
   }
   // An action or a table that went from one file and came in another moved:
   // what differs in it is said, and that it is new or gone is not
   function settled(found) {
     const keyOf = (l, sign) => { const table = l.about === "schema" ? /^(.+): (new table|table removed)$/.exec(l.name) : null; return table ? ((table[2] === "new table") === (sign === "new") ? `schema\n${table[1]}` : null) : l.label && l.state === sign && ["action", "api", "server", "function"].includes(l.about) ? `${l.about}\n${l.label}` : null; };
+    // One of a file that does what one gone from it did, under a name much like it
+    const words = (l) => new Set(l.label.toLowerCase().split(/[^\p{L}\d]+/u)), facts = (all) => JSON.stringify([...all ?? []].sort());
+    for (const l of found.filter((one) => one.state === "new" && one.about === "action")) {
+      const was = found.find((one) => one.state === "removed" && one.about === "action" && one.file === l.file && l.gains?.length && facts(one.losses) === facts(l.gains) && ((a, b) => [...a].filter((w) => b.has(w)).length * 3 >= Math.max(a.size, b.size) * 2)(words(one), words(l)));
+      if (was) { found = found.filter((one) => one !== was).map((one) => (one === l ? named({ ...l, state: "changed", gains: [], losses: [], code: { before: was.code?.before, after: l.code?.after } }) : one)); }
+    }
     const gone = new Map(found.filter((l) => keyOf(l, "removed")).map((l) => [keyOf(l, "removed"), l])), dropped = new Set(), text = (of) => squash((of?.text ?? "").replace(/\bexport\b/g, ""));
     const out = found.map((l) => {
       const key = keyOf(l, "new"), was = key && gone.get(key);

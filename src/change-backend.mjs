@@ -164,6 +164,8 @@ function partsOf(file, text, called = null) {
   const required = (node) => ts.isVariableStatement(node) && node.declarationList.declarations.every((d) => d.initializer && /^require\(\s*["'][^"']+["']\s*\)$/.test(d.initializer.getText(source)));
   for (const unit of unitsIn(source)) {
     if (required(unit.node)) continue;
+    // router.get("/", …) by itself is its route, and nothing else that runs
+    if (unit.side && ts.isExpressionStatement(unit.node) && unit.skip.has(unit.node.expression)) continue;
     // Told where it is used
     if (unit.names.length === 1 && fixed.has(unit.names[0])) continue;
     const as = unit.names.map((name) => called?.get(name) ?? name);
@@ -334,6 +336,14 @@ function snippet(file, text, [from, to]) {
   const start = upTo(from - first), end = Math.min(cut.join("\n").length, Math.max(start, upTo(Math.min(to, last) - first) - 1));
   return { file, line: first + 1, text: cut.join("\n"), mark: to > from ? [start, end] : [0, 0] };
 }
+// The code round some place of a file that changed: the edit that is in it, or
+// nearest after its start. at: where in the newer text, or null
+export function codeAt(file, before, after, at) {
+  const hunks = hunksOf(before, after).filter((h) => [...linesOf(before).slice(...h.a), ...linesOf(after).slice(...h.b)].some((l) => !NOTHING.test(l) && !IMPORTS.test(l)));
+  if (!hunks.length) return null;
+  const line = at ? after.slice(0, at[0]).split("\n").length - 1 : 0, hunk = hunks.find((h) => h.b[0] <= line && h.b[1] > line) ?? hunks[0], [x, y] = [before === null ? null : snippet(file, hidden(before), hunk.a), after === null ? null : snippet(file, hidden(after), hunk.b)];
+  return { ...(x ? { before: x } : {}), ...(y ? { after: y } : {}) };
+}
 const NOTHING = /^\s*(?:(?:\/\/|\*|\/\*|#).*|[{}()[\];,]*)$/, IMPORTS = /^\s*(?:import\b|from\b|.*\bfrom\s+["'][^"']+["'];?\s*$)/;
 
 // ---- Files that are no script ----
@@ -434,7 +444,13 @@ const setsOf = (query) => query.split("|").filter((part) => part.startsWith("set
 export const sureOf = (fact, without, having) => {
   if (fact.startsWith("unsaid ")) return false;
   if (without.has(`unsaid ${fact}`)) return false;
+  // A field under another name now: one that can't be named came as it went
+  if (fact.startsWith("fill ") && [...without].some((f) => f.startsWith("unsaid fill ") && !having.has(f))) return false;
+  // As many buttons without words went as came with some: the same, with a label
+  if (fact.startsWith("press ")) { const only = (kind, mine, other) => [...mine].filter((f) => f.startsWith(kind) && !other.has(f)).length, unnamed = only("unsaid press ", without, having); if (unnamed && unnamed >= only("press ", having, without)) return false; }
   if (/^(?:press|fill|cut) /.test(fact)) return !sameControl(fact, without);
+  // It adds the same with more in it as it did: no further one
+  if (/^query (?:add|save)\|/.test(fact)) { const head = fact.split("|").slice(0, 2).join("|"), sets = (f) => f.split("|").filter((p) => p.startsWith("set ")).map((p) => p.split("\t")[0]), mine = sets(fact); if (mine.length && [...without].some((f) => having.has(f) && f.split("|").slice(0, 2).join("|") === head && sets(f).length > mine.length && mine.every((p) => sets(f).includes(p)))) return false; }
   if (fact.startsWith("query read|") && without.has(`unsaid more ${fact.split("|")[1]}`)) return false;
   // reads and asks further now, before it does it or not at all
   const asked = fact.startsWith("query ") ? fact.split("|").slice(0, 2).join("|") : null;
@@ -466,6 +482,7 @@ function pathsNamed(text) {
   })(source, null);
   return out;
 }
+const HOW = /limit|throttl|cached?$|^logg|^tim(?:ed|ing)|^trac/;
 // Which kind of person each of tRPC's procedures asks for, and each address
 // a server puts a check before: name → what is asked
 const ASKS_IN = /^(?:require|ensure|verify|check|is|with)\w*(?:Auth|User|Session|SignedIn|LoggedIn|Token|Jwt)\w*$|^(?:auth|authenticate|authenticated|authMiddleware|bearerAuth|basicAuth|jwt|protect)$/i;
@@ -646,7 +663,7 @@ export function backendLines({ files, rules = [], migrated = false, called = nul
       // What somebody can newly do on it, or no longer, whichever file asks
       const can = (of, text) => new Set([...of ?? [], ...(COMPONENT.test(file) && text ? controlsInMarkup(text) : [])].filter((f) => before !== null ? !/^(?:need|send|hear) /.test(f) : /^(?:does|call|keep|add|change|save|delete|press|fill) /.test(f))), [had, has] = [can(a?.facts, before), can(b.facts, after)], gains = [...has].filter((f) => !had.has(f) && sureOf(f, had, has)), losses = [...had].filter((f) => !has.has(f) && sureOf(f, has, had));
       if (before === null) {
-        if (gains.length && !PAGE.test(file)) { const at = show([...b.units.keys()].filter((name) => name !== "(imports)")); if (at) line("part", null, { label: partSaid(file, b, gains), state, gains, losses, in: [...b.units.keys()].filter((name) => name !== "(imports)"), ...code(at) }); }
+        if (gains.length && (!PAGE.test(file) || gains.some((f) => /^(?:does|call|add|change|save|delete) /.test(f)))) { const at = show([...b.units.keys()].filter((name) => name !== "(imports)")); if (at) line("part", null, { label: partSaid(file, b, gains), state, gains, losses, in: [...b.units.keys()].filter((name) => name !== "(imports)"), ...code(at) }); }
         continue;
       }
       // What Remix and Next run on the server for it: its form's, and what it loads
@@ -705,7 +722,7 @@ export function backendLines({ files, rules = [], migrated = false, called = nul
       for (const [name, now] of y.procedures) {
         const was = x.procedures.get(name);
         // One it hadn't: who may call it
-        if (!was && x.procedures.size && !(called && [...called].some(([, to]) => to === name))) { const h = own(now.at, now.at), of = wordsOf(name).replace(/^./, (c) => c.toUpperCase()); fresh++; line("server", `${of}: new, ${now.base === "public" ? "anyone can call it" : role(now.base) !== "none" ? `only for ${role(now.base)}` : "asks people to sign in first"}`, { plain: true, in: [], ...code(h) }); continue; }
+        if (!was && x.procedures.size && !(called && [...called].some(([, to]) => to === name))) { const h = own(now.at, now.at), of = wordsOf(name).replace(/^./, (c) => c.toUpperCase()); fresh++; line("server", `${of}: new, ${HOW.test(now.base) ? "callable by the app’s pages" : now.base === "public" ? "anyone can call it" : role(now.base) !== "none" ? `only for ${role(now.base)}` : "asks people to sign in first"}`, { plain: true, in: [], ...code(h) }); continue; }
         if (was && was.base === now.base && !was.twice && !now.twice && shapeOf(was.node) !== shapeOf(now.node)) {
           // What one of them does, by its name: another's check is none of it
           const [had, has] = [was, now].map((of) => factsIn(of.node)), gains = [...has].filter((f) => !had.has(f) && !aside(f) && sureOf(f, had, has)), losses = [...had].filter((f) => !has.has(f) && !aside(f) && sureOf(f, has, had) && !handedOn(f, before, after));
@@ -713,6 +730,9 @@ export function backendLines({ files, rules = [], migrated = false, called = nul
         }
         if (!was || was.base === now.base) continue;
         const h = own(was.at, now.at), title = wordsOf(name).replace(/^./, (c) => c.toUpperCase());
+        // rateLimitedProcedure, loggedProcedure: what it is made of says
+        // nothing of who may call it
+        if (HOW.test(was.base) || HOW.test(now.base)) { const [had, has] = [was, now].map((of) => /limit|throttl/.test(of.base)); if (had !== has) line("server", `${title}: ${has ? "now limited in how often it can be asked" : "no longer limited in how often it can be asked"}`, { plain: true, in: names, ...code(h) }); continue; }
         if ((was.base === "public") !== (now.base === "public")) line("server", `${title} sign-in`, { before: was.base === "public" ? "not needed" : "needed", after: now.base === "public" ? "not needed" : "needed", plain: true, in: names, ...code(h) });
         if (role(was.base) !== role(now.base)) line("server", `${title} role checked`, { before: role(was.base), after: role(now.base), plain: true, in: names, ...code(h) });
       }

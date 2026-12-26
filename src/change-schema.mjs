@@ -91,7 +91,7 @@ export function definedLines(file, before, after) {
   const say = (block, name, a, b, sides = {}) => out.push({ name, before: null, after: null, ...sides, ...(block.kind === "model" ? { on: `table:${(block.table ?? block.name).toLowerCase()}` } : {}), at: { ...(a === undefined ? {} : { a }), ...(b === undefined ? {} : { b }) } });
   for (const [name, block] of now.tables) {
     const old = was.tables.get(name), T = tableName(block.table ?? name);
-    if (!old) { say(block, block.kind === "enum" ? `${T}, allowed values` : `${T}: new table`, undefined, block.line, block.kind === "enum" ? { after: [...block.fields.keys()].join(", ") } : {}); continue; }
+    if (!old) { say(block, block.kind === "enum" ? `New set of values “${T}”` : `${T}: new table`, undefined, block.line, block.kind === "enum" ? { after: [...block.fields.keys()].join(", ") } : {}); continue; }
     if ((old.table ?? name) !== (block.table ?? name)) other = true;
     for (const [key, field] of block.fields) {
       const had = old.fields.get(key);

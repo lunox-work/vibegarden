@@ -147,14 +147,16 @@ export const isOwn = (node) => {
   const path = pathOf(node);
   if (!path || !OWN.test(path.join("."))) return false;
   if (/^(?:session|auth)$/i.test(path[0])) return true;
+  // transaction.userId is whoever it is of, unless it is read from the sign-in
+  const whose = path.length > 1 && /^(?:user_?id|uid)$/i.test(path.at(-1)) && !/^(?:ctx|context|c|req|request|locals|state|data|claims|payload|token|decoded|identity|(?:current)?(?:session|auth\w*|user|viewer|me|account|profile))$/i.test(path.at(-2));
   // By where its name comes from: the sign-in, and no request, list or prop
   const root = (function first(n) { n = bare(n); return ts.isPropertyAccessExpression(n) ? first(n.expression) : n; })(node);
   for (let at = root.parent; at; at = at.parent) {
-    if (ts.isFunctionLike(at)) { for (const p of at.parameters) if (givesName(p.name, root.text)) return path.length === 1 ? false : !ts.isCallExpression(at.parent); continue; }
+    if (ts.isFunctionLike(at)) { for (const p of at.parameters) if (givesName(p.name, root.text)) return path.length === 1 || whose ? false : !ts.isCallExpression(at.parent); continue; }
     if (!ts.isBlock(at) && !ts.isSourceFile(at)) continue;
     for (const s of at.statements) if (ts.isVariableStatement(s)) for (const d of s.declarationList.declarations) if (d.initializer && givesName(d.name, root.text)) return SIGNED_IN.test(d.initializer.getText()) || (/^(?:await\s+)?(?:\w+\.)*(?:user|session|auth)\b/i.test(d.initializer.getText()) && !/\(/.test(d.initializer.getText()));
   }
-  return path.length > 1;
+  return path.length > 1 && !whose;
 };
 const SIGNED_IN = /\b(?:auth|getAuth|currentUser|getUser|useUser|useAuth\w*|useSession|getSession|getServerSession|getServerAuthSession|verifySession|validateRequest|requireUser\w*|requireAuth\w*|getCurrentUser|getUserId|requireUserId|getUserSession|getSignedIn\w*|getUserIdentity|getAuthUserId)\(|\bidentity\.(?:subject|tokenIdentifier)\b|\bsession\b|\bauth\./;
 const givesName = (name, text) => (ts.isIdentifier(name) ? name.text === text : name.elements?.some((e) => e.name && givesName(e.name, text)) ?? false);

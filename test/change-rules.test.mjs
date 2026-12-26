@@ -263,3 +263,15 @@ test("a part put inside a provider is shown to whom it was", () => {
   const page = (tab) => `export function Page({ hasPro }) { return <main>{hasPro ? ${tab} : <Locked />}</main>; }`;
   assert.deepEqual(said(page("<TrendsTab />"), page("<QueryClientProvider client={client}><TrendsTab /></QueryClientProvider>")), []);
 });
+
+test("a limit asked the other way round by now is there still", () => {
+  const post = (click) => `export function Post({ level }) { const [open, setOpen] = useState(false); const onClick = () => { ${click} }; return <p onClick={onClick}>{open && level < 2 && <Reply />}</p>; }`;
+  const stops = "if (level >= 2) { return; }";
+  assert.deepEqual(said(post(`${stops} location.hash = "a";`), post("setOpen(true);")), []);
+  assert.deepEqual(said(post(`${stops.replace("2", "4")} location.hash = "a";`), post("setOpen(true);")).length, 1, "another number is another limit");
+});
+
+test("state that is new was not optional before", () => {
+  const form = (top, check) => `export function Form() { const [amount, setAmount] = useState(""); ${top} const send = () => { ${check} if (!amount) { toast.error("Give an amount"); return; } save(amount); }; return <form onSubmit={send} />; }`;
+  assert.deepEqual(said(form("", ""), form('const [destination, setDestination] = useState("server");', 'if (!destination) { toast.error("Pick one"); return; }')).filter((l) => /optional/.test(l)), []);
+});
