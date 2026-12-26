@@ -135,3 +135,35 @@ test("which model answers, what a part goes on for, and what a key store keeps",
   const kept = (body) => `"use server";\nimport { kv } from "@vercel/kv";\nexport async function mark(id) {\n  ${body}\n}\n`;
   assert.deepEqual(said("app/actions.ts", kept("return 1;"), kept("await kv.set(`wishlist-${id}`, 1);")), ["Action mark: changed, can now save to wishlist"]);
 });
+
+test("the same call by another name, or to the app's own address in full, is no news", () => {
+  const page = (body) => `export function Todos() {\n  const drop = async (id) => { ${body} };\n  return <button onClick={drop}>Delete</button>;\n}\n`, part = (a, b) => said("components/Todos.tsx", page(a), page(b));
+  const send = (call, to) => `await ${call}(\`${to}/\${id}\`, { method: "DELETE" });`;
+  assert.deepEqual(part(send("useFetch", "/api/todos"), send("$fetch", "/api/todos")).filter((l) => /can (?:now|no longer)/.test(l)), []);
+  assert.deepEqual(part(send("fetch", "/api/todos"), send("fetch", "${process.env.APP_URL}/api/todos")).filter((l) => /can (?:now|no longer)/.test(l)), []);
+  assert.deepEqual(part("", send("fetch", "${process.env.APP_URL}/api/todos")), ["Todos: changed, can now delete through /api/todos/…"]);
+});
+
+test("a value only tidied, one taken and not used, and a stop reworded say nothing false", () => {
+  assert.deepEqual(change("await db.note.create({ data: { name: body.name } });", "await db.note.create({ data: { name: body.name.trim(), pinned: true } });"), ["now also saves “pinned” as yes in note"]);
+  const takes = (names) => `export async function POST(req) {\n  const { ${names} } = await req.json();\n  return Response.json({ name });\n}\nexport async function PUT(req) {\n  const { phone } = await req.json();\n  return Response.json({ phone });\n}\n`;
+  assert.deepEqual(said("app/api/notes/route.ts", takes("name"), takes("name, phone")).filter((l) => /now takes/.test(l)), []);
+  const limit = (test) => `if (${test}) return new Response("Slow down", { status: 429 });`;
+  assert.deepEqual(change(limit("!free(name)"), limit("!result.allowed")).filter((l) => /without/.test(l)), []);
+});
+
+test("which of a list are picked out, a sum with a step in it, and the Escape key", () => {
+  const list = (body, more = "") => `export function Tasks({ tasks, close, days, price }) {\n  ${more}\n  const shown = ${body};\n  return <List of={shown} total={days} />;\n}\n`, part = (a, b) => said("components/Tasks.tsx", a, b);
+  assert.deepEqual(part(list("tasks"), list('tasks.filter((t) => t.flagged && t.status !== "dropped")')), ["Tasks: changed, now picks out tasks where “flagged” is set and “status” isn’t “dropped”"]);
+  assert.deepEqual(part(list("tasks.filter((t) => t.flagged && !t.done)"), list("tasks.filter((t) => mine(t))")).filter((l) => /picks out/.test(l)), [], "asked by a function of its own");
+  assert.deepEqual(part(list("days * price"), list("(days + 1) * price")), ["Tasks: changed, now works out “(days + 1) × price”, not “days × price”"]);
+  const key = 'useEffect(() => { const down = (e) => { if (e.key === "Escape") close(); }; addEventListener("keydown", down); }, []);';
+  assert.deepEqual(part(list("tasks"), list("tasks", key)), ["Tasks: changed, can now act on the Escape key"]);
+  assert.deepEqual(part(list("tasks", key), list("tasks", 'useKeyPress("Escape", close);')).filter((l) => /Escape/.test(l)), []);
+});
+
+test("what every answer carries, and what an app's settings run first", () => {
+  const next = (top, body) => `${top}\nmodule.exports = { ${body} };\n`;
+  assert.deepEqual(said("next.config.js", next("", ""), next("", 'async headers() { return [{ source: "/(.*)", headers: [{ key: "X-Frame-Options", value: "DENY" }] }]; }')), ["App settings: changed, now answers with X-Frame-Options “DENY”"]);
+  assert.deepEqual(said("next.config.js", next("", 'output: "standalone"'), next('require("./env.check");', 'output: "standalone"')), ["App settings, “runs first”: none → env.check"]);
+});

@@ -127,6 +127,8 @@ function valueIn(node) {
   if (text !== null) return text.length <= 40 && !/[\n|;]/.test(text) && hidden(`value: "${text}"`) === `value: "${text}"` ? `=${/^[A-Z][A-Z\d_]+$/.test(text) ? text.toLowerCase() : text}` : "";
   if (ts.isNumericLiteral(node)) return `=${node.text}`;
   if (ts.isPrefixUnaryExpression(node) && node.operator === K.MinusToken && ts.isNumericLiteral(node.operand)) return `=-${node.operand.text}`;
+  // name.trim(): the same one, tidied
+  if (ts.isCallExpression(node) && !node.arguments.length && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "trim") return valueIn(node.expression.expression);
   if (node.kind === K.TrueKeyword) return "=yes";
   if (node.kind === K.FalseKeyword) return "=no";
   if (node.kind === K.NullKeyword) return "=nothing";
@@ -257,7 +259,7 @@ function between(was, now) {
   else if (by.length) out.push(`now ${DOES[verb]} ${table} only where ${some(by.map(asksFor))}`);
   else if (no.length) out.push(`now ${DOES[verb]} ${table} without asking that ${some(no.map(asksFor))}`);
   const [set, unset] = [more("set"), less("set")].map((all) => new Map(all.map((p) => p.split("\t"))));
-  const both = [...set.keys()].filter((f) => unset.has(f)), told = both.filter((f) => gives(set.get(f)) || gives(unset.get(f)));
+  const both = [...set.keys()].filter((f) => unset.has(f)), told = both.filter((f) => gives(set.get(f)) || (gives(unset.get(f)) && !unset.get(f).startsWith(".")));
   // One handed on whole ({ ...values }) may hold any of them
   const open = (one) => of(one.parts, "set").some((p) => p.startsWith("*\t")), named = (f) => f !== "*";
   const extra = open(was) ? [] : [...set.keys()].filter((f) => !unset.has(f) && named(f)), gone = open(now) ? [] : [...unset.keys()].filter((f) => !set.has(f) && named(f));

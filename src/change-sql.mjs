@@ -20,7 +20,7 @@ export const isMigration = (path) => MIGRATION.test(path) && !NOT_ONE.test(path)
 const toolOf = (path) => /^(.*?(?:^|\/)(?:migrations|drizzle|supabase|db|database|sql|migrate))\//i.exec(path)?.[1] ?? path;
 
 // Nothing a person meets: said by no line, and no gap
-const SKIPPED = new Set(["CommentStmt", "VariableSetStmt", "CreateExtensionStmt", "VacuumStmt", "TransactionStmt", "NotifyStmt", "AlterRoleSetStmt", "AlterOwnerStmt"]);
+const SKIPPED = new Set(["CommentStmt", "VariableSetStmt", "CreateExtensionStmt", "VacuumStmt", "TransactionStmt", "NotifyStmt", "AlterRoleSetStmt", "AlterOwnerStmt", "CreateSchemaStmt"]);
 const NOT_READ = "Statement not read";
 
 const svals = (list) => (list ?? []).map((n) => n.String?.sval);
@@ -335,6 +335,10 @@ export function sqlLines({ added, older }) {
   // Policies the change drops, wherever in it: several made one are one line
   const going = mine.filter((s) => s.node === "DropStmt" && s.stmt.removeType === "OBJECT_POLICY").flatMap((s) => (s.stmt.objects ?? []).map((o) => svals(o.List?.items))).map((parts) => ({ table: parts.at(-2), name: parts.at(-1) })), joined = new Set();
   const plainly = (expr) => JSON.stringify(expr, (key, value) => (key === "location" ? undefined : value));
+  // A policy that asks the same functions, which this change makes in another schema
+  const madeFns = new Set(mine.filter((s) => s.node === "CreateFunctionStmt").map((s) => last(s.stmt.funcname)));
+  const unplaced = (st) => JSON.stringify(st, (key, value) => (key === "location" ? undefined : key === "funcname" && madeFns.has(last(value)) ? last(value) : value));
+  const sameButMoved = (was, st) => unplaced(was) === unplaced(st);
   const terms = (expr) => (expr?.BoolExpr?.boolop === "OR_EXPR" ? expr.BoolExpr.args.flatMap(terms) : expr ? [expr] : []);
   // Whether one lets in all that another does: the same people, for the same thing
   const covers = (now, was) => (now.cmd_name ?? "all") === (was.cmd_name ?? "all") && plainly(now.roles) === plainly(was.roles) && ["qual", "with_check"].every((k) => { const has = terms(now[k]).map(plainly); return !was[k] === !now[k] && terms(was[k]).every((t) => has.includes(plainly(t))); });
@@ -434,7 +438,10 @@ export function sqlLines({ added, older }) {
         if (one) { if (!one.same) out.push(policyLine(item, table, one.was, st, one.item)); return; }
         const drop = takeDrop("policy", (d) => d.table === table && d.name === st.policy_name)
           ?? takeDrop("policy", (d) => d.table === table && d.def && (d.def.st.cmd_name ?? "all") === cmd);
-        out.push(policyLine(item, table, drop?.def?.st ?? null, st, drop?.def?.item ?? null));
+        // None dropped, and one of its name there: its migration was edited
+        const def = drop?.def ?? (drop ? null : policyAt(history, at, table, st.policy_name));
+        if (def && sameButMoved(def.st, st)) return;
+        out.push(policyLine(item, table, def?.st ?? null, st, def?.item ?? null));
         return;
       }
       case "AlterPolicyStmt": {
@@ -704,9 +711,11 @@ export function sqlLines({ added, older }) {
   const made = new Set(out.map((l) => /^(Function .+): new$/.exec(l?.name)?.[1]).filter(Boolean)), given = new Set(out.map((l) => /^(Function .+): permission to run it given to/.exec(l?.name)?.[1]).filter(Boolean));
   for (const l of out) { const of = /^(Function .+): permission to run it taken from/.exec(l?.name)?.[1]; if (made.has(of) && given.has(of)) undone.add(l); }
   // Rows moved in many steps are said once: the same words, with no values
-  const told = new Set();
+  const told = new Set(), twice = new Map();
   return out.filter((l) => {
     if (undone.has(l)) return false;
+    // The same done by a second folder's copy of the migration
+    if (l && !/: rows (?:added|changed|deleted)$/.test(l.name) && l.kind === "sql") { const key = [l.name, l.before, l.after, l.code?.after?.text ?? l.code?.before?.text].join("\n"), first = twice.get(key); if (first && first !== l.file) return false; twice.set(key, l.file); }
     if (!l || l.kind !== "sql" || l.before !== null || l.after !== null || !/: rows (?:added|changed|deleted)$/.test(l.name)) return !!l;
     const key = `${l.file}\n${l.name}`, first = !told.has(key);
     told.add(key);

@@ -419,7 +419,7 @@ function handedOn(fact, before, after) {
 export const sureOf = (fact, without, having) => {
   if (fact.startsWith("unsaid ")) return false;
   if (without.has(`unsaid ${fact}`)) return false;
-  if (/^(?:takes|model) /.test(fact) && without.has(`unsaid ${fact.slice(0, fact.indexOf(" "))}`)) return false;
+  if (/^(?:takes|model|pick) /.test(fact) && without.has(`unsaid ${fact.slice(0, fact.indexOf(" "))}`)) return false;
   if (!fact.startsWith("stop ")) return true;
   const words = plainly(fact.slice(5));
   if (without.has("unsaid stop") && !having.has("unsaid stop")) return false;
@@ -542,8 +542,15 @@ export function backendLines({ files, rules = [], migrated = false, called = nul
         const [had, has] = [before, after].map((text) => new Set([...text.matchAll(/\bhostname\s*:\s*["'`]([^"'`]+)["'`]/g)].map((m) => m[1]).concat([...text.matchAll(/\bdomains\s*:\s*\[([^\]]*)\]/g)].flatMap((m) => [...m[1].matchAll(/["'`]([^"'`]+)["'`]/g)].map((one) => one[1]))))), said = (all) => (all.size ? [...all].sort().join(", ") : "none"), [x, y] = [before, after].map(settingsOf);
         if (said(had) === said(has) && had.size && settingsOf(before, true) === settingsOf(after, true)) continue;
         if (/\bimages\b/.test(after) && said(had) !== said(has) && [said(had), said(has)].every((v) => v.length <= 90)) { line("config", null, { label: "Pictures", state, value: { called: "may load from", before: said(had), after: said(has) }, ...code(hunks.find((h) => linesOf(after).slice(...h.b).some((l) => /hostname|domains/.test(l))) ?? hunks[0]) }); if (settingsOf(before, true) === settingsOf(after, true)) continue; }
+        // require("./env.validator"): a file of the app's own, run for its own sake
+        const [ran, runs] = [before, after].map((text) => [...text.matchAll(/^\s*(?:import\s+|(?:await\s+)?\w+(?:\.import)?\()["'`](?:\.|@\/|~)[^"'`]*?([^"'`/]+)["'`]/gm)].map((m) => m[1].replace(/\.[cm]?[jt]s$/, "")).sort().join(", "));
+        if (ran !== runs) line("config", null, { label: "App settings", state, value: { called: "runs first", before: ran || "none", after: runs || "none" }, ...code(hunks[0]) });
         // How it is put together, and what only shows while it is built
         if (x === y) continue;
+        // async headers() { … }: what every answer carries
+        const heads = [before, after].map((text) => new Set([...factsIn(ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true))].filter((f) => f.startsWith("header "))));
+        const [more, less] = [[...heads[1]].filter((f) => !heads[0].has(f)), [...heads[0]].filter((f) => !heads[1].has(f))];
+        if (more.length || less.length) { line("config", null, { label: "App settings", state, gains: more, losses: less, ...code(hunks.find((h) => linesOf(after).slice(...h.b).concat(linesOf(before).slice(...h.a)).some((l) => /\bheaders?\b|\bkey\s*:/.test(l))) ?? hunks[0]) }); continue; }
       }
       line("config", null, { label: "App settings", state, value: file.endsWith(".json") ? oneSetting(before, after) : state === "changed" && isSource(file) ? settingIn(file, before, after) : null, ...code(hunks.find((h) => [...linesOf(before).slice(...h.a), ...linesOf(after).slice(...h.b)].some((l) => !NOTHING.test(l) && !IMPORTS.test(l))) ?? hunks[0]) });
       continue;

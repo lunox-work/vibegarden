@@ -21,7 +21,7 @@ function hostIn(node) {
   // `https://api.x.com${path}`: the name may go on
   return found && !/^(?:127\.|0\.0|.*\.(?:local|test|example)$)/.test(found[1]) && !(ts.isTemplateExpression(node) && found[0] === said && !/^[/?#]/.test(node.templateSpans[0].literal.text) && !/\.(?:com|dev|io|org|net|co|ai|app)$/.test(found[1])) ? found[1].toLowerCase() : null;
 }
-const ASKS = /^(?:fetch|\$fetch|ofetch|ky|got|axios)$/;
+const ASKS = /^(?:fetch|\$fetch|useFetch|useLazyFetch|ofetch|ky|got|axios)$/;
 // Response.json(body, { status }), c.json(body, 401); createError({ statusCode }), error(404)
 const REPLY = /^(?:json|text|html|body|Response|NextResponse)$/, FAILS = /^(?:error|fail|createError|HTTPException)$/;
 
@@ -29,11 +29,13 @@ const REPLY = /^(?:json|text|html|body|Response|NextResponse)$/, FAILS = /^(?:er
 const DOES = [[/\b(?:emails|sgMail|mailer|mail|resend|postmark)\.(?:send|sendEmail)$|\.sendMail$/i, "send an email"], [/\bmessages\.create$/, "send a message", /twilio/i], [/\bcheckout\.sessions\.create$/, "start a payment"], [/\brefunds\.create$/, "refund a payment"], [/\bsubscriptions\.(?:cancel|del)$/, "cancel a subscription"], [/\bbillingPortal\.sessions\.create$/, "open the billing page"],
   [/^emailjs\.send(?:Form)?$/, "send an email"], [/^(?:generateText|streamText|generateObject|streamObject)$|\bchat\.completions\.(?:create|parse|stream)$|\bresponses\.create$|\bmessages\.stream$|\breplicate\.run$|\bgenerateContent(?:Stream)?$/, "ask an AI model", /from\s+["'](?:ai|openai|@anthropic-ai\/|@google\/|@ai-sdk\/|replicate|groq-sdk)|require\(["'](?:openai|replicate)/], [/\bimages\.generate$/, "make an image with AI", /openai/],
   [/\bsendNotification$/, "send a notification", /web-push/], [/\b(?:updateUserMetadata|updateUser)$/, "change a person’s account", /@clerk\//], [/\bdeleteUser$/, "delete a person’s account", /@clerk\/|supabase|firebase/],
-  [/\bgetUserMedia$|\bdecodeFrom(?:Constraints|VideoDevice)$/, "use the microphone", /\baudio\s*:\s*(?:true|\{)/], [/\bgetUserMedia$|\bdecodeFrom(?:Constraints|VideoDevice)$/, "use the camera", /\bvideo\s*:\s*(?:true|\{)|decodeFrom/], [/^navigator\.geolocation\.(?:getCurrentPosition|watchPosition)$/, "ask where somebody is"], [/^Notification\.requestPermission$/, "ask to send notifications"], [/^navigator\.clipboard\.write(?:Text)?$/, "copy to the clipboard"], [/^navigator\.share$/, "share through the device"], [/^window\.print$/, "print"]];
+  [/\bgetUserMedia$|\bdecodeFrom(?:Constraints|VideoDevice)$/, "use the microphone", /\baudio\s*:\s*(?:true|\{)/], [/\bgetUserMedia$|\bdecodeFrom(?:Constraints|VideoDevice)$/, "use the camera", /\bvideo\s*:\s*(?:true|\{)|decodeFrom/], [/^navigator\.geolocation\.(?:getCurrentPosition|watchPosition)$/, "ask where somebody is"], [/^Notification\.requestPermission$/, "ask to send notifications"], [/^navigator\.clipboard\.write(?:Text)?$|^Clipboard\.setString(?:Async)?$/, "copy to the clipboard"], [/^Sentry\.capture(?:Exception|Message|RequestError)$/, "report errors to Sentry"], [/^ai\.(?:generate|generateStream|definePrompt)$/, "ask an AI model", /genkit/], [/^navigator\.share$/, "share through the device"], [/^window\.print$/, "print"]];
 
 // What a page's own code asks of a sign-in, a file bucket or the app's server
 const SIGNS = { signUp: "sign people up", createUserWithEmailAndPassword: "sign people up", signInWithPassword: "sign people in with a password", signInWithEmailAndPassword: "sign people in with a password", signInWithOtp: "sign people in with an emailed code or link", sendSignInLinkToEmail: "sign people in with an emailed code or link", signInAnonymously: "let people in without an account", resetPasswordForEmail: "send a password reset email", sendPasswordResetEmail: "send a password reset email", forgetPassword: "send a password reset email", requestPasswordReset: "send a password reset email", updatePassword: "change a password", changePassword: "change a password", confirmPasswordReset: "change a password", sendEmailVerification: "send an email to confirm an address", deleteUser: "delete an account", signOut: "sign people out" };
 const PROVIDERS = { GoogleAuthProvider: "Google", GithubAuthProvider: "GitHub", FacebookAuthProvider: "Facebook", TwitterAuthProvider: "Twitter" };
+// `${process.env.APP_URL}/api/orders`: the app's own address, before the path
+const based = (of) => /(?:url|base|host|origin|domain|api)$/i.test(of.templateSpans[0].expression.getText()) && of.templateSpans[0].literal.text.startsWith("/");
 function clientDoes(node, chain, out) {
   const last = chain.at(-1), { name } = last, first = bare(last.args?.[0]), option = (of, key) => { of = bare(of); const p = of && ts.isObjectLiteralExpression(of) ? of.properties.find((x) => keyOf(x) === key) : null; return p && ts.isPropertyAssignment(p) ? p.initializer : null; };
   if (!last.args) return;
@@ -51,7 +53,7 @@ function clientDoes(node, chain, out) {
   if (name === "setItem" && chain.at(-2)?.name === "localStorage" && textOf(first)) out.add(`keep ${tableSaid(textOf(first))}`);
   // fetch("/api/x", { method: "POST" }), axios.post("/api/x"): what is sent, never what is only read
   const sends = /^(?:post|put|patch|delete)$/i.test(name) && chain.length > 1 ? name : ASKS.test(name) || /^(?:apiRequest|apiFetch)$/.test(name) ? textOf(option(last.args[1], "method")) : null;
-  const spelled = (of) => (of && ts.isTemplateExpression(of) ? of.head.text + of.templateSpans.map((span) => `…${span.literal.text}`).join("") : textOf(of)), to = /^\/(?!\/)[\w\-/.…]*/.exec(spelled(first) ?? "")?.[0];
+  const spelled = (of) => (of && ts.isTemplateExpression(of) ? (/^$|^https?:\/\/localhost:\d*$/.test(of.head.text) && based(of) ? of.templateSpans[0].literal.text + of.templateSpans.slice(1).map((span) => `…${span.literal.text}`).join("") : of.head.text + of.templateSpans.map((span) => `…${span.literal.text}`).join("")) : textOf(of)), to = /^\/(?!\/)[\w\-/.…]*/.exec(spelled(first) ?? "")?.[0];
   // useChat({ api: "/api/chat" }), useCompletion(…): what is written is sent there
   const chats = /^use(?:Chat|Completion|Object)$/.test(name) ? option(first, "api") : null, at2 = chats && spelled(bare(chats));
   if (at2?.startsWith("/")) out.add(`call send to ${at2}`);
@@ -83,7 +85,7 @@ function refusedBy(expression, out) {
     const none = ts.isBinaryExpression(n) && /^={2,3}$/.test(n.operatorToken.getText()) && /^(?:null|undefined|""|'')$/.test(n.right.getText()) ? n.left : ts.isPrefixUnaryExpression(n) && n.operator === ts.SyntaxKind.ExclamationToken ? n.operand : null, of = none && bare(none);
     if (!of || !(ts.isIdentifier(of) || ts.isPropertyAccessExpression(of)) || isOwn(of)) return;
     const words = tableSaid(nameOf(of));
-    if (/[a-z]{2}/.test(words) && !SIGNED.test(words) && !/^(?:ok|success|is |has |can )|\b(?:response|result|res|data|valid)$/.test(words)) out.add(`need ${words}`);
+    if (/[a-z]{2}/.test(words) && !SIGNED.test(words) && !/^(?:ok|success|allowed|passed|granted|is |has |can )|\b(?:response|result|res|data|valid)$/.test(words)) out.add(`need ${words}`);
   })(expression);
 }
 // await requireRole("admin"), throwIfNotAllowed(member, "team", "delete"): asked
@@ -113,7 +115,7 @@ const SUMS = /\b(?:price|prices|amount|total|subtotal|qty|quantity|cost|tax|vat|
 function worksOut(node, out) {
   const sign = { [ts.SyntaxKind.AsteriskToken]: "×", [ts.SyntaxKind.SlashToken]: "÷", [ts.SyntaxKind.MinusToken]: "−", [ts.SyntaxKind.PlusToken]: "+" }[node.operatorToken?.kind];
   if (!sign || (node.parent && ts.isBinaryExpression(node.parent))) return;
-  const side = (n) => { n = bare(n); return ts.isNumericLiteral(n) ? n.text : ts.isIdentifier(n) || ts.isPropertyAccessExpression(n) ? tableSaid(nameOf(n)) : null; }, [a, b] = [side(node.left), side(node.right)];
+  const side = (n) => { n = bare(n); if (ts.isBinaryExpression(n) && /^[+-]$/.test(n.operatorToken.getText()) && ts.isNumericLiteral(bare(n.right))) { const of = side(n.left); return of && `(${of} ${n.operatorToken.getText() === "+" ? "+" : "−"} ${bare(n.right).text})`; } return ts.isNumericLiteral(n) ? n.text : ts.isIdentifier(n) || ts.isPropertyAccessExpression(n) ? tableSaid(nameOf(n)) : null; }, [a, b] = [side(node.left), side(node.right)];
   if (!a || !b || ![a, b].some((x) => SUMS.test(x)) || [a, b].some((x) => /\b(?:index|width|height|size|length|page|ms)\b/.test(x)) || (sign === "+" && [a, b].some((x) => !SUMS.test(x))) || (/^[×÷]$/.test(sign) && [a, b].includes("100") && [a, b].some((x) => /amount|price|total|cost/.test(x)))) return;
   out.add(`math ${a} ${sign} ${b}`);
 }
@@ -135,6 +137,29 @@ function narrows(node, out) {
     if (ts.isCallExpression(m) && nameOf(m.expression) === "includes" && ts.isPropertyAccessExpression(m.expression) && m.arguments[0]) { const f = field(m.expression.expression), g = field(m.arguments[0]); const by = state(m.arguments[0]); if (f && by) out.add(`${/toLowerCase|toLocaleLowerCase/.test(m.getText()) || /search|query|term|keyword|text|^q$/i.test(by) ? "search" : "filter"} ${tableSaid(f)}`); else if (g && state(m.expression.expression)) out.add(`filter ${tableSaid(g)}`); return; }
     ts.forEachChild(m, walk);
   })(fn.body);
+}
+// tasks.filter((t) => t.flagged && t.status !== "dropped"): which of a list,
+// where each thing asked of one is written out
+function picks(node, out) {
+  if (nameOf(node.expression) !== "filter" || !ts.isPropertyAccessExpression(node.expression)) return;
+  const fn = node.arguments[0] && bare(node.arguments[0]), param = fn && ts.isArrowFunction(fn) ? fn.parameters[0]?.name : null, what = tableSaid(nameOf(bare(node.expression.expression)));
+  if (!param || !ts.isIdentifier(param) || !/[a-z]{3}s$/.test(what)) return;
+  const own = (n) => { n = bare(n); return ts.isPropertyAccessExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === param.text ? tableSaid(n.name.text) : null; };
+  const last = ts.isBlock(fn.body) ? (fn.body.statements.length === 1 && ts.isReturnStatement(fn.body.statements[0]) ? fn.body.statements[0].expression : null) : fn.body, terms = [];
+  const read = last && (function each(n) {
+    n = bare(n);
+    if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) return each(n.left) && each(n.right);
+    const no = ts.isPrefixUnaryExpression(n) && n.operator === ts.SyntaxKind.ExclamationToken, field = own(no ? n.operand : n);
+    if (field) { terms.push(`“${field}” is${no ? " not" : ""} set`); return true; }
+    if (!ts.isBinaryExpression(n) || !/^[!=]==?$/.test(n.operatorToken.getText()) || !own(n.left)) return false;
+    const not = n.operatorToken.getText().startsWith("!"), value = textOf(n.right), kind = bare(n.right).kind;
+    if (kind === ts.SyntaxKind.NullKeyword || bare(n.right).getText() === "undefined") terms.push(`“${own(n.left)}” is${not ? "" : " not"} set`);
+    else if (value && value.length <= 30 && !/[\t|]/.test(value)) terms.push(`“${own(n.left)}” ${not ? "isn’t" : "is"} “${value}”`);
+    else return false;
+    return true;
+  })(last);
+  if (read && terms.length > 1) out.add(`pick ${what}\t${[...new Set(terms)].sort().join("\t")}`);
+  else if (!read) out.add("unsaid pick");
 }
 // cookies().set("session", token, { httpOnly: true, secure: true })
 const COOKIE = { httpOnly: ["hidden from scripts", "readable by scripts"], secure: ["sent over HTTPS only", "sent over HTTP too"] };
@@ -179,7 +204,11 @@ export function factsIn(root, skip = null, out = new Set()) {
     needsOf(node, out);
     if (ts.isExpressionStatement(node)) asksAlone(node, out);
     if (ts.isBinaryExpression(node)) worksOut(node, out);
-    if (ts.isCallExpression(node)) { narrows(node, out); cookieIn(node, out); for (const f of savedDoc(node)) out.add(f); }
+    if (ts.isCallExpression(node)) { narrows(node, out); picks(node, out); cookieIn(node, out); for (const f of savedDoc(node)) out.add(f); }
+    // Resend({ from }), one of the ways to sign in: it sends the link itself
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && /^(?:Resend|Email|EmailProvider|Nodemailer|Sendgrid|Postmark|Mailgun)$/.test(node.expression.text) && /from\s+["'](?:next-auth|@auth)\//.test(node.getSourceFile().text)) out.add("does send an email");
+    // Read by the package itself
+    if (ts.isImportDeclaration(node) && /^@supabase\/auth-helpers-/.test(node.moduleSpecifier.text)) for (const key of ["URL", "ANON_KEY"]) out.add(`unsaid env NEXT_PUBLIC_SUPABASE_${key}`);
     // tls: { rejectUnauthorized: false }
     if (ts.isPropertyAssignment(node) && keyOf(node) === "rejectUnauthorized" && node.initializer.kind === ts.SyntaxKind.FalseKeyword) out.add("does trust any certificate");
     // new ChatOpenAI({ modelName: "gpt-4o" }): which model answers
@@ -187,9 +216,14 @@ export function factsIn(root, skip = null, out = new Set()) {
     // formData.get("priceId"), const { name } = await req.json()
     if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "get" && /^(?:formData|searchParams|data|form|url\.searchParams|req(?:uest)?\.nextUrl\.searchParams)$/.test(node.expression.expression.getText()) && textOf(node.arguments[0]) && /formdata|searchparams/i.test(node.getSourceFile().text)) out.add(`takes ${tableSaid(textOf(node.arguments[0]))}`);
     if (ts.isVariableDeclaration(node) && node.initializer && /^(?:await\s+)?\w*req(?:uest)?\.(?:json\(\)|body)$|^JSON\.parse\(\w*(?:req|event)\w*\.body\)$/.test(node.initializer.getText())) {
-      if (ts.isObjectBindingPattern(node.name)) { const text = node.getSourceFile().text; for (const e of node.name.elements) { const name = ts.isIdentifier(e.name) ? e.name.text : null; if (e.dotDotDotToken) out.add("unsaid takes"); else if (name && text.split(new RegExp(`(?<![\\w$])${name.replace(/\$/g, "\\$")}(?![\\w$])`)).length > 2) out.add(`takes ${tableSaid(e.propertyName?.getText() ?? name)}`); } }
+      if (ts.isObjectBindingPattern(node.name)) { let within = node.parent; while (within.parent && !ts.isFunctionLike(within)) within = within.parent; const text = within.getText(); for (const e of node.name.elements) { const name = ts.isIdentifier(e.name) ? e.name.text : null; if (e.dotDotDotToken) out.add("unsaid takes"); else if (name && text.split(new RegExp(`(?<![\\w$])${name.replace(/\$/g, "\\$")}(?![\\w$])`)).length > 2) out.add(`takes ${tableSaid(e.propertyName?.getText() ?? name)}`); } }
       else out.add("unsaid takes");
     }
+    // e.key === "Escape"; a dialog of a package answers it by itself
+    if (ts.isBinaryExpression(node) && /^={2,3}$/.test(node.operatorToken.getText()) && /\.(?:key|code)$/.test(node.left.getText()) && textOf(node.right) === "Escape") out.add("does act on the Escape key");
+    // useKeyPress("Escape", close)
+    else if (ts.isStringLiteral(node) && /^esc(?:ape)?$/i.test(node.text)) out.add(ts.isCallExpression(node.parent) && /key|shortcut/i.test(nameOf(node.parent.expression)) ? "does act on the Escape key" : "unsaid does act on the Escape key");
+    else if (ts.isIdentifier(node) && /^(?:Dialog|AlertDialog|Modal|Sheet|Drawer|Popover|DropdownMenu|Combobox|Select|Command)$/.test(node.text)) out.add("unsaid does act on the Escape key");
     // if (user && canChangeEmail) await …: what it goes on only for
     if (ts.isIfStatement(node)) gatedBy(node, out);
     // case "DELETE": and req.method === "DELETE", of a handler for them all
@@ -209,6 +243,8 @@ export function factsIn(root, skip = null, out = new Set()) {
     if (ts.isImportDeclaration(node) || (ts.isCallExpression(node) && /^(?:invoke|call|run|stream|generate|predict|complete|createCompletion|createChatCompletion)$/.test(nameOf(node.expression)))) { if (/from\s+["'](?:@?langchain|openai|replicate|cohere|@huggingface|@google\/|@anthropic-ai)/.test(node.getSourceFile().text)) out.add("unsaid does ask an AI model"); }
     // "Cache-Control": "private, no-store", and .set("Cache-Control", …)
     const header = ts.isPropertyAssignment(node) ? [keyOf(node), textOf(node.initializer)] : ts.isCallExpression(node) && /^(?:set|setHeader|append|header)$/.test(nameOf(node.expression)) ? [textOf(node.arguments[0]), textOf(node.arguments[1])] : null;
+    // { key: "X-Frame-Options", value: "DENY" }, of an app's settings
+    if (ts.isObjectLiteralExpression(node) && node.properties.length === 2) { const [key, value] = ["key", "value"].map((name) => textOf(node.properties.find((p) => ts.isPropertyAssignment(p) && keyOf(p) === name)?.initializer)); if (key && /^(?:x-|strict-transport|referrer-|permissions-|content-security|cache-control|access-control)/i.test(key)) out.add(value && value.length <= 60 ? `header ${key}\t${value}` : `header ${key}\t`); }
     if (header?.[0] && header[1] && /^(?:cache-control|access-control-allow-origin|content-security-policy|x-frame-options|content-disposition|x-robots-tag)$/i.test(header[0]) && header[1].length <= 60) out.add(`header ${header[0]}\t${header[1]}`);
     // process.env.X, import.meta.env.X
     if (ts.isPropertyAccessExpression(node) && /^[A-Z][A-Z\d_]{2,}$/.test(node.name.text) && /^(?:process\.env|import\.meta\.env|env)$/.test(node.expression.getText()) && node.name.text !== "NODE_ENV") out.add(`env ${node.name.text}`);
@@ -256,20 +292,21 @@ export function writtenIn(root, skip = null, out = new Set()) {
 export function stillWritten(fact, written) {
   const at = fact.indexOf(" "), kind = fact.slice(0, at), what = fact.slice(at + 1);
   if (kind === "answer" || kind === "stop" || kind === "send" || kind === "hear") return written.has(what) || (kind === "stop" && [...written].some((text) => text.length > 12 && text.endsWith("…") && what.startsWith(text.slice(0, -1))));
-  if (["does", "open", "guard", "look", "query", "need", "call", "keep", "check", "bar", "header", "env", "math", "filter", "search", "cookie", "method", "field", "apart", "model", "takes", "gate"].includes(kind)) return false;
+  if (["does", "open", "guard", "look", "query", "need", "call", "keep", "check", "bar", "header", "env", "math", "filter", "search", "cookie", "method", "field", "apart", "model", "takes", "gate", "pick"].includes(kind)) return false;
   return [...written].some((text) => (kind === "ask" ? text.toLowerCase().includes(what) : tableSaid(text) === what));
 }
 
 // ---- In words ----
 const and = (list) => (list.length < 2 ? list.join("") : `${list.slice(0, -1).join(", ")} and ${list.at(-1)}`);
 // What a person may lose by comes first
-const VERBS = [["answer", "answer"], ["stop", "stop with"], ["send", "send people to"], ["open", "let anyone open"], ["guard", "ask first at"], ["look", "look out for"], ["does", ""], ["call", ""], ["keep", "remember in this browser"], ["hear", "act on"], ["delete", "delete from"], ["change", "change"], ["save", "save to"], ["add", "add to"], ["ask", "contact"], ["read", "read"]];
+const VERBS = [["answer", "answer"], ["stop", "stop with"], ["send", "send people to"], ["open", "let anyone open"], ["guard", "ask first at"], ["look", "look out for"], ["does", ""], ["call", ""], ["keep", "remember in this browser"], ["hear", "act on"], ["delete", "delete from"], ["change", "change"], ["save", "save to"], ["add", "add to"], ["ask", "contact"], ["read", "read"], ["pick", "pick out"]];
+const pickSaid = (of) => { const [what, ...terms] = of.split("\t"); return `${what} where ${and(terms.length > 3 ? [...terms.slice(0, 2), `${terms.length - 2} more things are so`] : terms)}`; };
 const MOST = 2, MOST_SAID = 3;
 function clause(facts, state) {
   const said = [];
   for (const [kind, words] of VERBS) {
     const of = facts.filter((f) => f.startsWith(`${kind} `)).map((f) => f.slice(kind.length + 1));
-    if (of.length) said.push([words, and((of.length > 3 ? [...of.slice(0, 2), `${of.length - 2} more`] : of).map((v) => (kind !== "answer" && state === "new" && ownAlone(facts, kind, v) ? `${v} (their own)` : kind === "answer" && ANSWERS[v] ? `“${ANSWERS[v]}” (${v})` : ["stop", "hear", "keep"].includes(kind) ? `“${v}”` : v)))]);
+    if (of.length) said.push([words, and((of.length > 3 ? [...of.slice(0, 2), `${of.length - 2} more`] : of).map((v) => (kind !== "answer" && state === "new" && ownAlone(facts, kind, v) ? `${v} (their own)` : kind === "answer" && ANSWERS[v] ? `“${ANSWERS[v]}” (${v})` : ["stop", "hear", "keep"].includes(kind) ? `“${v}”` : kind === "pick" ? pickSaid(v) : v)))]);
   }
   // "add to and read projects", of one table
   const [a, b] = said;
@@ -278,7 +315,7 @@ function clause(facts, state) {
 // "can now answer “sign in first” (401), can no longer delete from projects"
 export function factsSaid({ state, gains = [], losses = [] }) {
   // Of something new, what it does: that it can refuse is no news
-  const more = clause(state === "new" ? gains.filter((f) => !/^(?:answer|stop) /.test(f)) : gains, state), less = clause(losses, state);
+  const unpicked = (facts) => facts.filter((f) => !f.startsWith("pick ")), more = clause(state === "new" ? gains.filter((f) => !/^(?:answer|stop) /.test(f)) : unpicked(gains), state), less = clause(unpicked(losses), state);
   const needs = (facts) => { const told = facts.filter((f) => f.startsWith("stop ")).join(" ").toLowerCase(), of = facts.filter((f) => f.startsWith("need ") && !told.includes(f.slice(5))).map((f) => `“${f.slice(5)}”`); return of.length ? and(of.length > 3 ? [...of.slice(0, 2), `${of.length - 2} more`] : of) : null; }, [needed, dropped] = state === "changed" ? [needs(gains), needs(losses)] : [];
   // How what it reads and saves is another comes after what it can do at all
   const other = state === "changed" ? queriesSaid(gains, losses) : [], only = (kind) => [gains, losses].map((facts) => facts.filter((f) => f.startsWith(`${kind} `)).map((f) => `“${f.slice(kind.length + 1)}”`)), [asks, asked] = only("check"), [bars, barred] = only("bar");
@@ -291,6 +328,10 @@ export function factsSaid({ state, gains = [], losses = [] }) {
     const [math, sums] = only("math"), [filters, unfiltered] = only("filter"), [finds, unfound] = only("search"), [takes, took] = only("method"), [fields, lost] = only("field");
     if (math.length) other.push(`now works out ${and(math)}${sums.length ? `, not ${and(sums)}` : ""}`); else if (sums.length) other.push(`no longer works out ${and(sums)}`);
     if (filters.length) other.push(`can now be narrowed by ${and(filters)}`); if (unfiltered.length) other.push(`can no longer be narrowed by ${and(unfiltered)}`);
+    // The same list, by other things than before
+    const lists = [gains, losses].map((facts) => new Map(facts.filter((f) => f.startsWith("pick ")).map((f) => [f.slice(5).split("\t")[0], f.slice(5)])));
+    for (const [what, of] of lists[0]) { const had = lists[1].get(what); other.push(`now picks out ${pickSaid(of)}${had ? `, not where ${pickSaid(had).slice(what.length + 7)}` : ""}`); }
+    for (const [what, of] of lists[1]) if (!lists[0].has(what)) other.push(`no longer picks out ${pickSaid(of)}`);
     if (finds.length) other.push(`can now be searched by ${and(finds)}`); if (unfound.length) other.push(`can no longer be searched by ${and(unfound)}`);
     const plain = (list) => and(list.map((f) => f.slice(1, -1))), few = (list) => and(list.length > 4 ? [...list.slice(0, 3), `${list.length - 3} more`] : list);
     const [given] = only("takes"), [models, model] = only("model"), bareOf = (kind) => [gains, losses].map((facts) => facts.filter((f) => f.startsWith(`${kind} `)).map((f) => f.slice(kind.length + 1))), [gates, open] = bareOf("gate");
@@ -305,7 +346,7 @@ export function factsSaid({ state, gains = [], losses = [] }) {
     for (const [name, how] of jar(gains)) other.push(`the cookie ${name} is now ${and(how)}`);
     for (const [name, how] of jar(losses)) if (!jar(gains).has(name)) other.push(`the cookie ${name} is no longer ${and(how)}`);
     const [heads, had] = ["header"].flatMap((k) => [gains, losses].map((facts) => facts.filter((f) => f.startsWith(`${k} `)).map((f) => f.slice(k.length + 1).split("\t"))));
-    for (const [name, value] of heads) other.push(`now answers with ${name} “${value}”${had.some(([n]) => n === name) ? `, not “${had.find(([n]) => n === name)[1]}”` : ""}`);
+    for (const [name, value] of heads) other.push(`now answers with ${name}${value ? ` “${value}”` : ""}${had.some(([n]) => n === name) ? `, not “${had.find(([n]) => n === name)[1]}”` : ""}`);
     for (const [name] of had) if (!heads.some(([n]) => n === name)) other.push(`no longer answers with ${name}`);
   }
   // A check that had let everyone in: what it leaves open is no news, but

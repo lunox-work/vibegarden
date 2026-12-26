@@ -620,6 +620,8 @@ function rulesIn(code, file) {
   // if (!name.trim()) { toast.error("Name is required"); return; }
   function mustGive(node, asks = node.operand) {
     const of = squash(asks.getText(here.source)).replace(/\?\./g, ".").replace(/\.trim\(\)$|\.length$/, ""), words = subjectOf(of);
+    // Not to be left empty, by a check of its own
+    if (/^[\w.]+$/.test(of) && /\.trim\(\)$/.test(asks.getText(here.source)) && refuses(node)) softly.add(words);
     if (!/^[\w.]+$/.test(of) || !/[a-z]{3}/.test(words) || /\b(?:user|session|auth\w*|data|res|response|result|ok|id|client|token|ref|context|key|config|env|error|is|has|can|supabase|loading|mounted|open|ready|valid|success|current|profile)\b/.test(words) || (here.constants.has(rootIn(of)) && !/\.trim\(\)|\.get\(/.test(here.constants.get(rootIn(of)).getText(here.source))) || !refuses(node)) return;
     softly.add(words);
     if (!tells(node)) return;
