@@ -185,9 +185,14 @@ function mutates(node, chain) {
   const [router, verb] = [from.at(-2)?.name, from.at(-1).name], words = tableSaid(verb);
   return / /.test(words) ? words : router && TAKES_ONE.test(verb) ? `${words} ${tableSaid(router)}` : `run “${from.map((c) => tableSaid(c.name)).join(", ")}” on the server`;
 }
+// const X_URL = "https://x.com/me", at the top of the file
+function writtenAt(node) {
+  for (const s of node.getSourceFile().statements) if (ts.isVariableStatement(s) && s.declarationList.flags & ts.NodeFlags.Const) for (const d of s.declarationList.declarations) if (ts.isIdentifier(d.name) && d.name.text === node.text && d.initializer && textOf(d.initializer)) return d.initializer;
+  return null;
+}
 // href="/stats", and { label: "Stats", href: "/stats" } of a menu
 function linked(node, out) {
-  const put = (value) => { const text = textOf(value), to = /^\/(?!\/)[\w\-/]{2,}$/.test(text ?? "") && !/\.\w{2,4}$/.test(text) ? text : hostIn(value); if (to) out.add(`link ${to}`); };
+  const put = (value) => { value = bare(value); if (value && ts.isIdentifier(value)) value = writtenAt(value) ?? value; const text = textOf(value), to = /^\/(?!\/)[\w\-/]{2,}$/.test(text ?? "") && !/\.\w{2,4}$/.test(text) ? text : hostIn(value); if (to) out.add(`link ${to}`); };
   if (ts.isJsxAttribute(node) && /^(?:href|to)$/.test(node.name.getText()) && node.initializer && !/^(?:link|Navigate|Redirect)$/.test(node.parent.parent.tagName.getText())) put(ts.isJsxExpression(node.initializer) ? node.initializer.expression : node.initializer);
   if (ts.isObjectLiteralExpression(node)) { const at = (re) => node.properties.find((p) => ts.isPropertyAssignment(p) && re.test(keyOf(p) ?? "")); if (at(/^(?:label|title|name|text)$/) && at(/^(?:href|to|url)$/)) put(at(/^(?:href|to|url)$/).initializer); }
   // <fetcher.Form method="post" action="/api/elements">

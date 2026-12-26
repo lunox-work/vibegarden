@@ -205,7 +205,7 @@ function makeReach(ctx, names) {
       const asked = (ts.isImportDeclaration(one) || ts.isExportDeclaration(one)) && one.moduleSpecifier && stringIn(one.moduleSpecifier), from = asked ? resolve(file, asked) : null;
       if (ts.isImportDeclaration(one)) {
         const clause = one.importClause;
-        if (!from && asked && clause && !clause.isTypeOnly) { if (own(asked)) lost.push(asked); else if (!REPLIES.test(asked)) { if (clause.name) outside.add(clause.name.text); if (clause.namedBindings) for (const e of clause.namedBindings.elements ?? [clause.namedBindings]) if (!e.isTypeOnly) outside.add(e.name.text); } }
+        if (!from && asked && clause && !clause.isTypeOnly) { if (/(?:^|\/)_generated\//.test(asked)) continue; if (own(asked)) lost.push(asked); else if (!REPLIES.test(asked)) { if (clause.name) outside.add(clause.name.text); if (clause.namedBindings) for (const e of clause.namedBindings.elements ?? [clause.namedBindings]) if (!e.isTypeOnly) outside.add(e.name.text); } }
         if (!from || clause?.isTypeOnly) continue;
         if (!clause) { sides.push(from); continue; }
         if (clause.name) imports.set(clause.name.text, { from, name: "default" });

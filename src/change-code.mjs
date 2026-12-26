@@ -289,7 +289,9 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
     const told = (line, f) => line.about === "part" && !line.gains?.includes(f) && own.has(f) && own.get(f) !== line;
     // forgetPassword(), which sent to /api/forget-password, is now the sign-in
     // package's requestPasswordReset(): the same asked another way
-    const swapped = (line) => { const [a, b] = texts.map((of) => new Set([...(of.get(line.file) ?? "").matchAll(/\bawait\s+(?:\w+\.)*(\w+)\s*\(/g)].map((m) => m[1]))), words = new Set([...b].filter((n) => !a.has(n)).flatMap((n) => n.split(/(?=[A-Z])|_/).map((w) => w.toLowerCase())).filter((w) => w.length > 4)); return (f) => /^does send to \//.test(f) && f.split("/").at(-1).split(/\W+/).some((w) => words.has(w)); };
+    const swapped = (line) => { const [a, b] = texts.map((of) => new Set([...(of.get(line.file) ?? "").matchAll(/\bawait\s+(?:\w+\.)*(\w+)\s*\(/g)].map((m) => m[1]))), words = new Set([...b].filter((n) => !a.has(n)).flatMap((n) => n.split(/(?=[A-Z])|_/).map((w) => w.toLowerCase())).filter((w) => w.length > 4)); const text = texts[1].get(line.file) ?? "", brings = [...text.matchAll(/from\s+["'](@?[a-z][\w-]*)/g)].map((m) => m[1].replace("@", "").toUpperCase());
+      // The setting of a package it still brings in: that reads it by itself
+      return (f) => (/^env /.test(f) && brings.some((name) => name.length > 3 && f.slice(4).replace(/^(?:NEXT_PUBLIC|NUXT_PUBLIC|NUXT|VITE|PUBLIC|REACT_APP|EXPO_PUBLIC)_/, "").startsWith(name))) || /^does send to \//.test(f) && f.split("/").at(-1).split(/\W+/).some((w) => words.has(w)); };
     const done = [];
     for (const line of lines) {
       // Code of its own now for what another part did: moved, no news of it

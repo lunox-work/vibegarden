@@ -73,6 +73,25 @@ function heldBy(node) {
 }
 
 // What a chain of calls does to which table: { verb, table, how, … } or null
+// Convex's: ctx.db.insert("tasks", { … }), ctx.db.query("tasks").withIndex(…),
+// ctx.db.patch(args.id, { … }), whose table is its id's: args: { id: v.id("tasks") }
+const CONVEX = { insert: "add", patch: "change", replace: "change", delete: "delete", query: "read" };
+function convexOf(chain) {
+  if (chain[0].name !== "ctx" || chain[1]?.name !== "db" || !chain[2]?.args || !Object.hasOwn(CONVEX, chain[2].name)) return null;
+  const { name, args } = chain[2], first = textOf(args[0]), table = first ?? idOf(args[0]), given = args.slice(first === null ? 1 : name === "insert" ? 1 : 2)[0];
+  return table ? { verb: CONVEX[name], table, how: "convex", given, rest: chain.slice(3) } : null;
+}
+function idOf(node, deep = 0) {
+  node = bare(node);
+  if (!node || deep > 3) return null;
+  if (ts.isAsExpression(node)) return /Id<["'](\w+)["']>/.exec(node.type.getText())?.[1] ?? idOf(node.expression, deep + 1);
+  if (ts.isIdentifier(node)) { const from = heldBy(node); if (from) return idOf(from, deep + 1); }
+  // doc._id, of const doc = await ctx.db.query("tasks").first()
+  if (ts.isPropertyAccessExpression(node) && node.name.text === "_id" && ts.isIdentifier(node.expression)) { let from = bare(heldBy(node.expression)); if (from && ts.isAwaitExpression(from)) from = bare(from.expression); const chain = from && ts.isCallExpression(from) ? chainOf(from) : []; return chain[0]?.name === "ctx" ? (chain[2]?.name === "get" ? idOf(chain[2].args?.[0], deep + 1) : convexOf(chain)?.table ?? null) : null; }
+  const name = ts.isPropertyAccessExpression(node) ? node.name.text : ts.isIdentifier(node) ? node.text : null;
+  for (let at = node.parent; name && at; at = at.parent) if (ts.isObjectLiteralExpression(at)) { const args = at.properties.find((p) => ts.isPropertyAssignment(p) && keyOf(p) === "args"), one = args && members(args.initializer).find((p) => keyOf(p) === name); if (one) return /\bv\.id\(\s*["'](\w+)["']/.exec(one.getText())?.[1] ?? null; }
+  return null;
+}
 // SQL written as text, for a call or a tag that runs it: prepare("DELETE FROM
 // todos …"), sql`select … from todos`: what it does and to which table
 const RUNS = /^(?:prepare|query|execute|exec|raw|unsafe|sql|all|get|run|one|many|none|any|\$queryRaw|\$executeRaw|\$queryRawUnsafe|\$executeRawUnsafe)$/;
@@ -87,6 +106,7 @@ export function sqlIn(node) {
 }
 export function dataOf(node) {
   let chain = chainOf(node);
+  if (chain[0].name === "ctx" && chain[1]?.name === "db" && Object.hasOwn(CONVEX, chain[2]?.name ?? "")) return convexOf(chain);
   const from = chain.findIndex((c) => c.name === "from" && c.args), table = from > 0 && chain[from - 1].name !== "storage" ? textOf(chain[from].args[0]) : null;
   if (table) { const does = chain.slice(from + 1).find((c) => c.args && SUPABASE[c.name]); return does ? { verb: SUPABASE[does.name], table, how: "supabase", rest: chain.slice(from + 1), does } : chain.slice(from + 1).some((c) => c.args && c.name === "select") ? { verb: "read", table, how: "supabase", rest: chain.slice(from + 1) } : null; }
   if (chain.length === 1 && chain[0].args && Object.hasOwn(FIRESTORE, chain[0].name ?? "")) { const of = kept(chain[0].args[0]); return of && { verb: FIRESTORE[chain[0].name], table: of.table, how: "firestore", asks: of.asks, given: chain[0].args[1] }; }
@@ -120,7 +140,7 @@ export function dataOf(node) {
 }
 
 // ---- A value, as far as it says something ----
-const OWN = /(?:^|\.)(?:(?:current_?)?(?:user|session|viewer|me|auth|account|profile)(?:\.user|\.data)?\.(?:id|_id|uid|sub|userId|email)|(?:current_?|auth_?|session_?)?user_?id|uid)$/i;
+const OWN = /(?:^|\.)(?:(?:current_?)?(?:user|session|viewer|me|auth|account|profile)(?:\.user|\.data)?\.(?:id|_id|uid|sub|userId|email)|identity\.(?:subject|tokenIdentifier)|(?:current_?|auth_?|session_?)?user_?id|uid)$/i;
 const pathOf = (node) => { const out = []; for (node = bare(node); node; node = bare(node.expression)) { if (ts.isPropertyAccessExpression(node)) { out.unshift(node.name.text); continue; } if (ts.isIdentifier(node)) { out.unshift(node.text); return out; } return null; } return null; };
 // Whether it is who is signed in: user.id, session.user.id
 export const isOwn = (node) => {
@@ -136,7 +156,7 @@ export const isOwn = (node) => {
   }
   return path.length > 1;
 };
-const SIGNED_IN = /\b(?:auth|getAuth|currentUser|getUser|useUser|useAuth\w*|useSession|getSession|getServerSession|getServerAuthSession|verifySession|validateRequest|requireUser\w*|requireAuth\w*|getCurrentUser|getUserId|requireUserId|getUserSession|getSignedIn\w*)\(|\bsession\b|\bauth\./;
+const SIGNED_IN = /\b(?:auth|getAuth|currentUser|getUser|useUser|useAuth\w*|useSession|getSession|getServerSession|getServerAuthSession|verifySession|validateRequest|requireUser\w*|requireAuth\w*|getCurrentUser|getUserId|requireUserId|getUserSession|getSignedIn\w*|getUserIdentity|getAuthUserId)\(|\bidentity\.(?:subject|tokenIdentifier)\b|\bsession\b|\bauth\./;
 const givesName = (name, text) => (ts.isIdentifier(name) ? name.text === text : name.elements?.some((e) => e.name && givesName(e.name, text)) ?? false);
 // "own", "=draft", ".first name" (a part of something), "now", or "" where
 // only the running app knows
@@ -217,7 +237,7 @@ function saved(node, add) {
 // its parts in one order whatever the code's. null where it does nothing known
 export function queryIn(node, data = dataOf(node)) {
   if (!data) return null;
-  const parts = new Set(), by = (field, op, value) => parts.add(`by ${field}\t${op}\t${value}`), order = (field, last) => parts.add(`order ${field}\t${last ? "down" : "up"}`), most = (n) => { const of = valueIn(n); if (/^=\d+$/.test(of)) parts.add(`most ${of.slice(1)}`); }, set = (field, value) => parts.add(`set ${field}\t${value}`);
+  const parts = new Set(), by = (field, op, value) => parts.add(`by ${field}\t${op}\t${value}`), sorted = [], order = (field, last) => sorted.push(`${field}\t${last ? "down" : "up"}`), most = (n) => { const of = valueIn(n); if (/^=\d+$/.test(of)) parts.add(`most ${of.slice(1)}`); }, set = (field, value) => parts.add(`set ${field}\t${value}`);
   const { how, verb, rest = [], given, does } = data, option = (name) => { const p = members(given).find((x) => keyOf(x) === name); return p && ts.isPropertyAssignment(p) ? p.initializer : null; };
   if (how === "prisma") {
     const where = option("where"), sorts = option("orderBy");
@@ -227,6 +247,14 @@ export function queryIn(node, data = dataOf(node)) {
     for (const one of sorts ? (ts.isArrayLiteralExpression(bare(sorts)) ? bare(sorts).elements : [sorts]) : []) for (const p of members(one)) if (keyOf(p) && ts.isPropertyAssignment(p)) order(said(keyOf(p)), down(p.initializer));
     for (const name of ["take", "limit"]) if (option(name)) most(option(name));
     for (const name of ["data", "create", "update"]) if (option(name)) saved(option(name), set);
+  } else if (how === "convex") {
+    if (verb !== "read") { if (given) saved(given, set); }
+    // (q) => q.eq("userId", userId), q.eq(q.field("done"), false)
+    else for (const { name, args } of rest) {
+      if (!args) continue;
+      if (/^(?:withIndex|filter)$/.test(name)) { const does = bare(args.at(-1)); if (does && ts.isArrowFunction(does)) (function walk(n) { if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression)) { const as = { eq: "is", neq: "not", gt: "over", gte: "from", lt: "under", lte: "upto" }[n.expression.name.text], [a, b] = n.arguments, field = a && (textOf(a) ?? (ts.isCallExpression(bare(a)) && nameOf(bare(a).expression) === "field" ? textOf(bare(a).arguments[0]) : null)); if (n.expression.name.text === "or") { by("one of several things", "any", ""); return; } if (as && field && b) by(said(field), as, valueIn(b)); } ts.forEachChild(n, walk); })(does.body); }
+      else if (name === "order") order("created at", textOf(args[0]) === "desc"); else if (name === "take") most(args[0]);
+    }
   } else if (how === "firestore") {
     for (const one of data.asks) { const call = bare(one); if (!ts.isCallExpression(call)) continue; const [a, b, c] = call.arguments, name = nameOf(call.expression); if (name === "where" && textOf(a) && OPS[textOf(b)]) by(said(textOf(a)), OPS[textOf(b)], valueIn(c)); if (name === "orderBy" && textOf(a)) order(said(textOf(a)), down(b)); if (name === "limit") most(a); }
     if (verb !== "read" && given) saved(given, set);
@@ -252,6 +280,8 @@ export function queryIn(node, data = dataOf(node)) {
     }
     for (const { name, args } of rest) if (args && /^(?:sort)$/.test(name)) for (const p of members(args[0])) if (keyOf(p)) order(said(keyOf(p)), down(p.initializer));
   }
+  // By the first, then the next: as one, in their order
+  if (sorted.length) parts.add(`order ${sorted.join("\n")}`);
   return `query ${[`${verb}|${said(data.table)}`, ...[...parts].sort()].join("|")}`;
 }
 
@@ -283,7 +313,8 @@ function asksFor(part) {
 }
 const read = (fact) => { const [head, table, ...parts] = fact.slice(6).split("|"); return { verb: head, table, parts }; };
 const of = (parts, kind) => parts.filter((p) => p.startsWith(`${kind} `)).map((p) => p.slice(kind.length + 1));
-const sorts = (part) => { const [field, way] = part.split("\t"); return `${q(field)}, ${/\b(?:at|date|time|day|created|updated|timestamp)$/.test(field) ? (way === "down" ? "newest first" : "oldest first") : /\b(?:name|title|email|label)$/.test(field) ? (way === "down" ? "Z to A" : "A to Z") : way === "down" ? "highest first" : "lowest first"}`; };
+const sorts = (all) => all.split("\n").map(sortSaid).join(", then ");
+const sortSaid = (part) => { const [field, way] = part.split("\t"); return `${q(field)}, ${/\b(?:at|date|time|day|created|updated|timestamp)$/.test(field) ? (way === "down" ? "newest first" : "oldest first") : /\b(?:name|title|email|label)$/.test(field) ? (way === "down" ? "Z to A" : "A to Z") : way === "down" ? "highest first" : "lowest first"}`; };
 const gives = (value) => (value.startsWith("=") ? (/^=-?[\d.]+$|^=(?:yes|no|nothing)$/.test(value) ? value.slice(1) : `“${value.slice(1)}”`) : value === "now" ? "the time now" : value === "own" ? "their own" : value.startsWith(".") ? `the ${value.slice(1)}` : null);
 // What one query does otherwise than another of the same table and kind
 function between(was, now) {
@@ -296,7 +327,8 @@ function between(was, now) {
   const both = [...set.keys()].filter((f) => unset.has(f)), told = both.filter((f) => gives(set.get(f)) || (gives(unset.get(f)) && !unset.get(f).startsWith(".")));
   // One handed on whole ({ ...values }) may hold any of them
   const open = (one) => of(one.parts, "set").some((p) => p.startsWith("*\t")), named = (f) => f !== "*";
-  const extra = open(was) ? [] : [...set.keys()].filter((f) => !unset.has(f) && named(f)), gone = open(now) ? [] : [...unset.keys()].filter((f) => !set.has(f) && named(f));
+  // { ...values, updatedAt: Date.now() }: set here now, whatever they hold
+  const extra = [...set.keys()].filter((f) => !unset.has(f) && named(f) && (!open(was) || /^(?:=|now$)/.test(set.get(f)))), gone = open(now) ? [] : [...unset.keys()].filter((f) => !set.has(f) && named(f));
   if (told.length) out.push(`now saves ${some(told.map((f) => { const [a, b] = [gives(unset.get(f)), gives(set.get(f))]; return `${q(f)} as ${b === "their own" ? "their own id" : b ?? "something else"}${a ? `, not ${a}` : ""}`; }), 2)} in ${table}`);
   if (extra.length) out.push(`now also saves ${some(extra.map((f) => (/^=|^now$/.test(set.get(f)) ? `${q(f)} as ${gives(set.get(f))}` : q(f))))} in ${table}`);
   if (gone.length) out.push(`no longer saves ${some(gone.map(q))} in ${table}`);

@@ -3,6 +3,7 @@
 // docs/specs/2026-12-23-backend-changes-design.md
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { factsSaid } from "../src/change-facts.mjs";
 import { backendLines, calledOtherwise, unplaced } from "../src/change-backend.mjs";
 import { rulesReader } from "../src/change-rules.mjs";
 
@@ -243,4 +244,27 @@ test("a part written in a plain .js file is a part, its fields go by their label
   assert.deepEqual(of("<p>Hi</p>", "<p>Hi</p><span onClick={() => deleteComment(comment)}>Delete</span>"), ["press Delete comment\tdeleteComment"]);
   assert.deepEqual(of("<p>Hi</p>", `<p>Hi</p><label>Grouping</label><select value={group.by ?? "none"} onChange={go} />`), ["fill Grouping\tgroup.by"]);
   assert.deepEqual(of("<button>New visit</button>", "<button onClick={open}>New visit</button>"), []);
+});
+
+test("a Convex function is said by its name and file, with what it reads and saves", () => {
+  const file = (body, order = "asc") => `import { v } from "convex/values";\nimport { mutation, query } from "./_generated/server";\nexport const mine = query({ handler: async (ctx) => { const identity = await ctx.auth.getUserIdentity(); const userId = identity.subject; return await ctx.db.query("tasks").withIndex("by_user", (q) => q.eq("userId", userId)).order("${order}").collect(); } });\nexport const rename = mutation({ args: { id: v.id("tasks"), title: v.string() }, handler: async (ctx, args) => { const { id, ...rest } = args; await ctx.db.patch(args.id, { ...rest${body} }); } });\n`;
+  const [line, ...more] = backendLines({ files: [{ file: "convex/tasks.ts", before: file(""), after: file(", updatedAt: Date.now()") }] });
+  assert.equal(more.length, 0);
+  assert.equal(line.label, "Action rename (tasks)");
+  assert.equal(factsSaid(line), "now also saves “updated at” as the time now in tasks");
+  const [sorted] = backendLines({ files: [{ file: "convex/tasks.ts", before: file(""), after: file("", "desc") }] });
+  assert.equal(factsSaid(sorted), "now sorts tasks by “created at”, newest first, not “created at”, oldest first");
+});
+
+test("what a list is sorted by is said in its order, and a link's address may have a name", () => {
+  const list = (order) => `export async function GET() { const { data } = await supabase.from("tasks").select("id")${order}; return Response.json(data); }\n`;
+  const [line] = backendLines({ files: [{ file: "app/api/tasks/route.ts", before: list(`.order("name")`), after: list(`.order("position").order("created_at")`) }] });
+  assert.match(factsSaid(line), /now sorts tasks by “position”, lowest first, then “created at”, oldest first/);
+  const foot = (link) => `const X_URL = "https://x.com/me";\nexport function Footer() { return <footer>${link}</footer>; }\n`;
+  assert.deepEqual(backendLines({ files: [{ file: "src/Footer.tsx", before: foot("Hi"), after: foot("<a href={X_URL}>X</a>") }] }).flatMap((l) => l.gains), ["link x.com"]);
+});
+
+test("a new check before pages open says that it asks, and where not", () => {
+  const [line] = backendLines({ files: [{ file: "proxy.ts", before: null, after: `const isPublic = createRouteMatcher(["/", "/preview(.*)"]);\nexport default clerkMiddleware(async (auth, req) => { if (!isPublic(req)) await auth.protect(); });\nexport const config = { matcher: ["/(.*)"] };\n` }] });
+  assert.equal(factsSaid(line), "asks people to sign in first, except at / and /preview");
 });

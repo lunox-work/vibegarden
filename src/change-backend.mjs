@@ -185,7 +185,7 @@ function partsOf(file, text, called = null) {
     ts.forEachChild(node, walk);
   })(source);
   const shown = new Set(source.statements.flatMap((s) => (s.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) ? (ts.isVariableStatement(s) ? s.declarationList.declarations.map((d) => d.name.getText(source)) : s.name ? [s.name.text] : []) : [])));
-  return { units: out, serves: says(source), actions, shown, facts: factsIn(source) };
+  return { units: out, serves: says(source) || convexServes(file, source), actions, shown, facts: factsIn(source) };
 }
 
 // ---- One value written otherwise ----
@@ -276,6 +276,9 @@ function sayValue(found) {
   if (said.some((v) => !v.trim() || v.length > 60 || /\n/.test(v)) || !said.every(clean)) return null;
   return { ...was, before: said[0], after: said[1] };
 }
+// convex/tasks.ts: export const add = mutation({ … }), which the app calls by name
+const CONVEX = /^(?:internal)?(?:Query|Mutation|Action|query|mutation|action)$/;
+const convexServes = (file, source) => /(?:^|\/)convex\/(?!_generated\/)[^.]*\.[jt]s$/.test(file) && source.statements.some((s) => ts.isVariableStatement(s) && s.declarationList.declarations.some((d) => d.initializer && ts.isCallExpression(d.initializer) && ts.isIdentifier(d.initializer.expression) && CONVEX.test(d.initializer.expression.text)));
 const scriptShape = (file, text) => shapeOf(parseCode(text, hasJsx(file)));
 // Each call that reads or saves data in a script, whole: supabase
 // .from("projects").select("*").eq("archived", false)
@@ -414,7 +417,8 @@ export function toldBy(rules, file) {
   const its = rules.filter((rule) => rule.file === file && WHOLE.test(rule.name));
   const about = (re) => its.some((rule) => re.test(rule.name)), to = new Set(its.filter((rule) => rule.name.endsWith(" leads to")).flatMap((rule) => [rule.before, rule.after]));
   const asks = about(/ sign-in$/), who = about(/ (?:lets in|role checked)$/);
-  return (fact) => (fact.startsWith("env ") && rules.some((rule) => /^App settings? /.test(rule.name) && rule.name.includes(fact.slice(4)))) || (asks && /^(?:answer 401$|stop .*(?:unauth|sign(?:ed)?.?in|log(?:ged)?.?in)|send \/(?:[\w-]+\/)*(?:log-?in|sign-?in|auth)\b)/i.test(fact)) || (who && /^(?:answer 40[13]$|stop .*(?:forbidden|unauth|not allowed|permission|admin|owner))/i.test(fact)) || (fact.startsWith("send ") && to.has(fact.slice(5))) || (fact.startsWith("link ") && [...to].some((at) => at && (at === fact.slice(5) || at.startsWith(`${fact.slice(5)}?`) || at.includes(`//${fact.slice(5)}`))));
+  const sends = new Set(its.concat(rules.filter((rule) => rule.file === file && rule.name.endsWith(" asks"))).filter((rule) => rule.name.endsWith(" asks")).flatMap((rule) => [rule.before, rule.after]));
+  return (fact) => (/^(?:does|call) send to \//.test(fact) && sends.has(fact.slice(fact.indexOf("/")))) || (fact.startsWith("env ") && rules.some((rule) => /^App settings? /.test(rule.name) && rule.name.includes(fact.slice(4)))) || (asks && /^(?:answer 401$|stop .*(?:unauth|sign(?:ed)?.?in|log(?:ged)?.?in)|send \/(?:[\w-]+\/)*(?:log-?in|sign-?in|auth)\b)/i.test(fact)) || (who && /^(?:answer 40[13]$|stop .*(?:forbidden|unauth|not allowed|permission|admin|owner))/i.test(fact)) || (fact.startsWith("send ") && to.has(fact.slice(5))) || (fact.startsWith("link ") && [...to].some((at) => at && (at === fact.slice(5) || at.startsWith(`${fact.slice(5)}?`) || at.includes(`//${fact.slice(5)}`))));
 }
 // What stops somebody may be said in words only one version writes out:
 // throw new Error(t("full")) where it was "Full"
@@ -683,6 +687,8 @@ export function backendLines({ files, rules = [], migrated = false, called = nul
     const more = { ...code(hunk), places: hunk.more ?? 0, in: importsAlone ? [...(b ?? a).units.keys()].filter((name) => name !== "(imports)") : names, state, ...(importsAlone ? {} : meaning(names, a?.facts ?? NONE, b?.facts ?? NONE)) };
     if (GUARD.test(file)) {
       const [x, y] = [pathsNamed(before), pathsNamed(after)], place = (of) => of.slice(of.indexOf(" ") + 1), kept = (of, other) => [...of].filter((f) => !other.has(f) && (!f.startsWith("look ") || ![...other].some((o) => place(o) === place(f))));
+      // A new one that asks people in: whom it lets by without
+      if (state === "new" && /\b(?:protect\(|authMiddleware\(|redirectToSignIn)/.test(after)) more.gains = [...more.gains ?? [], ...[...y].filter((f) => f.startsWith("open "))];
       if (state === "changed") { more.gains = [...more.gains ?? [], ...kept(y, x)]; more.losses = [...more.losses ?? [], ...kept(x, y)]; }
       if (more.gains) more.gains = more.gains.filter((f) => !(f.startsWith("look ") && more.gains.includes(`send ${f.slice(5)}`)));
       const ASKS = /\bprotect\(|redirectToSignIn|\bauthMiddleware\(|\bwithAuth\(|\bgetToken\(|\bget(?:Server)?Session\(|\bgetUser\(|\bgetClaims\(|\buserId\b|\bredirect\(/, lets = (more.gains ?? []).filter((f) => f.startsWith("open "));
@@ -734,7 +740,7 @@ export function backendLines({ files, rules = [], migrated = false, called = nul
       // What it gives that is no function is none: a schema, a list
       const isCode = (name) => [[a, before], [b, after]].some(([side, text]) => { const at = side?.units.get(name); return at && /\bfunction\b|=>|\w\(/.test(text.slice(at.from, at.to)) && !/^(?:export\s+)?const\s+\w+\s*(?::[^=]+)?=\s*(?:z|yup|Yup|v|t)\.\w+\(/.test(text.slice(at.from, at.to)); });
       const actions = others.filter((name) => ((b ?? a).shown.has(name) || a?.shown.has(name)) && isCode(name));
-      each("action", actions.filter((name) => !(draws(file, before, after) && /^[A-Z][a-z]/.test(name))), (name) => (name === "default" ? "Form action" : `Action ${wordsOf(name)}`));
+      each("action", actions.filter((name) => !(draws(file, before, after) && /^[A-Z][a-z]/.test(name))), (name) => (name === "default" ? "Form action" : `Action ${wordsOf(name)}${/(?:^|\/)convex\//.test(file) ? ` (${wordsOf(file.split("/").at(-1).replace(/\.\w+$/, ""))})` : ""}`));
       if (!actions.length) line("server", null, more);
       continue;
     }
