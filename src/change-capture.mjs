@@ -15,6 +15,7 @@ import { pixelsOf } from "./change-shot.mjs";
 import { assetName, digest } from "./change-store.mjs";
 import { readVersion, wayNamed } from "./change-demo.mjs";
 import { moveInside, openDemo, refusalsTo } from "./demo/open.mjs";
+import { sameUnderLocale } from "./locale.mjs";
 import { inItsPlace, look, snapshot, stillWaiting, STOPPED, stoppedAt } from "./screen.mjs";
 import { SIGNIN_HOST, SIGNIN_PATH } from "./signin-words.mjs";
 import { NO_ROW } from "./work-log.mjs";
@@ -27,11 +28,11 @@ export const net = { tape: null };
 // The waits before a copy, for a bench to try shorter ones (scripts/bench-compare.mjs
 // --waits). still: how long the page must not change; idle: null for the
 // browser's own "network idle" (500 ms), else how long nothing may be in flight;
-// load: how long a page may take to load once its server has answered; first:
+// quiet: how long the network has at first; load: how long a page may take to load once its server has answered; first:
 // how much longer one with nothing to show yet has for what it asked; bars:
 // take out a bar fixed along the top of the page before it is copied.
 // Never set in the garden
-export const waits = { still: 300, idle: null, bars: false, load: 12000, first: 20000 };
+export const waits = { still: 300, idle: null, bars: false, quiet: 4000, load: 12000, first: 20000 };
 
 export const viewport = { width: 1280, height: 800 };
 // A page is compared and shown from its top to its end, or to here
@@ -128,6 +129,53 @@ const atRest = (page) => page.evaluate(async () => {
     await frame();
   }
 }).catch(() => {});
+
+// Words that stand in the page's own flow with room kept for them, and can't be
+// seen: an animation library writes them so and shows them once it has begun
+// (Motion), or as they are scrolled to (AOS, whileInView). Frozen before, a
+// page was empty on one side alone; never scrolled to, a change in them showed
+// on neither. A menu, a tip or what a pointer brings up stands out of the
+// flow, or is a few letters. How many are in the window, and further down
+const UNSHOWN_MS = 4000;
+const unshown = (page) => page.evaluate(() => {
+  const out = { here: 0, below: 0 }, hidden = [];
+  for (const e of document.body?.querySelectorAll("*") ?? []) {
+    if (hidden.at(-1)?.contains(e)) continue;
+    const css = getComputedStyle(e);
+    if (parseFloat(css.opacity) > 0.05) continue;
+    hidden.push(e);
+    const { width, height, top } = e.getBoundingClientRect();
+    if (width < 80 || height < 8 || css.visibility === "hidden" || (e.textContent.trim().length < 20 && ![...e.querySelectorAll("img,svg,canvas,video"), e].some((x) => /^(?:img|svg|canvas|video)$/i.test(x.tagName) && x.getBoundingClientRect().width >= 64))) continue;
+    let flows = true;
+    for (let at = e; at && at !== document.body && flows; at = at.parentElement) flows = !/absolute|fixed/.test(getComputedStyle(at).position) && !at.matches("[aria-hidden=true],[inert],[hidden]");
+    if (flows) out[top < innerHeight ? "here" : "below"]++;
+  }
+  return out;
+}).catch(() => ({ here: 0, below: 0 }));
+async function reveal(page, row) {
+  const began = Date.now();
+  let left = await unshown(page), scrolled = false, waited = 0;
+  if (!left.here && !left.below) return;
+  row.phase("words not shown yet", "wait");
+  while ((left.here || (left.below && !scrolled)) && Date.now() - began < UNSHOWN_MS) {
+    // Not those on their way: an animation the browser runs, brought to its end
+    await atRest(page);
+    left = await unshown(page);
+    // One in the window may wait to be scrolled further into it
+    if (left.here && (scrolled || waited++ < 8)) { await new Promise((done) => setTimeout(done, 100)); continue; }
+    if (scrolled || !(left.here || left.below)) break;
+    scrolled = true;
+    // Down the page a window at a time, as a person would, and back
+    await page.evaluate(async (tallest) => {
+      const frame = () => new Promise((done) => { const late = setTimeout(done, 100); requestAnimationFrame(() => { clearTimeout(late); setTimeout(done, 0); }); });
+      const step = innerHeight * 0.7;
+      for (let y = step; y < Math.min(document.documentElement.scrollHeight, tallest); y += step) { scrollTo({ top: y, behavior: "instant" }); await frame(); await frame(); }
+      scrollTo({ top: 0, behavior: "instant" });
+      await frame();
+    }, TALLEST).catch(() => {});
+  }
+  if (left.here) row.note(`${left.here} of its parts never shown`);
+}
 
 // What a script drew in each canvas, as an image: a copy of the element is
 // empty. One still being drawn (snow, a turning globe) differs every time, so
@@ -259,7 +307,26 @@ function copyOf(partsOf) {
     copy.removeAttribute("style");
     // Set on those there when the pictures were asked for, so not on one that came later
     if (source instanceof HTMLImageElement) copy.removeAttribute("loading");
-    const values = styleOf(source), style = values.join("\n");
+    const values = styleOf(source);
+    // A share of a column's height, where that is as tall as what is in it, is
+    // no share of anything: the copy says how tall it came out, and each would
+    // take all of it. Its own height is said too
+    const basis = names.indexOf("flex-basis"), column = source.parentElement && getComputedStyle(source.parentElement);
+    if (basis >= 0 && /%/.test(values[basis]) && /flex/.test(column?.display) && /^column/.test(column.flexDirection)) values[basis] = "auto";
+    // The margin under the last thing in it reaches out under it, where nothing
+    // says how tall it is. In the copy its height is said and keeps that margin
+    // in, so the room there was is its own margin there
+    let next = source.nextElementSibling;
+    while (next && /none|absolute|fixed/.test(`${getComputedStyle(next).display} ${getComputedStyle(next).position}`)) next = next.nextElementSibling;
+    // Not in a row or a column of a layout: the room there is its gap
+    const own = parseFloat(values[names.indexOf("margin-bottom")]) || 0;
+    if (next && source.lastElementChild && !/flex|grid/.test(column?.display) && /^(?:block|list-item)$/.test(values[names.indexOf("display")])) {
+      let reaches = own;
+      for (let at = source.lastElementChild; at; at = at.lastElementChild) { const css = getComputedStyle(at); if (!/^(?:block|list-item|flex|grid|table|flow-root)$/.test(css.display) || /absolute|fixed/.test(css.position) || css.float !== "none") break; reaches = Math.max(reaches, parseFloat(css.marginBottom) || 0); if (!/^(?:block|list-item)$/.test(css.display)) break; }
+      const room = reaches > own ? next.getBoundingClientRect().top - source.getBoundingClientRect().bottom : 0;
+      if (Math.abs(room - reaches) < 0.6) values[names.indexOf("margin-bottom")] = values[names.indexOf("margin-block-end")] = `${reaches}px`;
+    }
+    const style = values.join("\n");
     if (!styles.has(style)) {
       styles.set(style, styles.size);
       ruled("[data-vg-style]", `[data-vg-style="${styles.get(style)}"]`, values);
@@ -324,8 +391,10 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
     }).catch(() => {}));
   });
   let pending = 0, active = Date.now();
-  page.on("request", () => { pending++; active = Date.now(); });
-  for (const end of ["requestfinished", "requestfailed"]) page.on(end, () => { pending = Math.max(0, pending - 1); active = Date.now(); });
+  // code: the app's own scripts still on their way
+  const code = new Set();
+  page.on("request", (request) => { pending++; active = Date.now(); if (request.resourceType() === "script" && request.url().startsWith(`${own}/`)) code.add(request); });
+  for (const end of ["requestfinished", "requestfailed"]) page.on(end, (request) => { pending = Math.max(0, pending - 1); active = Date.now(); code.delete(request); });
   // The network quiet: the browser's own idle, or the bench's shorter one.
   // The page's timers go early meanwhile, whenever nothing is in flight
   const quiet = async (limit) => {
@@ -428,9 +497,19 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
   // A sign-in check in the app's code may send the browser on after it loads
   row.phase("network going quiet", "wait");
   let calm = true;
-  await quiet(4000).catch(async () => {
+  await quiet(waits.quiet).catch(async () => {
     calm = false;
-    row.note("still loading after 4 s");
+    row.note(`still loading after ${waits.quiet / 1000} s`);
+    // A page fetched in parts (a route loaded when it is opened) draws its
+    // frame first: with the app's own code on its way, what shows isn't all
+    // of it. No longer than the code takes: a stream never ends
+    if (code.size) {
+      row.phase("the rest of the app's code", "wait");
+      const end = Date.now() + waits.first;
+      for (let since = Date.now(); Date.now() - since < 500 && Date.now() < end;) { if (code.size) since = Date.now(); await new Promise((done) => setTimeout(done, 25)); }
+      if (code.size) row.note("its code still on its way after that");
+      calm = !pending;
+    }
     // Nothing of the page yet, or a spinner in its place, with an answer on
     // its way: the version's server is building that too, for the first time
     if (pending && await snapshot(page).then((now) => look(page, now)).then(stillWaiting, () => false)) {
@@ -476,7 +555,8 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
   // sign-up's own
   const { gate } = await snapshot(page);
   const passwords = await page.evaluate(() => [...document.querySelectorAll("input[type=password]")].filter((e) => e.getBoundingClientRect().width > 0).length);
-  if (landed.replace(/\/$/, "") !== wanted.replace(/\/$/, "")) {
+  // The same address with its language in front or not (/en/alerts at /alerts) is the page itself
+  if (landed.replace(/\/$/, "") !== wanted.replace(/\/$/, "") && !sameUnderLocale(landed, wanted)) {
     // Nobody signed in may be sent anywhere, Home as well as a sign-in
     const nobody = (as === "demo" || as === "visitor") && !SIGNIN_PATH.test(wanted);
     throw stop(`This version sent the browser to ${landed}.`, { signin: nobody || SIGNIN_PATH.test(landed) || gate || passwords > 0 });
@@ -491,6 +571,7 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
     const instead = (await (as === "demo" ? inItsPlace : stoppedAt)(page, wanted, no)) ?? (as === "visitor" && passwords === 1 ? STOPPED.signin : null);
     if (instead) throw stop(instead === STOPPED.signin ? "This version asked for a sign-in." : `This version ${instead}.`, { signin: true });
   }
+  await reveal(page, row);
   // Every picture, those further down too: one still on its way would be in
   // the page on one run and not on the next
   row.phase("fonts and images", "app");

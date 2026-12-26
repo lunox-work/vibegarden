@@ -77,7 +77,8 @@ function which(node) {
 // Whom a policy is for: one role in the table, or none (everyone)
 function whom(roles = []) {
   if (!roles.length) return WHO.public;
-  if (roles.length > 1) return null;
+  // Visitors and signed-in people are everyone there is
+  if (roles.length > 1) return roles.length === 2 && ["anon", "authenticated"].every((name) => roles.some((r) => r.RoleSpec?.rolename === name)) ? WHO.public : null;
   const spec = roles[0].RoleSpec;
   if (spec?.roletype === "ROLESPEC_PUBLIC") return WHO.public;
   return Object.hasOwn(WHO, spec?.rolename) ? WHO[spec.rolename] : null;

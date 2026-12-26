@@ -28,7 +28,7 @@
 import { createCipheriv, createHmac, createPublicKey, createSign, generateKeyPairSync, hkdfSync } from "node:crypto";
 import { createServer } from "node:http";
 import { constants } from "node:fs";
-import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { keptProcess } from "../kept-process.mjs";
@@ -361,11 +361,24 @@ export const linkedArgs = async (dir, framework) => {
   if (framework !== "next") return [];
   if (!nextLikeSixteen(await versionAt(dir, "next"))) {
     const cli = await readFile(join(dir, "node_modules", "next", "dist", "bin", "next"), "utf8").catch(() => "");
-    if (!/\.option\(\s*['"]--webpack['"]/.test(cli)) return [];
+    if (!/\.option\(\s*['"]--webpack['"]/.test(cli)) { if (await withoutTurbopack(dir)) await styledByWebpack(dir); return []; }
   }
   await styledByWebpack(dir);
   return ["--webpack"];
 };
+// An earlier Next serves with webpack unless its script asks for Turbopack
+// ("next dev --turbopack", as create-next-app writes it for Next 15): the copy's
+// own script doesn't. dir is a copy, never the app's own folder
+async function withoutTurbopack(dir) {
+  const at = join(dir, "package.json"), text = await readFile(at, "utf8").catch(() => ""), pkg = (() => { try { return JSON.parse(text); } catch { return null; } })();
+  let had = false;
+  for (const [name, script] of Object.entries(pkg?.scripts ?? {})) {
+    const plain = typeof script === "string" && script.replace(/(\bnext\s+dev\b[^&|;]*?)\s--turbo(?:pack)?(?=\s|$)/g, "$1");
+    if (plain && plain !== script) { pkg.scripts[name] = plain; had = true; }
+  }
+  if (had) await writeFile(at, `${JSON.stringify(pkg, null, 2)}\n`);
+  return had;
+}
 // Turbopack reads a postcss.config.js written as a module whatever the package
 // is; with webpack Next reads it as one only by its name, and every page
 // fails. dir is a copy, never the app's own folder

@@ -12,6 +12,7 @@
 // Spec: docs/specs/2026-12-23-backend-changes-design.md
 import ts from "typescript";
 import { importsReader, scriptOf } from "./last-change.mjs";
+import { hasJsx, parseCode } from "./parse-code.mjs";
 import { resolveImport } from "./routes/imports.mjs";
 import { SOURCE } from "./source-files.mjs";
 
@@ -26,7 +27,7 @@ const stringIn = (node) => { node = bare(node); return node && (ts.isStringLiter
 
 // app.get("/api/posts", …), router.post(…), server.route(…): in files that
 // load a server library
-export const SERVER_LIB = /from\s+["'](?:express|hono|fastify|@hono\/[\w-]+|koa-router|@koa\/router)["']|require\(\s*["'](?:express|fastify|koa-router)["']\s*\)/;
+export const SERVER_LIB = /from\s+["'](?:express|hono|fastify|elysia|@hono\/[\w-]+|koa-router|@koa\/router)["']|require\(\s*["'](?:express|fastify|koa-router)["']\s*\)/;
 const VERBS = new Set(["get", "post", "put", "patch", "delete", "all", "head", "options"]);
 export function routeCall(node) {
   if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression) || !VERBS.has(node.expression.name.text) || node.arguments.length < 2) return null;
@@ -34,6 +35,11 @@ export function routeCall(node) {
   return path?.startsWith("/") ? path.replace(/\/+$/, "") || "/" : null;
 }
 export const routeUnit = (node) => `${node.expression.name.text} ${routeCall(node)}`;
+// new Hono().get("/a", …).post("/b", …): one of a chain is written after the
+// others, and what it hangs on is theirs. skip holds its name and what it is
+// given, for the statement they are all in
+const hangs = (node) => { let of = node.expression.expression; while (ts.isParenthesizedExpression(of)) of = of.expression; return ts.isCallExpression(of) || ts.isNewExpression(of) ? node.expression.expression : null; };
+export const linkIn = (node, skip) => (skip && ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && skip.has(node.expression.name) ? node.expression.expression : null);
 
 const bound = (name, out = []) => { if (ts.isIdentifier(name)) out.push(name.text); else for (const e of name.elements) if (!ts.isOmittedExpression(e)) bound(e.name, out); return out; };
 // { get: …, post() {…} }: its members, where each can be told apart
@@ -51,6 +57,27 @@ function membersOf(node) {
   return out;
 }
 
+// class Orders { constructor(private readonly mail: MailService) {} list() {} }:
+// each of its methods, and what its own fields are made of; null for a
+// component, and where one method is all there is
+function methodsOf(node) {
+  if (!node.name || node.heritageClauses?.some((h) => h.types.some((t) => /Component$/.test(t.expression.getText())))) return null;
+  const methods = node.members.filter((m) => ts.isMethodDeclaration(m) && m.body && ts.isIdentifier(m.name)), fields = new Map();
+  if (methods.length < 2 || new Set(methods.map((m) => m.name.text)).size !== methods.length) return null;
+  const typed = (name, type) => { if (type && ts.isTypeReferenceNode(type) && ts.isIdentifier(type.typeName)) fields.set(name, type.typeName.text); };
+  for (const m of node.members) {
+    if (ts.isConstructorDeclaration(m)) for (const p of m.parameters) if (p.modifiers?.length && ts.isIdentifier(p.name)) typed(p.name.text, p.type);
+    if (ts.isPropertyDeclaration(m) && ts.isIdentifier(m.name)) { const made = m.initializer && bare(m.initializer); if (made && ts.isNewExpression(made) && ts.isIdentifier(made.expression)) fields.set(m.name.text, made.expression.text); else typed(m.name.text, m.type); }
+  }
+  return { methods, own: { name: node.name.text, fields } };
+}
+// @Controller("tickets") class … { @Get(":id") one() {} }: "get /tickets/:id"
+const decorated = (node, re) => { for (const d of ts.canHaveDecorators(node) ? ts.getDecorators(node) ?? [] : []) { const of = d.expression, m = ts.isCallExpression(of) && ts.isIdentifier(of.expression) ? re.exec(of.expression.text) : null; if (m) return { verb: m[0].toLowerCase(), at: of.arguments[0] ? stringIn(of.arguments[0]) : "" }; } return null; };
+export function answersAt(node) {
+  const on = ts.isMethodDeclaration(node) && ts.isClassDeclaration(node.parent) ? decorated(node.parent, /^Controller$/) : null, its = on && decorated(node, /^(?:Get|Post|Put|Patch|Delete|All|Head|Options)$/);
+  return its && typeof on.at === "string" && typeof its.at === "string" ? { verb: its.verb, path: `/${[on.at, its.at].map((p) => p.replace(/^\/+|\/+$/g, "")).filter(Boolean).join("/")}` } : null;
+}
+
 // A file's units: [{ names, node, skip, side, member }], in its order.
 // names: what it declares ("default" for an unnamed default export);
 // skip: the nodes inside that are units of their own; side: it runs when the
@@ -58,7 +85,7 @@ function membersOf(node) {
 export function unitsIn(source) {
   const units = [], served = SERVER_LIB.test(source.text);
   for (const stmt of source.statements) {
-    if (ts.isImportDeclaration(stmt) || ts.isInterfaceDeclaration(stmt) || ts.isTypeAliasDeclaration(stmt) || (ts.isExportDeclaration(stmt))) continue;
+    if (ts.isImportDeclaration(stmt) || ts.isInterfaceDeclaration(stmt) || ts.isTypeAliasDeclaration(stmt) || (ts.isExportDeclaration(stmt)) || stmt.modifiers?.some((m) => m.kind === K.DeclareKeyword)) continue;
     const unit = { names: [], node: stmt, skip: new Set(), side: false };
     units.push(unit);
     if (ts.isVariableStatement(stmt)) {
@@ -66,11 +93,29 @@ export function unitsIn(source) {
       // A statement cut short as it is typed (`const`) declares nothing
       const [only, more] = stmt.declarationList.declarations, members = only && !more && ts.isIdentifier(only.name) ? membersOf(only.initializer) : null;
       if (members) for (const [name, node] of members) { unit.skip.add(node); units.push({ names: [`${only.name.text}.${name}`], node, skip: new Set(), side: false, member: true }); }
-    } else if ((ts.isFunctionDeclaration(stmt) || ts.isClassDeclaration(stmt)) || ts.isEnumDeclaration(stmt)) unit.names.push(stmt.name?.text ?? "default");
+    } else if ((ts.isFunctionDeclaration(stmt) || ts.isClassDeclaration(stmt)) || ts.isEnumDeclaration(stmt)) {
+      unit.names.push(stmt.name?.text ?? "default");
+      const its = ts.isClassDeclaration(stmt) ? methodsOf(stmt) : null;
+      if (its) {
+        unit.own = its.own;
+        for (const m of its.methods) {
+          unit.skip.add(m);
+          const answers = answersAt(m);
+          units.push({ names: [answers ? `${answers.verb} ${answers.path}` : `${stmt.name.text}.${m.name.text}`], node: m, skip: new Set(), side: false, member: true, own: its.own, ...(answers ? { route: true } : {}) });
+        }
+      }
+    }
     else if (ts.isExportAssignment(stmt)) unit.names.push("default");
     else unit.side = true;
     if (served) (function walk(node) {
-      if (routeCall(node)) { unit.skip.add(node); units.push({ names: [routeUnit(node)], node, skip: new Set(), side: false, member: true, route: true }); return; }
+      if (routeCall(node)) {
+        const on = hangs(node);
+        units.push({ names: [routeUnit(node)], node, skip: new Set(on ? [on] : []), side: false, member: true, route: true });
+        if (!on) { unit.skip.add(node); return; }
+        for (const its of [node.expression.name, ...node.arguments]) unit.skip.add(its);
+        walk(on);
+        return;
+      }
       ts.forEachChild(node, walk);
     })(stmt);
   }
@@ -89,13 +134,14 @@ const CALLS = [
 ];
 const PRISMA = /\.\s*([a-z]\w*)\s*\.\s*(?:findMany|findUnique|findFirst|findUniqueOrThrow|findFirstOrThrow|create|createMany|createManyAndReturn|update|updateMany|upsert|delete|deleteMany|count|aggregate|groupBy)\s*\(/g;
 const RELATIONAL = /\.\s*query\s*\.\s*(\w+)\s*\.\s*(?:findMany|findFirst)\s*\(/g;
-const SQL_TEXT = /^\s*(?:select|insert|update|delete|with|replace)\b/i, SQL_TABLE = /\b(?:from|into|update|join)\s+(?:"?\w+"?\.)?["'`]?([A-Za-z_]\w*)["'`]?/gi;
+// "Update failed:" is no query: each has a word of its own after it
+const SQL_TEXT = /^\s*(?:select\b[\s\S]*\bfrom\s|(?:insert|replace)\s+(?:or\s+\w+\s+)?into\s|update\s+\S+\s+(?:(?:as\s+)?\w+\s+)?set\s|delete\s+from\s|with\b[\s\S]*\b(?:select|update|insert|delete)\s)/i, SQL_TABLE = /\b(?:from|into|update|join)\s+(?:"?\w+"?\.)?["'`]?([A-Za-z_]\w*)["'`]?/gi;
 export const keysIn = (text) => new Set(CALLS.flatMap(([kind, re]) => [...text.matchAll(re)].map((m) => `${kind}:${m[1].toLowerCase()}`)));
 
 // uses: the names it reads, "x" or "x.y"; strings: what it spells out, each
 // with the call it is given to; whole: modules it loads all of; base: the
 // address a wrapper puts before what it is given
-function readUnit({ node: root, skip }, source) {
+function readUnit({ node: root, skip, own: cls }, source) {
   const uses = new Set(), strings = [], whole = new Set(), params = new Set();
   let base = null;
   const spelt = (node) => {
@@ -109,7 +155,11 @@ function readUnit({ node: root, skip }, source) {
     if (ts.isIdentifier(node)) { uses.add(node.text); return; }
     if (ts.isPropertyAccessExpression(node)) {
       const of = bare(node.expression);
-      if (ts.isIdentifier(of)) uses.add(`${of.text}.${node.name.text}`); else walk(node.expression);
+      if (ts.isIdentifier(of)) uses.add(`${of.text}.${node.name.text}`);
+      // this.list(), and this.mail.send() of a field that is a class of its own
+      else if (cls && of.kind === K.ThisKeyword) { if (cls.fields.has(node.name.text)) uses.add(cls.fields.get(node.name.text)); else uses.add(`${cls.name}.${node.name.text}`); }
+      else if (cls && ts.isPropertyAccessExpression(of) && bare(of.expression).kind === K.ThisKeyword && cls.fields.has(of.name.text)) uses.add(`${cls.fields.get(of.name.text)}.${node.name.text}`);
+      else walk(node.expression);
       return;
     }
     if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) || ts.isTemplateExpression(node) || (ts.isBinaryExpression(node) && node.operatorToken.kind === K.PlusToken)) {
@@ -195,7 +245,7 @@ function makeReach(ctx, names) {
     if (text === null || text === undefined) return null;
     // A stylesheet a file imports is never read as code: `var(--ink)` at the
     // start of a line would be a statement of it
-    const plain = SOURCE.test(file), source = (plain ? await ctx.parse?.(file) : null) ?? ts.createSourceFile(plain ? file : `${file}.tsx`, plain ? text : (NO_CODE.test(file) ? null : scriptOf(file, text)) ?? "", ts.ScriptTarget.Latest, true);
+    const plain = SOURCE.test(file), source = (plain ? await ctx.parse?.(file) : null) ?? parseCode(plain ? text : (NO_CODE.test(file) ? null : scriptOf(file, text)) ?? "", !plain || hasJsx(file));
     const imports = new Map(), shown = new Map(), passed = [], sides = [], local = new Map(), lost = [], outside = new Set();
     // An import of the app's own that isn't there, and the names a package gives
     const own = (asked) => /^\.|^[@~]\/|^\$lib\b/.test(asked) && !NO_CODE.test(asked);
@@ -203,7 +253,7 @@ function makeReach(ctx, names) {
       const asked = (ts.isImportDeclaration(one) || ts.isExportDeclaration(one)) && one.moduleSpecifier && stringIn(one.moduleSpecifier), from = asked ? resolve(file, asked) : null;
       if (ts.isImportDeclaration(one)) {
         const clause = one.importClause;
-        if (!from && asked && clause && !clause.isTypeOnly) { if (own(asked)) lost.push(asked); else if (!REPLIES.test(asked)) { if (clause.name) outside.add(clause.name.text); if (clause.namedBindings) for (const e of clause.namedBindings.elements ?? [clause.namedBindings]) if (!e.isTypeOnly) outside.add(e.name.text); } }
+        if (!from && asked && clause && !clause.isTypeOnly) { if (/(?:^|\/)_generated\//.test(asked)) continue; if (own(asked)) lost.push(...[clause.name?.text, ...(clause.namedBindings?.elements?.map((e) => e.propertyName?.text ?? e.name.text) ?? (clause.namedBindings ? ["*"] : []))].filter(Boolean).map((name) => `${asked} ${name}`)); else if (!REPLIES.test(asked)) { if (clause.name) outside.add(clause.name.text); if (clause.namedBindings) for (const e of clause.namedBindings.elements ?? [clause.namedBindings]) if (!e.isTypeOnly) outside.add(e.name.text); } }
         if (!from || clause?.isTypeOnly) continue;
         if (!clause) { sides.push(from); continue; }
         if (clause.name) imports.set(clause.name.text, { from, name: "default" });
@@ -259,8 +309,9 @@ function makeReach(ctx, names) {
   // Everything reached from some places: starts, [{ file, unit? }], a whole
   // file or one unit of it. { units: file → the units' names, keys: the
   // tables, functions and buckets used, each with who uses it (unitKeys:
-  // "file\\nname" → keys), paths: the addresses asked for }
-  async function from(starts) {
+  // "file\\nname" → keys), paths: the addresses asked for }. ends: units whose
+  // own calls aren't followed
+  async function from(starts, { ends = null } = {}) {
     const units = new Map(), keys = new Set(), unitKeys = new Map(), paths = new Set(), done = new Set(), entered = new Set(), queue = [];
     const add = (unit) => { if (!done.has(unit)) { done.add(unit); queue.push(unit); } };
     async function enter(here, whole = false) {
@@ -304,7 +355,7 @@ function makeReach(ctx, names) {
       for (const name of unit.side ? ["(loaded)"] : unit.names) units.get(unit.file).add(name);
       // A table points at others: using one is not using those
       if (unit.table) { keys.add(`table:${unit.table}`); continue; }
-      if (unit.joins) continue;
+      if (unit.joins || (ends?.(unit) && !starts.some(({ file }) => file === unit.file))) continue;
       const read = unit.read;
       const mine = new Set([...read.keys, ...[...read.tables].filter((name) => known.has(name)).map((name) => `table:${known.get(name)}`)]);
       for (const { text, callee } of read.strings) for (const path of await addresses(here, unit, text, callee)) paths.add(path);
@@ -345,5 +396,5 @@ function makeReach(ctx, names) {
     if (base) out.push(`${(await filled(found.here, base)).replace(/\/+$/, "")}/${said.replace(/^\/+/, "")}`);
     return out;
   }
-  return { from, at };
+  return { from, at, given, meant };
 }

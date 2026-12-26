@@ -130,7 +130,7 @@ test("one cause is one line, and what is put round or beside something says so",
   const form = (more) => `<form>${["Name", ...more, "Email"].map((x) => `<div style="margin:8px"><div>${x}</div><input style="padding:8px"></div>`).join("")}</form>`;
   add(await said(form([]), form(["Company"])), ["Form: Field “Company” added"]);
   const alerts = (on) => `<div class="card"><h2>Alerts</h2><div style="display:flex;justify-content:space-between"><span>Push</span><button class="sw" role="switch" aria-checked="${on}" style="background:${on ? "#111" : "#ccc"}"></button></div></div>`;
-  add(await said(alerts(false), alerts(true)), ["Alerts: Button: now on"]);
+  add(await said(alerts(false), alerts(true)), ["Alerts: Field: now on"]);
   const list = (css) => `<h2>Why</h2><ul style="${css}"><li>Fast answers</li><li>Clear prices</li></ul>`;
   add(await said(list("list-style:none"), list("")), ["Page: Item “Fast answers” and 1 more: bullets added"]);
   assert.deepEqual(found, wanted);
@@ -153,7 +153,7 @@ test("a change beside another is still said, and what only moved along says noth
   // Rows of a table
   const names = ["Ana", "Ben", "Cy"], table = (cell, css = "") => `<style>td{${css}}</style><table style="width:600px"><tr><th>Name</th><th>Role</th></tr>${names.map((name) => `<tr>${cell(name)}<td>Viewer</td></tr>`).join("")}</table>`;
   const plain = (name) => `<td>${name}</td>`;
-  add(await said(table(plain), table(plain, "padding:4px 12px")), ["Table: “Ana” and 5 more: less space inside"]);
+  add(await said(table(plain), table(plain, "padding:4px 12px")), ["Table: Rows shorter, 43 → 27 px"]);
   add(await said(table(plain), `<table style="width:600px"><tr><th>Name</th><th>Role</th></tr><tr><td colspan="2">Nobody yet</td></tr></table>`), ["Table: Row “Ana Viewer” removed", "Table: Row “Ben Viewer” removed", "Table: Row “Cy Viewer” removed", "Table: Row “Nobody yet” added"]);
   add(await said(table(plain), table((name) => `<td><a href="/${name}">${name}</a></td>`)), ["Table: Link “Ana” and 2 more: now a link; underlined; colour changed"]);
   // Put round, numbered, chosen, and edited twice
@@ -172,4 +172,80 @@ test("each part that is on both pages says where it was and is, and which of the
   const page = (left, more = "") => `<main style="position:absolute;left:${left}px;top:0;width:600px"><h1>Plans</h1><p>Pay by the month</p>${more}</main>`;
   const [before, after] = [await partsOf(page(100)), await partsOf(page(300, "<button>Buy</button>"))], moves = movesBetween(before, after);
   assert.deepEqual(moves.map(({ from, to, p }) => [to[0] - from[0], p]), [[200, -1], [200, 0], [200, 0]], "the button, on one alone, isn't there");
+});
+
+test("a cell's column, what a scrolling box cuts or hides, and what a control is for a person", async () => {
+  const { parts } = await partsOf(`<div style="width:300px;overflow-x:auto"><table style="width:600px;border-spacing:0"><tr><th style="width:200px">Name</th><th style="width:150px">Role</th><th style="width:250px">City</th></tr><tr><td>Ann</td><td><button>Admin</button></td><td><button>Oslo</button></td></tr></table></div>
+    <button><svg width="16" height="16"><rect width="16" height="16"/></svg><span class="sr">Open menu</span></button>
+    <button role="checkbox" aria-checked="false" style="width:16px;height:16px" aria-label="Keep me in"></button>
+    <div style="height:0;overflow:hidden"><p>Folded away</p></div>`);
+  const of = (words) => parts.find((x) => x.x === words || x.n === words);
+  assert.deepEqual(["Name", "Role", "Ann", "Admin", "Oslo"].map((x) => of(x)?.c), [0, 1, 0, 1, 2]);
+  assert.equal(of("Oslo").v, 2, "scrolled out, there all the same");
+  assert.equal(of("Ann").v, undefined);
+  assert.equal(of("Open menu").x, undefined, "said to a reader alone");
+  assert.equal(of("Keep me in").k, "field");
+  assert.equal(of("Folded away"), undefined, "what is folded isn't there");
+  // What the page's own top cuts off keeps its size, or is out of view
+  const { parts: high } = await partsOf('<div style="position:absolute;top:-30px;left:20px"><button style="height:40px">Half in</button></div><div style="position:absolute;top:-60px;left:20px"><p>Over the top</p></div><p>Here</p>');
+  assert.deepEqual(high.find((x) => x.x === "Half in")?.w?.[1], 40);
+  assert.equal(high.find((x) => x.x === "Over the top")?.v, 2);
+  // What is laid behind the page for its looks is marked: nobody reads or clicks it
+  const { parts: laid } = await partsOf('<div aria-hidden="true" style="position:absolute;pointer-events:none"><svg aria-label="Glow" width="90" height="90"><rect width="90" height="90"/></svg></div><svg role="img" aria-label="Chart" width="90" height="90"><rect width="90" height="90"/></svg>');
+  assert.deepEqual(laid.filter((x) => x.k === "picture").map((x) => x.bg), [1, undefined]);
+  // A field drawn by what stands round it is one, and says no words nobody sees; a stand-in for a reader isn't
+  const { parts: clearly } = await partsOf('<label>Email<input style="opacity:0;width:200px;height:30px" placeholder="you@acme.io"></label><input type="checkbox" aria-hidden="true" style="opacity:0;width:20px;height:20px">');
+  assert.deepEqual(clearly.filter((x) => x.k === "field").map(({ x, l }) => [x, l]), [[undefined, "Email"]]);
+  // An icon cut out of its colour is a drawing in that colour, and another file is another drawing
+  const icon = (file, ink) => `<i style="display:block;width:24px;height:24px;background-color:${ink};-webkit-mask-image:url(/icons/${file}.svg);mask-image:url(/icons/${file}.svg)"></i>`;
+  const cut = await partsOf(icon("a", "red") + icon("a", "blue") + icon("b", "red")), [red, blue, other] = cut.parts.filter((x) => x.k === "picture");
+  assert.ok(red.d === blue.d && red.d !== other.d);
+  assert.deepEqual([red, blue].map((x) => [cut.styles[x.s].c, cut.styles[x.s].g]), [["rgb(255, 0, 0)", ""], ["rgb(0, 0, 255)", ""]]);
+  // A sidebar as tall as the window that a script scrolls: what is past its foot is there
+  const { parts: tall } = await partsOf('<aside style="position:fixed;top:0;left:0;width:200px;height:100vh;overflow:hidden"><div style="height:2000px"></div><a href="/x">Settings</a></aside>');
+  assert.equal(tall.find((x) => x.x === "Settings")?.v, 2);
+  // A row to click is a row of its table, each cell with its own words
+  const { parts: clicked } = await partsOf('<table><tr><th>Name</th><th>City</th></tr><tr role="button" tabindex="0" aria-label="Open order"><td>Ann</td><td>Oslo</td></tr></table>');
+  assert.equal(clicked.filter((x) => x.k === "row").length, 2);
+  assert.deepEqual(["Ann", "Oslo"].map((x) => clicked.find((y) => y.x === x)?.c), [0, 1]);
+  // A button laid over a box that cuts what is in it, from a place further out, is whole
+  const over = (at) => `<div ${at}><div style="overflow:auto;height:50px"><p>Code</p><button style="position:absolute;top:32px;right:10px;width:80px;height:34px">Copy</button></div></div>`;
+  const copy = async (at) => (await partsOf(over(at))).parts.find((x) => x.x === "Copy").b[3];
+  assert.equal(await copy('style="position:relative;width:400px"'), 34);
+  assert.equal(await copy('style="position:relative;width:400px;height:50px;overflow:hidden"'), 18, "cut by the one it is laid in");
+});
+
+test("an icon written as a word in a font that draws it is a picture, and no words of what it stands in", async () => {
+  // As wide as one letter, as such a font sets it
+  const FIT = "<script>for (const i of document.querySelectorAll('i')) { const r = document.createRange(); r.selectNodeContents(i); i.style.letterSpacing = `${(24 - r.getBoundingClientRect().width) / i.textContent.length}px`; }</script>";
+  const icon = (word) => `<i style="font:normal 24px Symbols, serif">${word}</i>`;
+  const nav = (word) => partsOf(`<nav><a href="/users">${icon(word)} Users</a><p>Press ${icon("home")} to go back</p></nav>${FIT}`);
+  const { parts } = await nav("group");
+  assert.deepEqual(parts.filter((x) => x.x).map((x) => [x.k, x.x]), [["link", "Users"], ["text", "Press to go back"]]);
+  assert.equal(parts.filter((x) => x.k === "picture" && x.d).length, 2);
+  assert.deepEqual(changesBetween(await nav("group"), await nav("face")).flatMap((g) => g.lines.map((l) => l.text)), ["Link “Users”: icon changed"]);
+  // A word in another font is a word
+  assert.ok((await partsOf('<p>Run <code style="font:14px monospace">install</code> first</p>')).parts.some((x) => x.x === "Run install first"));
+});
+
+test("the key of a missing translation is no name, and a switch with none takes the words beside it", async () => {
+  const { parts } = await partsOf('<div><span>Compact mode</span><div><div><label><input type="checkbox" role="switch" aria-label="$t:switch"></label></div></div></div><p><button aria-label="form.actions.close">x</button><button aria-label="Close: all">y</button></p>');
+  assert.equal(parts.find((x) => x.k === "field").n, "Compact mode");
+  assert.deepEqual(parts.filter((x) => x.k === "button").map((x) => x.n), [undefined, "Close: all"]);
+});
+
+test("an icon a font draws by CSS is a picture, told by what it is in, and one that is left without a font's letter isn't", async () => {
+  const icon = (code) => `<i class="pi" style="--c:'\\${code}'"></i>`;
+  const site = (cart, tile) => partsOf(`<style>.pi{font:normal 20px Symbols,serif}.pi::before{content:var(--c)}.dot::before{content:"";display:inline-block;width:8px;height:8px;background:red}</style>
+    <button>${icon(cart)} Add to cart</button><div class="card"><div class="card" style="width:40px;height:40px;background:${tile}">${icon(cart)}</div><h3>Clean code</h3><p>Easy to read<span class="dot"></span></p></div>`);
+  const { parts } = await site("e980", "gold");
+  assert.equal(parts.filter((x) => x.k === "picture" && x.d).length, 2);
+  assert.ok(parts.every((x) => !(x.e ?? []).some((shape) => shape.x)));
+  const lines = changesBetween(await site("e980", "gold"), await site("e9f3", "lime")).flatMap((g) => g.lines.map((l) => l.text));
+  assert.ok(lines.some((line) => /Button “Add to cart”: icon changed/.test(line)) && lines.some((line) => /^Icon.*changed|“Clean code”.*icon changed|icon changed.*Clean code/i.test(line)) && lines.some((line) => /colour changed/.test(line)), lines.join("\n"));
+});
+
+test("words left straight in a drawing are nobody's: a browser draws none", async () => {
+  const { parts } = await partsOf('<div class="card"><svg width="40" height="40">undefined<path d="M0 0h9v9z"/></svg></div><a href="/x"><svg width="20" height="20">undefined<path d="M0 0h9v9z"/></svg> Users</a>');
+  assert.deepEqual(parts.filter((x) => x.x || x.n).map((x) => [x.k, x.x ?? x.n]), [["link", "Users"]]);
 });

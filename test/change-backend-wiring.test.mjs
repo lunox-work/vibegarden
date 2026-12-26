@@ -71,6 +71,19 @@ test("each kind of change behind an app says a line, on the pages that use it", 
   const twice = await commit({ "lib/one/index.ts": "export const one = () => 1 + 1;\n", "lib/two/index.ts": "export const two = () => 2 + 2;\n" });
   made.push([twice, last.id]);
 
+  // Renamed: what it did already is no news; and one check put before three
+  const rename = async (from, to, edit) => { const text = edit(now[from]); await rm(join(root, from)); delete now[from]; const entry = await commit({ [to]: text }); entry.files.push({ path: from }); made.push([entry, last.id]); last = entry; };
+  await change("proxy.ts", "return check(req);", 'if (busy(req)) return new Response("Slow down", { status: 429 }); return check(req);');
+  await rename("proxy.ts", "middleware.ts", (text) => text.replace("function proxy", "function middleware").replace("return check(req)", "return check(req, true)"));
+  const posts = (top, first) => `"use server";\n${top}${["add", "edit", "drop"].map((verb) => `export async function ${verb}Post(id) { ${first}await post(id, "${verb}"); }\n`).join("")}`;
+  last = await commit({ "app/actions/posts.ts": posts("", "") });
+  await change("app/actions/posts.ts", now["app/actions/posts.ts"], posts('import { need } from "@/lib/guard";\n', "need(who()); "));
+  // An example of the settings, by itself, changes nothing the app does
+  await change(".env.example", null, "PLAN_URL=\n");
+  last = await commit({ "lib/billing.ts": `${now["lib/billing.ts"]}export const at = process.env.PLAN_KEY;\n` });
+  // PLAN_KEY is read by the code already: written down, and not new
+  await change(".env.production", null, "PLAN_KEY=\nPLAN_NAME=\n");
+
   const scan = await scanRepository(root), kept = new Map();
   const rules = createRules({ repo: root, out: root, store: { key: (...p) => JSON.stringify(p), rules: (k) => kept.get(k), setRules: async (k, list) => { kept.set(k, list); } }, scan: () => scan });
   const said = [];
@@ -88,12 +101,18 @@ test("each kind of change behind an app says a line, on the pages that use it", 
     ["/api/webhooks/pay: new []"],
     // A comment
     [],
-    ["Code behind /api/profile: new [/settings]"],
+    // A helper of its own: news once something calls it
+    [],
     // Moved into a helper: never "no longer"; nor "now", where it did already
     ["/api/profile: changed [/settings]"],
     ["/api/profile: changed, can now answer “not allowed” (403) [/settings]"],
     ["Check before pages open: now runs before /settings [/projects, /projects/new, /settings]"],
     // Two that read alike, told apart
     ["Code behind /api/plans, in one/index.ts: changed [/pricing]", "Code behind /api/plans, in two/index.ts: changed [/pricing]"],
+    ["Check before pages open: changed, can now answer “too many requests” (429) [/projects, /projects/new, /settings]"],
+    ["Check before pages open: changed [/projects, /projects/new, /settings]"],
+    ["Actions add post and 2 more: changed, can now answer “sign in first” (401) []"],
+    [],
+    ["New setting PLAN_NAME []"],
   ]);
 });

@@ -82,15 +82,25 @@ export async function originOf(dir, timeoutMs = TIMEOUT_MS) {
 // the shared modules that only hold words
 // A component file's script: a Svelte or Vue file's <script> blocks, an
 // Astro file's frontmatter (and its <script> blocks); a script file whole
-const COMPONENT = /\.(?:svelte|vue|astro)$/;
+export const COMPONENT = /\.(?:svelte|vue|astro)$/;
 export function scriptOf(file, text) {
   if (!text || !COMPONENT.test(file)) return text;
   const parts = [...text.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)].map((m) => m[1]);
   if (file.endsWith(".astro")) { const front = /^\s*---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1]; if (front) parts.unshift(front); }
   return parts.join("\n");
 }
+// The same with everything else blank, so that a place in it is the file's own
+export function scriptAt(file, text) {
+  if (!text || !COMPONENT.test(file)) return text;
+  const keep = [...text.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)].map((m) => { const from = m.index + m[0].indexOf(">") + 1; return [from, from + m[1].length]; });
+  if (file.endsWith(".astro")) { const front = /^(\s*---\r?\n)([\s\S]*?)\r?\n---/.exec(text); if (front) keep.unshift([front[1].length, front[1].length + front[2].length]); }
+  let out = "", at = 0;
+  const blank = (s) => s.replace(/[^\r\n]/g, " ");
+  for (const [from, to] of keep) { out += blank(text.slice(at, from)) + text.slice(from, to); at = to; }
+  return out + blank(text.slice(at));
+}
 
-const PUBLIC = /["'`(]\/([\w@./ %-]+\.(?:png|jpe?g|gif|webp|avif|svg|mp4|webm|woff2?))(?=["'`)?#])/g;
+const PUBLIC = /["'`(]\/([\w@./ %-]+\.(?:png|jpe?g|gif|webp|avif|svg|mp4|webm|woff2?|json|geojson|csv|mdx?|ya?ml))(?=["'`)?#])/g;
 // A module that writes out what pages show (the plans, a menu, a palette, a
 // button's looks), alone or beside helpers: what it says is on the pages that
 // import it. One with nothing but helpers, addresses and keys says nothing
@@ -136,7 +146,7 @@ export function importsReader(ctx) {
         const target = resolveImport(file, fileName, has, ctx.aliases ?? []);
         if (target && !targets.includes(target)) targets.push(target);
       }
-      // A picture of the public folder is named by its address, not imported
+      // A picture or data of the public folder is named by its address, not imported
       const said = text ?? (/\.(?:css|scss|sass|less)$/.test(file) ? await ctx.read(file) : null);
       if (said) for (const [, name] of said.matchAll(PUBLIC)) for (const target of [`public/${name}`, `static/${name}`]) if (has(target) && !targets.includes(target)) targets.push(target);
       const add = (target) => { if (target && target !== file && has(target) && !targets.includes(target)) targets.push(target); };

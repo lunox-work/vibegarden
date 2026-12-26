@@ -5,7 +5,8 @@
 //
 // Some dev servers serve nothing from a package that lies outside the folder
 // they run in (TanStack Start before 1.169: its client entry answers 404, and
-// every page stays blank). For those alone every file is a hard link, so each
+// every page stays blank; Astro looks for its own components under the app's
+// folder: every page that uses one answers 500). For those alone every file is a hard link, so each
 // path lies inside the copy: seconds for a large app. A file a package
 // manager writes over in place (a .bin launcher, .modules.yaml) is copied
 // there, so writing the copy's never writes the app's own.
@@ -19,6 +20,7 @@ const START = ["react-start", "solid-start", "vue-start"];
 
 // Whether packages linked from elsewhere would leave the app's pages blank
 export async function needsInside(modules) {
+  if (await stat(join(modules, "astro", "package.json")).then(() => true, () => false)) return true;
   for (const name of START) {
     const version = await readFile(join(modules, "@tanstack", name, "package.json"), "utf8").then((t) => String(JSON.parse(t).version), () => null);
     const [major, minor] = version?.split(".").map(Number) ?? [];

@@ -12,15 +12,20 @@
 import { execFile, spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import ts from "typescript";
+import { besideContext } from "./beside-app.mjs";
 import { addressOf, backendParts, everyPart, partsCalled } from "./behind.mjs";
-import { backendLines, functionOf, guardFile, matched, mayBeBehind, named, toldBy, wordsOf } from "./change-backend.mjs";
-import { factsIn, stillWritten, writtenIn } from "./change-facts.mjs";
+import { backendLines, calledOtherwise, codeAt, ENV, envNames, functionOf, guardFile, matched, mayBeBehind, named, procedureIn, setsUpSignIn, sureOf, toldBy, unplaced, wordsOf } from "./change-backend.mjs";
+import { clicksReader, newEnds, sameSites } from "./change-clicks.mjs";
+import { controlsInMarkup, sameControl } from "./change-controls.mjs";
+import { factsIn, factsSaid, stillWritten, writtenIn } from "./change-facts.mjs";
 import { constantsChanged, rulesReader } from "./change-rules.mjs";
 import { hidden, hiddenCode } from "./change-secrets.mjs";
 import { isMigration, sqlLines } from "./change-sql.mjs";
 import { blobsOf, isKept } from "./change-tree.mjs";
 import { codeReach } from "./code-reach.mjs";
-import { importsReader, pageFiles, sharedFiles } from "./last-change.mjs";
+import { COMPONENT, importsReader, pageFiles, scriptAt, sharedFiles } from "./last-change.mjs";
+import { draws, parseCode, servesActions } from "./parse-code.mjs";
 import { resolveImport } from "./routes/imports.mjs";
 import { isSource } from "./source-files.mjs";
 import { sqlReader } from "./sql-read.mjs";
@@ -32,8 +37,9 @@ const MAX_FILES = 400, MAX_USERS = 60;
 // those kept before are read again (2: the code that holds each, and what it
 // is on the page; 3: what its migrations do; 4: the code behind the pages, and which part
 // of a file a rule is in; 5: what that code means, and no key shown; 6: limits
-// and checks that came or went, and who is let in)
-const READ = 7;
+// and checks that came or went, and who is let in; 7: moved files and tidying;
+// 8: what a query asks for, what a guard asks first and what a part can do)
+const READ = 8;
 // What a change with migrations says where the SQL reader isn't installed
 export const SQL_MISSING = "The database setup changed. It couldn’t be read here.";
 
@@ -101,18 +107,55 @@ async function migrationsAt(repo, version, prefix) {
 
 // A change's lines on the code behind the pages: so many at most, what
 // decides who gets in first
-const MAX_BEHIND = 30, ORDER = ["guard", "access", "api", "action", "function", "job", "redirect", "env", "schema", "data", "server", "other", "config"];
+const MAX_BEHIND = 30, ORDER = ["guard", "access", "api", "action", "function", "job", "redirect", "env", "schema", "part", "data", "server", "other", "config"];
 const listed = (names) => (names.length > 2 ? `${names[0]} and ${names.length - 1} more` : names.join(" and "));
 // A file by its name, and its folder's where the name is any folder's
 const fileSaid = (file) => file.split("/").slice(/(?:^|\/)(?:index|route|page|\+server|main|mod|__init__)\.\w+$/.test(file) ? -2 : -1).join("/");
 // Code behind more parts than this is named by its file
 const MANY = 4;
 // Tools and scripts beside the app: their data code is no page's
+const ASIDE = /(?:^|\/)(?:__tests__|__mocks__|tests?|e2e|cypress|build|dist|public|vendor|node_modules)\/|\.(?:test|spec|stories|config|min|d)\.[cm]?[jt]sx?$/;
 const TOOLS = /^(?:scripts?|tools?|bin|bots?|docs?|examples?)\//;
 
+// try { … } catch { return [] }: what is thrown inside stops nobody, unless the
+// catch throws again or hands on what the error says
+function swallows(root) {
+  let found = false;
+  (function walk(node) { if (found) return; if (ts.isTryStatement(node) && node.catchClause && !/\bthrow\b|\.message\b|[eE]rror(?:Message|Response)\(|String\(/.test(node.catchClause.block.getText())) { found = true; return; } ts.forEachChild(node, walk); })(root);
+  return found;
+}
 // scan(): the scan of the app as it is now, or null. store: what is kept.
 // sql: reads a migration into statements (src/sql-read.mjs)
 export function createRules({ repo, app, out, store, scan = () => null, sql = sqlReader() }) {
+  const own = createReader({ repo, app, out, store, scan, sql });
+  if (!app) return own;
+  // The server that stands beside the app (beside-app.mjs): what a change did
+  // there, on no page of the app's. Looked at only where it changed something
+  let of = { ctx: null, made: null }, there = null;
+  const inside = `${app.replace(/\/$/, "")}/`, outside = new Map();
+  const server = createReader({ repo, app: null, out, store, scan: () => there && { ctx: there.ctx, routes: [], app: null, whole: true }, sql });
+  // What the change did outside the app: of commits, for a turn's files are the app's
+  function touched(versions) {
+    const [a, b] = versions.map((v) => v.rev), key = `${a} ${b}`;
+    if (!a || !b || a === b || versions.some((v) => v.reason)) return Promise.resolve([]);
+    if (!outside.has(key)) outside.set(key, new Promise((done) => { execFile("git", ["-C", repo, "diff", "--name-only", "--no-renames", "-z", a, b, "--", ".", `:(exclude)${inside}`], { maxBuffer: 16 * 1024 * 1024 }, (error, stdout) => done(error ? [] : stdout.split("\0").filter(Boolean).map((path) => ({ path })))); }));
+    return outside.get(key);
+  }
+  async function beside(entry, versions) {
+    const files = await touched(versions), now = scan();
+    if (!files.length || files.length > MAX_FILES || !now?.ctx) return null;
+    if (of.ctx !== now.ctx) of = { ctx: now.ctx, made: besideContext(repo, inside.slice(0, -1)).catch(() => null) };
+    there = await of.made;
+    const its = there ? files.filter(({ path }) => there.owns(path)) : [];
+    return its.length ? { ...entry, files: its } : null;
+  }
+  const both = (ask) => async (entry, versions) => {
+    const [mine, its] = await Promise.all([own[ask](entry, versions), beside(entry, versions).then((one) => (one ? server[ask](one, versions) : [])).catch(() => [])]);
+    return mine && its && [...mine, ...its];
+  };
+  return { between: both("between"), known: both("known"), kept: () => new Set([...own.kept(), ...server.kept()]) };
+}
+function createReader({ repo, app, out, store, scan, sql }) {
   const prefix = app ? `${app.replace(/\/$/, "")}/` : "";
   // Once for each scan: which pages reach a file, who imports it, and what is
   // the app's own code and no tool's
@@ -136,7 +179,7 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
     for (const part of every) for (const file of part.own) if (isSource(file)) start(`${part.kind}:${part.name}`, { file, ...(part.unit ? { unit: part.unit } : {}) });
     for (const file of ctx.files) {
       if (guardFile(file)) start("guard:", { file });
-      else if (isSource(file) && /^\s*(?:(?:\/\/[^\n]*|\/\*[\s\S]*?\*\/)\s*)*["']use server["']/.test((await ctx.read(file)) ?? "")) for (const unit of (await reach.at(file))?.units ?? []) if (!unit.member) for (const name of unit.names) start(`action:${wordsOf(name)}`, { file, unit: name });
+      else if (isSource(file) && servesActions((await ctx.read(file)) ?? "")) for (const unit of (await reach.at(file))?.units ?? []) if (!unit.member) for (const name of unit.names) start(`action:${wordsOf(name)}`, { file, unit: name });
     }
     for (const [key, at] of starts) reached.set(key, await reach.from(at));
     // The pages that use each unit of a file and each file, and each table,
@@ -163,9 +206,16 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
       }
     }
     const importers = new Map(), { importsOf } = importsReader(ctx);
-    for (const file of [...ctx.files].filter(isSource)) for (const to of await importsOf(file)) (importers.get(to) ?? importers.set(to, []).get(to)).push(file);
+    for (const file of [...ctx.files].filter((f) => isSource(f) || COMPONENT.test(f))) for (const to of await importsOf(file)) (importers.get(to) ?? importers.set(to, []).get(to)).push(file);
     const mine = new Set([...pages.keys(), ...parts.flatMap((p) => p.files ?? []), ...[...round.values()].flat(), ...[...reached.values()].flatMap((of) => [...of.units.keys()])]);
-    return { pages, unitPages, callers, behind, unitKeys, importers, mine, uses, routes: [...owned.reach.keys()], aliases: ctx.aliases ?? [] };
+    // Where most pages are known by their address alone there is no file to go
+    // from: all the app's own code counts then, on the pages that are known
+    const bare = (now.routes ?? []).filter((route) => !route.files?.length).length;
+    if (now.whole || bare * 2 > (now.routes ?? []).length) for (const file of ctx.files) if ((isSource(file) || COMPONENT.test(file)) && !TOOLS.test(file) && !ASIDE.test(file)) mine.add(file);
+    // Where a server's file is mounted, all its routes at one place
+    const mounts = new Map();
+    for (const { own: [file], path, name } of every) if (path) { const at = name === path ? "" : path === "/" ? name : name.slice(0, -path.length); mounts.set(file, mounts.has(file) && mounts.get(file) !== at ? "" : at); }
+    return { mounts, pages, unitPages, callers, behind, unitKeys, importers, mine, uses, routes: [...owned.reach.keys()], aliases: ctx.aliases ?? [] };
   }
 
   // What the change's migrations do. Each blob is read once, from git or,
@@ -184,7 +234,9 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
       return read;
     };
     const inOrder = (map) => [...map.keys()].sort(byText);
-    const added = [];
+    const added = [], oneLine = (s) => s.text.replace(/\s+/g, " ").trim(), left = new Set();
+    // Migrations written over as one: what a removed file did is done already
+    for (const path of inOrder(before)) if (!after.has(path)) for (const s of (await statementsOf(before.get(path))).statements ?? []) left.add(oneLine(s));
     for (const path of inOrder(after)) {
       const blob = after.get(path), was = before.get(path);
       if (blob === was) continue;
@@ -192,17 +244,17 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
       if (now.missing) return [{ kind: "sql-missing", file: rel(path), name: SQL_MISSING }];
       if (now.unread) { added.push({ file: rel(path), unread: now.unread }); continue; }
       // An edited file: the statements it didn't have
-      const had = was ? new Set(((await statementsOf(was)).statements ?? []).map((s) => s.text.replace(/\s+/g, " ").trim())) : new Set();
-      added.push({ file: rel(path), statements: now.statements.filter((s) => !had.has(s.text.replace(/\s+/g, " ").trim())) });
+      const had = was ? new Set(((await statementsOf(was)).statements ?? []).map(oneLine)) : left;
+      added.push({ file: rel(path), statements: now.statements.filter((s) => !had.has(oneLine(s))) });
     }
     if (!added.length) return [];
-    const older = [];
+    const older = [], mine = added.some((a) => a.statements?.some((s) => /^\s*create\s+table/i.test(s.text))) ? await madeByCode(versions[0]) : new Set();
     for (const path of inOrder(before)) {
       const read = await statementsOf(before.get(path));
       if (read.missing) return [{ kind: "sql-missing", file: rel(path), name: SQL_MISSING }];
       older.push({ file: rel(path), statements: read.statements ?? [] });
     }
-    return sqlLines({ added, older });
+    return sqlLines({ added, older }).map((l) => (/: new table$/.test(l.name) && mine.has(String(l.on ?? "").replace(/^table:/, "").toLowerCase()) ? { ...l, name: l.name.replace(/new table$/, "now set up by a migration") } : l));
   }
 
   async function read(entry, versions, now) {
@@ -210,8 +262,128 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
     // Each file of each version read once, for the rules and what is behind
     const load = (paths) => Promise.all(versions.map(async (version, i) => { for (const [path, text] of await textsOf(version, paths.filter((path) => !texts[i].has(path)))) texts[i].set(path, text); }));
     const [rules, lines] = await Promise.all([readRules(entry, versions, now, { texts, load }), readSql(entry, versions)]);
-    const behind = await readBehind(entry, rules, lines, { texts, load });
-    return [...rules.map(addressed), ...lines, ...await sure(entry, behind, versions, { texts, load, rules })].map(keyless);
+    const behind = await readBehind(entry, versions, rules, lines, { texts, load });
+    let made = null;
+    const bothOf = (...of) => (made ??= sidesOf(...of));
+    const held = await sure(entry, behind, versions, { texts, load, rules, bothOf });
+    const led = await clicked(entry, held, versions, now, { texts, load, bothOf, rules }).catch(() => held);
+    return [...rules.map(addressed), ...lines, ...led].map(keyless);
+  }
+  const changedIn = (entry) => new Set((entry.files ?? []).map((f) => f.path).filter((path) => path.startsWith(prefix)).map(rel));
+  // The code of each of the two versions, to be followed by name
+  function sidesOf(entry, versions, texts) {
+    const today = scan().ctx, changed = changedIn(entry);
+    return texts.map((of, i) => {
+      const files = new Set([...today.files].filter((f) => !changed.has(f) || of.get(f) !== null));
+      for (const f of changed) if (of.get(f) !== undefined && of.get(f) !== null) files.add(f);
+      const ctx = { files, has: (f) => files.has(f), aliases: today.aliases, read: async (f) => { if (!of.has(f)) for (const [path, text] of await textsOf(versions[i], [f])) of.set(path, text); return of.get(f); } };
+      return { ctx, reach: codeReach(ctx, { names: false }) };
+    });
+  }
+  // What pressing a button, sending a form or filling in a field leads to now
+  // and led to before (change-clicks.mjs), beside what the part's line says.
+  // Of the parts the change edits, and of those that use a hook, a store or a
+  // context it edits
+  const SHARES = /\buse[A-Z]\w*|\b(?:defineStore|createContext|createStore)\b/;
+  async function clicked(entry, lines, versions, now, { texts, load, bothOf, rules }) {
+    const changed = [...changedIn(entry)].filter((path) => isSource(path) || COMPONENT.test(path));
+    if (!changed.length || changed.length > MAX_FILES) return lines;
+    await load(changed);
+    const drawn = (path) => draws(path, texts[0].get(path), texts[1].get(path)), was = new Map(lines.filter((l) => l.from).map((l) => [l.file, l.from])), parts = changed.filter((path) => drawn(path) && texts[1].get(path));
+    // Up from what is shared to the parts that use it
+    const shared = changed.filter((path) => texts[1].get(path) && SHARES.test(path.split("/").at(-1) + texts[1].get(path)) && !(drawn(path) && !/\bcreateContext\b/.test(texts[1].get(path)))), users = new Map(), auto = changed.length && [...scan().ctx.files].some((f) => /^(?:app\/)?nuxt\.config\./.test(f));
+    let from = shared.map((path) => [path, path]);
+    for (let hop = 0; hop < 3 && from.length && users.size <= MAX_USERS; hop++) {
+      const next = [];
+      for (const [path, source] of from) for (const up of now.importers.get(path) ?? []) if (!users.has(up) && !parts.includes(up) && !shared.includes(up)) { users.set(up, source); next.push([up, source]); }
+      await load(next.map(([up]) => up));
+      from = next.filter(([up]) => !drawn(up));
+    }
+    const looked = [...parts.map((file) => [file, null]), ...(users.size <= MAX_USERS ? [...users].filter(([file]) => drawn(file)) : [])];
+    if (!looked.length) return lines;
+    const sides = bothOf(entry, versions, texts), givers = sides.map(() => null);
+    const readers = sides.map(({ ctx, reach }, i) => clicksReader(reach, {
+      read: ctx.read,
+      auto: !auto ? undefined : async (name) => {
+        if (!givers[i]) { givers[i] = new Map(); const all = [...ctx.files].filter((f) => /(?:^|\/)(?:composables|stores?|utils|hooks)\//.test(f) && isSource(f)).slice(0, 300); for (const f of all) for (const m of ((await ctx.read(f)) ?? "").matchAll(/\bexport\s+(?:async\s+)?(?:const|function)\s+(\w+)/g)) if (!givers[i].has(m[1])) givers[i].set(m[1], f); }
+        return givers[i].get(name) ?? null;
+      },
+      asks: serverDoes({ ctx, reach }),
+    }));
+    // An edit of the server's own is its line's to say
+    const told = new Set(lines.filter((l) => !/^(?:part|data)$/.test(l.about) && l.state === "changed").flatMap((l) => [...l.gains ?? [], ...l.losses ?? []])), out = [...lines];
+    for (const [file, by] of looked) {
+      const old = texts[0].get(file) ? file : was.get(file), before = Boolean(old), its = out.findIndex((l) => l.file === file && /^(?:part|data)$/.test(l.about) && l.state === (before ? "changed" : "new"));
+      if (!before && its < 0) continue;
+      const aside = toldBy(rules, file), nothing = { ends: new Set(), unknown: new Set(), also: new Set() }, keep = (f) => { if (/^(?:paged|sort|gives|checks) /.test(f)) return false; const as = f.startsWith("go ") ? `send ${f.slice(3)}` : f; return !told.has(as) && !aside(as); };
+      // What it does by itself, when something changes, it does all the same
+      const itself = (parts) => new Set([...parts.values()].flatMap((one) => [...one.ends, ...one.also].map((f) => f.replace(/^unsaid /, ""))));
+      const [a, b, x0, y0] = await Promise.all([before ? readers[0].of(old) : [], readers[1].of(file), before ? readers[0].opening(old) : new Map(), before ? readers[1].opening(file) : new Map()]);
+      const gains = [], losses = [], places = [], pairs = sameSites(a, b), paired = new Set(pairs.map(([, y]) => y)), alone = [itself(x0), itself(y0)];
+      for (const [x, y] of pairs) {
+        const name = y.words ?? x.words, [more, less] = [newEnds(y, x).filter((f) => keep(f) && !alone[0].has(f)), newEnds(x, y).filter((f) => keep(f) && !alone[1].has(f))];
+        if (!more.length && !less.length) continue;
+        const of = name ? `${y.kind === "fill" ? "field" : "button"} ${name}` : b.filter((one) => one.ends.size && one.part === y.part && one.kind === y.kind).length === 1 && y.part ? (y.form ? "form" : "it") : null;
+        if (!of) continue;
+        for (const f of more) gains.push(`leads ${of}\t${f}`);
+        for (const f of less) losses.push(`leads ${of}\t${f}`);
+        places.push(y);
+      }
+      // What it does by itself as it opens, of a part both versions have
+      const lone = [...y0.keys()].filter((name) => x0.has(name)).filter((name) => [newEnds(y0.get(name), x0.get(name)), newEnds(x0.get(name), y0.get(name))].some((of) => of.filter(keep).length));
+      if (lone.length === 1) { const [x, y] = [x0.get(lone[0]), y0.get(lone[0])]; for (const f of newEnds(y, x).filter(keep)) gains.push(`leads opening\t${f}`); for (const f of newEnds(x, y).filter(keep)) losses.push(`leads opening\t${f}`); if (!places.length) places.push({ part: lone[0], at: null }); }
+      // Done as it opens now and by a control before, or the other way about:
+      // the same, by another way
+      const ends = (facts) => new Set(facts.filter((f) => f.startsWith("leads ")).map((f) => f.slice(f.indexOf("\t") + 1))), [up, down] = [ends(gains), ends(losses)], both = (f) => { const end = f.slice(f.indexOf("\t") + 1); return up.has(end) && down.has(end); };
+      for (const facts of [gains, losses]) facts.splice(0, facts.length, ...facts.filter((f) => !both(f)));
+      // What is new to press, where its line says it is new
+      if (its >= 0) for (const y of b) if (!paired.has(y) && y.words && y.ends.size && out[its].gains?.some((f) => f.startsWith(`${y.kind} ${y.words}\t`))) for (const f of newEnds(y, nothing)) gains.push(`with ${y.kind === "fill" ? "field" : "button"} ${y.words}\t${f}`);
+      if (!gains.length && !losses.length) continue;
+      const mine = its;
+      if (mine >= 0) {
+        // Said by the button that does it, and not once more of the part
+        const ended = (facts) => new Set(facts.map((f) => f.slice(f.indexOf("\t") + 1))), said = [ended(gains), ended(losses)], line = out[mine];
+        out[mine] = named({ ...line, gains: [...(line.gains ?? []).filter((f) => !said[0].has(f)), ...gains], losses: [...(line.losses ?? []).filter((f) => !said[1].has(f)), ...losses] });
+      } else {
+        const at = by ?? file, code = codeAt(at, texts[0].get(at === file ? old : at) ?? null, texts[1].get(at) ?? null, at === file ? places[0].at : null), part = places[0].part;
+        const label = wordsOf(part ?? file.split("/").at(-1).replace(/\.\w+$/, "")).replace(/^./, (c) => c.toUpperCase());
+        const units = ((await sides[1].reach.at(file))?.units ?? []).filter((u) => !part || u.names.includes(part)).flatMap((u) => u.names);
+        out.push(named({ kind: "backend", file, before: null, after: null, plain: true, about: "part", state: "changed", label, gains, losses, in: units, ...(code ? { code } : {}) }));
+      }
+    }
+    // What one part of the change no longer leads to and another does by now:
+    // it moved
+    const lead = (f) => (f.startsWith("leads ") ? f.slice(f.indexOf("\t") + 1) : null), by = (key) => { const all = new Map(); for (const l of out) for (const f of l[key] ?? []) if (lead(f)) all.set(lead(f), new Set([...all.get(lead(f)) ?? [], l.file])); return all; }, [came, went] = [by("gains"), by("losses")];
+    const moved = new Set([...came].filter(([end, files]) => [...went.get(end) ?? []].some((file) => !files.has(file))).map(([end]) => end));
+    // "volume" kept as "squeak volume" by now: under another name, not gone
+    const kept = out.flatMap((l) => (l.gains ?? []).filter((f) => f.startsWith("keep ")).map((f) => f.slice(5))), other = (f) => f.startsWith("keep ") && kept.some((k) => k !== f.slice(5) && (k.endsWith(` ${f.slice(5)}`) || f.endsWith(` ${k}`)));
+    const under = (f) => { const end = lead(f); return other(end ?? f); };
+    if (!moved.size && !kept.length) return out;
+    return out.flatMap((l) => {
+      const gains = l.gains?.filter((f) => !moved.has(lead(f))), losses = l.losses?.filter((f) => !moved.has(lead(f)) && !under(f));
+      if ((gains?.length ?? 0) === (l.gains?.length ?? 0) && (losses?.length ?? 0) === (l.losses?.length ?? 0)) return [l];
+      return gains?.length || losses?.length || lines.some((x) => x.file === l.file && x.about === l.about) ? [named({ ...l, gains, losses })] : [];
+    });
+  }
+  // What the app's server does at an address: the facts of the route's own
+  // method, for a press may do through it now what it did by itself
+  // reads: and what it reads, of any method
+  function serverDoes({ ctx, reach }, reads = false) {
+    let routes = null;
+    const kept = new Map();
+    return async (fact) => {
+      const m = /^(?:call|does) (send to|delete through) (\/.*)$/.exec(fact);
+      if (!m) return [];
+      if (!kept.has(fact)) kept.set(fact, (async () => {
+        routes ??= [...ctx.files].flatMap((f) => { const at = addressOf(f, true); return at ? [[at, f]] : []; });
+        const parts = m[2].replace(/\/$/, "").split("/"), out = new Set();
+        const file = routes.find(([at]) => { const its = at.split("/"); return its.length === parts.length && its.every((p, i) => p === parts[i] || p.startsWith(":") || parts[i].includes("…")); })?.[1];
+        if (!file) return [];
+        for (const [path, names] of (await reach.from([{ file }])).units) { const here = await reach.at(path); if (here) for (const one of here.units) if (!one.side && one.names.some((n) => names.has(n)) && !(!reads && path === file && /^(?:GET|HEAD|OPTIONS)$/.test(one.names[0])) && !setsUpSignIn(one.node.getText())) factsIn(one.node, one.skip, out); }
+        return [...out].filter((f) => (reads ? /^(?:does|add|change|save|delete|read) / : /^(?:does|add|change|save|delete) /).test(f));
+      })().catch(() => []));
+      return kept.get(fact);
+    };
   }
   // "Get sign-in" of a route's own file: said by its address
   const addressed = (rule) => {
@@ -221,7 +393,7 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
     return { ...rule, name: `${at}, ${name[0].toLowerCase()}${name.slice(1)}` };
   };
   // What is kept of a line, with no key in it
-  const keyless = (line) => ({
+  const keyless = ({ from, ...line }) => ({
     ...line,
     ...Object.fromEntries(["before", "after"].filter((side) => typeof line[side] === "string").map((side) => [side, hidden(line[side])])),
     ...(line.code ? { code: Object.fromEntries(Object.entries(line.code).map(([side, at]) => [side, hiddenCode(at)])) } : {}),
@@ -230,47 +402,94 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
   // the other version: a check moved into a helper is no check that is gone.
   // Where what it calls can't be read, or a package's own call came or went
   // with it, the line says only that it changed
-  async function sure(entry, lines, versions, { texts, load, rules }) {
+  async function sure(entry, lines, versions, { texts, load, rules, bothOf }) {
     // A check of the app's own that came or went is in what the code calls
-    const calls = (line) => line.state === "changed" && ["api", "action", "function", "guard", "server"].includes(line.about) && !line.value;
+    const calls = (line) => line.state === "changed" && ["api", "action", "function", "guard", "server", "part"].includes(line.about) && !line.value;
     const has = (line) => line.state === "changed" && (line.gains?.length || line.losses?.length || calls(line));
     if (!lines.some(has)) return lines;
     // Gained in one file and lost in another: moved
     const [gained, lost] = ["gains", "losses"].map((k) => new Set(lines.filter(has).flatMap((l) => l[k] ?? [])));
     const dropped = new Set(lines.filter((l) => l.state !== "new").flatMap((l) => l.losses ?? []));
-    const today = scan().ctx, changed = new Set((entry.files ?? []).map((f) => f.path).filter((path) => path.startsWith(prefix)).map(rel));
+    const today = scan().ctx, changed = changedIn(entry);
     const reachNow = codeReach(today), near = new Set();
     for (const line of lines.filter(has)) for (const file of (await reachNow.from([{ file: line.file }])).units.keys()) near.add(file);
     if (near.size <= MAX_FILES) await load([...near]);
-    const sides = texts.map((of, i) => {
-      const files = new Set([...today.files].filter((f) => !changed.has(f) || of.get(f) !== null));
-      for (const f of changed) if (of.get(f) !== undefined && of.get(f) !== null) files.add(f);
-      const ctx = { files, has: (f) => files.has(f), aliases: today.aliases, read: async (f) => { if (!of.has(f)) for (const [path, text] of await textsOf(versions[i], [f])) of.set(path, text); return of.get(f); } };
-      return { ctx, reach: codeReach(ctx, { names: false }) };
-    });
-    const known = async ({ reach, ctx }, { file, unit }) => {
-      const out = new Set(), written = new Set(), calls = new Set(), { units } = ctx.has(file) ? await reach.from([{ file, ...(unit ? { unit } : {}) }]) : { units: new Map() };
-      let whole = true;
+    const sides = bothOf(entry, versions, texts);
+    const both = (path) => sides.every(({ ctx }) => ctx.has(path));
+    const known = async ({ reach, ctx }, { file: now, from, unit: named, about, procedure }) => {
+      // Before, a file renamed was another, and what it gave may have been too
+      const file = from && !ctx.has(now) ? from : now, unit = named && file !== now && !(await reach.at(file))?.local.has(named) ? null : named;
+      const out = new Set(), written = new Set(), calls = new Set(), { units } = ctx.has(file) ? await reach.from([{ file, ...(unit ? { unit } : {}) }], { ends: (one) => setsUpSignIn(one.node.getText()) }) : { units: new Map() };
+      let whole = true, catches = false;
+      const lost = new Set();
       for (const [path, names] of units) {
+        // Another part on the page says for itself what it does
+        // (one that came or went with the change may be what was here, or is)
+        if (about === "part" && path !== file && !(changed.has(path) && !both(path)) && draws(path, await ctx.read(path))) continue;
         const here = await reach.at(path);
         if (!here) { whole = false; continue; }
-        for (const one of here.units) if (one.side || one.names.some((name) => names.has(name))) { factsIn(one.node, one.skip, out); writtenIn(one.node, one.skip, written); }
-        for (const name of here.lost) whole &&= !name;
+        // What another file does as it is loaded, and how people sign in, is
+        // no news of the code that brings it in
+        for (const one of here.units) if (one.side ? path === file : one.names.some((name) => names.has(name)) && (path === file || !setsUpSignIn(one.node.getText()))) { catches ||= swallows(one.node); const node = procedure && path === file ? procedureIn(one.node, procedure) : one.node; if (node) { factsIn(node, one.skip, out); writtenIn(node, one.skip, written); } }
+        if (COMPONENT.test(path)) controlsInMarkup((await ctx.read(path)) ?? "", out);
+        for (const name of here.lost) lost.add(name);
         if (path === file) for (const name of here.outside) calls.add(name);
       }
-      return { out, written, calls, whole };
+      return { out, written, calls, whole, lost, catches };
     };
+    // What a component that went with the change did, or one that came does:
+    // taken apart or put together, whoever brings it in (Nuxt does by itself)
+    const parts = lines.some((line) => /^(?:part|data)$/.test(line.about)) ? sides.map(({ ctx }, i) => { const out = new Set(); for (const path of changed) if (ctx.has(path) && !both(path) && draws(path, texts[i].get(path))) { const text = scriptAt(path, texts[i].get(path) ?? null); if (text) factsIn(parseCode(text, true), null, out); if (COMPONENT.test(path)) controlsInMarkup(texts[i].get(path) ?? "", out); } return out; }) : [new Set(), new Set()];
+    // "Please select a session" is t("select-a-session") now: the same words, by
+    // a key, or the other way about
+    const keyed = texts.map((of) => { const out = []; for (const path of changed) for (const m of (of.get(path) ?? "").matchAll(/\bt\w*\(\s*["'`]([\w.\-:]{6,80})["'`]/g)) out.push(new Set(wordsOf(m[1].split(/[.:]/).at(-1)).split(" ").filter((w) => w.length > 3))); return out; });
+    const translated = (f, side) => { if (!f.startsWith("stop ")) return false; const words = f.slice(5).toLowerCase().split(/[^\p{L}\d]+/u).filter((w) => w.length > 3); return words.length > 1 && keyed[side].some((key) => key.size > 1 && [...key].filter((w) => words.includes(w)).length >= Math.max(2, Math.ceil(Math.min(key.size, words.length) * 0.7))); };
+    // A setting the database's own schema named already: env("DATABASE_URL")
+    const schemas = await Promise.all(sides.map(async ({ ctx }) => (await Promise.all([...ctx.files].filter((f) => f.endsWith(".prisma")).slice(0, 5).map((f) => ctx.read(f)))).join("\n")));
+    const namedBefore = (f, side) => translated(f, side) || (f.startsWith("env ") && schemas[side].includes(`env("${f.slice(4)}")`));
+    const stays = (line, side) => (f) => !/^(?:part|data)$/.test(line.about) || !(parts[side].has(f) || sameControl(f, parts[side]));
+    // What a part it brings in does is that part's to say
+    const own = new Map(); for (const l of lines) for (const f of l.gains ?? []) if (!own.has(f)) own.set(f, l);
+    const told = (line, f) => line.about === "part" && !line.gains?.includes(f) && own.has(f) && own.get(f) !== line;
+    // forgetPassword(), which sent to /api/forget-password, is now the sign-in
+    // package's requestPasswordReset(): the same asked another way
+    const swapped = (line) => { const [a, b] = texts.map((of) => new Set([...(of.get(line.file) ?? "").matchAll(/\bawait\s+(?:\w+\.)*(\w+)\s*\(/g)].map((m) => m[1]))), words = new Set([...b].filter((n) => !a.has(n)).flatMap((n) => n.split(/(?=[A-Z])|_/).map((w) => w.toLowerCase())).filter((w) => w.length > 4)); const text = texts[1].get(line.file) ?? "", brings = [...text.matchAll(/from\s+["'](@?[a-z][\w-]*)/g)].map((m) => m[1].replace("@", "").toUpperCase());
+      // The setting of a package it still brings in: that reads it by itself
+      return (f) => (/^env /.test(f) && brings.some((name) => name.length > 3 && f.slice(4).replace(/^(?:NEXT_PUBLIC|NUXT_PUBLIC|NUXT|VITE|PUBLIC|REACT_APP|EXPO_PUBLIC)_/, "").startsWith(name))) || /^(?:call|does) send to \//.test(f) && f.split("/").at(-1).split(/\W+/).some((w) => words.has(w)); };
+    // What else of the change's own code does by now, or did: brought in anew
+    // from a file nobody edited, or written into another
+    const reached = await Promise.all(sides.map(async ({ ctx, reach }) => {
+      const out = new Map(), { units } = await reach.from([...changed].filter((path) => ctx.has(path) && (isSource(path) || COMPONENT.test(path))).map((file) => ({ file })), { ends: (one) => setsUpSignIn(one.node.getText()) });
+      for (const [path, names] of units) for (const one of (await reach.at(path))?.units ?? []) if (!one.side && one.names.some((name) => names.has(name))) out.set(`${path}\n${one.names[0]}`, factsIn(one.node, one.skip));
+      return out;
+    })).catch(() => [new Map(), new Map()]);
+    const came = [0, 1].map((side) => { const out = new Set(); for (const [unit, facts] of reached[side]) { const had = reached[1 - side].get(unit); if (facts !== had) for (const f of facts) if (!had?.has(f)) out.add(f); } return out; });
+    // One's own gains are among what came
+    const cameBy = (side) => (f) => came[side].has(f) && /^(?:does|call|keep|read|add|change|save|delete|ask|answer|stop|send|need|check|bar|env|hear|math) /.test(f);
+    const doing = sides.map((side) => serverDoes(side, true)), SENDS = /^(?:call|does) (?:send to|delete through) \//;
     const done = [];
     for (const line of lines) {
       // Code of its own now for what another part did: moved, no news of it
-      if (line.state === "new" && line.gains?.some((f) => dropped.has(f))) { done.push(named({ ...line, gains: line.gains.filter((f) => !dropped.has(f)) })); continue; }
+      const moved = (f) => dropped.has(f) || sameControl(f, dropped) || !stays(line, 0)(f);
+      if (line.state === "new" && line.gains?.some(moved)) { done.push(named({ ...line, gains: line.gains.filter((f) => !moved(f)) })); continue; }
       if (!has(line)) { done.push(line); continue; }
-      const [was, is] = await Promise.all(sides.map((side) => known(side, line).catch(() => ({ out: new Set(), written: new Set(), calls: new Set(), whole: false }))));
+      const [was, is] = await Promise.all(sides.map((side) => known(side, line).catch(() => ({ out: new Set(), written: new Set(), calls: new Set(), whole: false, lost: new Set() }))));
+      // What can't be found in either version hides nothing one of them alone does
+      const seen = (a, b) => a.whole && [...a.lost].every((name) => b.lost.has(name));
       const less = (a, b) => [...a.calls].every((name) => b.calls.has(name));
-      const more = (a, b) => (calls(line) && a.whole && b.whole ? [...a.out].filter((f) => /^(?:answer|stop|send) /.test(f) && !b.out.has(f)) : []), all = (own, others) => [...new Set([...own ?? [], ...others])];
-      const gains = was.whole && less(was, is) ? all(line.gains, more(is, was)).filter((f) => !was.out.has(f) && !lost.has(f) && !stillWritten(f, was.written)) : [], losses = is.whole && less(is, was) ? all(line.losses, more(was, is)).filter((f) => !is.out.has(f) && !gained.has(f) && !stillWritten(f, is.written)) : [];
-      const aside = toldBy(rules, line.file);
-      done.push(named({ ...line, gains: gains.filter((f) => !aside(f)), losses: losses.filter((f) => !aside(f)) }));
+      const more = (a, b) => (calls(line) && seen(a, b) && seen(b, a) ? [...a.out].filter((f) => (line.about === "part" ? /^(?:does|call|keep|sort|checks) / : /^(?:answer|stop|send|does|checks) /).test(f) && !b.out.has(f) && !(a.catches && f.startsWith("stop "))) : []), all = (own, others) => [...new Set([...own ?? [], ...others])];
+      // A package may refuse in its own words, and never reads the app's tables
+      const PLAIN = /^(?:query|need|check|bar|header|env|math|filter|search|cookie|method|field|apart|model|takes|gate|pick|link|press|fill|cut|sort|gives|paged|checks|does|call|keep|read|add|change|save|delete|ask) /, may = (a, b) => { const same = less(a, b); return (f) => same || PLAIN.test(f); };
+      // What it sends itself, whatever the rest does
+      const itsOwn = (facts) => (facts ?? []).filter((f) => f.startsWith("gives "));
+      const gains = seen(was, is) ? all(line.gains, more(is, was)).filter((f) => !was.out.has(f) && !was.out.has(`unsaid ${f}`) && !lost.has(f) && !sameControl(f, lost) && sureOf(f, was.out, is.out) && !told(line, f) && !stillWritten(f, was.written)).filter(may(was, is)).filter((f) => !cameBy(0)(f) && !namedBefore(f, 0)) : itsOwn(line.gains), losses = seen(is, was) ? all(line.losses, more(was, is)).filter((f) => !is.out.has(f) && !is.out.has(`unsaid ${f}`) && !gained.has(f) && !sameControl(f, gained) && sureOf(f, is.out, was.out) && !stillWritten(f, is.written)).filter(may(is, was)).filter((f) => !cameBy(1)(f) && !namedBefore(f, 1)) : itsOwn(line.losses);
+      const aside = toldBy(rules, line.file), again = swapped(line);
+      // What it asked the app's own address for it does itself by now, or the
+      // other way about: the same is done
+      const through = async (facts, side) => new Set((await Promise.all(facts.filter((f) => SENDS.test(f)).map((f) => doing[side](f)))).flat()), did = (set) => (f) => { const q = /^query (\w+)\|([^|]+)/.exec(f); return set.has(q ? `${q[1]} ${q[2]}` : f); };
+      const [asked, asks] = [await through(losses, 0), await through(gains, 1)], still = (set, out) => (f) => set.size > 0 && SENDS.test(f) && [...set].filter((g) => !g.startsWith("read ")).every((g) => out.has(g));
+      const [newly, gone] = [gains.filter((f) => !did(asked)(f) && !still(asks, was.out)(f)), losses.filter((f) => !did(asks)(f) && !still(asked, is.out)(f))];
+      done.push(named({ ...line, gains: newly.filter((f) => !aside(f)).filter(stays(line, 0)), losses: gone.filter((f) => !aside(f) && !again(f)).filter(stays(line, 1)) }));
       await new Promise((go) => { setImmediate(go); });
     }
     return done;
@@ -303,7 +522,13 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
     return out;
   }
   // What else it changed of the code behind the pages
-  async function readBehind(entry, rules, lines, { texts: [before, after], load }) {
+  // The settings among some that a version's code reads already
+  async function settingsRead(names, version) {
+    if (!names.length) return new Set();
+    const found = await new Promise((done) => { execFile("git", ["-C", repo, "grep", "-hoE", `(process\\.env|import\\.meta\\.env|env)(\\.|\\[["'])(${[...new Set(names)].join("|")})[A-Za-z0-9_]*`, version.rev, "--", ...(prefix ? [prefix] : ["."])], { maxBuffer: 16 * 1024 * 1024 }, (error, stdout) => done(stdout ?? "")); });
+    return new Set([...found.matchAll(/([A-Za-z_]\w*)\s*$/gm)].map((m) => m[1]));
+  }
+  async function readBehind(entry, versions, rules, lines, { texts: [before, after], load }) {
     const paths = (entry.files ?? []).map((f) => f.path).filter((path) => path.startsWith(prefix)).map(rel).filter(mayBeBehind).sort(byText);
     if (!paths.length || paths.length > MAX_FILES) return [];
     await load(paths);
@@ -311,20 +536,45 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
     // One moved or renamed is held against what it was: into a group's
     // folder, .js to .ts, middleware.ts to Next's proxy.ts
     const was = renamed(paths.filter((file) => before.get(file) === null && after.get(file) !== null), paths.filter((file) => before.get(file) && after.get(file) === null), before, after, (from, to) => guardFile(from) === guardFile(to) && addressOf(from) === addressOf(to) && functionOf(from) === functionOf(to)), moved = new Set(was.values()), calledProxy = (text) => text.replace(/\bmiddleware\b/g, "proxy");
+    const called = calledOtherwise(paths.map((file) => ({ file, before: before.get(file) ?? null, after: after.get(file) ?? null })));
+    await new Promise((go) => { setImmediate(go); });
+    // What the change's other files say, for what only moved between them
+    const plain = [before, after].map((of) => new Map(paths.filter((file) => isSource(file) || COMPONENT.test(file)).map((file) => [file, unplaced(of.get(file) ?? "")])));
+    const elsewhere = (...own) => plain.map((of) => [...of].filter(([file]) => !own.includes(file)).map(([, text]) => text).join("\n"));
+    // An example of the settings, edited by itself, tells how to set it up
+    const alone = paths.every((file) => ENV.test(file)) && !(entry.files ?? []).some((f) => isSource(f.path));
+    if (alone && paths.every((file) => /example|sample|template/i.test(file))) return [];
+    const asked = await settingsRead(paths.filter((file) => ENV.test(file)).flatMap((file) => [...envNames(after.get(file)).keys()]), versions[0]);
     for (const file of paths) {
       if (moved.has(file)) continue;
       const from = was.get(file);
       if (from && (before.get(from) === after.get(file) || (guardFile(file) && calledProxy(before.get(from)) === calledProxy(after.get(file))))) continue;
       // One that can't be parsed or lined up says nothing, and stops no other
-      try { found.push(...backendLines({ files: [{ file, before: before.get(from ?? file), after: after.get(file) }], rules, migrated })); } catch { /* the rest */ }
+      try { found.push(...backendLines({ files: [{ file, before: before.get(from ?? file), after: after.get(file) }], rules, migrated, called, deep: true, elsewhere: elsewhere(file, from), asked })
+        .map((l) => (from ? { ...l, from } : l))); } catch { /* the rest */ }
       await new Promise((go) => { setImmediate(go); });
     }
+    // How people sign in, put into a file of its own from one that is edited or gone
+    if (paths.some((file) => setsUpSignIn(before.get(file) ?? ""))) for (const [i, l] of found.entries()) if (l.label === "How people sign in" && l.state === "new") found[i] = named({ ...l, state: "changed", gains: [], losses: [] });
+    // Or put back from one of its own into the route that asks
+    if (paths.some((file) => setsUpSignIn(after.get(file) ?? ""))) for (const [i, l] of found.entries()) if (l.label === "How people sign in" && l.state === "removed") found[i] = named({ ...l, state: "changed", gains: [], losses: [] });
     return settled(found);
+  }
+  // Tables the app's own code made as it started: CREATE TABLE IF NOT EXISTS
+  async function madeByCode(version) {
+    const found = await new Promise((done) => { execFile("git", ["-C", repo, "grep", "-hiE", "create table (if not exists )?", version.rev, "--", ...["ts", "js", "mjs", "tsx"].map((end) => `:(glob)${prefix}**/*.${end}`)], { maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => done(stdout ?? "")); });
+    return new Set([...found.matchAll(/create\s+table\s+(?:if\s+not\s+exists\s+)?["'`]?(\w+)/gi)].map((m) => m[1].toLowerCase()));
   }
   // An action or a table that went from one file and came in another moved:
   // what differs in it is said, and that it is new or gone is not
   function settled(found) {
     const keyOf = (l, sign) => { const table = l.about === "schema" ? /^(.+): (new table|table removed)$/.exec(l.name) : null; return table ? ((table[2] === "new table") === (sign === "new") ? `schema\n${table[1]}` : null) : l.label && l.state === sign && ["action", "api", "server", "function"].includes(l.about) ? `${l.about}\n${l.label}` : null; };
+    // One of a file that does what one gone from it did, under a name much like it
+    const words = (l) => new Set(l.label.toLowerCase().split(/[^\p{L}\d]+/u)), facts = (all) => JSON.stringify([...all ?? []].sort());
+    for (const l of found.filter((one) => one.state === "new" && one.about === "action")) {
+      const was = found.find((one) => one.state === "removed" && one.about === "action" && one.file === l.file && l.gains?.length && facts(one.losses) === facts(l.gains) && ((a, b) => [...a].filter((w) => b.has(w)).length * 3 >= Math.max(a.size, b.size) * 2)(words(one), words(l)));
+      if (was) { found = found.filter((one) => one !== was).map((one) => (one === l ? named({ ...l, state: "changed", gains: [], losses: [], code: { before: was.code?.before, after: l.code?.after } }) : one)); }
+    }
     const gone = new Map(found.filter((l) => keyOf(l, "removed")).map((l) => [keyOf(l, "removed"), l])), dropped = new Set(), text = (of) => squash((of?.text ?? "").replace(/\bexport\b/g, ""));
     const out = found.map((l) => {
       const key = keyOf(l, "new"), was = key && gone.get(key);
@@ -338,7 +588,7 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
     return out.filter((l) => l && !dropped.has(l));
   }
   async function readRules(entry, versions, { importers, mine, aliases }, { texts, load }) {
-    const files = (entry.files ?? []).map((f) => f.path).filter((path) => path.startsWith(prefix)).map((path) => path.slice(prefix.length)).filter((path) => isSource(path) && mine.has(path)).sort(byText);
+    const files = (entry.files ?? []).map((f) => f.path).filter((path) => path.startsWith(prefix)).map((path) => path.slice(prefix.length)).filter((path) => (isSource(path) || COMPONENT.test(path)) && mine.has(path)).sort(byText);
     if (!files.length || files.length > MAX_FILES) return [];
     const { importsOf, has } = importsReader(scan().ctx);
     const resolve = (from, name) => resolveImport(from, name, has, aliases);
@@ -352,8 +602,8 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
       await load(gone);
       for (const [file, from] of renamed(fresh, gone.filter((file) => texts[1].get(file) === null && texts[0].get(file)), ...texts)) was.set(file, from);
     }
-    const sides = texts.map((of, i) => (i ? { text: (file) => of.get(file) ?? null, resolve } : { text: (file) => of.get(was.get(file) ?? file) ?? null, resolve: (from, name) => resolve(was.get(from) ?? from, name) }));
-    const same = (file) => sides[0].text(file) === texts[1].get(file);
+    const sides = texts.map((of, i) => (i ? { text: (file) => scriptAt(file, of.get(file) ?? null), resolve } : { text: (file) => scriptAt(file, of.get(was.get(file) ?? file) ?? null), resolve: (from, name) => resolve(was.get(from) ?? from, name) }));
+    const same = (file) => sides[0].text(file) === sides[1].text(file);
     // Who uses a constant that isn't what it was: through a file that only
     // passes it on, too
     const users = new Set();
@@ -379,7 +629,11 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
       // The garden may live in the app's own dev server: never held for long
       await new Promise((go) => { setImmediate(go); });
     }
-    return rulesOf.settled(rules).map((rule) => ({ ...rule, ...(rule.within ? { in: rule.within } : {}) }));
+    // Where a check before every page asks already, a page that asks too is no news
+    const guard = [...scan().ctx.files].find(guardFile);
+    if (guard && rules.some((rule) => / sign-in$/.test(rule.name))) await load([guard]);
+    const asked = guard && texts.every((of) => /\bauthMiddleware\(/.test(of.get(guard) ?? ""));
+    return rulesOf.settled(rules).filter((rule) => !(asked && !guardFile(rule.file) && / sign-in$/.test(rule.name) && [rule.before, rule.after].includes("not needed"))).map((rule) => ({ ...rule, ...(rule.within ? { in: rule.within } : {}) }));
   }
 
   // What a change's rules were and are: [{ kind, name, before, after, file,
@@ -401,6 +655,10 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
   // A line on the code behind the pages, named by the parts it is behind and
   // the tables it uses, or null for code of the pages alone
   function placedBehind(line, now) {
+    // A part of a page is seen: of its code only what it can do is news. New
+    // code of the server's is told by what calls it, unless it says what it does
+    if (line.about === "part" && !line.means) return null;
+    if (line.about === "server" && line.state === "new" && !factsSaid(line) && !line.label && !line.name) return null;
     const { about, file, in: units = [] } = line, on = (pages, label = null) => ({ ...(label ? named({ ...line, label }) : line), pages: [...pages].sort(byText) });
     if (about === "guard") {
       const [was, is] = [line.was, line.matcher].map((matcher) => now.routes.filter((path) => matched(matcher, path))), more = is.filter((path) => !was.includes(path)), less = was.filter((path) => !is.includes(path));
@@ -413,9 +671,10 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
       return { ...placed, name: `${line.label}: ${means}`, means, plain: true, before: null, after: null };
     }
     if (line.on) return on(now.uses.get(line.on) ?? []);
-    if (about === "redirect") return on(now.routes.filter((path) => path === line.to));
+    if (about === "redirect") return on(line.to ? now.routes.filter((path) => path === line.to) : []);
     if (["env", "config", "job", "access", "other"].includes(about)) return on([]);
     const pages = pagesUsing(now, file, units);
+    if (about === "api" && line.label?.startsWith("/") && line.unit && now.mounts.get(file)) return on(pages, `${now.mounts.get(file)}${line.label === "/" ? "" : line.label}`);
     if (line.label || line.name) return on(pages);
     // Of the parts it is behind, those its pages call; with none, what a page
     // uses itself isn't told by an address nobody on it asks for
@@ -426,12 +685,15 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
     if (behind.includes("guard:")) return on(pages, "Code behind the check before pages open");
     const names = [...apis, ...actions.map((name) => `action ${name}`), ...functions.map((name) => `function ${name}`)];
     if (names.length && about === "server") return on(pages, `Code behind ${listed(names)}`);
-    const keys = [...new Set([...line.keys ?? [], ...units.flatMap((name) => [...now.unitKeys.get(`${file}\n${name}`) ?? []])])], tables = keys.filter((key) => key.startsWith("table:")).map((key) => key.slice(6)).sort(byText);
+    const keys = line.aside ? [] : [...new Set([...line.keys ?? [], ...units.flatMap((name) => [...now.unitKeys.get(`${file}\n${name}`) ?? []])])], tables = keys.filter((key) => key.startsWith("table:")).map((key) => key.slice(6)).sort(byText);
     const others = keys.filter((key) => !key.startsWith("table:")).map((key) => key.slice(key.indexOf(":") + 1)).sort(byText);
     // Code for a table reads it: no news of new code
     if (tables.length && line.state === "new" && line.gains) line = { ...line, gains: line.gains.filter((f) => !f.startsWith("read ")) };
     if (keys.length && !(TOOLS.test(file) && !pages.size)) return on(pages, tables.length ? `Code for the ${listed(tables)} ${tables.length === 1 ? "table" : "tables"}` : `Code that uses ${listed(others)}`);
-    return line.sure || all.length ? on(pages, "Server code") : null;
+    if (line.sure || all.length) return on(pages, line.aside ? `Server code in ${fileSaid(file)}` : "Server code");
+    // A function of the pages' own that does something else now, by its name
+    const [unit] = units, own = unit && !/^(?:\(|default$)/.test(unit) ? wordsOf(unit.split(".").at(-1)) : null;
+    return own && units.length < 3 && factsSaid(line) && line.state === "changed" && !TOOLS.test(file) ? on(pages, own.replace(/^./, (c) => c.toUpperCase())) : null;
   }
   // "Code behind /api/plans, in billing.ts: changed"
   function apart({ name, label, file }) {
@@ -451,6 +713,14 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
       const key = !String(line.kind).startsWith("sql") && (line.before !== null || line.after !== null) ? JSON.stringify([line.name, line.before, line.after]) : line;
       const had = same.get(key);
       same.set(key, had ? { ...had, pages: [...new Set([...had.pages, ...line.pages])].sort(byText) } : line);
+    }
+    // The same check put before many actions is one change
+    const alike = new Map();
+    for (const line of behind) { const kind = line.state === "changed" && line.means ? /^(Action|Form action)\b/.exec(line.label ?? "")?.[1] : null; if (kind) { const key = `${kind}\n${JSON.stringify([line.gains, line.losses].map((facts) => [...facts ?? []].sort()))}`; alike.set(key, [...alike.get(key) ?? [], line]); } }
+    for (const [key, list] of alike) if (list.length > 2) {
+      const kind = key.split("\n")[0], [first] = list, names = [...new Set(list.map((line) => (kind === "Action" ? line.label.slice(7) : fileSaid(line.file))))], label = kind === "Action" ? `Actions ${listed(names)}` : `Form actions in ${listed(names)}`;
+      behind[behind.indexOf(first)] = { ...first, label, name: `${label}: changed, ${first.means}`, pages: [...new Set(list.flatMap((line) => line.pages))].sort(byText) };
+      for (const line of list.slice(1)) behind.splice(behind.indexOf(line), 1);
     }
     // Two that read alike are told apart by their files
     const times = new Map();

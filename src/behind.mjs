@@ -22,8 +22,9 @@
 // client's getPlans), followed by src/code-reach.mjs. A part most pages reach
 // through shared code alone (who is signed in, asked by a menu) dates none
 import ts from "typescript";
-import { codeReach, HOLE, routeCall, routeUnit, SERVER_LIB } from "./code-reach.mjs";
+import { answersAt, codeReach, HOLE, routeCall, routeUnit, SERVER_LIB } from "./code-reach.mjs";
 import { importsReader } from "./last-change.mjs";
+import { resolveImport } from "./routes/imports.mjs";
 import { bracketSegment, isGroup, paramIn, segmentPattern } from "./routes/paths.mjs";
 import { isSource } from "./source-files.mjs";
 
@@ -47,20 +48,45 @@ export function addressOf(file, nuxt = false) {
   return m && at([...(m[1] === "api" ? ["api"] : []), ...named(m[2])]);
 }
 
-// Routes declared on a server's app or router (routeCall, src/code-reach.mjs)
+// Routes declared on a server's app or router (routeCall, src/code-reach.mjs),
+// each by its whole address where one place mounts its router:
+// app.use("/api/users", users), app.route("/v1", api), register(users, {
+// prefix }), new Elysia({ prefix }), .basePath("/api")
 async function serverRoutes(ctx, files) {
-  const out = [];
+  const out = [], routes = [], mounts = [], bases = new Map();
+  const rootOf = (node) => { while (ts.isCallExpression(node) || ts.isPropertyAccessExpression(node) || ts.isParenthesizedExpression(node) || ts.isAwaitExpression(node)) node = node.expression; if (ts.isIdentifier(node)) return node.text; let at = node; while (at && !ts.isVariableDeclaration(at) && !ts.isStatement(at)) at = at.parent; return at && ts.isVariableDeclaration(at) && ts.isIdentifier(at.name) ? at.name.text : null; };
+  const text = (node) => (node && ts.isStringLiteralLike(node) ? node.text : null), prefixIn = (node) => (node && ts.isObjectLiteralExpression(node) ? text(node.properties.find((p) => ts.isPropertyAssignment(p) && p.name.getText() === "prefix")?.initializer) : null);
   for (const f of files) {
     if (!isSource(f)) continue;
-    const text = await ctx.read(f);
-    if (!text || !SERVER_LIB.test(text)) continue;
-    const source = ts.createSourceFile(f, text, ts.ScriptTarget.Latest, true);
+    const code = await ctx.read(f);
+    if (!code || !(SERVER_LIB.test(code) || /@Controller\(/.test(code))) continue;
+    const source = ts.createSourceFile(f, code, ts.ScriptTarget.Latest, true), brought = new Map();
+    const own = (name) => brought.get(name) ?? `${f}\n${name}`;
+    for (const m of code.matchAll(/\bimport\s+(?:(\w+)\s*,?\s*)?(?:\{([^}]*)\})?\s*from\s*["']([^"']+)["']|\b(?:const|var|let)\s+(\w+)\s*=\s*require\(\s*["']([^"']+)["']\s*\)/g)) {
+      const at = resolveImport(f, m[3] ?? m[5], (file) => ctx.has(file), ctx.aliases ?? []);
+      if (at) for (const name of [m[1], m[4], ...(m[2] ?? "").split(",").map((one) => one.trim().split(/\s+as\s+/).at(-1))]) if (name) brought.set(name, at);
+    }
     (function visit(node) {
-      const path = routeCall(node);
-      if (path) out.push({ path, file: f, unit: routeUnit(node), mounted: true });
+      const path = routeCall(node), answers = path ? null : answersAt(node);
+      if (answers) routes.push({ path: answers.path, file: f, unit: `${answers.verb} ${answers.path}`, on: null });
+      if (path) routes.push({ path, file: f, unit: routeUnit(node), on: rootOf(node.expression) });
+      else if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+        const { name: { text: verb } } = node.expression, [first, ...more] = node.arguments, at = text(first), on = rootOf(node.expression);
+        if (verb === "basePath" && at) bases.set(`${f}\n${on}`, at);
+        else if (/^(?:use|route|mount)$/.test(verb)) { for (const given of at !== null ? more : [first]) { const it = given && rootOf(given); if (it) mounts.push({ to: own(it), at: at ?? "", by: f, on }); } }
+        else if (verb === "register" && first && ts.isIdentifier(first)) mounts.push({ to: own(first.text), at: prefixIn(more[0]) ?? "", by: f, on });
+      } else if (ts.isNewExpression(node) && prefixIn(node.arguments?.[0])) bases.set(`${f}\n${rootOf(node)}`, prefixIn(node.arguments[0]));
       ts.forEachChild(node, visit);
     })(source);
   }
+  // Where one is mounted, or null where two places mount it at two addresses
+  const under = (file, on, seen = new Set()) => {
+    const key = `${file}\n${on}`;
+    if (seen.has(key)) return null;
+    const by = mounts.filter((m) => m.to === key || m.to === file), all = new Set(by.map((m) => { const above = under(m.by, m.on, new Set([...seen, key])); return above === null ? null : above + m.at; }));
+    return all.size > 1 || all.has(null) ? null : `${[...all][0] ?? ""}${bases.get(key) ?? ""}`;
+  };
+  for (const { path, file, unit, on } of routes) out.push({ path: `${under(file, on) ?? ""}${path}`.replace(/\/{2,}/g, "/").replace(/(.)\/$/, "$1"), own: path, file, unit, mounted: true });
   return out;
 }
 
@@ -104,7 +130,7 @@ export async function everyPart(ctx) {
   const files = ctx.files, parts = [];
   const nuxt = !!files.has?.("nuxt.config.ts");
   for (const file of files) { const name = addressOf(file, nuxt); if (name) parts.push({ kind: "api", name, own: [file] }); }
-  for (const r of await serverRoutes(ctx, files)) parts.push({ kind: "api", name: r.path, own: [r.file], unit: r.unit, mounted: true });
+  for (const r of await serverRoutes(ctx, files)) parts.push({ kind: "api", name: r.path, own: [r.file], unit: r.unit, path: r.own, mounted: true });
   for (const [name, own] of edgeFunctions(files)) parts.push({ kind: "function", name, own });
   const { tables, functions } = await migrations(ctx, files);
   for (const [name, own] of tables) parts.push({ kind: "table", name, own: [...own] });
