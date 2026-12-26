@@ -139,6 +139,8 @@ function storyState(c) {
 const ruledPage = (c, path) => { const n = changedNode(c, path); return !!n && compared?.pages[c.id]?.[n.role]?.[path] === "rule"; };
 // The rules a change made another, read from the code (src/change-rules.mjs)
 const changedRules = (c) => compared?.rules?.[c.id] ?? [];
+// Those of what the app does: all but what the agent's note says of a page's looks (src/change-notes.mjs)
+const logicRules = (c) => changedRules(c).filter((rule) => !(rule.kind === "agent" && rule.about === "visual"));
 // How the behaviour examples it matches came out: "open" where one comes out
 // otherwise after it, "coming", or null, nothing to show
 function changedLogic(c) {

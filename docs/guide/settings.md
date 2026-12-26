@@ -24,6 +24,7 @@ An app with a hosted backend other than its own Supabase names it in `.vibegarde
 |---|---|
 | `writeHosts` | Hosts whose saves are dropped |
 | `reads` | Requests that read through POST and may pass (`"POST /graphql"`, `"/api/**"`, or a Supabase function that only reads: `"POST /rest/v1/rpc/search_items"`), in the garden’s pictures and in before and after. A GraphQL mutation is dropped even at an address named here |
+| `changes` | `"agent"`, the default: Changes shows [your coding agent's notes](changes.md#from-your-agents-note) beside what the code says. `"deterministic"`: the code alone |
 | `timezone`, `locale` | The browser's time zone and language, in place of UTC and en-US |
 | `devSignin` | Each user's sign-in for development, below |
 | `behavior` | Named examples to compare before and after: [behaviour](behaviour.md) |

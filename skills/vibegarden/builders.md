@@ -10,6 +10,7 @@ Tell the user what will change, then wait for a yes:
 
 - one devDependency, `vibegarden`;
 - one line in the dev config (Vite), or one route file and one config entry (Next.js);
+- a short note in the file you read your instructions from (`AGENTS.md`; also `replit.md` on Replit, `.bolt/prompt` on Bolt), asking you to write down each change you make to the app in a small file under `.vibegarden/changes/`, which the garden shows under **Changes**. Leave it out if the user doesn't want it;
 - anyone with the preview link can see the garden: page names, their addresses, when each last changed, and pictures of its pages: those a visitor can open and, on a Vite app whose server draws no pages, those behind the sign-in, opened with a made-up account and none of the users' data. The app's source is already visible to them through the dev preview.
 
 ## 2. Set it up
@@ -53,6 +54,32 @@ It installs vibegarden with the project's package manager, then edits the config
 
 4. Other frameworks, or a Next.js app with only a `pages/` folder, have no preview garden. Stop here and say so.
 
+5. Add this to `AGENTS.md` as it is, marks and all, below what is there (create the file if it's missing); on Bolt, to `.bolt/prompt` too. In a project whose app is in a subfolder, put that folder before `.vibegarden/changes/`.
+
+````md
+<!-- vibegarden:changes:start -->
+## Write down what you change (Vibegarden)
+
+When you change what this app does or shows, finish by writing one new file, `.vibegarden/changes/<date>-<a few words>.json`, before you commit. The person reads it in Vibegarden, beside the pages before and after.
+
+```json
+{
+  "version": 1,
+  "lines": [
+    { "kind": "logic", "page": "/checkout", "says": "Free delivery starts at $50, was $75", "file": "src/cart/delivery.ts", "code": "subtotal >= 50" },
+    { "kind": "visual", "page": "/checkout", "says": "A bar shows how far the cart is from free delivery", "file": "src/cart/DeliveryBar.tsx", "code": "<DeliveryBar left={50 - subtotal} />" }
+  ]
+}
+```
+
+- One line for each thing that changed. `logic`: what the app does (rules, limits, checks, who may do what, what is saved or fetched, errors). `visual`: what a page shows.
+- `says`: what is different for the people who use the app, in one plain sentence, with the old value where there was one. Say what the code does now, not what was asked for.
+- `file` and `code`: the file, and a short piece copied exactly from a line you changed. For something you removed, copy the code that went. A line whose code isn't in the change is left out.
+- `page`: the page's route. Leave it out where no page shows it.
+- Write none for a refactor, tests, docs or formatting. Don't edit older files there. Never put a key, a password or personal data in one.
+<!-- vibegarden:changes:end -->
+````
+
 Restart the dev server if the builder doesn't, then open `<preview address>/vibegarden`. If it shows an error, or the app's preview stops working, undo the edits (below) and tell the user what you saw. Never leave a dev config that stops the app.
 
 ## 3. What the preview shows
@@ -73,4 +100,4 @@ Pages behind a sign-in: a preview garden never signs in as anyone. On a Vite app
 
 ## Undo
 
-Remove `vibegarden` from `devDependencies`, the `vibegarden/vite` import and the `vibegarden({ preview: true })` entry, or the `app/vibegarden/` route folder and the `serverExternalPackages` entry. Leave the app's `.vibegarden/` folder, if it has one, unless the user asks.
+Remove `vibegarden` from `devDependencies`, the `vibegarden/vite` import and the `vibegarden({ preview: true })` entry, or the `app/vibegarden/` route folder and the `serverExternalPackages` entry, and what stands between `<!-- vibegarden:changes:start -->` and `<!-- vibegarden:changes:end -->` in `AGENTS.md`, `replit.md` and `.bolt/prompt`, marks and all. Leave the app's `.vibegarden/` folder, if it has one, unless the user asks.

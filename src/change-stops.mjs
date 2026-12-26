@@ -41,7 +41,7 @@ const BEHIND = /(^|\/)((middleware|proxy|(next|nuxt)\.config)\.[cm]?[jt]s|vercel
 // behind it, or that code where no page is known to use it (a webhook, a
 // setting), which has a line of its own (change-backend.mjs), or the code of a
 // behaviour example. One that comes to nothing gives its place away
-export const counts = (entry) => ([entry?.pages, entry?.pagesBehind, entry?.shared, entry?.parts, entry?.logic, entry?.gone].some((list) => list?.length > 0) || !!entry?.files?.some((f) => BEHIND.test(f.path))) && !undrawn(entry);
+export const counts = (entry) => ([entry?.pages, entry?.pagesBehind, entry?.shared, entry?.parts, entry?.logic, entry?.gone, entry?.notes].some((list) => list?.length > 0) || !!entry?.files?.some((f) => BEHIND.test(f.path))) && !undrawn(entry);
 
 // Where the stops stand among n changes, the newest at 0
 export const placesOf = (n) => (n <= STOPS ? Array.from({ length: n }, (_, i) => i) : Array.from({ length: STOPS }, (_, i) => Math.round((i * (n - 1)) / (STOPS - 1))));

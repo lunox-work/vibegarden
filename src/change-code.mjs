@@ -19,6 +19,7 @@ import { backendLines, calledOtherwise, codeAt, ENV, envNames, functionOf, guard
 import { clicksReader, newEnds, sameSites } from "./change-clicks.mjs";
 import { controlsInMarkup, sameControl } from "./change-controls.mjs";
 import { factsIn, factsSaid, stillWritten, writtenIn } from "./change-facts.mjs";
+import { createNotes, withNotes } from "./change-notes.mjs";
 import { constantsChanged, rulesReader } from "./change-rules.mjs";
 import { hidden, hiddenCode } from "./change-secrets.mjs";
 import { isMigration, sqlLines } from "./change-sql.mjs";
@@ -126,7 +127,18 @@ function swallows(root) {
 }
 // scan(): the scan of the app as it is now, or null. store: what is kept.
 // sql: reads a migration into statements (src/sql-read.mjs)
-export function createRules({ repo, app, out, store, scan = () => null, sql = sqlReader() }) {
+// notes(): whether the lines the agent wrote of a change count too
+// (src/change-notes.mjs); left: told how many of them were left out
+export function createRules({ notes = () => false, left, ...given }) {
+  const read = createCode(given), noted = createNotes({ repo: given.repo, out: given.out, objects: objectsAt, left });
+  const both = (ask) => async (entry, versions) => {
+    const rules = await read[ask](entry, versions);
+    if (!rules || !entry.notes?.length || !notes()) return rules;
+    return withNotes(rules, await noted(entry, versions, (given.scan?.()?.routes ?? []).map((route) => route.path)));
+  };
+  return { between: both("between"), known: both("known"), kept: read.kept };
+}
+function createCode({ repo, app, out, store, scan = () => null, sql = sqlReader() }) {
   const own = createReader({ repo, app, out, store, scan, sql });
   if (!app) return own;
   // The server that stands beside the app (beside-app.mjs): what a change did

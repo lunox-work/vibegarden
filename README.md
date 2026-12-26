@@ -59,7 +59,7 @@ The first `npx vibegarden` you run at a terminal in an app puts `/vibegarden` on
 npx -y vibegarden@latest init
 ```
 
-It installs vibegarden with your package manager and adds the Vite plugin, or the Next.js route with the bubble's lines in the root layout, asking nothing; it changes `package.json`, the lockfile, the dev config, `.claude/settings.json` and, on Next.js, the route, the root layout and a pages folder's `_document`, and nothing else. It never edits a config it can't read safely: it prints the lines to add instead. A small Vibegarden bubble then sits in the bottom right corner of every page while the dev server runs, only for you and never in a build: click it for the page count and **Open the garden**. `--preview` sets it up for an app builder's preview, and `--no-open` keeps the browser closed at the end. [The garden in your dev server](docs/guide/init.md) has what it changes on each framework, and the bubble.
+It installs vibegarden with your package manager and adds the Vite plugin, or the Next.js route with the bubble's lines in the root layout, asking nothing; it changes `package.json`, the lockfile, the dev config, `.claude/settings.json`, a note for your coding agent in `AGENTS.md` (and `CLAUDE.md`), and, on Next.js, the route, the root layout and a pages folder's `_document`, and nothing else. It never edits a config it can't read safely: it prints the lines to add instead. A small Vibegarden bubble then sits in the bottom right corner of every page while the dev server runs, only for you and never in a build: click it for the page count and **Open the garden**. `--preview` sets it up for an app builder's preview, and `--no-open` keeps the browser closed at the end. [The garden in your dev server](docs/guide/init.md) has what it changes on each framework, and the bubble.
 
 In Claude Code, a turn that changed a page or something behind one then ends with a line that says so, with a link that opens the change on the tree:
 
@@ -68,6 +68,8 @@ Vibegarden: edited Checkout and Cart. See it on the tree: http://localhost:5173/
 ```
 
 It comes from a hook in `.claude/settings.json` that asks no model, says nothing to the agent and never stops an edit or a turn. Another waits for what you [send from the garden](#send-to-your-agent). `npx vibegarden init --no-hook` takes both out ([more](docs/guide/init.md#the-line-in-claude-code)).
+
+The note in `AGENTS.md` asks your coding agent, whichever it is, to write down what each change did, in a small file that goes in with the change. **Changes** shows its lines under **From your agent’s note**, beside what the garden finds in the code by itself. `"changes": "deterministic"` in your [settings](docs/guide/settings.md#the-settings-file) goes by the code alone ([more](docs/guide/changes.md#from-your-agents-note)).
 
 ## Signed-in pages
 
