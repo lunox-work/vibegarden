@@ -78,10 +78,11 @@ test("each kind of change behind an app says a line, on the pages that use it", 
   const posts = (top, first) => `"use server";\n${top}${["add", "edit", "drop"].map((verb) => `export async function ${verb}Post(id) { ${first}await post(id, "${verb}"); }\n`).join("")}`;
   last = await commit({ "app/actions/posts.ts": posts("", "") });
   await change("app/actions/posts.ts", now["app/actions/posts.ts"], posts('import { need } from "@/lib/guard";\n', "need(who()); "));
-  // Read by the code already: written down, and not new
+  // An example of the settings, by itself, changes nothing the app does
   await change(".env.example", null, "PLAN_URL=\n");
   last = await commit({ "lib/billing.ts": `${now["lib/billing.ts"]}export const at = process.env.PLAN_KEY;\n` });
-  await change(".env.example", "PLAN_URL=\n", "PLAN_URL=\nPLAN_KEY=\nPLAN_NAME=\n");
+  // PLAN_KEY is read by the code already: written down, and not new
+  await change(".env.production", null, "PLAN_KEY=\nPLAN_NAME=\n");
 
   const scan = await scanRepository(root), kept = new Map();
   const rules = createRules({ repo: root, out: root, store: { key: (...p) => JSON.stringify(p), rules: (k) => kept.get(k), setRules: async (k, list) => { kept.set(k, list); } }, scan: () => scan });
@@ -111,7 +112,7 @@ test("each kind of change behind an app says a line, on the pages that use it", 
     ["Check before pages open: changed, can now answer “too many requests” (429) [/projects, /projects/new, /settings]"],
     ["Check before pages open: changed [/projects, /projects/new, /settings]"],
     ["Actions add post and 2 more: changed, can now answer “sign in first” (401) []"],
-    ["New setting PLAN_URL []"],
+    [],
     ["New setting PLAN_NAME []"],
   ]);
 });

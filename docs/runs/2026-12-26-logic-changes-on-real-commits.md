@@ -68,10 +68,24 @@ One fault was found by the way, in `main` too: a file commented out from top to 
 
 What is left to say is mostly not a press: what is shown when, a schema's rules, sort orders, values passed on, choices in a list, a loop that skips some.
 
+## More rules for plain patterns
+
+Asked after the ninth: what of the misses is a plain pattern a rule could read? Built: sorts, a page loaded at a time, what a form checks, a value always sent, choices in a list, links of a new part, columns of Mongoose and Convex models, whole addresses of routes, classes and chained routes on a server, and the server or data package beside an app in a monorepo. Judged on a tenth set, 47 commits of twelve apps in no earlier set, by judges who wrote down what changed first and had both engines under neutral names (the folder names under them showed, in one judge's case, which was which).
+
+| Set | Commits | Engine | Lines | Right | Vague | Noise | Wrong | Changes that matter | Said | Vaguely | Missed |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 10 | 47 | before | 51 | 59% | 20% | 4% | 18% | 56 | 38% | 7% | 55% |
+| | | after | 53 | 62% | 19% | 4% | **15%** | | 39% | 7% | 54% |
+
+- **The gain is small.** On new apps the two engines differ on five commits of 47: one wrong line gone, three right ones more, one vague line that says a little more and is vague still. Over the 665 commits of the earlier sets, whose misses the rules were written from, there are 80 lines more. Rules read what they were written for, and a new app mostly changes something else.
+- **Of all lines judged wrong in sets 1 to 9, two are still said:** a check of one address of a catch-all route is said of all of it, and a field that takes an empty text its next check refuses is called optional.
+- **Five of the eight wrong lines of the tenth were mended after it and not judged again:** a key remembered under a longer name said to be gone, a field sent once for each of several said to be no longer sent, a text box replaced by an editor said to be removed, a button and fields that were there and did nothing said to be new, and sign-in code put into another file said to be removed. Three stand: a control now off for everyone read as a plan check that went, a text any value passes called required, and a procedure of a tRPC router put on every page that uses the router.
+- **What is missed now** needs the meaning of the code, not a pattern: a condition moved from drawing to pressing, a check that never held and does now, a list of things to wait for that was empty, one mail service in place of another.
+
 ## How long it takes
 
-Over 24 commits of the sixth set the engine took 550 ms in all, `main`'s 527 (a file is parsed once for all that read it, and each claim is held against the code it reaches in both versions). The slowest commit found, 13 form actions changed at once, took 1.1 to 1.4 s against 0.26. Following each press made no difference that could be told from the noise: 20 commits took 1.0 to 1.1 s with and without it.
+Over 24 commits of the sixth set the engine took 550 ms in all, `main`'s 527 (a file is parsed once for all that read it, and each claim is held against the code it reaches in both versions). The slowest commit found, 13 form actions changed at once, took 1.1 to 1.4 s against 0.26. Following each press made no difference that could be told from the noise: 20 commits took 1.0 to 1.1 s with and without it. The rules for plain patterns took the same 20 from 58 to 63 ms each on a quiet computer.
 
 ## Not said yet
 
-What a button waits for where it is kept in a store or put together from several; an error or an empty state that came or went; made-up values replaced by real ones; a changed sum; checks on a file in a form's schema; the options of a sign-in package; the rows a migration adds; and in a monorepo anything outside the app's own folder.
+What a button waits for where it is kept in a store or put together from several; an error or an empty state that came or went; made-up values replaced by real ones; a changed sum; checks on a file in a form's schema; the options of a sign-in package; the rows a migration adds; a commit that touches only a backend outside the app's folder; an ownership test added to a check that was there; a plan's limit that blocks a form by its looks; what is built ahead of time.

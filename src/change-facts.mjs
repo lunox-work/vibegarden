@@ -7,7 +7,7 @@
 // Spec: docs/specs/2026-12-23-backend-changes-design.md
 import ts from "typescript";
 import { controlsIn } from "./change-controls.mjs";
-import { bare, chainOf, dataOf, keyOf, isOwn, nameOf, ownAlone, queriesSaid, queryIn, savedDoc, said as tableSaid, sqlIn, textOf } from "./change-queries.mjs";
+import { bare, chainOf, dataOf, keyOf, isOwn, nameOf, ownAlone, queriesSaid, queryIn, savedDoc, said as tableSaid, sortSaid, sqlIn, textOf } from "./change-queries.mjs";
 
 const ANSWERS = { 400: "that isn’t right", 401: "sign in first", 402: "pay first", 403: "not allowed", 404: "not found", 409: "already there", 413: "too large", 422: "that isn’t right", 429: "too many requests", 503: "not available now" };
 const TRPC = { UNAUTHORIZED: 401, FORBIDDEN: 403, NOT_FOUND: 404, CONFLICT: 409, BAD_REQUEST: 400, TOO_MANY_REQUESTS: 429, PAYLOAD_TOO_LARGE: 413 };
@@ -39,6 +39,7 @@ const SIGNS = { signUp: "sign people up", createUserWithEmailAndPassword: "sign 
 const PROVIDERS = { GoogleAuthProvider: "Google", GithubAuthProvider: "GitHub", FacebookAuthProvider: "Facebook", TwitterAuthProvider: "Twitter" };
 // `${process.env.APP_URL}/api/orders`: the app's own address, before the path
 const based = (of) => /(?:url|base|host|origin|domain|api)$/i.test(of.templateSpans[0].expression.getText()) && of.templateSpans[0].literal.text.startsWith("/");
+const isFn = (n) => ts.isArrowFunction(n) || ts.isFunctionExpression(n);
 function clientDoes(node, chain, out) {
   const last = chain.at(-1), { name } = last, first = bare(last.args?.[0]), option = (of, key) => { of = bare(of); const p = of && ts.isObjectLiteralExpression(of) ? of.properties.find((x) => keyOf(x) === key) : null; return p && ts.isPropertyAssignment(p) ? p.initializer : null; };
   if (!last.args) return;
@@ -55,7 +56,9 @@ function clientDoes(node, chain, out) {
   if (/^uploadBytes(?:Resumable)?$/.test(name)) out.add("does upload files");
   if (name === "setItem" && chain.at(-2)?.name === "localStorage" && textOf(first)) out.add(`keep ${tableSaid(textOf(first))}`);
   // fetch("/api/x", { method: "POST" }), axios.post("/api/x"): what is sent, never what is only read
-  const sends = /^(?:post|put|patch|delete)$/i.test(name) && chain.length > 1 ? name : ASKS.test(name) || /^(?:apiRequest|apiFetch)$/.test(name) ? textOf(option(last.args[1], "method")) : null;
+  // app.delete("/notes/:id", async (c) => …) is what answers there
+  const answers = last.args.length > 1 && isFn(bare(last.args.at(-1)));
+  const sends = answers ? null : /^(?:post|put|patch|delete)$/i.test(name) && chain.length > 1 ? name : ASKS.test(name) || /^(?:apiRequest|apiFetch)$/.test(name) ? textOf(option(last.args[1], "method")) : null;
   const spelled = (of) => (of && ts.isTemplateExpression(of) ? (/^$|^https?:\/\/localhost:\d*$/.test(of.head.text) && based(of) ? of.templateSpans[0].literal.text + of.templateSpans.slice(1).map((span) => `…${span.literal.text}`).join("") : of.head.text + of.templateSpans.map((span) => `…${span.literal.text}`).join("")) : textOf(of)), to = /^\/(?!\/)[\w\-/.…]*/.exec(spelled(first) ?? "")?.[0];
   // useChat({ api: "/api/chat" }), useCompletion(…): what is written is sent there
   const chats = /^use(?:Chat|Completion|Object)$/.test(name) ? option(first, "api") : null, at2 = chats && spelled(bare(chats));
@@ -101,7 +104,7 @@ function asksAlone(node, out) {
   out.add(`check ${[tableSaid(of), ...words.map(tableSaid)].join(" ")}`);
 }
 // The names a part of the code goes on for, where that part does something
-const AI_FROM = /from\s+["'](?:ai|openai|replicate|groq-sdk|@?langchain[\w/-]*|@ai-sdk\/[\w-]+|@anthropic-ai\/[\w-]+|@google\/[\w-]+)/;
+const AI_FROM = /from\s+["'](?:ai|openai|genkit|@genkit-ai\/[\w-]+|replicate|groq-sdk|@?langchain[\w/-]*|@ai-sdk\/[\w-]+|@anthropic-ai\/[\w-]+|@google\/[\w-]+)/;
 function gatedBy(node, out) {
   // const list = isMember && user ? await get() : null: asked so, and no claim
   const picks = ts.isConditionalExpression(node), then = picks ? node.whenTrue : node.thenStatement, put = (fact) => out.add(picks ? `unsaid ${fact}` : fact);
@@ -121,7 +124,7 @@ function worksOut(node, out) {
   const sign = { [ts.SyntaxKind.AsteriskToken]: "×", [ts.SyntaxKind.SlashToken]: "÷", [ts.SyntaxKind.MinusToken]: "−", [ts.SyntaxKind.PlusToken]: "+" }[node.operatorToken?.kind];
   if (!sign || (node.parent && ts.isBinaryExpression(node.parent))) return;
   const side = (n) => { n = bare(n); if (ts.isBinaryExpression(n) && /^[+-]$/.test(n.operatorToken.getText()) && ts.isNumericLiteral(bare(n.right))) { const of = side(n.left); return of && `(${of} ${n.operatorToken.getText() === "+" ? "+" : "−"} ${bare(n.right).text})`; } return ts.isNumericLiteral(n) ? n.text : ts.isIdentifier(n) || ts.isPropertyAccessExpression(n) ? tableSaid(nameOf(n)) : null; }, [a, b] = [side(node.left), side(node.right)];
-  if (!a || !b || ![a, b].some((x) => SUMS.test(x)) || [a, b].some((x) => /\b(?:index|width|height|size|length|page|ms)\b/.test(x)) || (sign === "+" && [a, b].some((x) => !SUMS.test(x))) || (/^[×÷]$/.test(sign) && [a, b].includes("100") && [a, b].some((x) => /amount|price|total|cost/.test(x)))) return;
+  if (!a || !b || a === b || ![a, b].some((x) => SUMS.test(x)) || [a, b].some((x) => /\b(?:index|width|height|size|length|page|ms)\b/.test(x)) || (sign === "+" && [a, b].some((x) => !SUMS.test(x))) || (/^[×÷]$/.test(sign) && [a, b].includes("100") && [a, b].some((x) => /amount|price|total|cost/.test(x)))) return;
   out.add(`math ${a} ${sign} ${b}`);
 }
 // items.filter((x) => x.format === format), of a choice held in state
@@ -171,6 +174,8 @@ const COOKIE = { httpOnly: ["hidden from scripts", "readable by scripts"], secur
 function cookieIn(node, out) {
   if (!/^(?:set|cookie|setCookie)$/.test(nameOf(node.expression)) || node.arguments.length > 4) return;
   const given = node.arguments.map((arg) => bare(arg)).filter((arg) => ts.isObjectLiteralExpression(arg)).at(-1), props = new Map((given?.properties ?? []).filter(ts.isPropertyAssignment).map((p) => [keyOf(p), bare(p.initializer)]));
+  // Cookies.set(headers, KEY, token): a helper of the app's own may set how
+  if (!given && node.arguments.length > 2 && ts.isPropertyAccessExpression(node.expression) && /cookie/i.test(node.expression.expression.getText())) out.add("unsaid cookie");
   if (![...props.keys()].some((k) => /^(?:httpOnly|sameSite)$/.test(k))) return;
   const name = textOf(node.arguments[0]) ?? textOf(props.get("name")), of = name ? `“${name}”` : "it sets";
   for (const [key, [yes, no]] of Object.entries(COOKIE)) { const v = props.get(key); if (v) { if (v.kind === ts.SyntaxKind.TrueKeyword) out.add(`cookie ${of}\t${yes}`); else if (v.kind === ts.SyntaxKind.FalseKeyword) out.add(`cookie ${of}\t${no}`); } }
@@ -178,8 +183,91 @@ function cookieIn(node, out) {
   if (same) out.add(`cookie ${of}\t${{ strict: "never sent from other sites", lax: "sent from other sites only by a link", none: "sent from other sites" }[same] ?? same}`);
 }
 
+// xs.sort((a, b) => b.price - a.price), sortBy(xs, "name"), .sort({ date: -1 }):
+// what a list is put in order by, and which end comes first
+function sorts(node, out) {
+  const name = nameOf(node.expression), on = ts.isPropertyAccessExpression(node.expression), args = node.arguments;
+  if (!/^(?:sort|toSorted|sortBy|orderBy)$/.test(name) || (/^(?:sort|toSorted)$/.test(name) && !on)) return;
+  const put = (field, down) => out.add(`sort ${tableSaid(field)}\t${down ? "down" : "up"}`), unread = () => out.add("unsaid sort");
+  // _.sortBy(xs, "name"), orderBy(xs, ["date"], ["desc"]), chain(xs).sortBy("name")
+  if (name === "sortBy" || name === "orderBy") {
+    const at = args.findIndex((arg) => { arg = bare(arg); return textOf(arg) || (ts.isArrayLiteralExpression(arg) && arg.elements.length && arg.elements.every(textOf)) || (ts.isArrowFunction(arg) && ts.isPropertyAccessExpression(bare(arg.body))); });
+    // One of a database's own is its query's to say
+    if (at < 0 || dataOf(node)) return unread();
+    const all = (arg) => { arg = bare(arg); return !arg ? [] : ts.isArrayLiteralExpression(arg) ? arg.elements.map(textOf) : ts.isArrowFunction(arg) ? [nameOf(bare(arg.body))] : [textOf(arg)]; }, ways = name === "orderBy" ? all(args[at + 1]) : [];
+    if (ways.some((way) => way === null)) return unread();
+    const [field] = all(args[at]);
+    return field ? put(field, /^desc/i.test(ways[0] ?? "")) : unread();
+  }
+  const by = bare(args[0]);
+  if (!by) return;
+  if (ts.isObjectLiteralExpression(by)) {
+    if (dataOf(node)) return;
+    for (const p of by.properties) { const way = ts.isPropertyAssignment(p) ? bare(p.initializer).getText().replace(/["']/g, "") : null; if (keyOf(p) && /^(?:-?1|asc(?:ending)?|desc(?:ending)?)$/i.test(way ?? "")) put(keyOf(p), /^(?:-1|desc)/i.test(way)); else unread(); }
+    return;
+  }
+  if (!(ts.isArrowFunction(by) || ts.isFunctionExpression(by)) || by.parameters.length !== 2) return unread();
+  const [one, two] = by.parameters.map((p) => p.name.getText()), locals = new Map(), found = [];
+  // The field of one of the two that some code reads, by its own name
+  const fieldOf = (n, of) => { let got = null; (function walk(m) { if (got) return; if (ts.isIdentifier(m) && locals.has(m.text) && !(ts.isPropertyAccessExpression(m.parent) && m.parent.name === m)) { walk(locals.get(m.text)); return; } if (ts.isPropertyAccessExpression(m)) { let root = m, path = []; while (ts.isPropertyAccessExpression(root)) { path.unshift(root.name.text); root = bare(root.expression); } if (ts.isIdentifier(root) && root.text === of) { got = ts.isCallExpression(m.parent) && m.parent.expression === m ? path.slice(0, -1).at(-1) : path.at(-1); return; } } ts.forEachChild(m, walk); })(n); return got; };
+  // Up where the first of the two stands first
+  const held = (x, y, flip = false) => { const [a, b, c, d] = [fieldOf(x, one), fieldOf(y, two), fieldOf(x, two), fieldOf(y, one)]; if (a && a === b && !c && !d) return found.push([a, flip]); if (c && c === d && !a && !b) return found.push([c, !flip]); return found.push(null); };
+  (function read(n) {
+    n = bare(n);
+    if (!n) return found.push(null);
+    if (ts.isBlock(n)) {
+      const last = n.statements.at(-1), rest = n.statements.slice(0, -1);
+      for (const s of rest) if (ts.isVariableStatement(s)) for (const d of s.declarationList.declarations) if (ts.isIdentifier(d.name) && d.initializer) locals.set(d.name.text, d.initializer);
+      const tests = rest.filter((s) => !ts.isVariableStatement(s));
+      // if (a.x < b.x) return -1; if (a.x > b.x) return 1; return 0
+      if (tests.length) { const [first] = tests, then = ts.isIfStatement(first) ? (ts.isBlock(first.thenStatement) ? first.thenStatement.statements[0] : first.thenStatement) : null; if (tests.length > 2 || !then || !ts.isReturnStatement(then) || !then.expression) return found.push(null); return compared(first.expression, then.expression); }
+      return last && ts.isReturnStatement(last) ? read(last.expression) : found.push(null);
+    }
+    // a.order - b.order || a.name.localeCompare(b.name): by the first before all
+    if (ts.isBinaryExpression(n) && /^(?:\|\||\?\?)$/.test(n.operatorToken.getText())) return read(n.left);
+    if (ts.isPrefixUnaryExpression(n) && n.operator === ts.SyntaxKind.MinusToken) { read(n.operand); const last = found.at(-1); if (last) last[1] = !last[1]; return; }
+    if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.MinusToken) return held(n.left, n.right);
+    if (ts.isConditionalExpression(n)) return compared(n.condition, n.whenTrue);
+    if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && /^(?:localeCompare|diff|compare|compareTo)$/.test(n.expression.name.text)) return n.arguments.length > 1 && n.expression.name.text === "compare" ? held(n.arguments[0], n.arguments[1]) : held(n.expression.expression, n.arguments[0]);
+    if (ts.isCallExpression(n) && /^compare(?:Asc|Desc)$/.test(nameOf(n.expression)) && n.arguments.length === 2) return held(n.arguments[0], n.arguments[1], nameOf(n.expression) === "compareDesc");
+    found.push(null);
+  })(by.body);
+  function compared(test, then) {
+    test = bare(test); const way = bare(then).getText().replace(/\s/g, ""), sign = ts.isBinaryExpression(test) ? test.operatorToken.getText() : "";
+    if (!/^[<>]=?$/.test(sign) || !/^-?1$/.test(way)) return found.push(null);
+    return held(test.left, test.right, sign.startsWith("<") !== (way === "-1"));
+  }
+  if (found.length === 1 && found[0]) put(...found[0]); else unread();
+}
+// { _page: page, _limit: 10 }, .skip(…).take(…), .range(from, to), useInfiniteQuery
+const PAGED = "paged yes";
+function paged(node, out) {
+  if (ts.isObjectLiteralExpression(node)) { const keys = node.properties.map((p) => keyOf(p) ?? "").filter(Boolean); if (keys.some((k) => /^(?:_?page|page(?:Number|Index|Param)|skip|offset|cursor|pageToken)$/i.test(k)) && keys.some((k) => /^(?:_?limit|_?per_?page|page_?size|take|size)$/i.test(k)) && ts.isCallExpression(node.parent)) out.add(PAGED); return; }
+  const name = nameOf(node.expression);
+  if (/^use(?:Suspense)?InfiniteQuery$|^usePaginatedQuery$|^useSWRInfinite$/.test(name)) out.add(PAGED);
+  else if (ts.isPropertyAccessExpression(node.expression) && !(ts.isPropertyAccessExpression(node.parent) && ts.isCallExpression(node.parent.parent))) { const all = chainOf(node).filter((c) => c.args).map((c) => c.name); if ((all.includes("skip") || all.includes("offset")) && (all.includes("limit") || all.includes("take"))) out.add(PAGED); else if (all.includes("range") && all.includes("from") && all.includes("select")) out.add(PAGED); }
+}
+// updateTicket(id, { status: "closed" }): a value it always sends, told only
+// where the same call sent another
+function gives(node, out) {
+  const name = nameOf(node.expression);
+  if (!/^(?:update|mutate|save|submit|post|put|patch|edit|change|send|create|add)/i.test(name) || dataOf(node)) return;
+  for (const arg of node.arguments) { const of = bare(arg); if (of && ts.isObjectLiteralExpression(of)) for (const p of of.properties) { const value = ts.isPropertyAssignment(p) ? textOf(p.initializer) : null; if (value && keyOf(p) && /^[\w -]{2,30}$/.test(value) && !/^(?:method|class|className|variant|title|description|message|label|name|id|key|url|path|type)$/i.test(keyOf(p))) out.add(`gives ${name}.${tableSaid(keyOf(p))}\t${value}`); } }
+}
+
 // useMutation(api.documents.create), trpc.folders.update.useMutation(): what
 // the app's own server is asked to do, by the name it has there
+// z.object({ amount: z.number() }), yup.object(…): what is checked of what is
+// given. A schema written elsewhere may check any of it
+function checks(node, out) {
+  if (ts.isIdentifier(node)) { if (/[a-z]Schema$|^schema$/.test(node.text) && ts.isImportSpecifier(node.parent) && !node.parent.isTypeOnly && !node.parent.parent.parent.isTypeOnly) out.add("unsaid checks"); return; }
+  if (!/^(?:strict|loose)?[oO]bject$/.test(nameOf(node.expression)) || !ts.isPropertyAccessExpression(node.expression) || !/^(?:z|zod|yup|Yup|v|t)$/.test(node.expression.expression.getText())) return;
+  for (let up = node.parent; up; up = up.parent) { if (ts.isCallExpression(up) && /^(?:object|output|returns|array)$/.test(nameOf(up.expression))) return; if (ts.isPropertyAssignment(up) && /^output(?:Schema)?$/.test(keyOf(up) ?? "")) return; if (ts.isVariableDeclaration(up) && /(?:Output|Response|Result)(?:Schema)?$/.test(up.name.getText())) return; }
+  // The shape an AI model is asked for or to answer in
+  if (AI_FROM.test(node.getSourceFile().text)) { out.add("unsaid checks"); return; }
+  const given = bare(node.arguments[0]);
+  if (given && ts.isObjectLiteralExpression(given)) for (const p of given.properties) if (keyOf(p)) out.add(`checks ${tableSaid(keyOf(p))}`); else out.add("unsaid checks");
+}
 const TAKES_ONE = /^(?:create|update|delete|remove|add|archive|restore|save|send|publish|unpublish|invite|cancel|edit|rename|duplicate|move|reorder|submit|approve|reject|join|leave|follow|unfollow|like|unlike)$/;
 function mutates(node, chain) {
   const last = chain.at(-1), given = bare(last.args?.[0]), from = last.name !== "useMutation" ? null : chain.length > 2 ? chain.slice(1, -1) : given ? chainOf(given).filter((c) => c.name !== "mutationOptions").slice(1) : null;
@@ -187,14 +275,18 @@ function mutates(node, chain) {
   const [router, verb] = [from.at(-2)?.name, from.at(-1).name], words = tableSaid(verb);
   return / /.test(words) ? words : router && TAKES_ONE.test(verb) ? `${words} ${tableSaid(router)}` : `run “${from.map((c) => tableSaid(c.name)).join(", ")}” on the server`;
 }
-// const X_URL = "https://x.com/me", at the top of the file
+// const X_URL = "https://x.com/me", at the top of the file or of the part it is in
 function writtenAt(node) {
+  for (let up = node.parent; up; up = up.parent) if (ts.isBlock(up)) for (const s of up.statements) if (ts.isVariableStatement(s) && s.declarationList.flags & ts.NodeFlags.Const) for (const d of s.declarationList.declarations) if (ts.isIdentifier(d.name) && d.name.text === node.text) return d.initializer && (textOf(d.initializer) || ts.isConditionalExpression(bare(d.initializer))) ? d.initializer : null;
   for (const s of node.getSourceFile().statements) if (ts.isVariableStatement(s) && s.declarationList.flags & ts.NodeFlags.Const) for (const d of s.declarationList.declarations) if (ts.isIdentifier(d.name) && d.name.text === node.text && d.initializer && textOf(d.initializer)) return d.initializer;
   return null;
 }
 // href="/stats", and { label: "Stats", href: "/stats" } of a menu
 function linked(node, out) {
-  const put = (value) => { value = bare(value); if (value && ts.isIdentifier(value)) value = writtenAt(value) ?? value; const text = textOf(value), to = /^\/(?!\/)[\w\-/]{2,}$/.test(text ?? "") && !/\.\w{2,4}$/.test(text) ? text : hostIn(value); if (to) out.add(`link ${to}`); };
+  const put = (value) => { value = bare(value); if (value && ts.isIdentifier(value)) value = bare(writtenAt(value) ?? value);
+    // href={user ? "/projects" : "/login"}: both of them
+    if (value && ts.isConditionalExpression(value)) { put(value.whenTrue); put(value.whenFalse); return; }
+    const text = textOf(value), to = /^\/(?!\/)[\w\-/]{2,}$/.test(text ?? "") && !/\.\w{2,4}$/.test(text) ? text : hostIn(value); if (to) out.add(`link ${to}`); };
   if (ts.isJsxAttribute(node) && /^(?:href|to)$/.test(node.name.getText()) && node.initializer && !/^(?:link|Navigate|Redirect)$/.test(node.parent.parent.tagName.getText())) put(ts.isJsxExpression(node.initializer) ? node.initializer.expression : node.initializer);
   if (ts.isObjectLiteralExpression(node)) { const at = (re) => node.properties.find((p) => ts.isPropertyAssignment(p) && re.test(keyOf(p) ?? "")); if (at(/^(?:label|title|name|text)$/) && at(/^(?:href|to|url)$/)) put(at(/^(?:href|to|url)$/).initializer); }
   // <fetcher.Form method="post" action="/api/elements">
@@ -258,9 +350,11 @@ function allIn(root, skip, out) {
     needsOf(node, out);
     linked(node, out);
     controlsIn(node, out);
+    if (ts.isIdentifier(node) || ts.isCallExpression(node)) checks(node, out);
     if (ts.isExpressionStatement(node)) asksAlone(node, out);
     if (ts.isBinaryExpression(node)) worksOut(node, out);
-    if (ts.isCallExpression(node)) { narrows(node, out); picks(node, out); cookieIn(node, out); for (const f of savedDoc(node)) out.add(f); }
+    if (ts.isObjectLiteralExpression(node) || ts.isCallExpression(node)) paged(node, out);
+    if (ts.isCallExpression(node)) { narrows(node, out); picks(node, out); sorts(node, out); gives(node, out); cookieIn(node, out); for (const f of savedDoc(node)) out.add(f); }
     // Resend({ from }), one of the ways to sign in: it sends the link itself
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && /^(?:Resend|Email|EmailProvider|Nodemailer|Sendgrid|Postmark|Mailgun)$/.test(node.expression.text) && /from\s+["'](?:next-auth|@auth)\//.test(node.getSourceFile().text)) out.add("does send an email");
     // Read by the package itself
@@ -290,6 +384,8 @@ function allIn(root, skip, out) {
       const has = (key) => { const p = node.attributes.properties.find((x) => ts.isJsxAttribute(x) && x.name.getText() === key)?.initializer; return p ? textOf(ts.isJsxExpression(p) ? p.expression : p) : null; }, takes = has("accept");
       if (has("type") === "file") out.add(`does take ${/^image\//.test(takes ?? "") ? "a picture" : /^video\//.test(takes ?? "") ? "a video" : "a file"}`);
       else if (/^[a-z][\w-]*$/i.test(has("name") ?? "")) out.add(`field ${tableSaid(has("name"))}`);
+      // name={`phone-${i}`}: as many of them as there are
+      else { const many = /^\s*name=\{`([a-z]\w*)[-_.[]*\$\{/im.exec(node.attributes.getText()); if (many) out.add(`unsaid field ${tableSaid(many[1])}`); }
     } else if (ts.isJsxAttribute(node) && node.name.getText() === "name" && node.initializer) {
       // A field of the app's own making: the same one, drawn by a part
       const of = textOf(ts.isJsxExpression(node.initializer) ? node.initializer.expression : node.initializer);
@@ -349,7 +445,7 @@ export function stillWritten(fact, written) {
   const at = fact.indexOf(" "), kind = fact.slice(0, at), what = fact.slice(at + 1);
   if (kind === "link") return [...written].some((text) => text === what || text.includes(`//${what}`) || (what.startsWith("/") && text.startsWith(`${what}?`)));
   if (kind === "answer" || kind === "stop" || kind === "send" || kind === "hear") return written.has(what) || (kind === "stop" && [...written].some((text) => text.length > 12 && text.endsWith("…") && what.startsWith(text.slice(0, -1))));
-  if (["does", "open", "guard", "look", "query", "need", "call", "keep", "check", "bar", "header", "env", "math", "filter", "search", "cookie", "method", "field", "apart", "model", "takes", "gate", "pick", "press", "fill", "cut", "leads", "with"].includes(kind)) return false;
+  if (["does", "open", "guard", "look", "query", "need", "call", "keep", "check", "bar", "header", "env", "math", "filter", "search", "cookie", "method", "field", "apart", "model", "takes", "gate", "pick", "press", "fill", "cut", "leads", "with", "sort", "gives", "paged", "checks"].includes(kind)) return false;
   return [...written].some((text) => (kind === "ask" ? text.toLowerCase().includes(what) : tableSaid(text) === what));
 }
 
@@ -405,6 +501,14 @@ export function factsSaid({ state, gains = [], losses = [] }) {
     lately = given.length ? `now takes ${few(given)}` : null;
     // Where it does what it did, and only for some now
     if (!more && !less && gates.length) other.push(`does part of it only when ${and(gates)}${open.length ? `, not when ${and(open)}` : ""}`); else if (!more && !less && open.length) other.push(`does part of it whether or not ${and(open)}`);
+    const [order, had0] = bareOf("sort").map((all) => and((all.length > 3 ? all.slice(0, 3) : all).map(sortSaid)));
+    if (order) other.push(`now sorts by ${order}${had0 ? `, not by ${had0}` : ""}`); else if (had0) other.push(`no longer sorts by ${had0}`);
+    const gave = new Map(bareOf("gives")[1].map((f) => f.split("\t")));
+    for (const f of bareOf("gives")[0]) { const [of, value] = f.split("\t"), key = of.slice(of.indexOf(".") + 1); if (gave.has(of)) other.unshift(`now sends “${key}” as “${value}”, not “${gave.get(of)}”`); }
+    const [checked, loose] = only("checks");
+    if (checked.length) other.unshift(`now checks ${few(checked)} before it goes on`); else if (loose.length) other.unshift(`no longer checks ${few(loose)}`);
+    const [pages, whole] = bareOf("paged");
+    if (pages.length) other.push("now loads a page at a time"); else if (whole.length) other.push("no longer loads a page at a time");
     if (takes.length) other.push(`now takes ${plain(takes)} requests`); if (took.length) other.push(`no longer takes ${plain(took)} requests`);
     const [leads, led] = [gains, losses].map((facts) => facts.filter((f) => f.startsWith("link ")).map((f) => f.slice(5)).sort());
     if (leads.length) other.push(`now links to ${few(leads)}`); if (led.length) other.push(`no longer links to ${few(led)}`);
@@ -446,6 +550,8 @@ export function factsSaid({ state, gains = [], losses = [] }) {
   // A check that had let everyone in: what it leaves open is no news, but
   // that it now asks everywhere else is
   const apart = gains.filter((f) => f.startsWith("apart ")).map((f) => f.slice(6));
+  const out = state === "new" ? gains.filter((f) => f.startsWith("link ")).map((f) => f.slice(5)) : [];
+  if (out.length) other.push(`links to ${and(out.length > 3 ? [...out.slice(0, 2), `${out.length - 2} more`] : out)}`);
   if (apart.length) other.unshift(`${state === "new" ? "asks" : "now asks"} people to sign in first${apart.some(Boolean) ? ", except at " : ""}${and(apart.length > 4 ? [...apart.slice(0, 3), `${apart.length - 3} more`] : apart)}`);
   // A setting it reads is said where nothing says more of it
   const [envs, unread] = only("env");

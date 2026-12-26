@@ -458,7 +458,7 @@ test("the code behind a page: an API route, an edge function or a table its own 
   await app.commit("Log every request", "2026-12-05T10:00:00Z");
 
   const { pages, behind } = await readChanges(await scanRepository(app.root));
-  assert.deepEqual(behind.get("/"), { at: "2026-12-01T10:00:00.000Z", file: "server/db.ts", files: 1, commit: behind.get("/").commit, subject: "Cache the post list", by: "Sam Lee", through: { kind: "api", name: "/posts" } },
+  assert.deepEqual(behind.get("/"), { at: "2026-12-01T10:00:00.000Z", file: "server/db.ts", files: 1, commit: behind.get("/").commit, subject: "Cache the post list", by: "Sam Lee", through: { kind: "api", name: "/api/posts" } },
     "a router mounted under /api still answers /api/posts; the file it alone imports is its own");
   assert.equal(behind.get("/pricing").by, "Claude Code");
   assert.deepEqual(behind.get("/pricing").through, { kind: "function", name: "get-plans" });

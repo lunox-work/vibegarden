@@ -259,7 +259,7 @@ test("a Convex function is said by its name and file, with what it reads and sav
 test("what a list is sorted by is said in its order, and a link's address may have a name", () => {
   const list = (order) => `export async function GET() { const { data } = await supabase.from("tasks").select("id")${order}; return Response.json(data); }\n`;
   const [line] = backendLines({ files: [{ file: "app/api/tasks/route.ts", before: list(`.order("name")`), after: list(`.order("position").order("created_at")`) }] });
-  assert.match(factsSaid(line), /now sorts tasks by “position”, lowest first, then “created at”, oldest first/);
+  assert.match(factsSaid(line), /now sorts tasks by “position”, then “created at”, oldest first/);
   const foot = (link) => `const X_URL = "https://x.com/me";\nexport function Footer() { return <footer>${link}</footer>; }\n`;
   assert.deepEqual(backendLines({ files: [{ file: "src/Footer.tsx", before: foot("Hi"), after: foot("<a href={X_URL}>X</a>") }] }).flatMap((l) => l.gains), ["link x.com"]);
 });

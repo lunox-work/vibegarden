@@ -12,9 +12,9 @@ import { addressOf } from "./behind.mjs";
 import { accessLines } from "./change-access.mjs";
 import { controlsInMarkup, sameControl } from "./change-controls.mjs";
 import { factsIn, factsSaid } from "./change-facts.mjs";
-import { definedLines } from "./change-schema.mjs";
+import { definedLines, DOCUMENTS } from "./change-schema.mjs";
 import { hidden, hiddenSettings } from "./change-secrets.mjs";
-import { DRIZZLE, keysIn, unitsIn } from "./code-reach.mjs";
+import { DRIZZLE, keysIn, linkIn, unitsIn } from "./code-reach.mjs";
 import { COMPONENT, scriptAt } from "./last-change.mjs";
 import { draws, hasJsx, parseCode } from "./parse-code.mjs";
 import { isSource } from "./source-files.mjs";
@@ -88,7 +88,7 @@ function piecesOf(node, taken = null, values = null, fixed = null) {
     out.push("})");
   };
   function walk(n) {
-    if (taken?.has(n)) { out.push("#"); return; }
+    if (taken?.has(n)) { if (!(ts.isMethodDeclaration(n) && ts.isClassDeclaration(n.parent))) out.push("#"); return; }
     // What is only written to the log
     if (isLog(n)) return;
     // void start(): said not to be waited for, and not waited for before
@@ -97,6 +97,9 @@ function piecesOf(node, taken = null, values = null, fixed = null) {
     if (ts.isFunctionDeclaration(n) && n.name && n.body) { made(locals.get(n.name.text)?.trim() ?? n.name.text, n, n); return; }
     if (ts.isVariableStatement(n) && n.declarationList.declarations.length === 1 && ts.isIdentifier(n.declarationList.declarations[0].name) && isMade(n.declarationList.declarations[0].initializer) && !taken?.has(n.declarationList.declarations[0].initializer)) { const { name, initializer } = n.declarationList.declarations[0]; made(locals.get(name.text)?.trim() ?? name.text, n, initializer); return; }
     if (isMade(n)) { body(n); return; }
+    // A route of a chain is told by itself, and the chain without it
+    const rest = linkIn(n, taken);
+    if (rest) { walk(rest); return; }
     if (ts.isShorthandPropertyAssignment(n) && once.has(n.name.text)) { out.push(`${ts.SyntaxKind.PropertyAssignment}(`, `${n.name.text} `); walk(once.get(n.name.text).initializer); out.push(")"); return; }
     if (ts.isShorthandPropertyAssignment(n)) { out.push(`${ts.SyntaxKind.PropertyAssignment}(`, `${n.name.text} `, locals.get(n.name.text) ?? `${n.name.text} `, ")"); return; }
     if (ts.isBindingElement(n) && !n.propertyName && !n.dotDotDotToken && ts.isObjectBindingPattern(n.parent) && ts.isIdentifier(n.name)) { out.push(`${n.kind}(`, `${n.name.text} `, locals.get(n.name.text) ?? `${n.name.text} `); if (n.initializer) walk(n.initializer); out.push(")"); return; }
@@ -155,10 +158,10 @@ function partsOf(file, text, called = null) {
   const out = new Map(), source = parseCode(text, JSX.test(file) || hasJsx(file));
   // pieces, values: what it is said in, for the one value that is another
   const fixed = fixedIn(source);
-  const add = (name, node, skip = null) => {
+  const add = (name, node, skip = null, route = false) => {
     const values = new Map(), pieces = piecesOf(node, skip, values, fixed).map((piece) => calledNow(piece, called)), said = pieces.join(""), old = out.get(name);
     if (old) { old.said += ` ${said}`; for (const [at, of] of values) old.values.set(old.pieces.length + at, of); old.pieces.push(...pieces); }
-    else out.set(name, { said, pieces, values, from: node.getStart(source), to: node.getEnd(), facts: () => factsIn(node, skip) });
+    else out.set(name, { said, pieces, values, from: (route && ts.isCallExpression(node) ? node.expression.name : node).getStart(source), to: node.getEnd(), facts: () => factsIn(node, skip) });
   };
   // const mailer = require("nodemailer"), brought in the older way
   const required = (node) => ts.isVariableStatement(node) && node.declarationList.declarations.every((d) => d.initializer && /^require\(\s*["'][^"']+["']\s*\)$/.test(d.initializer.getText(source)));
@@ -169,7 +172,7 @@ function partsOf(file, text, called = null) {
     // Told where it is used
     if (unit.names.length === 1 && fixed.has(unit.names[0])) continue;
     const as = unit.names.map((name) => called?.get(name) ?? name);
-    add(as[0] ?? "(loaded)", unit.node, unit.skip);
+    add(as[0] ?? "(loaded)", unit.node, unit.skip, unit.route);
     for (const name of as.slice(1)) out.set(name, out.get(as[0]));
   }
   // In any order, and by the file's name: where it is kept is no news
@@ -428,7 +431,8 @@ export function toldBy(rules, file) {
   const about = (re) => its.some((rule) => re.test(rule.name)), to = new Set(its.filter((rule) => rule.name.endsWith(" leads to")).flatMap((rule) => [rule.before, rule.after]));
   const asks = about(/ sign-in$/), who = about(/ (?:lets in|role checked)$/);
   const sends = new Set(its.concat(rules.filter((rule) => rule.file === file && rule.name.endsWith(" asks"))).filter((rule) => rule.name.endsWith(" asks")).flatMap((rule) => [rule.before, rule.after]));
-  return (fact) => (/^(?:does|call) send to \//.test(fact) && sends.has(fact.slice(fact.indexOf("/")))) || (fact.startsWith("env ") && rules.some((rule) => /^App settings? /.test(rule.name) && rule.name.includes(fact.slice(4)))) || (asks && /^(?:answer 401$|stop .*(?:unauth|sign(?:ed)?.?in|log(?:ged)?.?in)|send \/(?:[\w-]+\/)*(?:log-?in|sign-?in|auth)\b)/i.test(fact)) || (who && /^(?:answer 40[13]$|stop .*(?:forbidden|unauth|not allowed|permission|admin|owner))/i.test(fact)) || (fact.startsWith("send ") && to.has(fact.slice(5))) || (fact.startsWith("link ") && [...to].some((at) => at && (at === fact.slice(5) || at.startsWith(`${fact.slice(5)}?`) || at.includes(`//${fact.slice(5)}`))));
+  const ordered = rules.some((rule) => rule.file === file && / sorted by$/.test(rule.name));
+  return (fact) => (ordered && fact.startsWith("sort ")) || (/^(?:does|call) send to \//.test(fact) && sends.has(fact.slice(fact.indexOf("/")))) || (fact.startsWith("env ") && rules.some((rule) => /^App settings? /.test(rule.name) && rule.name.includes(fact.slice(4)))) || (asks && /^(?:answer 401$|stop .*(?:unauth|sign(?:ed)?.?in|log(?:ged)?.?in)|send \/(?:[\w-]+\/)*(?:log-?in|sign-?in|auth)\b)/i.test(fact)) || (who && /^(?:answer 40[13]$|stop .*(?:forbidden|unauth|not allowed|permission|admin|owner))/i.test(fact)) || (fact.startsWith("send ") && to.has(fact.slice(5))) || (fact.startsWith("link ") && [...to].some((at) => at && (at === fact.slice(5) || at.startsWith(`${fact.slice(5)}?`) || at.includes(`//${fact.slice(5)}`))));
 }
 // What stops somebody may be said in words only one version writes out:
 // throw new Error(t("full")) where it was "Full"
@@ -457,6 +461,15 @@ export const sureOf = (fact, without, having) => {
   if (asked && without.has(`unsaid ${asked}`)) return false;
   if (/^query (?:delete|change)\|/.test(fact) && [...without].some((f) => f.split("|").slice(0, 2).join("|") === asked && setsOf(f) === setsOf(fact)) && [...without].some((f) => f.startsWith("query read|") && f.split("|")[1] === fact.split("|")[1]) !== [...having].some((f) => f.startsWith("query read|") && f.split("|")[1] === fact.split("|")[1])) return false;
   if (/^(?:takes|model|pick) /.test(fact) && without.has(`unsaid ${fact.slice(0, fact.indexOf(" "))}`)) return false;
+  // Put in order by the database before, or where it can't be read by what
+  if (fact.startsWith("sort ")) return !without.has("unsaid sort") && ![...without].some((f) => f.startsWith("query ") && f.split("|").some((part) => part.startsWith("order ") && part.includes(fact.slice(5))));
+  // Another value than the same call sent, and never one more
+  if (fact.startsWith("gives ")) { const head = fact.slice(0, fact.indexOf("\t") + 1), its = (all) => [...all].filter((f) => f.startsWith(head)).length; return its(without) === 1 && its(having) === 1; }
+  // The first check there is of what is given: one more field of a schema is
+  // its rule's to say
+  if (fact.startsWith("checks ")) return ![...without].some((f) => f.startsWith("checks ") || f === "unsaid checks");
+  // Narrowed or searched here, or by what is asked for it now
+  if (/^(?:filter|search) /.test(fact) && [...without].some((f) => /^(?:fill|paged) |^press [^\t]*(?:search|filter)/i.test(f) && !having.has(f))) return false;
   if (!fact.startsWith("stop ")) return true;
   const words = plainly(fact.slice(5));
   if (without.has("unsaid stop") && !having.has("unsaid stop")) return false;
@@ -661,7 +674,7 @@ export function backendLines({ files, rules = [], migrated = false, called = nul
     if (jsx) {
       if (after === null) continue;
       // What somebody can newly do on it, or no longer, whichever file asks
-      const can = (of, text) => new Set([...of ?? [], ...(COMPONENT.test(file) && text ? controlsInMarkup(text) : [])].filter((f) => before !== null ? !/^(?:need|send|hear) /.test(f) : /^(?:does|call|keep|add|change|save|delete|press|fill) /.test(f))), [had, has] = [can(a?.facts, before), can(b.facts, after)], gains = [...has].filter((f) => !had.has(f) && sureOf(f, had, has)), losses = [...had].filter((f) => !has.has(f) && sureOf(f, has, had));
+      const can = (of, text) => new Set([...of ?? [], ...(COMPONENT.test(file) && text ? controlsInMarkup(text) : [])].filter((f) => before !== null ? !/^(?:need|send|hear) /.test(f) : /^(?:does|call|keep|add|change|save|delete|press|fill) |^link [^/]/.test(f))), [had, has] = [can(a?.facts, before), can(b.facts, after)], gains = [...has].filter((f) => !had.has(f) && sureOf(f, had, has)), losses = [...had].filter((f) => !has.has(f) && sureOf(f, has, had));
       if (before === null) {
         if (gains.length && (!PAGE.test(file) || gains.some((f) => /^(?:does|call|add|change|save|delete) /.test(f)))) { const at = show([...b.units.keys()].filter((name) => name !== "(imports)")); if (at) line("part", null, { label: partSaid(file, b, gains), state, gains, losses, in: [...b.units.keys()].filter((name) => name !== "(imports)"), ...code(at) }); }
         continue;
@@ -768,6 +781,12 @@ export function backendLines({ files, rules = [], migrated = false, called = nul
     each("api", routes, (name) => name.slice(name.indexOf(" ") + 1));
     if (routes.length && routes.length === others.length) continue;
     // Drizzle's tables, where no migration of the change says what they do
+    // Mongoose's and Convex's, with what else their file does told after
+    if (DOCUMENTS.test(after ?? before) && before !== null) {
+      const { lines, rest } = definedLines(file, before, after);
+      for (const { at, ...of } of lines) line("schema", of.name, { ...of, plain: true, ...code(hunks.find((h) => ["a", "b"].some((side) => at[side] >= h[side][0] && at[side] < h[side][1])) ?? hunks[0]) });
+      if (lines.length && !rest) continue;
+    }
     if (DRIZZLE.test(after ?? before)) { if (!migrated) defined(); continue; }
     const text = (side, units) => names.map((name) => { const at = units?.get(name); return at ? side.slice(at.from, at.to) : ""; }).join("\n"), touched = `${text(before ?? "", a?.units)}\n${text(after ?? "", b?.units)}`;
     if (toldAll(hunk, more)) continue;

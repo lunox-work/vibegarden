@@ -645,6 +645,24 @@ function rulesIn(code, file) {
     const { name, text } = measured(words, value, null, words, ts.isBinaryExpression(bare(node.initializer)));
     add(node, `const ${node.name.text}`, name, text, "limit", { at: { here, node: node.initializer }, cut: String(value), named: true });
   }
+  // const GENDERS = ["Woman", "Man"] and [{ value: "ca", label: "Canada" }]:
+  // what somebody picks from, where each is written as it is read
+  function offered(node) {
+    const list = bare(node.initializer);
+    if (!ts.isIdentifier(node.name) || !(node.parent.flags & ts.NodeFlags.Const) || !list || !ts.isArrayLiteralExpression(list) || list.elements.length < 2 || list.elements.length > 400) return;
+    const name = wordsOf(node.name.text), plain = list.elements.every((e) => ts.isStringLiteralLike(e));
+    if (/\b(?:columns?|headers?|cols|tabs?|steps?|nav|menu|links?|routes?|stop ?words|domains|keywords|fonts|colou?rs|features|faqs?|testimonials|mocks?|demo|seeds?|prompts?|examples?|messages|cards|classes|keys)\b/.test(name)) return;
+    const all = list.elements.map((e) => {
+      e = bare(e);
+      if (ts.isStringLiteralLike(e)) return plain && !/\b(?:options?|choices|types?|categories|genders?|sizes|levels|roles|countries|languages|status(?:es)?|reasons|sources|topics|departments|years|ethnicities|majors|schools)\b/.test(name) ? null : e.text;
+      if (!ts.isObjectLiteralExpression(e)) return null;
+      const of = (re) => { const p = e.properties.find((x) => ts.isPropertyAssignment(x) && re.test(x.name.getText(here.source).replace(/["']/g, ""))); return p ? code.valueOf(here, p.initializer)?.value : null; };
+      return typeof of(/^(?:value|code)$/) === "string" ? of(/^(?:label|name|title|text)$/) : null;
+    });
+    if (!all.every((v) => typeof v === "string" && v.trim() && v.length <= 80)) return;
+    const words = name.replace(/ (?:options?|choices|list|data|items|types?|values)$/, "").replace(/ies$/, "y").replace(/([^s])s$/, "$1");
+    add(node, `list ${node.name.text}`, `${words} choices`, all.join(", "), "field", { at: { here, node: list }, cut: [...all].sort().join("\n"), list: all });
+  }
   // const SHOW_BETA = false, where something is shown by it
   function flag(node) {
     const text = node.getText(here.source), name = ts.isIdentifier(node) ? node.text : node.name.text;
@@ -700,7 +718,7 @@ function rulesIn(code, file) {
   function wantedBy(node) {
     const names = new Set(), IDLE = /\b(?:loading|saving|pending|submitting|busy|deleting|sending|uploading|processing|fetching|creating|updating|disabled|mutating|in flight|working)\b/;
     let vague = false;
-    const name = (of) => { const words = wordsOf(of.replace(/\?\./g, ".").replace(/\.trim\(\)$|\.length$/g, "").replace(/^(?:form|values|formData|data|state)\./, "")).replace(/^(?:is|has) /, ""); if (IDLE.test(words)) return; if (/^(?:super )?(?:admin|owner|staff|moderator|editor)$/.test(words)) return; if (PAID.test(of.split(".").at(-1))) names.add("a paid plan"); else if (/^[a-z][a-z\d ]*$/.test(words) && !/\b(?:valid|ready|enabled|can|allowed|mounted|user|session|complete|changed|dirty|open)\b/.test(words)) names.add(words); else vague = true; };
+    const name = (of) => { const words = wordsOf(of.replace(/\?\./g, ".").replace(/\.trim\(\)$|\.length$/g, "").replace(/^(?:form|values|formData|data|state)\./, "")).replace(/^(?:is|has) /, ""); if (IDLE.test(words)) return; if (/(?:^| )valid$/.test(words) && !/^in/.test(words)) { names.add("the form is valid"); return; } if (/^(?:super )?(?:admin|owner|staff|moderator|editor)$/.test(words)) return; if (PAID.test(of.split(".").at(-1))) names.add("a paid plan"); else if (/^[a-z][a-z\d ]*$/.test(words) && !/\b(?:valid|ready|enabled|can|allowed|mounted|user|session|complete|changed|dirty|open)\b/.test(words)) names.add(words); else vague = true; };
     (function ask(n, no, depth) {
       n = bare(n);
       if (ts.isPrefixUnaryExpression(n) && n.operator === K.ExclamationToken) { ask(n.operand, !no, depth); return; }
@@ -959,11 +977,26 @@ function rulesIn(code, file) {
     return { name: name.replace(BYTES, ""), text: bytes ? inBytes(value) : number(value) };
   }
 
+  // Whether a file's own constant is only ever read as a type: typeof Row
+  const onlyTypes = new Map();
+  function typesAlone(name) {
+    if (!onlyTypes.has(name)) onlyTypes.set(name, (() => {
+      let typed = 0, used = 0;
+      (function walk(n) { if (ts.isIdentifier(n) && n.text === name && !ts.isVariableDeclaration(n.parent) && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n) && !ts.isTypeAliasDeclaration(n.parent) && !ts.isTypeReferenceNode(n.parent)) { if (ts.isTypeQueryNode(n.parent)) typed++; else used++; } ts.forEachChild(n, walk); })(here.source);
+      return typed > 0 && !used;
+    })());
+    return onlyTypes.get(name);
+  }
   // notes: z.string(), with no limit of its own: "none", for the version that
   // gives it one, whether it has to be given, and what it may be. The whole
   // chain is written there, so none is certain
   const HAS = { max: /^(?:max|lt|lte|length|negative|nonpositive)$/, min: /^(?:min|gt|gte|length|nonempty|positive|nonnegative)$/ };
   function schemaField(node) {
+    // const Row = z.object({ … }), used for its type alone: nobody is asked
+    let top = node; while (top.parent && !ts.isSourceFile(top.parent)) top = top.parent;
+    if (ts.isVariableStatement(top) && !top.modifiers?.length) { const name = top.declarationList.declarations[0].name; if (ts.isIdentifier(name) && typesAlone(name.text)) return; }
+    // .output(z.object({ … })): what it answers with, which nobody gives
+    for (let up = node.parent; up; up = up.parent) if ((ts.isCallExpression(up) && ts.isPropertyAccessExpression(up.expression) && /^(?:output|returns)$/.test(up.expression.name.text) && up.arguments.some((arg) => arg.pos <= node.pos && arg.end >= node.end)) || (ts.isPropertyAssignment(up) && up.name.getText(here.source) === "output") || (ts.isVariableDeclaration(up) && /(?:output|response|result)(?:_?schema)?$/i.test(up.name.getText(here.source)))) return;
     // z.object({ notes: noteText, ...shared }): fields asked for, written elsewhere
     const all = node.arguments[0] && bare(node.arguments[0]);
     if (/^(?:z|yup|Yup)\.(?:object|strictObject|looseObject)$|\.(?:extend|shape)$/.test(node.expression.getText(here.source)) && all && ts.isObjectLiteralExpression(all)) {
@@ -1211,7 +1244,7 @@ function rulesIn(code, file) {
     if (ts.isBinaryExpression(node) || ts.isConditionalExpression(node)) shownTo(node);
     if (ts.isPropertyAssignment(node) || ts.isCallExpression(node)) ownOnly(node);
     if (ts.isBinaryExpression(node)) { comparison(node); equality(node); assigned(node); faulted(node); }
-    else if (ts.isVariableDeclaration(node)) { starts(node); named(node); }
+    else if (ts.isVariableDeclaration(node)) { starts(node); named(node); offered(node); }
     else if (ts.isIfStatement(node)) held(node);
     else if (ts.isCallExpression(node)) { saysOf(node); listed(node); agrees(node); validator(node); schemaField(node); asksWho(node); registered(node); redirect(node); confirms(node); capped(node); says(node); matches(node); dropped(node); }
     else if (ts.isPrefixUnaryExpression(node) && node.operator === K.ExclamationToken) { signIn(node); mustGive(node); }
@@ -1389,6 +1422,12 @@ export function rulesReader(before, after) {
       // Where only the boundary moved, or it too, in words
       const worded = old?.op && rule?.op && old.over !== rule.over, text = (x) => (!x ? (rule ?? old).none ?? "none" : !worded && !x.worded ? x.value : { ">": `more than ${x.value}`, ">=": `${x.value} or more`, "<": `less than ${x.value}`, "<=": `${x.value} or less` }[x.op]);
       const one = { file, kind: said, name, before: text(old), after: text(rule) };
+      // Of a long list, what is another in it
+      if (old?.list && rule?.list && Math.max(old.list.length, rule.list.length) > 6) {
+        const few = (list, other, rest) => { const own = list.filter((v) => !other.includes(v)); return own.length ? `${own.length > 5 ? `${own.slice(0, 4).join(", ")} and ${own.length - 4} more` : own.join(", ")}` : rest; };
+        [one.before, one.after] = [few(old.list, rule.list, `${old.list.length} choices`), few(rule.list, old.list, `${rule.list.length} choices`)];
+        if (!old.list.some((v) => !rule.list.includes(v))) one.after = `${one.before} and ${one.after}`; else if (!rule.list.some((v) => !old.list.includes(v))) one.before = `${one.after} and ${one.before}`;
+      }
       if (one.before === one.after && rule?.other) one.after = rule.other;
       if (one.before === one.after && rule?.full && old?.full) { one.before = old.full; one.after = rule.full; }
       if (one.before === one.after) return;

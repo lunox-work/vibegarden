@@ -121,15 +121,17 @@ export function controlsInMarkup(text, out = new Set()) {
     if (to && /^\/(?!\/)[\w\-/]{2,}$/.test(to) && !/\.\w{2,4}$/.test(to) && !/^link$/.test(name)) out.add(`link ${to}`);
     if (/^(?:button|[\w-]*(?:Button|Btn|-button|-btn|MenuItem|-menu-item))$/.test(name)) {
       const does = attr(String.raw`(?:@|v-on:|on:|on)(?:click|press|select)(?:\.\w+)*`) ?? (attr("type") === "submit" ? "submit" : null);
-      if (does === null) continue;
       const from = m.index + all.length, inside = all.endsWith("/>") ? "" : page.slice(from, page.indexOf(`</${name}`, from)), words = tidy(squash(inside.replace(/<[^>]*>/g, " ")));
+      // There already, and doing nothing
+      if (does === null) { if (words ?? own) out.add(`unsaid pressed ${(words ?? own).toLowerCase()}`); continue; }
       const said = /\{/.test(inside) ? null : words ?? tidy(own), of = squash(does).replace(/\(.*$/, "").slice(0, 160);
       if (LEAVES.test(of)) out.add("does sign people out");
       if (said && !PLAIN.test(said)) out.add(`press ${said}\t${of}`); else if (!said) out.add(`unsaid press ${of}`);
     } else if (/^(?:input|textarea|select|[\w-]*(?:Input|TextField|Textarea|Select|Switch|Checkbox|Slider|Toggle|DatePicker|-input|-select|-switch|-text-field|-checkbox))$/.test(name)) {
       const held = attr(String.raw`v-model(?:[.:]\w+)*|bind:(?:value|checked|group)`);
-      if (held) fill(held, own, attr("placeholder"), out); else if (/\bv-model/.test(attrs)) out.add("unsaid fill");
-    }
+      if (held) fill(held, own, attr("placeholder"), out); else if (/\bv-model/.test(attrs)) out.add("unsaid fill"); else if (!/^(?:submit|button|hidden|reset)$/.test(attr("type") ?? "")) out.add(`unsaid fill ${attr("name") ?? attr("placeholder") ?? "held by nothing"}`);
+      // <Editor :value="text" @change="…" />: a field of the app's own making
+    } else if (/^[A-Z]\w*Editor$|^Editor$|^[a-z][\w-]*-editor$/.test(name)) out.add(`unsaid fill ${name}`);
   }
   return out;
 }

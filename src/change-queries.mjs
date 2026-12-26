@@ -199,6 +199,8 @@ function asked(node, add, before = "") {
     const of = ts.isPropertyAssignment(p) ? bare(p.initializer) : p.name;
     if (/^(?:AND|\$and)$/.test(key)) { for (const one of ts.isArrayLiteralExpression(of) ? of.elements : [of]) asked(one, add, before); continue; }
     if (/^(?:OR|NOT|\$or|\$nor)$/.test(key)) { add(before ? `${before}` : "one of several things", "any", ""); continue; }
+    // classId_userId: { classId, userId }: Prisma's name for the two together
+    if (key.includes("_") && ts.isObjectLiteralExpression(of) && of.properties.map(keyOf).join("_") === key) { asked(of, add, before); continue; }
     const field = said(before && key === "id" ? `${before} id` : before ? `${before} ${key}` : key);
     if (!ts.isObjectLiteralExpression(of)) { add(field, "is", valueIn(of)); continue; }
     for (const q of of.properties) { const op = keyOf(q); if (op && Object.hasOwn(OPS, op)) add(field, OPS[op], valueIn(ts.isPropertyAssignment(q) ? q.initializer : q.name)); else if (op && !/^(?:mode|\$options)$/.test(op)) asked(of, add, /^(?:some|is|every)$/.test(op) ? field : field); }
@@ -316,13 +318,15 @@ function asksFor(part) {
 const read = (fact) => { const [head, table, ...parts] = fact.slice(6).split("|"); return { verb: head, table, parts }; };
 const of = (parts, kind) => parts.filter((p) => p.startsWith(`${kind} `)).map((p) => p.slice(kind.length + 1));
 const sorts = (all) => all.split("\n").map(sortSaid).join(", then ");
-const sortSaid = (part) => { const [field, way] = part.split("\t"); return `${q(field)}, ${/\b(?:at|date|time|day|created|updated|timestamp)$/.test(field) ? (way === "down" ? "newest first" : "oldest first") : /\b(?:name|title|email|label)$/.test(field) ? (way === "down" ? "Z to A" : "A to Z") : way === "down" ? "highest first" : "lowest first"}`; };
+export const sortSaid = (part) => { const [field, way] = part.split("\t"); if (way === "up" && /\b(?:order|position|index|rank|sort|sequence)$/.test(field)) return q(field); if (/^(?:is|has|was) /.test(field)) return `${q(field)}, those that ${way === "up" ? "aren’t" : "are"} first`; return `${q(field)}, ${/\b(?:at|date|time|day|created|updated|timestamp)$/.test(field) ? (way === "down" ? "newest first" : "oldest first") : /\b(?:name|title|email|label)$/.test(field) ? (way === "down" ? "Z to A" : "A to Z") : way === "down" ? "highest first" : "lowest first"}`; };
 const gives = (value) => (value.startsWith("=") ? (/^=-?[\d.]+$|^=(?:yes|no|nothing)$/.test(value) ? value.slice(1) : `“${value.slice(1)}”`) : value === "now" ? "the time now" : value === "own" ? "their own" : value.startsWith(".") ? `the ${value.slice(1)}` : null);
 // What one query does otherwise than another of the same table and kind
 function between(was, now) {
   const { verb, table } = now, out = [], kinds = (x, y) => (kind) => of(x.parts, kind).filter((p) => !of(y.parts, kind).includes(p)), more = kinds(now, was), less = kinds(was, now);
   const loose = [was, now].some((one) => of(one.parts, "by").some((p) => p.startsWith("*\t"))), [by, no] = loose ? [[], []] : [more("by"), less("by")];
-  if (by.length && no.length) out.push(`now ${DOES[verb]} ${table} where ${some(by.map(asksFor))}, no longer where ${some(no.map(asksFor))}`);
+  // Asked for alike, of another thing given: the words can't tell them apart
+  const alike = by.length && no.length && some(by.map(asksFor)) === some(no.map(asksFor));
+  if (alike) ; else if (by.length && no.length) out.push(`now ${DOES[verb]} ${table} where ${some(by.map(asksFor))}, no longer where ${some(no.map(asksFor))}`);
   else if (by.length) out.push(`now ${DOES[verb]} ${table} only where ${some(by.map(asksFor))}`);
   else if (no.length) out.push(`now ${DOES[verb]} ${table} without asking that ${some(no.map(asksFor))}`);
   const [set, unset] = [more("set"), less("set")].map((all) => new Map(all.map((p) => p.split("\t"))));

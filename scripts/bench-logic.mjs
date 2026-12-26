@@ -69,9 +69,11 @@ async function work(repo, cases, dir) {
         await git(tree, "checkout", "-q", "-f", one.sha);
         // An app in a folder of its repository, as somebody would open it there
         const web = async (path) => /"(?:next|vite|nuxt|@sveltejs\/kit|astro|@remix-run\/dev|react-scripts)"\s*:/.test(await readFile(join(tree, path), "utf8").catch(() => ""));
-        const within = (await web("package.json")) ? null : (await Promise.all((await git(tree, "ls-files", "--", "*/package.json")).split("\n").filter((path) => path && !path.includes("node_modules/")).map(async (path) => ((await web(path)) ? path.replace(/\/package\.json$/, "") : null)))).find(Boolean) ?? null;
-        const scan = await scanRepository(within ? join(tree, within) : tree), app = within ?? scan.app ?? null;
         const files = (await git(tree, "diff", "--name-only", "--no-renames", "-z", one.parent, one.sha)).split("\0").filter(Boolean).map((path) => ({ path }));
+        // Of several, the one the change is most about
+        const apps = (await web("package.json")) ? [] : (await Promise.all((await git(tree, "ls-files", "--", "*/package.json")).split("\n").filter((path) => path && !path.includes("node_modules/")).map(async (path) => ((await web(path)) ? path.replace(/\/package\.json$/, "") : null)))).filter(Boolean);
+        const held = (dir) => files.filter(({ path }) => path.startsWith(`${dir}/`)).length, within = apps.sort((a, b) => held(b) - held(a))[0] ?? null;
+        const scan = await scanRepository(within ? join(tree, within) : tree), app = within ?? scan.app ?? null;
         let failed = null;
         const store = { key: (...p) => JSON.stringify(p), rules: () => undefined, setRules: async () => {} };
         const rules = createRules({ repo: tree, app, out: tree, store, scan: () => scan });

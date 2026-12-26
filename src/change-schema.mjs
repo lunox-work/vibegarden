@@ -81,12 +81,52 @@ function drizzleIn(text) {
   return { tables, rest: rest.join("\n") };
 }
 
+// new Schema({ title: { type: String, required: true } }) of Mongoose, and
+// Convex's words: defineTable({ text: v.optional(v.string()) })
+export const DOCUMENTS = /\bnew\s+(?:\w+\.)?Schema\s*(?:<[^>]*>)?\(|\bdefineTable\s*\(/;
+function documentsIn(text) {
+  const source = parseCode(text, false), tables = new Map(), left = [], at = (node) => source.getLineAndCharacterOfPosition(node.getStart(source)).line, models = new Map();
+  for (const m of text.matchAll(/\bmodel\s*(?:<[^>]*>)?\(\s*["'`](\w+)["'`]\s*,\s*(\w+)/g)) models.set(m[2], m[1]);
+  const field = (node) => {
+    let of = node, required = false, kind = "", given = null, only = false, choices = null, to = null;
+    const get = (o, key) => o.properties.find((p) => ts.isPropertyAssignment(p) && p.name.getText(source) === key)?.initializer, yes = (n) => !!n && (n.kind === ts.SyntaxKind.TrueKeyword || (ts.isArrayLiteralExpression(n) && n.elements[0]?.kind === ts.SyntaxKind.TrueKeyword)), last = (n) => n.getText(source).split(".").at(-1);
+    if (/^v\./.test(of.getText(source))) { const said = squash(of.getText(source)), bared = said.replace(/^v\.optional\((.*)\)$/, "$1"); return { required: said === bared, kind: /^v\.(\w+)/.exec(bared)[1], given, only, choices: /^v\.union\((v\.literal\(.*)\)$/.test(bared) ? [...bared.matchAll(/literal\(["'`]([^"'`]+)/g)].map((m) => m[1]).join(", ") : null, said }; }
+    if (ts.isArrayLiteralExpression(of)) return { required, kind: "list", given, only, choices, said: squash(of.getText(source)) };
+    if (ts.isObjectLiteralExpression(of)) {
+      const type = get(of, "type"), list = get(of, "enum"), start = get(of, "default");
+      required = yes(get(of, "required")); only = yes(get(of, "unique")); to = get(of, "ref");
+      kind = !type ? "record" : ts.isArrayLiteralExpression(type) ? "list" : last(type);
+      given = start && !/[(>]/.test(start.getText(source)) ? ({ '""': "empty text", "''": "empty text", "[]": "an empty list", null: "nothing" })[squash(start.getText(source))] ?? squash(start.getText(source)).replace(/^["'`]|["'`]$/g, "") : null;
+      choices = list && ts.isArrayLiteralExpression(list) && list.elements.every(ts.isStringLiteralLike) ? list.elements.map((e) => e.text).join(", ") : null;
+    } else kind = last(of);
+    return { required, kind, given, only, choices, said: squash(of.getText(source)) };
+  };
+  const holes = [];
+  (function walk(node) {
+    const call = (ts.isNewExpression(node) && /(?:^|\.)Schema$/.test(node.expression.getText(source))) || (ts.isCallExpression(node) && node.expression.getText(source) === "defineTable") ? node : null, columns = call?.arguments?.[0];
+    if (columns && ts.isObjectLiteralExpression(columns)) {
+      let up = node.parent; while (up && !ts.isVariableDeclaration(up) && !ts.isPropertyAssignment(up) && !ts.isStatement(up)) up = up.parent;
+      const own = up && !ts.isStatement(up) ? up.name.getText(source).replace(/["']/g, "") : null, name = own && (models.get(own) ?? own.replace(/_?[sS]chema$/, ""));
+      if (name) {
+        const fields = new Map();
+        for (const p of columns.properties) if (ts.isPropertyAssignment(p)) fields.set(p.name.getText(source).replace(/["']/g, ""), { line: at(p), ...field(p.initializer), as: p.name.getText(source).replace(/["']/g, "") }); else left.push(squash(p.getText(source)));
+        tables.set(name, { kind: "model", line: at(node), name, table: name, fields, links: new Map() });
+        holes.push([columns.getStart(source), columns.getEnd()]);
+      }
+    }
+    ts.forEachChild(node, walk);
+  })(source);
+  let rest = text;
+  for (const [from, to] of holes.sort((a, b) => b[0] - a[0])) rest = `${rest.slice(0, from)}{}${rest.slice(to)}`;
+  return { tables, rest: `${squash(rest)}\n${left.join("\n")}` };
+}
+
 // What each calls a kind of value, as a database does (sql-words.mjs)
 const KIND_OF = { Int: "int4", BigInt: "int8", Float: "float8", Decimal: "numeric", String: "text", Boolean: "bool", DateTime: "timestamptz", Json: "jsonb", integer: "int4", serial: "int4", smallint: "int2", bigint: "int8", bigserial: "int8", decimal: "numeric", doublePrecision: "float8", boolean: "bool", timestamp: "timestamptz", json: "jsonb" };
 // [{ name, before, after, on, at: { a, b } }], a and b the lines it stands
 // on, counted from 0; and whether anything else of the file is another
 export function definedLines(file, before, after) {
-  const read = file.endsWith(".prisma") ? prismaIn : drizzleIn, [was, now] = [read(before ?? ""), read(after ?? "")], out = [];
+  const read = file.endsWith(".prisma") ? prismaIn : DOCUMENTS.test(after ?? before ?? "") ? documentsIn : drizzleIn, [was, now] = [read(before ?? ""), read(after ?? "")], out = [];
   let other = was.rest !== now.rest;
   const say = (block, name, a, b, sides = {}) => out.push({ name, before: null, after: null, ...sides, ...(block.kind === "model" ? { on: `table:${(block.table ?? block.name).toLowerCase()}` } : {}), at: { ...(a === undefined ? {} : { a }), ...(b === undefined ? {} : { b }) } });
   for (const [name, block] of now.tables) {
@@ -116,7 +156,7 @@ export function definedLines(file, before, after) {
     for (const [key, field] of old.fields) if (!block.fields.has(key)) say(block, block.kind === "enum" ? `${T}: value “${key}” removed` : `${T}: column “${field.as}” removed`, field.line);
   }
   for (const [name, block] of was.tables) if (!now.tables.has(name)) say(block, `${tableName(block.table ?? name)}: ${block.kind === "enum" ? "allowed values" : "table"} removed`, block.line);
-  return { lines: grouped(out), other };
+  return { lines: grouped(out), other, rest: was.rest !== now.rest };
 }
 // Many columns of one table at once are said as a number
 const MANY = 3;
