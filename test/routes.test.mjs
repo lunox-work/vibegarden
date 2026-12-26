@@ -45,7 +45,11 @@ test("tsconfig paths survive globs, comments and trailing commas", async () => {
     "exclude": ["src/**/*.test.ts",], // tests
   }`;
   assert.deepEqual(parseJsonc(text).include, ["src/**/*.ts", "http://not-a-comment"]);
-  assert.deepEqual(await tsconfigAliases(async (name) => (name === "tsconfig.json" ? text : null)), [{ prefix: "@/", exact: false, targets: ["src/"] }]);
+  assert.deepEqual(await tsconfigAliases(async (name) => (name === "tsconfig.json" ? text : null)), [{ prefix: "@/", exact: false, targets: ["src/"] }, { prefix: "", exact: false, targets: [""] }]);
+  // With a baseUrl, "models/invoice" is the app's own file; "react" is still none of it
+  const based = await tsconfigAliases(async (name) => (name === "jsconfig.json" ? '{ "compilerOptions": { "baseUrl": "src" } }' : null)), has = (file) => file === "src/models/invoice.ts";
+  assert.equal(resolveImport("src/pages/index.tsx", "models/invoice", has, based), "src/models/invoice.ts");
+  assert.equal(resolveImport("src/pages/index.tsx", "react", has, based), null);
   // A target written as a string, not a list, is a list of one; a target or
   // baseUrl of another kind is left out, never the end of the scan
   const loose = JSON.stringify({ compilerOptions: { baseUrl: 1, paths: { "@/*": "./src/*", "~/*": 5, "#lib": ["lib/index.ts", null] } } });

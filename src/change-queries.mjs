@@ -50,7 +50,7 @@ function broughtIn(source) {
   return brought.get(source);
 }
 const firstName = (node) => { const name = nameOf(node); return ts.isIdentifier(node) ? broughtIn(node.getSourceFile()).named.get(name) ?? name : name; };
-const CLIENT = /^(?:db|database|prisma|tx|trx|knex)$/i, GIVES_CLIENT = /^(?:get|use|create|make|connect)(?:db|database|prisma|drizzle)$/i;
+const CLIENT = /^(?:db|database|prisma|tx|trx|knex|\w*prisma|prisma(?:db|client)|\w+db)$/i, GIVES_CLIENT = /^(?:get|use|create|make|connect)(?:db|database|prisma|drizzle)$/i;
 // collection(db, "users"), doc(db, "users", id), query(collection(…), …)
 function kept(node) {
   node = bare(node);
@@ -95,14 +95,28 @@ export function dataOf(node) {
 const OWN = /(?:^|\.)(?:(?:current_?)?(?:user|session|viewer|me|auth|account|profile)(?:\.user|\.data)?\.(?:id|_id|uid|sub|userId|email)|(?:current_?|auth_?|session_?)?user_?id|uid)$/i;
 const pathOf = (node) => { const out = []; for (node = bare(node); node; node = bare(node.expression)) { if (ts.isPropertyAccessExpression(node)) { out.unshift(node.name.text); continue; } if (ts.isIdentifier(node)) { out.unshift(node.text); return out; } return null; } return null; };
 // Whether it is who is signed in: user.id, session.user.id
-export const isOwn = (node) => { const path = pathOf(node); return !!path && OWN.test(path.join(".")); };
+export const isOwn = (node) => {
+  const path = pathOf(node);
+  if (!path || !OWN.test(path.join("."))) return false;
+  if (/^(?:session|auth)$/i.test(path[0])) return true;
+  // By where its name comes from: the sign-in, and no request, list or prop
+  const root = (function first(n) { n = bare(n); return ts.isPropertyAccessExpression(n) ? first(n.expression) : n; })(node);
+  for (let at = root.parent; at; at = at.parent) {
+    if (ts.isFunctionLike(at)) { for (const p of at.parameters) if (givesName(p.name, root.text)) return path.length === 1 ? false : !ts.isCallExpression(at.parent); continue; }
+    if (!ts.isBlock(at) && !ts.isSourceFile(at)) continue;
+    for (const s of at.statements) if (ts.isVariableStatement(s)) for (const d of s.declarationList.declarations) if (d.initializer && givesName(d.name, root.text)) return SIGNED_IN.test(d.initializer.getText()) || (/^(?:await\s+)?(?:\w+\.)*(?:user|session|auth)\b/i.test(d.initializer.getText()) && !/\(/.test(d.initializer.getText()));
+  }
+  return path.length > 1;
+};
+const SIGNED_IN = /\b(?:auth|getAuth|currentUser|getUser|useUser|useAuth\w*|useSession|getSession|getServerSession|getServerAuthSession|verifySession|validateRequest|requireUser\w*|requireAuth\w*|getCurrentUser|getUserId|requireUserId|getUserSession|getSignedIn\w*)\(|\bsession\b|\bauth\./;
+const givesName = (name, text) => (ts.isIdentifier(name) ? name.text === text : name.elements?.some((e) => e.name && givesName(e.name, text)) ?? false);
 // "own", "=draft", ".first name" (a part of something), "now", or "" where
 // only the running app knows
 function valueIn(node) {
   node = bare(node);
   if (!node) return "";
   const text = textOf(node);
-  if (text !== null) return text.length <= 40 && !/[\n|;]/.test(text) && hidden(`value: "${text}"`) === `value: "${text}"` ? `=${text}` : "";
+  if (text !== null) return text.length <= 40 && !/[\n|;]/.test(text) && hidden(`value: "${text}"`) === `value: "${text}"` ? `=${/^[A-Z][A-Z\d_]+$/.test(text) ? text.toLowerCase() : text}` : "";
   if (ts.isNumericLiteral(node)) return `=${node.text}`;
   if (ts.isPrefixUnaryExpression(node) && node.operator === K.MinusToken && ts.isNumericLiteral(node.operand)) return `=-${node.operand.text}`;
   if (node.kind === K.TrueKeyword) return "=yes";
@@ -112,7 +126,9 @@ function valueIn(node) {
   if (ts.isArrayLiteralExpression(node) && node.elements.length && node.elements.length <= 5) { const all = node.elements.map(valueIn); return all.every((v) => v.startsWith("=")) ? `=${all.map((v) => v.slice(1)).sort().join(", ")}` : ""; }
   const path = pathOf(node);
   if (!path) return "";
-  if (OWN.test(path.join("."))) return "own";
+  if (isOwn(node)) return "own";
+  // Role.OWNER, and "OWNER" or "owner" written out
+  if (path.length === 2 && /^[A-Z]/.test(path[0]) && /^[A-Z][A-Z\d_]*$/.test(path[1])) return `=${path[1].toLowerCase()}`;
   return path.length > 1 ? `.${said(path.at(-1))}` : "";
 }
 const OPS = { eq: "is", equals: "is", "==": "is", is: "is", neq: "not", ne: "not", not: "not", "!=": "not", gt: "over", ">": "over", gte: "from", ">=": "from", lt: "under", "<": "under", lte: "upto", "<=": "upto", in: "in", inArray: "in", array_contains: "has", "array-contains": "has", contains: "has", overlaps: "has", has: "has", like: "like", ilike: "like", startsWith: "like", search: "like", $ne: "not", $gt: "over", $gte: "from", $lt: "under", $lte: "upto", $in: "in", $regex: "like", isNull: "is" };
@@ -147,7 +163,7 @@ function saved(node, add) {
   node = bare(node);
   if (node && ts.isArrayLiteralExpression(node)) node = node.elements.length === 1 ? bare(node.elements[0]) : null;
   if (!node) return;
-  for (const p of members(node)) { const key = keyOf(p); if (/^\$(?:set|inc|push|setOnInsert)$/.test(key ?? "")) { saved(p.initializer, add); continue; } if (key) add(said(key), ts.isPropertyAssignment(p) ? valueIn(p.initializer) : ""); }
+  for (const p of members(node)) { if (ts.isSpreadAssignment(p)) { const of = bare(p.expression), from = ts.isIdentifier(of) ? bare(heldBy(of)) : of; if (from && ts.isObjectLiteralExpression(from)) saved(from, add); else add("*", ""); continue; } const key = keyOf(p); if (/^\$(?:set|inc|push|setOnInsert)$/.test(key ?? "")) { saved(p.initializer, add); continue; } if (key) add(said(key), ts.isPropertyAssignment(p) ? valueIn(p.initializer) : ""); }
 }
 
 // A query in one line, for a set: "query read|projects|by user id is own|…",
@@ -215,7 +231,9 @@ function between(was, now) {
   else if (no.length) out.push(`now ${DOES[verb]} ${table} without asking that ${some(no.map(asksFor))}`);
   const [set, unset] = [more("set"), less("set")].map((all) => new Map(all.map((p) => p.split("\t"))));
   const both = [...set.keys()].filter((f) => unset.has(f)), told = both.filter((f) => gives(set.get(f)) || gives(unset.get(f)));
-  const extra = [...set.keys()].filter((f) => !unset.has(f)), gone = [...unset.keys()].filter((f) => !set.has(f));
+  // One handed on whole ({ ...values }) may hold any of them
+  const open = (one) => of(one.parts, "set").some((p) => p.startsWith("*\t")), named = (f) => f !== "*";
+  const extra = open(was) ? [] : [...set.keys()].filter((f) => !unset.has(f) && named(f)), gone = open(now) ? [] : [...unset.keys()].filter((f) => !set.has(f) && named(f));
   if (told.length) out.push(`now saves ${some(told.map((f) => { const [a, b] = [gives(unset.get(f)), gives(set.get(f))]; return `${q(f)} as ${b ?? "something else"}${a ? `, not ${a}` : ""}`; }), 2)} in ${table}`);
   if (extra.length) out.push(`now also saves ${some(extra.map((f) => (/^=|^now$/.test(set.get(f)) ? `${q(f)} as ${gives(set.get(f))}` : q(f))))} in ${table}`);
   if (gone.length) out.push(`no longer saves ${some(gone.map(q))} in ${table}`);
@@ -230,9 +248,11 @@ function between(was, now) {
 // A query its code didn't have, of a table it already reads or saves
 function onceMore({ verb, table, parts }) {
   const [by, set, order] = ["by", "set", "order"].map((kind) => of(parts, kind)), where = by.length ? ` where ${some(by.map(asksFor))}` : "";
-  if (set.length) return [`now also ${DOES[verb]} ${{ add: "to ", save: "to " }[verb] ?? ""}${table}${where}, saving ${some(set.map((p) => q(p.split("\t")[0])))}`];
+  if (set.some((p) => !p.startsWith("*"))) return [`now also ${DOES[verb]} ${{ add: "to ", save: "to " }[verb] ?? ""}${table}${where}, saving ${some(set.filter((p) => !p.startsWith("*")).map((p) => q(p.split("\t")[0])))}`];
   return where || order.length ? [`now also ${DOES[verb]} ${{ delete: "from " }[verb] ?? ""}${table}${where}${order.length ? `${where ? "," : ""} by ${order.map(sorts).join(", then ")}` : ""}`] : [];
 }
+// Whether all that a new query of a table reads or changes is one's own
+export const ownAlone = (facts, verb, table) => { const all = facts.filter((f) => f.startsWith("query ")).map(read).filter((one) => one.verb === verb && one.table === table); return all.length > 0 && all.every(({ parts }) => parts.some((p) => /^by .*\tis\town$/.test(p))); };
 // What the queries of one version and not the other say, in words. bases:
 // "read projects" and such that came or went whole, told in other words
 export function queriesSaid(gains, losses) {

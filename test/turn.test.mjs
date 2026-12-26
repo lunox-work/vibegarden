@@ -263,7 +263,7 @@ test("on Next.js and SvelteKit a layout, its styles, an action and a deleted pag
     [next, "app/admin/layout.tsx", "<section>", "<section><hr />", "edited Admin and Users"],
     [kit, "src/app.css", "black", "green", "edited every page"],
     [kit, "src/routes/+layout.svelte", "<slot />", "<hr /><slot />", "edited every page"],
-    [kit, "src/routes/login/+page.server.ts", '"no"', '"wrong password"', "edited Login"],
+    [kit, "src/routes/login/+page.server.ts", '"no"', '"wrong password"', "edited Login; Form action, “error”: no → wrong password"],
   ];
   for (const [p, path, from, to, words] of cases) assert.equal(await p.turn(() => p.sub(path, from, to).then(() => [path])), edited(words), path);
   // A page's file deleted and its route left in place

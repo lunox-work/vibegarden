@@ -13,6 +13,7 @@ import { factsIn, factsSaid } from "./change-facts.mjs";
 import { definedLines } from "./change-schema.mjs";
 import { hidden, hiddenSettings } from "./change-secrets.mjs";
 import { DRIZZLE, keysIn, unitsIn } from "./code-reach.mjs";
+import { COMPONENT, scriptAt } from "./last-change.mjs";
 import { isSource } from "./source-files.mjs";
 import { cronWords } from "./sql-words.mjs";
 import { isObj, squash } from "./util.mjs";
@@ -26,7 +27,7 @@ const ACCESS = /(?:^|\/)(?:firestore|storage|database)\.rules(?:\.json)?$/;
 const ENV = /(?:^|\/)\.env(?:\.[\w.-]+)?$/, EXAMPLE = /(?:example|sample|template|dist)$/;
 export const guardFile = (file) => GUARD.test(file);
 // Whether a file may have a line here, by its name
-export const mayBeBehind = (file) => ENV.test(file) || CONFIG.test(file) || ACCESS.test(file) || file.endsWith(".prisma") || isSource(file) || (OTHER.test(file) && !ASIDE.test(file));
+export const mayBeBehind = (file) => ENV.test(file) || CONFIG.test(file) || ACCESS.test(file) || file.endsWith(".prisma") || isSource(file) || COMPONENT.test(file) || (OTHER.test(file) && !ASIDE.test(file));
 
 // "createProject" → "create project"
 export const wordsOf = (name) => name.replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2").replace(/[_-]+/g, " ").trim().toLowerCase();
@@ -41,10 +42,10 @@ const SETS = ts.NodeFlags.Const | ts.NodeFlags.Let;
 function shapeOf(node, taken = null) { return piecesOf(node, taken).join(""); }
 // The names a piece of code gives by itself, by their order: one called
 // something else is the same. One the file has at its top is no local
-function localsOf(node) {
+function localsOf(node, once = null) {
   const names = new Map(), add = (name) => { if (!name) return; if (ts.isIdentifier(name)) { if (!names.has(name.text)) names.set(name.text, `$${names.size} `); } else if (name.elements) for (const e of name.elements) add(e.name); };
   (function walk(n) {
-    if (ts.isParameter(n) || (ts.isVariableDeclaration(n) && !(ts.isVariableDeclarationList(n.parent) && n.parent.parent?.parent && ts.isSourceFile(n.parent.parent.parent)))) add(n.name);
+    if (ts.isParameter(n) || (ts.isVariableDeclaration(n) && !(ts.isVariableDeclarationList(n.parent) && n.parent.parent?.parent && ts.isSourceFile(n.parent.parent.parent))) && !(ts.isIdentifier(n.name) && once?.get(n.name.text) === n)) add(n.name);
     ts.forEachChild(n, walk);
   })(node);
   return names;
@@ -53,8 +54,20 @@ const isLoop = (n) => ts.isForStatement(n) || ts.isForOfStatement(n) || ts.isFor
 const isMade = (n) => !!n && (ts.isArrowFunction(n) || ts.isFunctionExpression(n));
 // fixed: the file's own constants, each by the value it has: 20 and
 // PAGE_SIZE are one, wherever the 20 is written
+// const hashed = await hash(password), used in one place alone: read where it
+// is used, for one written out there is the same. name → what it is given
+function onceIn(node) {
+  const made = new Map(), uses = new Map(), twice = new Set();
+  (function walk(n) {
+    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer && ts.isVariableDeclarationList(n.parent) && n.parent.flags & ts.NodeFlags.Const && n.parent.declarations.length === 1 && ts.isVariableStatement(n.parent.parent) && !ts.isSourceFile(n.parent.parent.parent) && !isMade(n.initializer)) { if (made.has(n.name.text)) twice.add(n.name.text); made.set(n.name.text, n); }
+    else if (ts.isParameter(n) || ts.isBindingElement(n)) { if (ts.isIdentifier(n.name)) twice.add(n.name.text); }
+    if (ts.isIdentifier(n) && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n) && !(ts.isVariableDeclaration(n.parent) && n.parent.name === n) && !(ts.isPropertyAssignment(n.parent) && n.parent.name === n)) uses.set(n.text, (uses.get(n.text) ?? 0) + 1);
+    ts.forEachChild(n, walk);
+  })(node);
+  return new Map([...made].filter(([name]) => uses.get(name) === 1 && !twice.has(name)));
+}
 function piecesOf(node, taken = null, values = null, fixed = null) {
-  const out = [], locals = localsOf(node);
+  const out = [], once = taken ? new Map() : onceIn(node), locals = localsOf(node, once);
   const named = (n) => { const up = n.parent; return !(ts.isPropertyAccessExpression(up) && up.name === n) && !((ts.isPropertyAssignment(up) || ts.isMethodDeclaration(up) || ts.isPropertyDeclaration(up) || ts.isJsxAttribute(up)) && up.name === n) && !(ts.isBindingElement(up) && up.propertyName === n); };
   // export async function GET() {} and export const GET = async () => {}
   const made = (name, holder, fn) => {
@@ -77,9 +90,14 @@ function piecesOf(node, taken = null, values = null, fixed = null) {
     if (ts.isFunctionDeclaration(n) && n.name && n.body) { made(locals.get(n.name.text)?.trim() ?? n.name.text, n, n); return; }
     if (ts.isVariableStatement(n) && n.declarationList.declarations.length === 1 && ts.isIdentifier(n.declarationList.declarations[0].name) && isMade(n.declarationList.declarations[0].initializer) && !taken?.has(n.declarationList.declarations[0].initializer)) { const { name, initializer } = n.declarationList.declarations[0]; made(locals.get(name.text)?.trim() ?? name.text, n, initializer); return; }
     if (isMade(n)) { body(n); return; }
+    if (ts.isShorthandPropertyAssignment(n) && once.has(n.name.text)) { out.push(`${ts.SyntaxKind.PropertyAssignment}(`, `${n.name.text} `); walk(once.get(n.name.text).initializer); out.push(")"); return; }
     if (ts.isShorthandPropertyAssignment(n)) { out.push(`${ts.SyntaxKind.PropertyAssignment}(`, `${n.name.text} `, locals.get(n.name.text) ?? `${n.name.text} `, ")"); return; }
     if (ts.isBindingElement(n) && !n.propertyName && !n.dotDotDotToken && ts.isObjectBindingPattern(n.parent) && ts.isIdentifier(n.name)) { out.push(`${n.kind}(`, `${n.name.text} `, locals.get(n.name.text) ?? `${n.name.text} `); if (n.initializer) walk(n.initializer); out.push(")"); return; }
+    // Its own line is left out, and it stands where it is used
+    if (ts.isVariableStatement(n) && n.declarationList.declarations.length === 1 && ts.isIdentifier(n.declarationList.declarations[0].name) && once.get(n.declarationList.declarations[0].name.text) === n.declarationList.declarations[0]) return;
     if (ts.isIdentifier(n) && named(n)) {
+      const from = once.get(n.text);
+      if (from && n.parent !== from) { walk(from.initializer); return; }
       if (locals.has(n.text)) { out.push(locals.get(n.text)); return; }
       const held = fixed?.get(n.text);
       if (held && n.parent !== held.parent) { walk(held); return; }
@@ -372,7 +390,17 @@ export function toldBy(rules, file) {
 }
 // What stops somebody may be said in words only one version writes out:
 // throw new Error(t("full")) where it was "Full"
-const sureOf = (fact, without, having) => fact !== "unsaid stop" && !(fact.startsWith("stop ") && without.has("unsaid stop") && !having.has("unsaid stop"));
+// and "Unauthorized", an answer of 401
+const plainly = (text) => text.toLowerCase().replace(/[^\p{L}\d ]/gu, "").trim();
+const sureOf = (fact, without, having) => {
+  if (fact.startsWith("unsaid ")) return false;
+  if (/^(?:need|bar) /.test(fact)) return !without.has(`unsaid ${fact}`);
+  if (!fact.startsWith("stop ")) return true;
+  const words = plainly(fact.slice(5));
+  if (without.has("unsaid stop") && !having.has("unsaid stop")) return false;
+  if (/^(?:unauthori[sz]ed|unauthenticated)$/.test(words) ? without.has("answer 401") : words === "forbidden" && without.has("answer 403")) return false;
+  return ![...without].some((f) => f.startsWith("stop ") && plainly(f.slice(5)) === words);
+};
 // What a guard's own list or test names: the pages it lets anyone open, or
 // holds back. "open /pricing", "guard /settings", "look /x" where it isn't told
 function pathsNamed(text) {
@@ -483,9 +511,9 @@ export function backendLines({ files, rules = [], migrated = false, called = nul
       line("config", null, { label: "App settings", state, value: file.endsWith(".json") ? oneSetting(before, after) : state === "changed" && isSource(file) ? settingIn(file, before, after) : null, ...code(hunks.find((h) => [...linesOf(before).slice(...h.a), ...linesOf(after).slice(...h.b)].some((l) => !NOTHING.test(l) && !IMPORTS.test(l))) ?? hunks[0]) });
       continue;
     }
-    if (!isSource(file)) continue;
+    if (!isSource(file) && !COMPONENT.test(file)) continue;
 
-    const a = before === null ? null : partsOf(file, before, called), b = after === null ? null : partsOf(file, after), jsx = JSX.test(file) && !addressOf(file) && !functionOf(file) && !(b ?? a).serves;
+    const a = before === null ? null : partsOf(file, scriptAt(file, before), called), b = after === null ? null : partsOf(file, scriptAt(file, after)), jsx = (JSX.test(file) || COMPONENT.test(file)) && !addressOf(file) && !functionOf(file) && !(b ?? a).serves;
     const differ = (x, y) => [...new Set([...x?.keys() ?? [], ...y?.keys() ?? []])].filter((name) => x?.get(name)?.said !== y?.get(name)?.said);
     // The run of lines to show: the first in what changed, that no rule has said
     const lineOf = (text, pos) => text.slice(0, pos).split("\n").length - 1;
@@ -522,7 +550,7 @@ export function backendLines({ files, rules = [], migrated = false, called = nul
         if (gains.length && !PAGE.test(file)) { const at = show([...b.units.keys()].filter((name) => name !== "(imports)")); if (at) line("part", null, { label: partSaid(file, b), state, gains, losses, in: [...b.units.keys()].filter((name) => name !== "(imports)"), ...code(at) }); }
         continue;
       }
-      const x = dataCalls(file, before), y = dataCalls(file, after), keys = new Set([...differ(new Map([...x].map(([k]) => [k, { said: 1 }])), new Map([...y].map(([k]) => [k, { said: 1 }])))].map((k) => (y.get(k) ?? x.get(k)).key));
+      const x = dataCalls(file, scriptAt(file, before)), y = dataCalls(file, scriptAt(file, after)), keys = new Set([...differ(new Map([...x].map(([k]) => [k, { said: 1 }])), new Map([...y].map(([k]) => [k, { said: 1 }])))].map((k) => (y.get(k) ?? x.get(k)).key));
       if (!keys.size) {
         const units = differ(a.units, b.units).filter((name) => name !== "(imports)"), at = gains.length || losses.length ? show(units) : null;
         // The run of lines that does it, not the first that differs
@@ -583,7 +611,7 @@ export function backendLines({ files, rules = [], migrated = false, called = nul
     const each = (about, of, labelOf) => { for (const name of of) { const own = show([name]), means = own && meaning([name], one(a?.units, name), one(b?.units, name)); if (own && !toldAll(own, means)) line(about, null, { label: labelOf(name), ...code(own), places: own.more, in: [name], unit: name, ...means, state: stateOf(name, a?.units, b?.units) }); } };
     if ((b ?? a).serves) {
       const actions = others.filter((name) => (b ?? a).shown.has(name) || a?.shown.has(name));
-      each("action", actions, (name) => `Action ${wordsOf(name)}`);
+      each("action", actions, (name) => (name === "default" ? "Form action" : `Action ${wordsOf(name)}`));
       if (!actions.length) line("server", null, more);
       continue;
     }
@@ -596,7 +624,12 @@ export function backendLines({ files, rules = [], migrated = false, called = nul
     if (toldAll(hunk, more)) continue;
     if (!importsAlone && names.some((name) => [a, b].some((side, i) => { const at = side?.units.get(name); return at && setsUpSignIn((i ? after : before).slice(at.from, at.to)); }))) { line("server", null, { ...more, label: "How people sign in" }); continue; }
     // server: it says itself that it only runs there
-    line("server", null, { ...more, keys: [...keysIn(touched)].sort(), ...(/["']server-only["']/.test(after ?? before) || /\.server\.[jt]s$|^(?:src\/)?server\//.test(file) ? { sure: true } : {}) });
+    const calls = state === "changed" ? [dataCalls(file, before), dataCalls(file, after)] : null, own = calls && new Set([...calls[0]].filter(([k]) => !calls[1].has(k)).concat([...calls[1]].filter(([k]) => !calls[0].has(k))).map(([, { key }]) => key));
+    const about = calls && [...calls[0].keys()].length + [...calls[1].keys()].length > 0 && !own.size && !more.value;
+    // SvelteKit's own names: an action of a form, and what a page loads
+    const kit = /(?:^|\/)\+(?:page|layout)(?:\.server)?\.[jt]s$/.test(file) ? names.map((name) => (name.startsWith("actions.") ? (name === "actions.default" ? "Form action" : `Action ${wordsOf(name.slice(8))}`) : name === "load" ? "What the page loads" : null)) : [];
+    if (kit.length && kit.every(Boolean) && kit.length === names.length) { for (const [i, name] of names.entries()) { const at = show([name]); if (at) line("server", null, { label: kit[i], ...code(at), places: at.more, in: [name], ...meaning([name], one(a?.units, name), one(b?.units, name)), state: stateOf(name, a?.units, b?.units) }); } continue; }
+    line("server", null, { ...more, ...(about ? { aside: true } : {}), keys: about ? [] : [...keysIn(touched)].sort(), ...(/["']server-only["']/.test(after ?? before) || /\.server\.[jt]s$|^(?:src\/)?server\//.test(file) ? { sure: true } : {}) });
   }
   return out;
 }
@@ -609,9 +642,9 @@ function bringsOther(before, after, called) {
   return [...y.all].some((name) => !x.all.has(name) && x.uses(name)) || [...x.names].some(([name, from]) => y.names.has(name) && y.names.get(name) !== from) || [...x.alone, ...y.alone].some((from) => x.alone.has(from) !== y.alone.has(from));
 }
 // A page's or part's own name: "feedback modal" → "Feedback modal"
-const PAGE = /(?:^|\/)(?:page|layout|template|\+page|\+layout|_app|_document|__root|root|app|App|main)\.[jt]sx$/;
+const PAGE = /(?:^|\/)(?:page|layout|template|\+page|\+layout|_app|_document|__root|root|app|App|main)\.(?:[jt]sx|vue|svelte|astro)$|(?:^|\/)pages\/.*\.(?:vue|astro)$/;
 function partSaid(file, of) {
-  const named = [...of.shown].find((name) => /^[A-Z][a-z]/.test(name)) ?? [...of.units.keys()].find((name) => /^[A-Z][a-z]/.test(name)), words = wordsOf(named && !/^(?:Page|Layout|Index|Default|Home|Route)$/.test(named) ? named : file.split("/").slice(/\/(?:index|page|layout)\.[jt]sx$/.test(file) ? -2 : -1)[0].replace(/\.[jt]sx$/, "").replace(/[[\]()$.]+/g, " "));
+  const named = [...of.shown].find((name) => /^[A-Z][a-z]/.test(name)) ?? [...of.units.keys()].find((name) => /^[A-Z][a-z]/.test(name)), words = wordsOf(named && !/^(?:Page|Layout|Index|Default|Home|Route)$/.test(named) ? named : file.split("/").slice(/\/\+?(?:index|page|layout)\.\w+$/.test(file) ? -2 : -1)[0].replace(/\.\w+$/, "").replace(/[[\]()$.]+/g, " "));
   return words.replace(/^./, (c) => c.toUpperCase());
 }
 const placesIn = (units, places) => [...units].filter(([, at]) => places.some((p) => p.from >= at.from && p.to <= at.to)).map(([name]) => name);

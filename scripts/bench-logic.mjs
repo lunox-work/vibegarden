@@ -54,7 +54,7 @@ async function pick(repos, { count, skip }) {
 }
 
 // One line as the card has it, with the code it opens on
-const said = (l) => `[${l.kind}] ${l.name}${l.before === null && l.after === null ? "" : l.before === null ? `: ${l.after}` : `: ${l.before} → ${l.after}`}  (${l.file}${l.code?.after?.line ?? l.code?.before?.line ? `:${l.code.after?.line ?? l.code.before.line}` : ""}; ${l.pages.length > 4 ? `${l.pages.length} pages` : l.pages.join(", ") || "no page"})`;
+const said = (l) => `[${l.kind}] ${l.name}${(l.before ?? l.after ?? null) === null ? "" : (l.before ?? null) === null ? `: ${l.after}` : `: ${l.before} → ${l.after}`}  (${l.file}${l.code?.after?.line ?? l.code?.before?.line ? `:${l.code.after?.line ?? l.code.before.line}` : ""}; ${l.pages.length > 4 ? `${l.pages.length} pages` : l.pages.join(", ") || "no page"})`;
 async function work(repo, cases, dir) {
   const [{ createRules }, { scanRepository }] = await Promise.all([import("../src/change-code.mjs"), import("../src/scan.mjs")]);
   const tree = join(OUT, "trees", `${repo}-${process.pid}`), from = join(REPOS, repo);

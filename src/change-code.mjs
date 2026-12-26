@@ -20,7 +20,7 @@ import { hidden, hiddenCode } from "./change-secrets.mjs";
 import { isMigration, sqlLines } from "./change-sql.mjs";
 import { blobsOf, isKept } from "./change-tree.mjs";
 import { codeReach } from "./code-reach.mjs";
-import { importsReader, pageFiles, sharedFiles } from "./last-change.mjs";
+import { COMPONENT, importsReader, pageFiles, scriptAt, sharedFiles } from "./last-change.mjs";
 import { resolveImport } from "./routes/imports.mjs";
 import { isSource } from "./source-files.mjs";
 import { sqlReader } from "./sql-read.mjs";
@@ -163,7 +163,7 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
       }
     }
     const importers = new Map(), { importsOf } = importsReader(ctx);
-    for (const file of [...ctx.files].filter(isSource)) for (const to of await importsOf(file)) (importers.get(to) ?? importers.set(to, []).get(to)).push(file);
+    for (const file of [...ctx.files].filter((f) => isSource(f) || COMPONENT.test(f))) for (const to of await importsOf(file)) (importers.get(to) ?? importers.set(to, []).get(to)).push(file);
     const mine = new Set([...pages.keys(), ...parts.flatMap((p) => p.files ?? []), ...[...round.values()].flat(), ...[...reached.values()].flatMap((of) => [...of.units.keys()])]);
     return { pages, unitPages, callers, behind, unitKeys, importers, mine, uses, routes: [...owned.reach.keys()], aliases: ctx.aliases ?? [] };
   }
@@ -184,7 +184,9 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
       return read;
     };
     const inOrder = (map) => [...map.keys()].sort(byText);
-    const added = [];
+    const added = [], oneLine = (s) => s.text.replace(/\s+/g, " ").trim(), left = new Set();
+    // Migrations written over as one: what a removed file did is done already
+    for (const path of inOrder(before)) if (!after.has(path)) for (const s of (await statementsOf(before.get(path))).statements ?? []) left.add(oneLine(s));
     for (const path of inOrder(after)) {
       const blob = after.get(path), was = before.get(path);
       if (blob === was) continue;
@@ -192,8 +194,8 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
       if (now.missing) return [{ kind: "sql-missing", file: rel(path), name: SQL_MISSING }];
       if (now.unread) { added.push({ file: rel(path), unread: now.unread }); continue; }
       // An edited file: the statements it didn't have
-      const had = was ? new Set(((await statementsOf(was)).statements ?? []).map((s) => s.text.replace(/\s+/g, " ").trim())) : new Set();
-      added.push({ file: rel(path), statements: now.statements.filter((s) => !had.has(s.text.replace(/\s+/g, " ").trim())) });
+      const had = was ? new Set(((await statementsOf(was)).statements ?? []).map(oneLine)) : left;
+      added.push({ file: rel(path), statements: now.statements.filter((s) => !had.has(oneLine(s))) });
     }
     if (!added.length) return [];
     const older = [];
@@ -271,7 +273,7 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
       const less = (a, b) => [...a.calls].every((name) => b.calls.has(name));
       const more = (a, b) => (calls(line) && a.whole && b.whole ? [...a.out].filter((f) => /^(?:answer|stop|send) /.test(f) && !b.out.has(f)) : []), all = (own, others) => [...new Set([...own ?? [], ...others])];
       // A package may refuse in its own words, and never reads the app's tables
-      const PLAIN = /^(?:query|need|does|call|keep|read|add|change|save|delete|ask) /, may = (a, b) => { const same = less(a, b); return (f) => same || PLAIN.test(f); };
+      const PLAIN = /^(?:query|need|check|bar|header|env|does|call|keep|read|add|change|save|delete|ask) /, may = (a, b) => { const same = less(a, b); return (f) => same || PLAIN.test(f); };
       const gains = was.whole ? all(line.gains, more(is, was)).filter((f) => !was.out.has(f) && !lost.has(f) && !stillWritten(f, was.written)).filter(may(was, is)) : [], losses = is.whole ? all(line.losses, more(was, is)).filter((f) => !is.out.has(f) && !gained.has(f) && !stillWritten(f, is.written)).filter(may(is, was)) : [];
       const aside = toldBy(rules, line.file);
       done.push(named({ ...line, gains: gains.filter((f) => !aside(f)), losses: losses.filter((f) => !aside(f)) }));
@@ -344,7 +346,7 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
     return out.filter((l) => l && !dropped.has(l));
   }
   async function readRules(entry, versions, { importers, mine, aliases }, { texts, load }) {
-    const files = (entry.files ?? []).map((f) => f.path).filter((path) => path.startsWith(prefix)).map((path) => path.slice(prefix.length)).filter((path) => isSource(path) && mine.has(path)).sort(byText);
+    const files = (entry.files ?? []).map((f) => f.path).filter((path) => path.startsWith(prefix)).map((path) => path.slice(prefix.length)).filter((path) => (isSource(path) || COMPONENT.test(path)) && mine.has(path)).sort(byText);
     if (!files.length || files.length > MAX_FILES) return [];
     const { importsOf, has } = importsReader(scan().ctx);
     const resolve = (from, name) => resolveImport(from, name, has, aliases);
@@ -358,8 +360,8 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
       await load(gone);
       for (const [file, from] of renamed(fresh, gone.filter((file) => texts[1].get(file) === null && texts[0].get(file)), ...texts)) was.set(file, from);
     }
-    const sides = texts.map((of, i) => (i ? { text: (file) => of.get(file) ?? null, resolve } : { text: (file) => of.get(was.get(file) ?? file) ?? null, resolve: (from, name) => resolve(was.get(from) ?? from, name) }));
-    const same = (file) => sides[0].text(file) === texts[1].get(file);
+    const sides = texts.map((of, i) => (i ? { text: (file) => scriptAt(file, of.get(file) ?? null), resolve } : { text: (file) => scriptAt(file, of.get(was.get(file) ?? file) ?? null), resolve: (from, name) => resolve(was.get(from) ?? from, name) }));
+    const same = (file) => sides[0].text(file) === sides[1].text(file);
     // Who uses a constant that isn't what it was: through a file that only
     // passes it on, too
     const users = new Set();
@@ -436,12 +438,12 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
     if (behind.includes("guard:")) return on(pages, "Code behind the check before pages open");
     const names = [...apis, ...actions.map((name) => `action ${name}`), ...functions.map((name) => `function ${name}`)];
     if (names.length && about === "server") return on(pages, `Code behind ${listed(names)}`);
-    const keys = [...new Set([...line.keys ?? [], ...units.flatMap((name) => [...now.unitKeys.get(`${file}\n${name}`) ?? []])])], tables = keys.filter((key) => key.startsWith("table:")).map((key) => key.slice(6)).sort(byText);
+    const keys = line.aside ? [] : [...new Set([...line.keys ?? [], ...units.flatMap((name) => [...now.unitKeys.get(`${file}\n${name}`) ?? []])])], tables = keys.filter((key) => key.startsWith("table:")).map((key) => key.slice(6)).sort(byText);
     const others = keys.filter((key) => !key.startsWith("table:")).map((key) => key.slice(key.indexOf(":") + 1)).sort(byText);
     // Code for a table reads it: no news of new code
     if (tables.length && line.state === "new" && line.gains) line = { ...line, gains: line.gains.filter((f) => !f.startsWith("read ")) };
     if (keys.length && !(TOOLS.test(file) && !pages.size)) return on(pages, tables.length ? `Code for the ${listed(tables)} ${tables.length === 1 ? "table" : "tables"}` : `Code that uses ${listed(others)}`);
-    return line.sure || all.length ? on(pages, "Server code") : null;
+    return line.sure || all.length ? on(pages, line.aside ? `Server code in ${fileSaid(file)}` : "Server code") : null;
   }
   // "Code behind /api/plans, in billing.ts: changed"
   function apart({ name, label, file }) {

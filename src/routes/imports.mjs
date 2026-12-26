@@ -31,6 +31,8 @@ export function parseJsonc(text) {
 // compilerOptions.paths from tsconfig.json or jsconfig.json at the app
 // root ("@/*": ["./src/*"]), relative to the app
 export async function tsconfigAliases(read) {
+  // With a baseUrl, "models/invoice" is a file of the app's own: tried last
+  let based = null;
   for (const name of ["tsconfig.json", "jsconfig.json", "tsconfig.app.json"]) {
     const text = await read(name);
     if (!text) continue;
@@ -38,6 +40,7 @@ export async function tsconfigAliases(read) {
     try { config = parseJsonc(text); } catch { continue; }
     const options = config?.compilerOptions ?? {};
     const baseUrl = (typeof options.baseUrl === "string" ? options.baseUrl : ".").replace(/^\.\/?/, "");
+    if (typeof options.baseUrl === "string" && !baseUrl.startsWith("..")) based ??= { prefix: "", exact: false, targets: [baseUrl && !baseUrl.endsWith("/") ? `${baseUrl}/` : baseUrl] };
     const paths = options.paths && typeof options.paths === "object" ? options.paths : {};
     // A target written as a string is a list of one; anything else is left out
     const aliases = Object.entries(paths).map(([key, given]) => {
@@ -51,7 +54,7 @@ export async function tsconfigAliases(read) {
       };
     });
     const usable = aliases.filter((a) => a.targets.length);
-    if (usable.length) return usable.sort((a, b) => b.prefix.length - a.prefix.length);
+    if (usable.length) return [...usable.sort((a, b) => b.prefix.length - a.prefix.length), ...(based && !usable.some((a) => !a.prefix) ? [based] : [])];
   }
-  return [];
+  return based ? [based] : [];
 }

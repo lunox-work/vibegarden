@@ -76,7 +76,7 @@ function declared(source) {
   return found;
 }
 function parsed(file, text) {
-  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, /\.[cm]?ts$/.test(file) ? ts.ScriptKind.TS : ts.ScriptKind.TSX);
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, /\.(?:[cm]?ts|vue|svelte|astro)$/.test(file) ? ts.ScriptKind.TS : ts.ScriptKind.TSX);
   const imports = new Map(), passed = [], shown = new Map();
   for (const one of source.statements) {
     if (ts.isImportDeclaration(one) && one.importClause && ts.isStringLiteral(one.moduleSpecifier)) {
@@ -229,7 +229,9 @@ function codeOf({ text, resolve }) {
     else if (ts.isBinaryExpression(node) && node.operatorToken.kind === K.PlusToken) text = part(node.left) + part(node.right);
     if (text === null) return null;
     // The app's own address before it is no part of where it leads
-    text = text.replace(/…+/g, "…").replace(/^…(?=\/)/, "").replace(/\?.*….*$/, "");
+    text = text.replace(/…+/g, "…").replace(/^…(?=\/)/, "");
+    // ?redirect=checkout&price=…: kept where some of it is written out
+    text = text.replace(/\?([^#]*….*)$/, (all, query) => (query.split("&").some((one) => !one.includes("…")) ? all : ""));
     return { value: text, at: { here, node } };
   }
   return { at, valueOf, choicesOf, objectOf, addressOf };
@@ -699,7 +701,10 @@ function rulesIn(code, file) {
     if (typeof words?.value !== "string" || !/[a-z]{2}/i.test(words.value) || words.value.length > 160) return;
     // "Error" over "Your card was declined": both are read
     const also = under && under !== of ? code.valueOf(here, under)?.value : null, all = typeof also === "string" && also ? `${words.value.replace(/[.:]$/, "")}: ${also}` : words.value;
-    add(node, `says ${kind}`, `${handler(from).replace(/^use /, "")} says`, `“${all.length > 80 ? `${all.slice(0, 79).trimEnd()}…` : all}”`, "field", { at: words.at, cut: all });
+    // What it says where it fails is not what it says where it works
+    let failed = false;
+    for (let at = node.parent; at && !failed; at = at.parent) failed = ts.isCatchClause(at) || (ts.isCallExpression(at) && ts.isPropertyAccessExpression(at.expression) && at.expression.name.text === "catch");
+    add(node, `says ${kind}${failed ? " failed" : ""}`, `${handler(from).replace(/^use /, "")} says`, `“${all.length > 80 ? `${all.slice(0, 79).trimEnd()}…` : all}”`, "field", { at: words.at, cut: all });
   }
   // errors.name = "Enter your name"
   function faulted(node) {
@@ -936,7 +941,12 @@ function rulesIn(code, file) {
     if (!ts.isIdentifier(at) || !/^(?:z|yup|Yup)$/.test(at.text) || !first) return;
     // What yup asks for need not be given, unless it says so
     const loose = at.text !== "z";
-    if (!filledIn(node)) return;
+    if (!filledIn(node)) {
+      // DATABASE_URL: z.string().optional(), of the app's own settings
+      const key = node.parent.name.getText(here.source).replace(/["']/g, "");
+      if (/^[A-Z][A-Z\d_]+$/.test(key) && !calls.some((name) => /^(?:pipe|transform|and|or|preprocess|catch)$/.test(name))) add(node, `setting ${key}`, `App setting ${key}`, calls.some((name) => /^(?:optional|nullish|default)$/.test(name)) ? "optional" : "required", "field", { at: { here, node } });
+      return;
+    }
     const path = [], words = wordsOf(node.parent.name.getText(here.source).replace(/["']/g, "")), about = calls.at(-1);
     for (let up = node.parent; up; up = up.parent) if (ts.isPropertyAssignment(up) || ts.isVariableDeclaration(up)) path.unshift(up.name.getText(here.source));
     const place = { at: { here, node } };
@@ -1077,6 +1087,11 @@ function rulesIn(code, file) {
   const short = (words) => (words.length > 40 ? `${words.slice(0, 39).trimEnd()}…` : words);
   function link(tag, element) {
     does(tag, element);
+    // <SignIn afterSignInUrl="/dashboard">: where it goes once that is done
+    for (const attr of tag.attributes.properties) if (ts.isJsxAttribute(attr) && /^(?:after\w*Url|redirectUrl|redirectTo|callbackUrl|(?:fallback|force)RedirectUrl|(?:signIn|signUp)(?:Fallback|Force)?RedirectUrl)$/.test(attr.name.getText(here.source))) {
+      const to = address(attr);
+      if (leads(to?.value)) add(tag, `then ${attr.name.getText(here.source)}`, `${wordsOf(tag.tagName.getText(here.source))}, ${wordsOf(attr.name.getText(here.source)).replace(/ url$/, "")}, leads to`, to.value, "link", { at: to.at });
+    }
     for (const name of ["href", "to", "action"]) {
       const attr = attribute(tag, name), to = attr && address(attr)?.value;
       if (!leads(to) || (name === "action" && tag.tagName.getText(here.source) !== "form")) continue;
@@ -1136,6 +1151,15 @@ function rulesIn(code, file) {
     // { title: "Users", roles: ["admin"] }
     const named = code.valueOf(here, of(/^(?:label|title|name|text)$/) ?? node)?.value, only = of(/^(?:roles|allowedRoles|requiredRoles|requiredRole)$/), values = only ? textsIn(only) : [];
     if (typeof named === "string" && named && values.length && !values.some((v) => NOT_WHO.test(v))) show(node, new Set([named]), null, values);
+    // return { redirect: { destination: "/login" } }, before the page is made
+    const sent = ts.isPropertyAssignment(node.parent) && node.parent.name.getText(here.source) === "redirect" ? of(/^destination$/) : null, there = sent && code.addressOf(here, sent);
+    if (leads(there?.value)) goesTo(node, there);
+    // { defaultValues: { role: "member" } }
+    if (ts.isPropertyAssignment(node.parent) && /^(?:defaultValues|initialValues)$/.test(node.parent.name.getText(here.source))) for (const p of node.properties) {
+      const value = ts.isPropertyAssignment(p) ? code.valueOf(here, p.initializer) : null, words = value && wordsOf(p.name.getText(here.source).replace(/["']/g, ""));
+      if (!words || !["string", "number", "boolean"].includes(typeof value.value) || value.value === "" || String(value.value).length > 40) continue;
+      add(p, `starts ${words}`, `${words.replace(/^is /, "")} starts as`, typeof value.value === "boolean" ? (value.value ? "on" : "off") : typeof value.value === "number" ? number(value.value) : value.value, "limit", { at: value.at });
+    }
     const back = of(/^(?:redirectTo|emailRedirectTo|callbackUrl|callbackURL)$/), then = back && code.addressOf(here, back), from = around(node).at(-1);
     if (from && leads(then?.value)) add(node, "comes back", `${wordsOf(from.replace(/^(?:handle|on)(?=[A-Z])/, ""))} leads to`, then.value, "link", { at: then.at, match: { page: true } });
   }

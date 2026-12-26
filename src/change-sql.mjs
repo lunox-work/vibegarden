@@ -691,9 +691,21 @@ export function sqlLines({ added, older }) {
     else if (d.kind === "view") out[d.slot] = line(d.item, `View ${d.name}: removed`, { was: d.def?.item, on: `table:${d.name}` });
     else out[d.slot] = line(d.item, `Function ${d.name}: removed`, { was: d.def?.item, plain: false, on: `function:${d.name}` });
   }
+  // Added and taken back by the same change: neither is so in the end
+  const ends = new Map(), undone = new Set();
+  for (const l of out) {
+    const of = l && /^(.+): (no two rows the same|two rows may be the same now)$/.exec(l.name);
+    if (!of) continue;
+    const had = ends.get(of[1]);
+    if (had && !had.name.endsWith(of[2])) { undone.add(had).add(l); ends.delete(of[1]); } else ends.set(of[1], l);
+  }
+  // Who may run a function made here: taken from everyone, then given to some
+  const made = new Set(out.map((l) => /^(Function .+): new$/.exec(l?.name)?.[1]).filter(Boolean)), given = new Set(out.map((l) => /^(Function .+): permission to run it given to/.exec(l?.name)?.[1]).filter(Boolean));
+  for (const l of out) { const of = /^(Function .+): permission to run it taken from/.exec(l?.name)?.[1]; if (made.has(of) && given.has(of)) undone.add(l); }
   // Rows moved in many steps are said once: the same words, with no values
   const told = new Set();
   return out.filter((l) => {
+    if (undone.has(l)) return false;
     if (!l || l.kind !== "sql" || l.before !== null || l.after !== null || !/: rows (?:added|changed|deleted)$/.test(l.name)) return !!l;
     const key = `${l.file}\n${l.name}`, first = !told.has(key);
     told.add(key);

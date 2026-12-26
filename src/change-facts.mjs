@@ -6,7 +6,7 @@
 // Pure: which code a version reaches is src/change-code.mjs's to say.
 // Spec: docs/specs/2026-12-23-backend-changes-design.md
 import ts from "typescript";
-import { bare, chainOf, dataOf, keyOf, isOwn, nameOf, queriesSaid, queryIn, said as tableSaid, textOf } from "./change-queries.mjs";
+import { bare, chainOf, dataOf, keyOf, isOwn, nameOf, ownAlone, queriesSaid, queryIn, said as tableSaid, textOf } from "./change-queries.mjs";
 
 const ANSWERS = { 400: "that isn’t right", 401: "sign in first", 402: "pay first", 403: "not allowed", 404: "not found", 409: "already there", 413: "too large", 422: "that isn’t right", 429: "too many requests", 503: "not available now" };
 const TRPC = { UNAUTHORIZED: 401, FORBIDDEN: 403, NOT_FOUND: 404, CONFLICT: 409, BAD_REQUEST: 400, TOO_MANY_REQUESTS: 429, PAYLOAD_TOO_LARGE: 413 };
@@ -49,6 +49,9 @@ function clientDoes(node, chain, out) {
   // fetch("/api/x", { method: "POST" }), axios.post("/api/x"): what is sent, never what is only read
   const sends = /^(?:post|put|patch|delete)$/i.test(name) && chain.length > 1 ? name : ASKS.test(name) || /^(?:apiRequest|apiFetch)$/.test(name) ? textOf(option(last.args[1], "method")) : null;
   const head = first && ts.isTemplateExpression(first) ? `${first.head.text}…` : textOf(first), to = head && /^\/(?!\/)[\w\-/.…]*/.exec(head)?.[0];
+  // useChat({ api: "/api/chat" }), useCompletion(…): what is written is sent there
+  const chats = /^use(?:Chat|Completion|Object)$/.test(name) ? option(first, "api") : null, at2 = chats && (ts.isTemplateExpression(bare(chats)) ? `${bare(chats).head.text}…` : textOf(chats));
+  if (at2?.startsWith("/")) out.add(`call send to ${at2}`);
   if (sends && !/^get$/i.test(sends) && to && to.length > 1) out.add(`call ${/^delete$/i.test(sends) ? "delete through" : "send to"} ${to}`);
 }
 // if (!user.firstName) throw …: what has to be there for it to go on
@@ -60,6 +63,13 @@ function needsOf(node, out) {
   (function each(n) {
     n = bare(n);
     if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.BarBarToken) { each(n.left); each(n.right); return; }
+    // !a && !b: it stops for the two together, and for neither alone
+    if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) { (function names(m) { m = bare(m); if (ts.isBinaryExpression(m)) { names(m.left); names(m.right); } else if (ts.isPrefixUnaryExpression(m)) names(m.operand); else if (ts.isIdentifier(m) || ts.isPropertyAccessExpression(m)) for (const kind of ["need", "bar"]) out.add(`unsaid ${kind} ${tableSaid(nameOf(m))}`); })(n); return; }
+    // if (!(await isTeamAdmin(…))) …: what is asked, by its name
+    const asks = ts.isPrefixUnaryExpression(n) && n.operator === ts.SyntaxKind.ExclamationToken && ts.isCallExpression(bare(n.operand)) ? nameOf(bare(n.operand).expression) : "";
+    if (/^(?:is|has|can|may|check|verify)[A-Z]\w{3,}/.test(asks) && !/valid|Array|Finite|Integer|Safe|NaN/i.test(asks)) { out.add(`check ${tableSaid(asks).replace(/^(?:check|verify) /, "")}`); return; }
+    // if (invitationExists) …
+    if (ts.isIdentifier(n) && /(?:^(?:existing|already|has|is)[A-Z]|Exists?$|Taken$|Existing\w*$)/.test(n.text) && !/valid|error|loading|aborted/i.test(n.text)) { out.add(`bar ${tableSaid(n.text)}`); return; }
     const none = ts.isBinaryExpression(n) && /^={2,3}$/.test(n.operatorToken.getText()) && /^(?:null|undefined|""|'')$/.test(n.right.getText()) ? n.left : ts.isPrefixUnaryExpression(n) && n.operator === ts.SyntaxKind.ExclamationToken ? n.operand : null, of = none && bare(none);
     if (!of || !(ts.isIdentifier(of) || ts.isPropertyAccessExpression(of)) || isOwn(of)) return;
     const words = tableSaid(nameOf(of));
@@ -67,9 +77,11 @@ function needsOf(node, out) {
   })(node.expression);
 }
 
+// The words that only say a status over again
+const SAME = { 400: /^bad request$/i, 401: /^(?:unauthori[sz]ed|unauthenticated)$/i, 403: /^forbidden$/i, 404: /^not found$/i, 405: /^method not allowed$/i, 500: /^(?:internal(?: server)? error)$/i };
 // "kind value" of everything some code spells out. skip: nodes left out
 export function factsIn(root, skip = null, out = new Set()) {
-  const said = (node) => { const words = textOf(node)?.trim(); if (words && words.length <= 80 && (/ /.test(words) || REFUSES.test(words))) out.add(`stop ${words}`); else if (node && !words) out.add("unsaid stop"); };
+  const said = (node) => { const words = textOf(node)?.trim(); if (words && REFUSES.test(words)) out.add(`stop ${words.replace(/[.!]$/, "")}`); else if (words && words.length <= 80 && / /.test(words)) out.add(`stop ${words}`); else if (node && !words) out.add("unsaid stop"); };
   (function walk(node) {
     if (skip?.has(node)) return;
     if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
@@ -87,12 +99,18 @@ export function factsIn(root, skip = null, out = new Set()) {
         const way = chain.map((c) => c.name ?? "").join("."), does = DOES.find(([re, , from]) => re.test(way) && (!from || from.test(node.getSourceFile().text)));
         if (does) out.add(`does ${does[1]}`);
         if (/^(?:permanentR|r)edirect$/.test(name)) {
-          const to = bare(args[0]), path = to && ts.isNewExpression(to) && nameOf(to.expression) === "URL" ? textOf(to.arguments?.[0]) : textOf(to);
-          if (path?.startsWith("/")) out.add(`send ${path}`);
+          // Without what it carries along: ?redirect=… is told by its rule
+          const to = bare(args[0]), at = to && ts.isNewExpression(to) && nameOf(to.expression) === "URL" ? bare(to.arguments?.[0]) : to, path = at && ts.isTemplateExpression(at) ? (at.head.text.includes("?") ? at.head.text : null) : textOf(at);
+          if (path?.startsWith("/")) out.add(`send ${path.replace(/[?#].*$/, "") || "/"}`);
         }
       }
     }
     needsOf(node, out);
+    // "Cache-Control": "private, no-store", and .set("Cache-Control", …)
+    const header = ts.isPropertyAssignment(node) ? [keyOf(node), textOf(node.initializer)] : ts.isCallExpression(node) && /^(?:set|setHeader|append|header)$/.test(nameOf(node.expression)) ? [textOf(node.arguments[0]), textOf(node.arguments[1])] : null;
+    if (header?.[0] && header[1] && /^(?:cache-control|access-control-allow-origin|content-security-policy|x-frame-options|content-disposition|x-robots-tag)$/i.test(header[0]) && header[1].length <= 60) out.add(`header ${header[0]}\t${header[1]}`);
+    // process.env.X, import.meta.env.X
+    if (ts.isPropertyAccessExpression(node) && /^[A-Z][A-Z\d_]{2,}$/.test(node.name.text) && /^(?:process\.env|import\.meta\.env|env)$/.test(node.expression.getText()) && node.name.text !== "NODE_ENV") out.add(`env ${node.name.text}`);
     // case "invoice.paid": and event.type === "invoice.paid", what a webhook acts on
     const event = ts.isCaseClause(node) ? (/\b(?:type|event|eventType)$/.test(node.parent.parent.expression.getText()) ? textOf(node.expression) : null) : ts.isBinaryExpression(node) && /^={2,3}$/.test(node.operatorToken.getText()) && /\b(?:event|evt)\w*\.type$/.test(node.left.getText()) ? textOf(node.right) : null;
     if (event && /^[a-z_]+(?:\.[a-z_]+)+$/.test(event)) out.add(`hear ${event}`);
@@ -101,7 +119,12 @@ export function factsIn(root, skip = null, out = new Set()) {
     if (stops && ts.isNewExpression(stops) && nameOf(stops.expression) === "TRPCError") {
       const of = bare(stops.arguments?.[0]), code = of && ts.isObjectLiteralExpression(of) ? of.properties.find((p) => ts.isPropertyAssignment(p) && keyOf(p) === "code") : null, answer = code && TRPC[textOf(code.initializer) ?? ""];
       if (answer) out.add(`answer ${answer}`);
-    } else if (stops && ts.isNewExpression(stops) && /Error$/.test(nameOf(stops.expression))) said(stops.arguments?.[0]);
+    } else if (stops && ts.isNewExpression(stops) && /(?:Error|Exception)$/.test(nameOf(stops.expression))) {
+      // new ApiError(403, "Members only"): its status, and its words
+      const [first, second] = stops.arguments ?? [], status = codeOf(first);
+      if (status) out.add(`answer ${status}`);
+      if (!(status && REFUSES.test(textOf(second)?.trim() ?? ""))) said(status || ts.isNumericLiteral(bare(first) ?? node) ? second : first);
+    }
     // return { statusCode: 401 }, as Netlify's functions and Lambda answer
     if (ts.isReturnStatement(node) && node.expression) {
       const of = bare(node.expression);
@@ -113,6 +136,8 @@ export function factsIn(root, skip = null, out = new Set()) {
     }
     ts.forEachChild(node, walk);
   })(root);
+  // "Not found", beside its own answer of 404
+  for (const [code, words] of Object.entries(SAME)) if (out.has(`answer ${code}`)) for (const f of [...out]) if (f.startsWith("stop ") && words.test(f.slice(5))) out.delete(f);
   return out;
 }
 
@@ -130,7 +155,7 @@ export function writtenIn(root, skip = null, out = new Set()) {
 export function stillWritten(fact, written) {
   const at = fact.indexOf(" "), kind = fact.slice(0, at), what = fact.slice(at + 1);
   if (kind === "answer" || kind === "stop" || kind === "send" || kind === "hear") return written.has(what);
-  if (["does", "open", "guard", "look", "query", "need", "call", "keep"].includes(kind)) return false;
+  if (["does", "open", "guard", "look", "query", "need", "call", "keep", "check", "bar", "header", "env"].includes(kind)) return false;
   return [...written].some((text) => (kind === "ask" ? text.toLowerCase().includes(what) : tableSaid(text) === what));
 }
 
@@ -139,11 +164,11 @@ const and = (list) => (list.length < 2 ? list.join("") : `${list.slice(0, -1).jo
 // What a person may lose by comes first
 const VERBS = [["answer", "answer"], ["stop", "stop with"], ["send", "send people to"], ["open", "let anyone open"], ["guard", "ask first at"], ["look", "look out for"], ["does", ""], ["call", ""], ["keep", "remember in this browser"], ["hear", "act on"], ["delete", "delete from"], ["change", "change"], ["save", "save to"], ["add", "add to"], ["ask", "contact"], ["read", "read"]];
 const MOST = 2, MOST_SAID = 3;
-function clause(facts) {
+function clause(facts, state) {
   const said = [];
   for (const [kind, words] of VERBS) {
     const of = facts.filter((f) => f.startsWith(`${kind} `)).map((f) => f.slice(kind.length + 1));
-    if (of.length) said.push([words, and((of.length > 3 ? [...of.slice(0, 2), `${of.length - 2} more`] : of).map((v) => (kind === "answer" && ANSWERS[v] ? `“${ANSWERS[v]}” (${v})` : ["stop", "hear", "keep"].includes(kind) ? `“${v}”` : v)))]);
+    if (of.length) said.push([words, and((of.length > 3 ? [...of.slice(0, 2), `${of.length - 2} more`] : of).map((v) => (kind !== "answer" && state === "new" && ownAlone(facts, kind, v) ? `${v} (their own)` : kind === "answer" && ANSWERS[v] ? `“${ANSWERS[v]}” (${v})` : ["stop", "hear", "keep"].includes(kind) ? `“${v}”` : v)))]);
   }
   // "add to and read projects", of one table
   const [a, b] = said;
@@ -152,9 +177,20 @@ function clause(facts) {
 // "can now answer “sign in first” (401), can no longer delete from projects"
 export function factsSaid({ state, gains = [], losses = [] }) {
   // Of something new, what it does: that it can refuse is no news
-  const more = clause(state === "new" ? gains.filter((f) => !/^(?:answer|stop) /.test(f)) : gains), less = clause(losses);
+  const more = clause(state === "new" ? gains.filter((f) => !/^(?:answer|stop) /.test(f)) : gains, state), less = clause(losses, state);
   const needs = (facts) => { const told = facts.filter((f) => f.startsWith("stop ")).join(" ").toLowerCase(), of = facts.filter((f) => f.startsWith("need ") && !told.includes(f.slice(5))).map((f) => `“${f.slice(5)}”`); return of.length ? and(of.length > 3 ? [...of.slice(0, 2), `${of.length - 2} more`] : of) : null; }, [needed, dropped] = state === "changed" ? [needs(gains), needs(losses)] : [];
   // How what it reads and saves is another comes after what it can do at all
-  const other = state === "changed" ? queriesSaid(gains, losses) : [];
+  const other = state === "changed" ? queriesSaid(gains, losses) : [], only = (kind) => [gains, losses].map((facts) => facts.filter((f) => f.startsWith(`${kind} `)).map((f) => `“${f.slice(kind.length + 1)}”`)), [asks, asked] = only("check"), [bars, barred] = only("bar");
+  if (state === "changed") {
+    if (barred.length) other.unshift(`no longer stops when ${and(barred)}`);
+    if (bars.length) other.unshift(`now stops when ${and(bars)}`);
+    if (asks.length || asked.length) other.unshift(asks.length && asked.length ? `now asks ${and(asks)} first, not ${and(asked)}` : asks.length ? `now asks ${and(asks)} first` : `no longer asks ${and(asked)} first`);
+    const [heads, had] = ["header"].flatMap((k) => [gains, losses].map((facts) => facts.filter((f) => f.startsWith(`${k} `)).map((f) => f.slice(k.length + 1).split("\t"))));
+    for (const [name, value] of heads) other.push(`now answers with ${name} “${value}”${had.some(([n]) => n === name) ? `, not “${had.find(([n]) => n === name)[1]}”` : ""}`);
+    for (const [name] of had) if (!heads.some(([n]) => n === name)) other.push(`no longer answers with ${name}`);
+  }
+  // A setting it reads is said where nothing says more of it
+  const [envs, unread] = only("env");
+  if (!more && !less && !needed && !dropped && !other.length && state === "changed") { if (envs.length) other.push(`now reads the setting${envs.length > 1 ? "s" : ""} ${and(envs)}`); else if (unread.length) other.push(`no longer reads the setting${unread.length > 1 ? "s" : ""} ${and(unread)}`); }
   return [...(more ? [state === "new" ? `can ${more}` : `can now ${more}`] : []), ...(less && state === "changed" ? [`can no longer ${less}`] : []), ...(needed ? [`now stops without ${needed}`] : []), ...(dropped ? [`no longer stops without ${dropped}`] : []), ...other.slice(0, MOST_SAID), ...(other.length > MOST_SAID ? [`and ${other.length - MOST_SAID} more`] : [])].join(", ");
 }
