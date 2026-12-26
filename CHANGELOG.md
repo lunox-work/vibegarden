@@ -8,6 +8,18 @@ What changed in each release of the [`vibegarden`](https://www.npmjs.com/package
 - Over a before and after, each page with a logic change has a button of its own, and **Behind the scenes** has what changed on no page. The heading **Backend** is now **Logic change**.
 - **Every place that looks different says why:** "Looks different here" is gone. A very small one is shown five times larger beside its place.
 - One cause is said once. What a wider sidebar or a new layout only moved along is no longer listed, and the same change on several cards is one line.
+- **Tables are read by their columns:** "Column “Phone” added", "Column “Role” moved left", "Rows shorter, 43 → 27 px" or "8 rows replaced by others", in place of a line for each cell. What only follows from a change (a form in the middle that grew, a list scrolled out of view, a border under all but the last row) is no longer listed.
+- **What changed is said more exactly:** a new field in a form with labels inside its fields (Vuetify, Material UI), another icon where icons are cut out by a mask, "Fields now 3 in a row, was 2", buttons that went to the other side, an icon that went beside its title, and what "restyled" means.
+- **Lines name what they are about:** an icon by its link, button or card, two or three new things by their names, and a date format changed everywhere once, "and 4 more like it". Icons written as words (Material Symbols) are read as icons.
+- **Before and after open on more apps:** Astro, React Router's and Remix's own dev command, and a dev script that sets its environment first (`PORT=3000`, `cross-env`, `dotenv`). SvelteKit pages run their own code there. Imports by a `baseUrl` or by an alias in the Vite config are followed. A data file of the public folder that a page asks for by its address (`/data/faqs.json`) counts as that page's.
+- **Next.js before and after are about twice as fast** once the first has opened: the old version's dev server is kept for the next one.
+- **One thing is one line.** A label and its list, or words and their icon, are told together, and what only follows from a change (a longer page, words that wrap, a row with one fewer in it) is left out.
+- **A change is placed by the right name:** no longer by the headline of the page's first section or the first row of a list. Icons of Font Awesome, PrimeIcons and Bootstrap Icons are read as icons.
+- A column whose heading was reworded is no longer "removed" and "added", and "Redesigned" is said only where the lines would be many.
+- Words an animation fades in, or shows as they are scrolled to, are waited for, also where a section shows only once it is well inside the window. They were empty on one side.
+- Before and after stand as the page does: form fields one below another in Ant Design, and the space under a list or a card that some pages lost.
+- A page is no longer frozen before all of its own code is in. One side came out empty, and the whole page was said to be new.
+- Before and after work on a Next.js 15 app whose dev script says `--turbopack`, where every old version stopped before it opened.
 - More rules are read: roles, sign-ins, required fields, limits by plan, what sorts or cuts a list, and who a button is shown to.
 - More is said of the code behind the pages (tRPC's procedures, a webhook's events, an email sent, a file renamed or moved) and of migrations (defaults, foreign keys, unique columns, scheduled jobs removed). Tidying the code says nothing.
 - A change inside a closed menu, a select's choices or a stylesheet another one takes in is no longer missed.

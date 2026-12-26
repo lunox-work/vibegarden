@@ -14,9 +14,22 @@ const exec = promisify(execFile);
 // Said to the person, each with what follows from it (docs/words.md)
 export const OTHER_PACKAGES = "This version of the app needs other packages than the ones installed now, so the garden can’t run it.";
 const CAN = { reason: null, installs: false };
-export const NO_DEV = "This version of the app has no dev script that starts Vite or Next, so the garden can’t run it.";
-// What its dev command runs: "vite", "next", or undefined
-export const devOf = (pkg) => /^\s*(vite|next)(?=\s|$)/.exec(pkg?.scripts?.dev ?? "")?.[1];
+export const NO_DEV = "This version of the app has no dev script that starts Vite, Next or Astro, so the garden can’t run it.";
+// What stands before the command and only sets its environment: PORT=3000,
+// cross-env NODE_ENV=x, dotenv -e .env.local --. Not a command run first (a
+// migration, say), which an old version must never run here
+const SETS = /^\s*(?:(?:cross-env(?:-shell)?|env)\s+(?=\S+=)|dotenv(?:x\s+run)?(?:\s+-[efc]\s+\S+|\s+--?[\w-]+(?:=\S+)?(?=\s))*\s+--\s+|[A-Za-z_]\w*=(?:"[^"`]*"|'[^']*'|[^\s"'`();&|]*)\s+)/;
+const COMMAND = /^\s*(?:(next|vite|astro)(?=\s|$)|(?:react-router\s+dev|remix\s+vite:dev)(?=\s|$))/;
+// What its dev command runs: "vite", "next", "astro", or undefined. React
+// Router's own command is Vite with its options
+export function devOf(pkg) {
+  let script = pkg?.scripts?.dev ?? "";
+  if (typeof script !== "string") return undefined;
+  if (script.includes("$(")) return undefined;
+  for (let rest; (rest = script.replace(SETS, "")) !== script;) script = rest;
+  const found = COMMAND.exec(script);
+  return found ? found[1] ?? "vite" : undefined;
+}
 
 // packages: whether a version's own may be installed (change-packages.mjs),
 // so that others than those here don't stop it: it then installs them first

@@ -1,6 +1,7 @@
 // Start one version of the app from a detached worktree. The browser only
 // sees its loopback port, and the worktree is removed after the HTML is taken.
 import { execFile, execFileSync, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { connect } from "node:net";
 import { constants, rmSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
@@ -368,8 +369,10 @@ async function pinnedStart(dir, manager, stopped, said) {
   if (pin?.manager !== manager) return null;
   return wontStart(await runQuietly(manager, ["--version"], { cwd: dir, timeoutMs: STARTS_WITHIN_MS })) ? throughNpx(pin) : null;
 }
+// Astro's own command takes no strict port, and started from a coding agent's
+// shell it goes on in the background and leaves: not with its lock file left out
 function devArgs(manager, framework, host, port, more) {
-  const flags = framework === "next" ? ["--hostname", host, "--port", String(port), ...more] : [...more, "--host", host, "--port", String(port), "--strictPort"];
+  const flags = framework === "next" ? ["--hostname", host, "--port", String(port), ...more] : [...more, "--host", host, "--port", String(port), ...(framework === "vite" ? ["--strictPort"] : ["--ignore-lock"])];
   return ["run", "dev", ...(manager === "npm" ? ["--"] : []), ...flags];
 }
 
@@ -538,7 +541,8 @@ export async function withChangeCopy({ repo, app, out, version, signal, quiet = 
 // switched from one version to the next in place: git puts the version's
 // files there, the dev server's own watcher sees them, and only what changed
 // is built again. No checkout, link or start for each version, so a before
-// and after takes the time its pages take. Only a Vite app; a copy keeps the
+// and after takes the time its pages take. A Vite app or a Next one, each told
+// in its own way when its server has seen the files; a copy keeps the
 // packages it started with, so it takes the versions those packages fit, and
 // another is started for others. Anything it can't show is NOT_WARM, and the
 // caller starts the version as before (withChangeCopy).
@@ -568,6 +572,24 @@ const IMPORTED = /\.(?:json|mdx?)$/;
 // before
 const SEEN_MS = 8000, SEEN_AGAIN_MS = 1000;
 const WARM_IDLE_MS = 5 * 60_000;
+// One dev server of Next holds two gigabytes, where Vite's holds a tenth of
+// it: only one runs, it goes sooner, and a version waits this long for the
+// one before it to be done in it
+const NEXT_LANES = 1, NEXT_IDLE_MS = 2 * 60_000, NEXT_WAIT_MS = 10_000;
+// What Next reads as it starts beside those above
+const NEXT_STARTS_WITH = /(?:^|\/)(?:next\.config\.[cm]?[jt]s|(?:middleware|proxy|instrumentation(?:-client)?)\.[cm]?[jt]sx?|mdx-components\.[jt]sx?)$/;
+// A file Next makes a route of by its being there: one that came or went is no
+// new text for a file it has, and it is started again
+const NEXT_ROUTE = /(?:^|\/)(?:pages\/.+\.[cm]?[jt]sx?|app\/(?:.*\/)?(?:(?:page|layout|template|route|default|loading|error|not-found|global-error|forbidden|unauthorized)\.[cm]?[jt]sx?|(?:icon|apple-icon|opengraph-image|twitter-image|favicon|sitemap|robots|manifest)\d*\.\w+))$/;
+// Next serves no source file at its own path, so it is asked by two files of
+// the garden's own in the copy: a page, for what it builds for a browser, and
+// a route, for what it runs itself. Each holds a mark, written anew after a
+// version's files: Next serves the new one once it has built what changed
+const SEEN_NAME = "vibegarden-seen", SEEN_FILE = `${SEEN_NAME}.js`;
+const SEEN_AT = [`/_next/static/chunks/pages/${SEEN_FILE}`, `/api/${SEEN_NAME}`];
+// Its watcher gathers changes this close together into one build, and the
+// mark must not come in the build before the files
+const SETTLES_MS = 80;
 // "vite" ("vite dev", "vite serve"), or that with flags of its own and nothing after them
 const VITE_ALONE = /^\s*vite(?:\s+(?:dev|serve))?((?:\s+--?[\w-]+(?:=[\w.-]+)?)*)\s*$/;
 // The files a version's packages are installed from (BESIDE in change-packages)
@@ -622,9 +644,11 @@ export async function buildAhead(base, signal, { most = 3000, ms = 30_000, at = 
   until.removeEventListener("abort", end);
   return !until.aborted;
 }
-export function createWarmCopies({ repo, app = null, out, packages = null, appAt = async () => null, lanes: most = 2, idleMs = WARM_IDLE_MS, quiet = false, openMs = 45000, firstMs = 120000, seenMs = SEEN_MS }) {
+export function createWarmCopies({ repo, app = null, out, packages = null, appAt = async () => null, lanes = 2, idleMs = WARM_IDLE_MS, quiet = false, openMs = 45000, firstMs = 120000, seenMs = SEEN_MS, askMs = 30_000 }) {
   const all = [];
-  let closed = false, made = 0;
+  // unasked: a Next app that doesn't answer the garden's two files (a base
+  // path, a middleware that sends them away) has no warm copy
+  let closed = false, made = 0, unasked = false;
   const folders = [...new Set(["", app ?? ""])];
   // A file as a commit has it, null where it has none: asked of the one git
   // process that reads the repository's versions, which keeps its answers,
@@ -633,12 +657,15 @@ export function createWarmCopies({ repo, app = null, out, packages = null, appAt
   const ownShow = (rev, path) => git(repo, "show", `${rev}:${path}`).then(({ stdout }) => Buffer.from(stdout), () => null);
   const shown = (rev, path) => (hash.test(rev ?? "") ? blobs.bytes(`${rev}:${path.split(sep).join("/")}`).catch(() => ownShow(rev, path)) : ownShow(rev, path));
   const at = (rev) => (folder) => (name) => shown(rev, join(folder, name));
-  // Whether a version can be shown in a warm copy at all: a Vite app
-  async function fits(version) {
-    if (closed || !version?.rev || process.env.VIBEGARDEN_WARM === "0") return false;
+  // What serves a version in a warm copy: "vite", "next", or null for one that
+  // can't be shown in one
+  async function servedBy(version) {
+    if (closed || !version?.rev || process.env.VIBEGARDEN_WARM === "0") return null;
     const pkg = await shown(version.rev, join(app ?? "", "package.json")).then((bytes) => JSON.parse(String(bytes)), () => null);
-    return devOf(pkg) === "vite";
+    const framework = devOf(pkg);
+    return framework === "vite" || (framework === "next" && !unasked) ? framework : null;
   }
+  const fits = async (version) => !!await servedBy(version);
   // Whether a copy's packages are the version's own; or, in one running on
   // another's (nearAt: those installed here, or a set installed for another
   // version), whether they are near enough for it too
@@ -655,13 +682,15 @@ export function createWarmCopies({ repo, app = null, out, packages = null, appAt
   // The copy to use: one at this version, else a free one with its packages,
   // else a new one, else the free one used longest ago, ended for a new one,
   // else the next freed
-  async function take(version) {
+  // long: held for as long as many pictures take, so nobody waits for it
+  async function take(version, framework, signal, long) {
+    const most = framework === "next" ? Math.min(lanes, NEXT_LANES) : lanes, until = Date.now() + NEXT_WAIT_MS;
     for (;;) {
       if (closed) throw NOT_WARM;
-      const free = all.filter((lane) => !lane.busy && !lane.broken);
+      const free = all.filter((lane) => !lane.busy && !lane.broken && lane.framework === framework);
       let lane = free.find((one) => same(one, version));
       if (!lane) for (const one of free) if (await suits(one, version)) { lane = one; break; }
-      if (lane && !lane.busy) { lane.busy = true; clearTimeout(lane.idle); return lane; }
+      if (lane && !lane.busy) { lane.busy = true; lane.long = long; clearTimeout(lane.idle); return lane; }
       if (closed) throw NOT_WARM;
       // Free as it is now, after the looks above
       const idle = all.filter((one) => !one.busy && !one.broken).sort((a, b) => a.used - b.used);
@@ -670,20 +699,22 @@ export function createWarmCopies({ repo, app = null, out, packages = null, appAt
         await drop(idle[0]);
       }
       if (all.length < most) {
-        const fresh = { id: made++, busy: true, broken: false, used: Date.now(), rev: null, files: {}, server: null, copy: null, scratch: null, url: null, dir: null, idle: null, held: [], loose: false, nearAt: null, seenMs };
+        const fresh = { id: made++, framework, busy: true, long, broken: false, used: Date.now(), rev: null, files: {}, server: null, copy: null, scratch: null, url: null, dir: null, idle: null, held: [], loose: false, nearAt: null, seenMs };
         all.push(fresh);
         return fresh;
       }
       // Every copy busy: the version starts in a folder of its own, as it
-      // would have without them, and never waits for one
-      throw NOT_WARM;
+      // would have without them, and never waits for one. Only for Next's, a
+      // little: what it would build anew takes longer than the pages before it
+      if (framework !== "next" || Date.now() > until || all.some((one) => one.long)) throw NOT_WARM;
+      await delay(60, null, { signal });
     }
   }
   const give = (lane) => {
     lane.busy = false;
     lane.used = Date.now();
     if (lane.broken || closed) { drop(lane); return; }
-    lane.idle = setTimeout(() => { if (!lane.busy) drop(lane); }, idleMs);
+    lane.idle = setTimeout(() => { if (!lane.busy) drop(lane); }, lane.framework === "next" ? Math.min(idleMs, NEXT_IDLE_MS) : idleMs);
     lane.idle.unref?.();
   };
   async function drop(lane) {
@@ -707,25 +738,28 @@ export function createWarmCopies({ repo, app = null, out, packages = null, appAt
   // through: what runs the version's own package manager, where the one on
   // PATH won't start (pinnedStart)
   async function start(lane, signal, row, first, through = null) {
-    const manager = await packageManager(lane.dir), more = await linkedArgs(lane.dir, "vite");
-    const port = await freePort();
+    const next = lane.framework === "next", manager = await packageManager(lane.dir), more = await linkedArgs(lane.dir, lane.framework);
+    // As a version's own copy is served (withChangeCopy)
+    const port = await freePort(), host = next ? "localhost" : "127.0.0.1";
+    if (next) await mark(lane);
+    lane.asked = null;
     // switched: it has shown another version since it started; doubted: what it
     // says of this one may be left from that, so it is started again first
     lane.switched = lane.doubted = false;
-    lane.url = new URL(`http://127.0.0.1:${port}/`);
+    lane.url = new URL(`http://${host}:${port}/`);
     row.phase("starting its dev server", "app");
     // A dev script that is Vite alone runs it from its packages, as its
     // package manager would, without the manager's own start (or its
     // download of itself)
     const pkg = JSON.parse(await readFile(join(lane.dir, "package.json"), "utf8"));
-    const own = VITE_ALONE.exec(pkg.scripts?.dev ?? "");
+    const own = next ? null : VITE_ALONE.exec(pkg.scripts?.dev ?? "");
     const bin = own && !pkg.scripts?.predev ? await realpath(join(lane.dir, "node_modules", "vite", "bin", "vite.js")).catch(() => null) : null;
-    const config = await configArgs(lane.dir, lane.scratch, pkg.scripts?.dev);
+    const config = next ? [] : await configArgs(lane.dir, lane.scratch, pkg.scripts?.dev);
     const [command, ...args] = bin
       ? [nodeBinary(), bin, ...own[1].split(/\s+/).filter(Boolean), ...config, "--host", "127.0.0.1", "--port", String(port), "--strictPort"]
-      : [...(through ?? [manager]), ...devArgs(manager, "vite", "127.0.0.1", port, [...more, ...config])];
+      : [...(through ?? [manager]), ...devArgs(manager, lane.framework, host, port, [...more, ...config])];
     lane.server = keptProcess(command, args, {
-      cwd: lane.dir, quiet, heard: true, env: { ...terminalEnv(process.env), ...await ownAddress(new Set([lane.copy, lane.dir]), await appAt(), `http://127.0.0.1:${port}/`, process.env, { repo, copy: lane.copy }), BROWSER: "none", PORT: String(port), VIBEGARDEN_HISTORICAL: "1", ...asPlaced(manager) },
+      cwd: lane.dir, quiet, heard: true, env: { ...terminalEnv(process.env), ...await ownAddress(new Set([lane.copy, lane.dir]), await appAt(), lane.url.href, process.env, { repo, copy: lane.copy }), BROWSER: "none", PORT: String(port), VIBEGARDEN_HISTORICAL: "1", ...asPlaced(manager) },
     });
     // Read to its end, or the server would wait to be heard; its first error
     // is told in the Dev panel where it stops
@@ -746,7 +780,7 @@ export function createWarmCopies({ repo, app = null, out, packages = null, appAt
         throw stopped();
       }
       if (!listening) {
-        if (!await accepts("127.0.0.1", port)) continue;
+        if (!await accepts(host, port)) continue;
         listening = true;
         until = Date.now() + firstMs;
         row.phase("its first page", "app");
@@ -755,9 +789,43 @@ export function createWarmCopies({ repo, app = null, out, packages = null, appAt
       signal.throwIfAborted();
       if (!response) continue;
       await response.body?.cancel().catch(() => {});
-      if (!stillStarting(response, until - firstMs)) return;
+      if (!stillStarting(response, until - firstMs)) {
+        // Built while the first pages are opened, so the next version finds them so
+        if (next) { lane.asked = seenAt(lane, askMs, { once: true }); lane.asked.catch(() => {}); }
+        return;
+      }
     }
     throw NOT_WARM;
+  }
+  // The garden's two files in a copy of a Next app, with a mark of their own
+  async function mark(lane) {
+    const under = await exists(join(lane.dir, "src", "app")) || await exists(join(lane.dir, "src", "pages")) ? join(lane.dir, "src") : lane.dir;
+    lane.mark = `vgseen${randomUUID().replaceAll("-", "")}`;
+    await mkdir(join(under, "pages", "api"), { recursive: true });
+    await Promise.all([
+      writeFile(join(under, "pages", SEEN_FILE), `export default function Seen() { return "${lane.mark}"; }\n`),
+      writeFile(join(under, "pages", "api", SEEN_FILE), `export default function handler(request, response) { response.status(200).send("${lane.mark}"); }\n`),
+    ]);
+  }
+  // Whether a Next server serves the mark last written, in both, within ms.
+  // once: written before it started, so its first answer says it. An app whose
+  // addresses end in a slash sends the route's there first, and nowhere else is followed
+  async function seenAt(lane, ms, { signal = null, once = false } = {}) {
+    const until = Date.now() + ms, now = lane.mark, { url } = lane;
+    const text = async (path, again = true) => {
+      const response = await fetch(new URL(path, url), { redirect: "manual", signal: AbortSignal.timeout(Math.max(1, until - Date.now())) });
+      const said = await response.text(), to = response.headers.get("location");
+      return again && to && new URL(to, url).href === new URL(`${path}/`, url).href ? text(`${path}/`, false) : said;
+    };
+    let left = SEEN_AT;
+    while (left.length && Date.now() < until) {
+      signal?.throwIfAborted();
+      const got = await Promise.all(left.map((path) => text(path).catch(() => "")));
+      left = left.filter((_, i) => !got[i].includes(now));
+      if (once) break;
+      if (left.length) await delay(40, null, signal ? { signal } : {});
+    }
+    return !left.length;
   }
   async function raise(lane, version, signal, row, first) {
     row.phase("a warm copy: checking out its files");
@@ -783,7 +851,14 @@ export function createWarmCopies({ repo, app = null, out, packages = null, appAt
   // app's own folders, not laid over the version, counts only where what the
   // server reads of it differs (readByServer); the copy's packages suit both
   const own = new Set(folders.map((folder) => join(folder, "package.json").split(sep).join("/")));
-  async function restarts(changed, from, to, laid) {
+  async function restarts(lane, changed, from, to, laid) {
+    if (lane.framework === "next") {
+      if (changed.some((path) => NEXT_STARTS_WITH.test(path))) return true;
+      const routes = changed.filter((path) => NEXT_ROUTE.test(path));
+      // Laid over a version, whether it was there before isn't asked
+      if (routes.some((path) => Object.hasOwn(laid, path))) return true;
+      if (routes.length && (await git(repo, "diff", "--name-only", "--no-renames", "--diff-filter=AD", from, to, "--", ...routes)).stdout) return true;
+    }
     for (const path of changed) {
       if (!STARTS_WITH.test(path)) continue;
       if (!own.has(path) || Object.hasOwn(laid, path)) return true;
@@ -828,23 +903,37 @@ export function createWarmCopies({ repo, app = null, out, packages = null, appAt
     const { stdout } = await git(repo, "diff", "--name-only", "--no-renames", lane.rev, version.rev);
     const prefix = app ? `${app.split(sep).join("/")}/` : "";
     const changed = [...new Set([...stdout.split("\n").filter(Boolean), ...Object.keys(lane.files), ...Object.keys(files)])];
-    const restart = await restarts(changed, lane.rev, version.rev, { ...lane.files, ...files });
+    const next = lane.framework === "next";
+    // Before its files change: whether it answers the garden's two at all
+    if (next && !await lane.asked) { unasked = true; throw NOT_WARM; }
+    const restart = await restarts(lane, changed, lane.rev, version.rev, { ...lane.files, ...files });
     // Its source files, at the paths the dev server serves them from
-    const paths = restart ? [] : changed.filter((path) => path.startsWith(prefix) && (SERVED.test(path) || IMPORTED.test(path)) && !path.slice(prefix.length).startsWith("public/")).map((path) => `/${path.slice(prefix.length)}`);
+    const paths = restart || next ? [] : changed.filter((path) => path.startsWith(prefix) && (SERVED.test(path) || IMPORTED.test(path)) && !path.slice(prefix.length).startsWith("public/")).map((path) => `/${path.slice(prefix.length)}`);
     const was = await served(lane, paths);
     // Tailwind's plugin keeps asking for an icon the version no longer has,
     // and no style is built until the server starts again
-    const unmade = !restart && !!(await git(repo, "diff", "--name-only", "--no-renames", "--diff-filter=D", lane.rev, version.rev, "--", "*.svg")).stdout;
+    const unmade = !restart && !next && !!(await git(repo, "diff", "--name-only", "--no-renames", "--diff-filter=D", lane.rev, version.rev, "--", "*.svg")).stdout;
     if (await isWorktree(lane.copy)) {
       await git(lane.copy, "checkout", "--force", "--quiet", "--detach", version.rev);
       // What an earlier version's saved files left behind; the links stay
-      await git(lane.copy, "clean", "-fdq", "-e", "node_modules", "-e", ".env*", "-e", "*.db", "-e", "*.db3", "-e", "*.sqlite", "-e", "*.sqlite3", "-e", "*-wal", "-e", "*-shm").catch(() => {});
+      await git(lane.copy, "clean", "-fdq", ...(next ? ["-e", SEEN_FILE, "-e", ".next"] : []), "-e", "node_modules", "-e", ".env*", "-e", "*.db", "-e", "*.db3", "-e", "*.sqlite", "-e", "*.sqlite3", "-e", "*-wal", "-e", "*-shm").catch(() => {});
     } else await rewrite(lane.copy, version.rev, changed);
     await overlay(lane.copy, files, join(out, "changes"));
     [lane.rev, lane.files] = [version.rev, files];
     if (lane.doubted) { await again(); return; }
     if (restart || unmade) { await again(); return; }
     lane.switched = true;
+    if (next) {
+      // The checkout put back what a linked copy can't have as it is
+      await linkedArgs(lane.dir, "next");
+      row.phase("its dev server seeing them", "wait");
+      await delay(SETTLES_MS, null, { signal });
+      await mark(lane);
+      if (await seenAt(lane, lane.seenMs, { signal })) return;
+      row.note("its dev server didn’t say it had seen the files: started again");
+      await again();
+      return;
+    }
     if (!paths.length) return;
     // Until the dev server has seen every file that changed: what it serves
     // for each is no longer what it served before. One it couldn't build
@@ -872,9 +961,11 @@ export function createWarmCopies({ repo, app = null, out, packages = null, appAt
     fits,
     // As withChangeCopy, run(url, dir, framework, furnished, { loose }), or
     // NOT_WARM thrown before run where the version can't be shown here
-    async with({ version, signal, row = NO_ROW, first = "/" }, run) {
-      if (!await fits(version)) throw NOT_WARM;
-      const lane = await take(version);
+    // long: run holds it for more than a page or two
+    async with({ version, signal, row = NO_ROW, first = "/", long = false }, run) {
+      const framework = await servedBy(version);
+      if (!framework) throw NOT_WARM;
+      const lane = await take(version, framework, signal, long);
       try {
         try {
           if (!lane.server) await raise(lane, version, signal, row, first);
@@ -889,7 +980,7 @@ export function createWarmCopies({ repo, app = null, out, packages = null, appAt
         row.phase("its pages", "rows");
         // doubt(): a page said its server broke. Whether that may be left from a
         // version before, and the page opens on a server started for this one
-        return await run(lane.url, lane.dir, "vite", null, { loose: lane.loose, doubt: () => (lane.doubted ||= lane.switched) });
+        return await run(lane.url, lane.dir, lane.framework, null, { loose: lane.loose, doubt: () => (lane.doubted ||= lane.switched) });
       } finally { give(lane); }
     },
     // Started at a version, nothing opened in it: so the first comparison
@@ -905,8 +996,9 @@ export function createWarmCopies({ repo, app = null, out, packages = null, appAt
     // at it, or one whose packages suit it
     // free: and isn't in use
     async running(version, { free = false } = {}) {
-      if (!await fits(version)) return false;
-      for (const lane of all) if (!lane.broken && lane.server && !(free && lane.busy) && (same(lane, version) || await suits(lane, version))) return true;
+      const framework = await servedBy(version);
+      if (!framework) return false;
+      for (const lane of all) if (!lane.broken && lane.framework === framework && lane.server && !(free && lane.busy) && (same(lane, version) || await suits(lane, version))) return true;
       return false;
     },
     // A version's packages installed ahead, where they aren't those the app

@@ -90,7 +90,7 @@ export function scriptOf(file, text) {
   return parts.join("\n");
 }
 
-const PUBLIC = /["'`(]\/([\w@./ %-]+\.(?:png|jpe?g|gif|webp|avif|svg|mp4|webm|woff2?))(?=["'`)?#])/g;
+const PUBLIC = /["'`(]\/([\w@./ %-]+\.(?:png|jpe?g|gif|webp|avif|svg|mp4|webm|woff2?|json|geojson|csv|mdx?|ya?ml))(?=["'`)?#])/g;
 // A module that writes out what pages show (the plans, a menu, a palette, a
 // button's looks), alone or beside helpers: what it says is on the pages that
 // import it. One with nothing but helpers, addresses and keys says nothing
@@ -136,7 +136,7 @@ export function importsReader(ctx) {
         const target = resolveImport(file, fileName, has, ctx.aliases ?? []);
         if (target && !targets.includes(target)) targets.push(target);
       }
-      // A picture of the public folder is named by its address, not imported
+      // A picture or data of the public folder is named by its address, not imported
       const said = text ?? (/\.(?:css|scss|sass|less)$/.test(file) ? await ctx.read(file) : null);
       if (said) for (const [, name] of said.matchAll(PUBLIC)) for (const target of [`public/${name}`, `static/${name}`]) if (has(target) && !targets.includes(target)) targets.push(target);
       const add = (target) => { if (target && target !== file && has(target) && !targets.includes(target)) targets.push(target); };

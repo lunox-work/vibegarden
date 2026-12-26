@@ -2,7 +2,7 @@
 
 Status: built 19 December 2026, on top of the 2026-12-18 loaded-again work, released in 0.6.9.
 
-Since then: the warm-up also builds the app's modules in the copies it starts and installs the packages of every version in the window ahead ([faster history](2026-12-19-faster-history-design.md)). Comparisons ahead walk the versions in one copy kept running, and a switch across a `package.json` whose difference the dev server doesn't read (its dependencies among it) no longer starts the server again ([walk the history](2026-12-19-walk-history-design.md)).
+Since then: the warm-up also builds the app's modules in the copies it starts and installs the packages of every version in the window ahead ([faster history](2026-12-19-faster-history-design.md)). Comparisons ahead walk the versions in one copy kept running, and a switch across a `package.json` whose difference the dev server doesn't read (its dependencies among it) no longer starts the server again ([walk the history](2026-12-19-walk-history-design.md)). On 26 December a Next app got a warm copy too: one at most, ended after 2 minutes, since its dev server holds about 2 GB. Next serves no source file at its own path, so the copy holds a page and a route of the garden's own (`vibegarden-seen`), each with a mark written anew after a version's files: once both answer with it, the files are built. A version that changes `next.config`, the middleware or which routes there are starts the server again, and an app that doesn't answer the two is opened as before. Three pairs went from 13.4, 10.4 and 15.1 s to 12.1, 5.0 and 6.0 s ([run](../runs/2026-12-26-judged-changes.md)).
 
 ## Why
 
@@ -39,6 +39,5 @@ Behaviour comparisons were timed too. One example set, two versions, on the same
 
 ## Not done
 
-- A copy for a Next app. Next's dev server watches its files as well, but its compiled pages are kept in `.next` by route, and nothing here was measured on one.
 - Reusing a copy across different packages. Its pictures would be of other packages than the version ran with, which the page can't say.
 - Shorter capture waits.

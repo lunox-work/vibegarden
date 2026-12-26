@@ -51,6 +51,8 @@ test("a prompt goes to the session it was sent to, once, and is done when that s
   const next = await inbox.send({ to: "a", words: "And bigger" });
   assert.equal(await stateOf(inbox, next), "waiting");
   assert.equal(sentWords(await wait(one, "a")), "And bigger");
+  // A turn takes some time: within one millisecond, the wait after it can't be told from the one before
+  await new Promise((done) => { setTimeout(done, 5); });
   const last = wait(one, "a");
   await until(async () => await stateOf(inbox, next) === "done");
   assert.equal(await stateOf(inbox, id), null, "only the last one finished says so");

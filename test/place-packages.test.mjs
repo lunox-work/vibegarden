@@ -29,6 +29,8 @@ test("only TanStack Start before 1.169 needs its packages inside the copy", asyn
   assert.equal(await needsInside((await app(t, "1.168.0")).modules), true);
   assert.equal(await needsInside((await app(t, "1.169.0")).modules), false);
   assert.equal(await needsInside(join((await app(t)).root, "copy")), false, "an app without it");
+  const astro = await tempFolder(t, "astro-modules", { "astro/package.json": "{}" });
+  assert.equal(await needsInside(astro), true, "Astro finds its own components under the app's folder alone");
 });
 
 test("any other app's packages are a link each, and Vite's prepared folder stays the app's", async (t) => {

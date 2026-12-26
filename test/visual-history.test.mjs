@@ -482,7 +482,8 @@ test("a page with nothing to outline is left out of its change, and one that cha
   await openChanged(page, second.id);
   assert.equal(await page.evaluate(() => vibegardenTest.role), other);
   // Known only once it was opened: the page alone, no before and after
-  await page.locator(".changed-page").getByText("No visible changes: this page looks the same before and after.").waitFor();
+  // The page left may say so too, for the moment it takes to go
+  await page.locator(".changed-page:not(.leaving)").getByText("No visible changes: this page looks the same before and after.").waitFor();
   await alone(page);
   assert.equal(await page.locator(".changed-side").count(), 1);
 });

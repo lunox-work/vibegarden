@@ -1,14 +1,18 @@
 // Find visible differences between two equally sized rendered HTML viewports.
+import { wholePixels } from "./change-shot.mjs";
+
 const COMPARE = { block: 8, channel: 48, pixels: 4, gap: 5 };
 // Two RGBA pictures of one size → the rectangles where they differ, in
 // pixels, top to bottom
 export function differingAreas(a, b, width, height, opt = COMPARE) {
   const bw = Math.ceil(width / opt.block), bh = Math.ceil(height / opt.block);
-  const count = new Uint32Array(bw * bh);
+  const count = new Uint32Array(bw * bh), p = wholePixels(a), q = wholePixels(b);
   for (let y = 0; y < height; y++) {
     const row = y * width * 4, by = Math.floor(y / opt.block) * bw;
+    if (p.bytes.compare(q.bytes, row, row + width * 4, row, row + width * 4) === 0) continue;
     for (let x = 0; x < width; x++) {
       const i = row + x * 4;
+      if (p.words[i >> 2] === q.words[i >> 2]) continue;
       const d = Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2]), Math.abs(a[i + 3] - b[i + 3]));
       if (d > opt.channel) count[by + Math.floor(x / opt.block)]++;
     }

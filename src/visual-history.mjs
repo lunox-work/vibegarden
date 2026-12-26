@@ -1209,7 +1209,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   const drawn = (entries) => drawnBy(repo, entries.map((entry) => ({ commit: entry.recipe?.commit, paths: entry.recipe?.commit ? drawnFrom(entry) : [] }))).catch(() => []);
   // A version's app, for the pictures of its tree: the copy a comparison left
   // running at it. NOT_WARM, before run, where none can show it
-  const serve = (version, stop, run) => warm.with({ version, signal: AbortSignal.any([signal, stop]) }, run);
+  const serve = (version, stop, run) => warm.with({ version, signal: AbortSignal.any([signal, stop]), long: true }, run);
   // Nothing more is asked for: what Vite and Next prepared of the versions goes.
   // Not where a comparison goes on, or may be tried again on it
   async function tidy() {

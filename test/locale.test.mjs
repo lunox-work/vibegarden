@@ -83,6 +83,9 @@ test("a page under a language folder (/:locale/dashboard) is given an address in
   const read = async (f) => files[f] ?? null;
   const listed = await addressesInCode({ routes, ctx: { files: Object.keys(files), read } });
   assert.deepEqual([...listed].sort(), [["/:lang/settings/team", ["/de/settings/team"]], ["/:locale", ["/de"]], ["/:locale/dashboard", ["/de/dashboard"]]]);
+  // A link to /buttons is no address of the home page in a language called "buttons"
+  files["src/nav.tsx"] = '<a href="/buttons">Buttons</a><a href="/en">English</a>';
+  assert.deepEqual((await addressesInCode({ routes, ctx: { files: Object.keys(files), read } })).get("/:locale"), ["/en", "/de"]);
   const english = await addressesInCode({ routes, ctx: { files: [], read } });
   assert.deepEqual(english.get("/:locale/dashboard"), ["/en/dashboard"]);
   assert.equal(english.has("/:locale/posts/:id"), false, "another part to fill: no guess");

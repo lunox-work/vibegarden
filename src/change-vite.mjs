@@ -6,10 +6,12 @@
 // looking at each request. Left as the import() it is, each icon is fetched if
 // it is ever asked for, and the page asks for a hundred files.
 // Measured in docs/runs/2026-12-23-five-stops.md.
-// And the copy's packages, links to a folder beside it: from Vite 8 an app
-// whose pages a server of its own makes (Nitro, as TanStack Start has it, or
-// Cloudflare's) loads files only from the folders Vite allows, and without
-// the packages' own every page answers 503
+// And the copy's packages, links to a folder beside it, while Vite serves
+// files only from the folders it allows. A file a page asks for by its own
+// address is refused there: SvelteKit's code for the browser, so no page of
+// such an app ran any of its own, and a font of a package's stylesheet. From
+// Vite 8 an app whose pages a server of its own makes (Nitro, as TanStack
+// Start has it, or Cloudflare's) answers every page 503 without them
 import { readFile, realpath, writeFile } from "node:fs/promises";
 import { join, sep } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -18,7 +20,8 @@ const LISTS_ALL = /^@tabler\/icons-/;
 const CONFIGS = ["js", "mjs", "ts", "cjs", "mts", "cts"].map((ext) => `vite.config.${ext}`);
 // From here on Vite bundles its packages with another tool, which takes no esbuild plugin
 const OTHER_BUNDLER = 8;
-const OWN_SERVER = /^(?:nitro(?:-nightly|pack)?|@cloudflare\/vite-plugin|@tanstack\/[a-z-]*start)$/;
+// The first Vite whose own code this file's config can import
+const READS = 3;
 
 // The config: the app's own, read as Vite reads it, with what it needs added.
 // The files it imports are watched as Vite would (own): one of them changed by
@@ -44,19 +47,19 @@ export default async (env) => {
 `;
 
 // The arguments a version's Vite is started with for them: none where the app
-// needs neither, or names a config in its dev script (args).
+// needs neither (its packages in its own folder), or names a config in its dev script (args).
 // dir: the version's app; scratch: a folder of the garden's own
 export async function configArgs(dir, scratch, args = "") {
   try {
     const pkg = JSON.parse(await readFile(join(dir, "package.json"), "utf8")), asked = Object.keys({ ...pkg.dependencies, ...pkg.devDependencies });
-    const icons = asked.some((name) => LISTS_ALL.test(name)), served = asked.some((name) => OWN_SERVER.test(name));
-    if (!(icons || served) || /(?:^|\s)(?:-c|--config)\b/.test(args)) return [];
+    const icons = asked.some((name) => LISTS_ALL.test(name));
+    if (/(?:^|\s)(?:-c|--config)\b/.test(args)) return [];
     const vite = await realpath(join(dir, "node_modules", "vite")), major = parseInt(JSON.parse(await readFile(join(vite, "package.json"), "utf8")).version, 10);
     // Not where the app's config deals with the icon package itself
     const lists = icons && major < OTHER_BUNDLER && !(await Promise.all(CONFIGS.map((name) => readFile(join(dir, name), "utf8").catch(() => "")))).join("\n").includes("@tabler/icons-");
     // The folder the packages are linked from, where they are
     const inner = `${sep}node_modules${sep}`, from = vite.slice(0, vite.indexOf(inner) + inner.length - 1);
-    const allow = served && major >= OTHER_BUNDLER && !from.startsWith(`${await realpath(dir)}${sep}`) ? from : null;
+    const allow = major >= READS && !from.startsWith(`${await realpath(dir)}${sep}`) ? from : null;
     if (!lists && !allow) return [];
     const file = join(scratch, "vite.config.mjs");
     await writeFile(file, source(pathToFileURL(join(vite, "dist", "node", "index.js")).href, { lists, allow }));
