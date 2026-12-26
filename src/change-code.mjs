@@ -131,12 +131,15 @@ function swallows(root) {
 // (src/change-notes.mjs); left: told how many of them were left out
 export function createRules({ notes = () => false, left, ...given }) {
   const read = createCode(given), noted = createNotes({ repo: given.repo, out: given.out, objects: objectsAt, left });
+  const paths = () => (given.scan?.()?.routes ?? []).map((route) => route.path);
   const both = (ask) => async (entry, versions) => {
     const rules = await read[ask](entry, versions);
     if (!rules || !entry.notes?.length || !notes()) return rules;
-    return withNotes(rules, await noted(entry, versions, (given.scan?.()?.routes ?? []).map((route) => route.path)));
+    return withNotes(rules, await noted.notesOf(entry, versions, paths()));
   };
-  return { between: both("between"), known: both("known"), kept: read.kept };
+  // The pages the steps of its notes lead to (src/change-replay.mjs)
+  const frames = async (entry) => (notes() ? noted.framesIn(entry, paths()) : []);
+  return { between: both("between"), known: both("known"), frames, kept: read.kept };
 }
 function createCode({ repo, app, out, store, scan = () => null, sql = sqlReader() }) {
   const own = createReader({ repo, app, out, store, scan, sql });

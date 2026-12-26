@@ -1,6 +1,6 @@
 # Change notes: the agent keeps track of what it changed
 
-Status: the notes built 26 December 2026, not released. The replay, optional for each change, is not built: it has the garden's browser click, which isn't agreed yet.
+Status: the notes built 26 December 2026, not released. So is the replay, optional for each change.
 
 ## Why
 
@@ -13,7 +13,7 @@ The agent that makes a change knows what it changed. This asks it to keep track 
 - **Any coding agent.** Claude Code, Cursor, Codex, Lovable, Bolt, Replit and others. What they share is a file of standing instructions and the ability to write a file, so nothing here needs a hook, a shell or a key.
 - **On by default, for new changes only.** Changes from before the notes, edits by hand and changes whose agent wrote no note are read by the rules, as now.
 - **The rules always run.** A note adds to what they find. It never hides a line of theirs, except one that says no more than that a part changed.
-- **An agent's word is not evidence.** Its lines are marked as the agent's, and never drawn as something a browser saw unless a replay showed it.
+- **An agent's word is not evidence.** Its lines are marked as the agent's, and never drawn as something a browser saw.
 - **Nothing is enforced.** No edit is refused and no agent is sent back. A missing note is a change read by the rules. The recording 0.5.0 asked for held agents to it and made every change slower ([stash](../../stash/README.md)).
 - **No new step or button for the person.** `init` sets it up; one setting turns it off.
 
@@ -61,7 +61,7 @@ A short marked block that `init` writes in the file the agent reads:
 
 `AGENTS.md` is always written, in the app's folder: in a monorepo it names the notes' folder from the repository's top. Where there is no `CLAUDE.md`, one that is only `@AGENTS.md` is written (not with `--preview`); one that doesn't import `AGENTS.md` gets the block itself. `replit.md` and `.bolt/prompt` are written only where the file is there or the project is that builder's. In a builder with no shell, the skill has the agent add the block as it sets the garden up.
 
-The block says: when a turn changes what the app does or shows, write one new note; give each thing changed a line, logic and visual; copy the code exactly; write none for a refactor, a test or docs; never edit an older note; put no key, password or personal data in it.
+The block says: when a turn changes what the app does or shows, write one new note; give each thing changed a line, logic and visual; copy the code exactly; write none for a refactor, a test or docs; add steps only where it takes a click to see the change; never edit an older note; put no key, password or personal data in it.
 
 ## The replay, where a change needs one
 
@@ -76,16 +76,18 @@ Most changes show as a page opens, or have nothing to see, and get no replay. Wh
 ```
 
 - **Optional.** The agent decides, change by change. A note without steps is whole, and nothing says a replay is missing.
-- **Steps:** `goto` (a path in the app), `click`, `fill`, `select`, `press` and `wait`, as the stashed test format has them (`stash/src/tests/run.mjs`).
-- **Where it plays:** in the copies of the two versions that before and after already runs (`src/change-copy.mjs`), once, after the change's pages are compared. Never in the person's running app.
-- **What is kept:** the page frozen after each step, not a video, so the outlines, Slider and Morph work on every step.
-- **What it shows:** where both versions played and a step's pages differ, a browser saw that difference, and the agent's visual line on that page is marked seen. A logic line stays the agent's word: a page that differs doesn't prove why. Where Before has nothing to click, since the change added it, Before stops there and says so. A replay that fails takes nothing from the note.
+- **Steps:** `goto` (a path in the app; the first step is one), `click`, `fill`, `select`, `press` and `wait`, ten at most. A thing is named by `role` and `name`, `label`, `text` or `placeholder`. One step that can't be read leaves the whole replay out.
+- **Where it plays:** in the copies of the two versions that before and after already runs, after the change's pages are compared. Never in the person's running app. Each page kept is played to from the start, so each stands alone.
+- **What is kept:** the page as it is after each step that may show another, the last four of a change, not a video. Each is one more page of the change, so the outlines, Slider and Morph work on it.
+- **What it shows:** a page the steps lead to is listed only where the two versions differ there, or where the steps work in one version alone, and the other says what it had nothing for ("There was no “Gift” to click."). Steps that show no difference, or that can't be played, are counted in the log and said nowhere: they take nothing from the note.
+- **No line is marked seen by it.** A page that differs doesn't prove what a line says of it, so the agent's lines stay the agent's word, logic and visual.
 
-**Keeping it safe.** The garden's browser only looks today. A replay clicks, in the copies alone:
+**Keeping it safe.** The garden's browser only looks elsewhere. Here it clicks, in the copies alone, as the owner agreed on 26 December:
 
-- It opens only localhost, behind the writes guard (`src/guard.mjs`), which in a replay stops any request that may save, to any host. The step says "Stopped before saving".
-- It plays as a visitor or with the demo login, never with the person's saved sign-in.
-- What stays open: an app that saves on a plain GET. A copy has its own SQLite files, but a hosted database is the person's.
+- It opens only localhost. Any request that may save is stopped, to any host, and so is a step that leaves the app. From the first step on, what a page sends over a socket is dropped, since some backends save that way.
+- It plays as a visitor or with the demo login, never with the person's saved sign-in. A page that needs that has no replay.
+- What is typed is never shown in words, though the picture of the page has it.
+- What stays open: an app that saves on a plain GET. A copy has its own SQLite files, but a hosted database is the person's. The block asks the agent to end before a step that saves.
 
 ## Which change a note belongs to
 
@@ -115,7 +117,7 @@ These checks stop a line about code that isn't there. They don't stop a wrong ac
 
 ## What it changes elsewhere
 
-- `AGENTS.md` rules: `init` may write the marked block; the garden reads `.vibegarden/changes/` too. With the replay, its browser clicks.
+- `AGENTS.md` rules: `init` may write the marked block; the garden reads `.vibegarden/changes/` too. With the replay, its browser clicks, in the copies alone.
 - "No model involved", in the README, the skill and the guide: true of the tree and the rules. The notes are the person's own agent's. The garden itself still calls no model and sends nothing anywhere.
 - `init` takes out 0.5.0's block, so the new one has marks of its own.
 - New words go in [Words people see](../words.md) before they are shown.
@@ -129,6 +131,8 @@ It is the default from the start, as the owner decided. On 26 December, Claude C
 - The rules alone, on the same seven: one said in full, two in part, four not at all.
 
 Eight more sessions, in an app that already held a note to copy, went the same way: six changes with a note each, a rename and a question with none.
+
+With the steps in the block, four more on the same day, told nothing of steps: a dialog behind a button (Haiku and Sonnet) and an error shown on a press (Sonnet) each came with the steps to it, a reworded heading (Haiku) with none. Two of the three were opened in a garden, the dialog and the error by Sonnet: both played, and the error, which no page shows as it opens, stood before and after with its outline.
 
 Not tried: Lovable, Bolt, Replit, Cursor, Codex; a real app; a long session, where an instruction read at its start may be forgotten; an app builder's preview.
 

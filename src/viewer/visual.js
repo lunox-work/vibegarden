@@ -12,6 +12,9 @@ const CHANGED_WORDS = {
   other: "Opening the other version…",
   looking: "Looking for what changed…",
   kind: { new: "New page", gone: "Page removed" },
+  // What the steps of the agent's note lead to (steppedPath, ready.js)
+  stepped: { new: "These steps work only after this change.", gone: "These steps worked only before this change." },
+  steps: (unsaved) => `The steps are from your agent’s note, played in copies of both versions.${unsaved ? " What they would have saved was stopped, so what follows a save isn’t shown." : ""}`,
   said: (lines) => (!lines ? "Outlines show the visible changes." : matchMedia("(hover:hover)").matches ? "Hover over a change to see it alone." : "Tap a change to see it alone."),
   rule: (alike) => (alike === "unsure" ? "No visible changes seen. The change is in a rule this page follows." : "This page looks the same. The change is in a rule it follows."),
   behind: (alike) => (alike === "unsure" ? "No visible changes seen. The change is in the code behind this page." : "This page looks the same. The change is in the code behind it."),
@@ -114,7 +117,7 @@ function changedLeave() { changedAsk?.abort(); changedAsk = null; }
 function renderChangedPage() {
   const change = replay.change;
   $("sizes").hidden = true;
-  showAddress(change.path ?? "");
+  showAddress(steppedOn(change.path));
   markPoint(replay.steps[replay.i]);
   markAsk(replay.steps[replay.i]);
   const view = $("view");
@@ -173,6 +176,7 @@ function compareIn(change, frame, asking, { whole = false } = {}) {
   };
   const query = new URLSearchParams({ id: change.id, path: change.path, role: change.role });
   let cameOrWent;
+  const stepped = steppedPath(change.path), kinds = stepped ? CHANGED_WORDS.stepped : CHANGED_WORDS.kind;
   return () => {
     if (asking.signal.aborted) return new Promise(() => {});
     // One that is ready comes in before this would be read
@@ -184,7 +188,7 @@ function compareIn(change, frame, asking, { whole = false } = {}) {
     cameOrWent ??= part.kind;
     // What the host is at, in its own words, where it says (part.step)
     const step = typeof part.step === "string" && part.step.trim() ? part.step.trim() : null;
-    message.textContent = part.installing ? CHANGED_WORDS.installing : step ?? CHANGED_WORDS.kind[cameOrWent] ?? (grid.querySelector(".waiting") ? CHANGED_WORDS.other : CHANGED_WORDS.looking);
+    message.textContent = part.installing ? CHANGED_WORDS.installing : step ?? kinds[cameOrWent] ?? (grid.querySelector(".waiting") ? CHANGED_WORDS.other : CHANGED_WORDS.looking);
   }, asking.signal, LIVE.waits?.compare ?? 100000).then(({ ok, body }) => {
       if (!ok) throw new Error();
       const { before, after, viewport, boxes, groups, rules, alike, kind } = body, sides = { before, after };
@@ -196,6 +200,7 @@ function compareIn(change, frame, asking, { whole = false } = {}) {
         const note = el("p", "changed-message changed-loose", loose.length === 2 ? CHANGED_WORDS.loose : `${loose[0] === "before" ? "Before" : "After"}: ${CHANGED_WORDS.loose}`);
         grid.after(note);
       }
+      if (stepped) grid.after(el("p", "changed-message changed-steps", CHANGED_WORDS.steps(before.unsaved || after.unsaved)));
       // Nothing to outline, known only now that both are in: no before and
       // after, only the page
       if (alike && kind !== "rule") {
@@ -213,7 +218,7 @@ function compareIn(change, frame, asking, { whole = false } = {}) {
       const failed = ["before", "after"].filter((name) => !there(sides[name]) && !sides[name].absent);
       const whys = failed.filter((name) => sides[name].reason).map((name) => [name === "before" ? "Before" : "After", sides[name].reason]);
       const whyNot = !whys.length ? CHANGED_WORDS.both(failed.length === 2) : whys.length === 2 && whys[0][1] === whys[1][1] ? whys[0][1] : whys.map(([side, why]) => `${side}: ${why}`).join(" ");
-      message.textContent = CHANGED_WORDS.kind[kind] ?? (kind === "rule" ? CHANGED_WORDS[rules?.length && rules.every(isBehindLine) ? "behind" : "rule"](alike) : there(before) && there(after)
+      message.textContent = kinds[kind] ?? (kind === "rule" ? CHANGED_WORDS[rules?.length && rules.every(isBehindLine) ? "behind" : "rule"](alike) : there(before) && there(after)
         ? boxes === null ? "The visible changes couldn’t be highlighted."
           : boxes.length ? CHANGED_WORDS.said(!!groups) : "No visible changes in this view."
         : whyNot);

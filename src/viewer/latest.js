@@ -56,7 +56,7 @@ function renderLatest() {
   moved();
 }
 function latestParts(c, quiet) {
-  const paths = openPages(c), first = paths.length ? changedNode(c, paths[0]) : null;
+  const paths = openPages(c), first = paths.length ? changedNode(c, paths[0]) ?? removedPage(c, paths[0]) : null;
   // The whole message is one button, under the pages' own
   const open = el("button", "last-open");
   open.type = "button";
@@ -81,7 +81,7 @@ function latestParts(c, quiet) {
   const named = paths.length > 2 ? paths.slice(0, 1) : paths;
   named.forEach((path, i) => {
     if (i) say.append(" and ");
-    const page = el("button", "last-page", pageForChange(path)?.label ?? path);
+    const page = el("button", "last-page", pageForChange(path)?.label ?? (steppedPath(path) ? steppedLabel(c, path) : path));
     page.type = "button";
     page.onclick = () => openLatest(c, path);
     page.onpointerenter = () => lightChangedPage(path);

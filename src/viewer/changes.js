@@ -326,7 +326,7 @@ let changesDay = null, changesHere = null;
 const changesHint = (here) => (LIVE?.visual ? (!here && changesHeld.stops && LIVE.timeUrl ? "Click a change to see its pages before and after, or its date to see the app then." : "Click a change to see its pages before and after.") : !here && changesHeld.stops && LIVE?.timeUrl ? "Click a change to see the app then, and its pages." : "Click a change to see its pages.");
 // The open page the list is filtered to, past a phone (there an open page has its own sheet, page-history.js)
 // and not while a change is looked through page by page, which is still in the app's list (inChange, whole-change.js)
-const changesPage = () => (!narrow() && mode === "replay" && !inChange() ? replay?.target.path ?? null : null);
+const changesPage = () => (!narrow() && mode === "replay" && !inChange() ? steppedOn(replay?.target.path) || null : null);
 // Over the list while a page is open: which page that is, or which change is
 // looked through (inChange, whole-change.js), as text to read
 function markPageHere(here) {
@@ -386,7 +386,7 @@ function markChangeShown() {
 // one open now
 function pageChanges(path) {
   const read = historyShown?.path === path ? [...pageStory().changes].reverse().map((c) => changeById(c.id) ?? c) : null;
-  return (read ?? everyChange()).filter((c) => changeIsOpen(c, path) || (changeState(c) && shownPages(c).includes(path)));
+  return (read ?? everyChange()).filter((c) => changeOnPage(c, path) || (changeState(c) && shownPages(c).includes(path)));
 }
 function renderChanges({ fly = true, place = true } = {}) {
   const entries = listedChanges();
@@ -586,7 +586,7 @@ function visualCount(c) {
     bar.setAttribute("aria-hidden", "true");
     return bar;
   }
-  const looks = visualPages(c), names = chipOrder(c).filter((path) => looks.includes(path) && changedPageState(c, path) !== "coming").map((path) => changedNode(c, path)?.label ?? path);
+  const looks = visualPages(c), names = chipOrder(c).filter((path) => looks.includes(path) && changedPageState(c, path) !== "coming").map((path) => (changedNode(c, path) ?? removedPage(c, path))?.label ?? path);
   const count = countOf("visual", words);
   count.title = `${names.slice(0, 5).join(", ")}${names.length > 5 ? ` and ${names.length - 5} more` : ""}`;
   return count;
@@ -645,7 +645,7 @@ const CHIP_SETS = { visual: "Changed", new: CHIP_KIND.new, gone: CHIP_KIND.gone,
 // A page it changed, as a button: a click opens it before and after. logic:
 // for what changed behind that page, which the click goes to
 function pageChip(c, path, logic = false) {
-  const n = changedNode(c, path), state = changedPageState(c, path);
+  const n = changedNode(c, path) ?? (steppedPath(path) ? removedPage(c, path) : null), state = changedPageState(c, path);
   // Its before and after on its way: the room its button will take, in grey
   if (state === "coming") {
     const chip = comingBar("coming-chip", `${64 + (hash(path) % 40)}px`);
@@ -673,7 +673,7 @@ function pageChip(c, path, logic = false) {
   const kind = changedKind(c, path);
   // Over before and after its line says it, once for them all (changedChips, visual.js)
   if (kind && !LIVE?.visual) chip.append(el("span", "change-chip-kind", CHIP_KIND[kind]));
-  chip.title = `${seeWords()}: ${path}`;
+  chip.title = `${seeWords()}: ${steppedPath(path) ? n?.label : path}`;
   chip.setAttribute("aria-label", `${n?.label ?? path}${kind ? `, ${CHANGED_WORDS.kind[kind].toLowerCase()}` : ""}: ${seeWords().toLowerCase()}`);
   // In the journey open when it is clicked, not when the list was drawn. The one open brings back all of the change's
   chip.onclick = () => {

@@ -60,15 +60,17 @@ function pageStory() {
   const { path, data } = historyShown;
   if (!LIVE?.visual) return data;
   const has = new Set(data.changes.map((c) => c.id));
-  const more = allChanges().filter((c) => !has.has(c.id) && (changeIsOpen(c, path) || journeysSaying(c, path, ["ready", "rule", ...KINDS]).length || changedRules(c).some((rule) => rule.pages?.includes(path))));
+  const more = allChanges().filter((c) => !has.has(c.id) && (changeOnPage(c, path) || journeysSaying(c, path, ["ready", "rule", ...KINDS]).length || changedRules(c).some((rule) => rule.pages?.includes(path))));
   if (!more.length) return data;
   const changes = [...data.changes, ...more].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   return { ...data, changes, created: data.created && changes[0] === data.changes[0] };
 }
 // The change whose before and after of this page is on screen
 const changeIsOpen = (c, path) => mode === "replay" && replay?.target.path === path && replay.change?.id === c.id;
+// The same, or of what steps lead to on it (steppedPath, ready.js)
+const changeOnPage = (c, path) => changeIsOpen(c, steppedOn(replay?.target.path) === path ? replay.target.path : path);
 // Why an open page's list is empty
-const noStoryWords = () => (replay?.target.removed ? HISTORY_WORDS.gone : historyShown && !(historyShown.data.file && LIVE?.history) ? HISTORY_WORDS.none : HISTORY_WORDS.unlisted);
+const noStoryWords = () => (replay?.target.removed && !steppedPath(replay.target.path) ? HISTORY_WORDS.gone : historyShown && !(historyShown.data.file && LIVE?.history) ? HISTORY_WORDS.none : HISTORY_WORDS.unlisted);
 
 // The app's changes moved (a new graph, a new head: changes.js): read again
 // where a commit or a prompt came in
@@ -114,13 +116,13 @@ function openHistory(on) {
 // ---- Drawing ----
 // The open page's, read if it must be. What is there stays until it is
 function renderHistory() {
-  const path = replay?.target.path;
+  const path = steppedOn(replay?.target.path);
   if (!path || !hasHistory()) return;
   const turn = ++historyTurn, another = historyShown?.path !== path;
   $("historyTitle").textContent = $("historyTitle").title = HISTORY_WORDS.title(replay.target.label ?? path);
   if (another) { historyShown = null; historyPick = null; }
   const show = (data) => {
-    if (turn !== historyTurn || replay?.target.path !== path) return;
+    if (turn !== historyTurn || steppedOn(replay?.target.path) !== path) return;
     historyShown = { path, data };
     drawHistory(another);
     // Past a phone the column is the list of it (pageChanges, changes.js)
@@ -175,7 +177,7 @@ function storyWhere(c) {
 // Where it was made stays, at the top; and a prompt, the person's own words
 function storyChanges(changes) {
   const made = historyShown && pageStory().created ? changes[0] : null;
-  const shown = changes.filter((c) => c === made || changeIsOpen(c, historyShown.path) || c.kind === "prompt" || storyState(c) !== null);
+  const shown = changes.filter((c) => c === made || changeOnPage(c, historyShown.path) || c.kind === "prompt" || storyState(c) !== null);
   // Every one that is in, and the newest few still on their way (changesSoFar)
   let coming = 0;
   return [...shown].reverse().filter((c) => c === made || storyState(c) !== "coming" || ++coming <= COMING_ROWS).reverse();
