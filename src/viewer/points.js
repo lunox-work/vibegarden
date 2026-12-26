@@ -149,7 +149,7 @@ function positionPoints({ decide = true } = {}) {
     const at = stopSpot(n), p = toScreen(at.x, at.y);
     n.el.style.transform = `translate(${p.x}px,${p.y}px)`;
     // Clear of a bauble, which is bigger than a node and grows with the view (routes.js)
-    const off = baubled(n) ? `${(LABEL_OFF + baubleR() - nodeR()).toFixed(1)}px` : "";
+    const off = baubled(n) ? `${(LABEL_OFF + hungWide() - nodeR()).toFixed(1)}px` : "";
     if (n.el._off !== off) { n.el._off = off; if (off) n.el.style.setProperty("--label-off", off); else n.el.style.removeProperty("--label-off"); }
     // Labels lean away from the branch they hang off; on the ground, away
     // from the trunk
@@ -241,7 +241,7 @@ function labelPass() {
   const sel = selectedPage();
   // Every node, which no label may cover: a label over another page's node
   // would read as that page's
-  const nodes = model.branches.filter((n) => !hushed(n)).map((n) => { const at = stopSpot(n); return { n, ...toScreen(at.x, at.y) }; }), nr = hungNodes() ? baubleR() * (inPlum() ? POCKET_H : 1) + NODE_RIM + 2 : nodeR() + NODE_RIM + 2;
+  const nodes = model.branches.filter((n) => !hushed(n)).map((n) => { const at = stopSpot(n); return { n, ...toScreen(at.x, at.y) }; }), [nx, ny] = (hungNodes() ? [hungWide(), hungTall()] : [nodeR(), nodeR()]).map((r) => r + NODE_RIM + 2);
   // Every page's own stem, for counting the wood a label would cross
   const wood = model.branches.map((n) => {
     const pts = n.segment.samples.filter((_, i) => i % 2 === 0).map((s) => ({ ...toScreen(s.x, s.y), r: s.r * cam.k }));
@@ -257,14 +257,14 @@ function labelPass() {
     if (!n.tagW) n.tagW = n.el.firstChild.offsetWidth;
     const w = n.tagW || 14 + n.page.label.length * 7, h = 21;
     n.spots = [];
-    const at = stopSpot(n), p = toScreen(at.x, at.y), o = LABEL_OFF + (baubled(n) ? baubleR() - nodeR() : 0);
+    const at = stopSpot(n), p = toScreen(at.x, at.y), o = LABEL_OFF + (baubled(n) ? hungWide() - nodeR() : 0);
     // A label in view keeps its side unless the other is clearly better
     const side = labelsInView() && n.el._side !== undefined && !n.el.classList.contains("quiet") ? n.el._side : null;
     for (const left of [n.prefLeft, !n.prefLeft]) {
       const box = left ? { x0: p.x - o - w, x1: p.x - o } : { x0: p.x + o, x1: p.x + o + w };
       box.y0 = p.y - h / 2; box.y1 = p.y + h / 2;
       const inArea = box.x0 > free.x0 && box.x1 < free.x1 && box.y0 > free.y0 && p.y < free.y1;
-      const blocked = nodes.some((c) => c.n !== n && c.x > box.x0 - nr && c.x < box.x1 + nr && c.y > box.y0 - nr && c.y < box.y1 + nr);
+      const blocked = nodes.some((c) => c.n !== n && c.x > box.x0 - nx && c.x < box.x1 + nx && c.y > box.y0 - ny && c.y < box.y1 + ny);
       const crossed = wood.reduce((s, v) => (v.n === n || !overlap(box, v) ? s : s + v.pts.filter((c) => c.x > box.x0 - c.r && c.x < box.x1 + c.r && c.y > box.y0 - c.r && c.y < box.y1 + c.r).length), 0);
       n.spots.push({ left, box, inArea, ok: inArea && !blocked, cost: crossed * 4 + n.spots.length * 3 + (side !== null && left !== side ? SIDE_KEEP : 0) });
     }

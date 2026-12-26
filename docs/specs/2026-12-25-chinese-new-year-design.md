@@ -5,7 +5,7 @@ Status: built on 25 December 2026. The tree got its own shape, and one ingot a p
 The tree dresses for Chinese New Year as it does for Christmas: decoration that changes nothing the tree says.
 
 - **A plum in flower.** Plum blossom opens around the New Year, and its branches are hung with red pockets. Its outline is that of the trees in New Year paintings: a trunk that winds, and a crown wider and lower than the ordinary tree's that sweeps to one side. It is the ordinary layout reshaped, so each page keeps its neighbours. The wood is darker and bends more, and leaves are blossom. A kumquat, as traditional, would have looked like the ordinary green tree with orange dots; a peach can't be told from a plum at this size.
-- **Red pockets are the nodes.** Hung by a thread, as a fir's baubles are. All are red, so the seal carries the page's line colour. A pending page's is an outline.
+- **Red pockets are the nodes.** Hung by a thread, as a fir's baubles are. All are red, with 福 (good fortune) in gold as a round paper cut, drawn as a shape since not every computer has a font for it. The seal on the flap carries the page's line colour. A pending page's is an outline.
 - **Gold ingots are the presents.** One for each plot, all of one size, solid and seen from the presents' angle, turned a little so both its ends show. It tumbles off as the plot opens. Piles of an ingot a page were too small to read.
 - **Petals** fall behind everything in place of snow. No star, lights, lanterns or costumes.
 

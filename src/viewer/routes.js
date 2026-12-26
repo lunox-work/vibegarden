@@ -339,6 +339,8 @@ const baubled = (n) => hungNodes() && !n.lie && !groundRootOf(n);
 // radius on the screen now
 const baubleZoom = () => clamp(cam.k / fitView().k, 1, 8);
 const baubleR = () => nodeR() * BAUBLE_R * baubleZoom();
+// Half as wide, and as tall, as what hangs there: a bauble or a red pocket
+const hungWide = () => baubleR() * (inPlum() ? POCKET_W : 1), hungTall = () => baubleR() * (inPlum() ? POCKET_H : 1);
 // How far round its thread a bauble has swung now, in radians
 function baubleSwing(n) {
   if (reduceMotion) return 0;
@@ -348,7 +350,7 @@ function baubleSwing(n) {
 // Where a page's node is: the end of its stem, or hung under it
 function stopSpot(n) {
   const p = n.segment.to;
-  return baubled(n) ? { x: p.x, y: p.y - (BAUBLE_THREAD * baubleZoom() + baubleR()) / cam.k } : p;
+  return baubled(n) ? { x: p.x, y: p.y - (BAUBLE_THREAD * (inPlum() ? 0.75 : 1) * baubleZoom() + hungTall()) / cam.k } : p;
 }
 // A node's alpha: the page in hand at full strength, the rest fading under a
 // hover and a search that doesn't match them

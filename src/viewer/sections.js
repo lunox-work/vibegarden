@@ -139,7 +139,7 @@ function nodeAt(sx, sy, prefer = null) {
   let best = null, bd = Infinity;
   for (const n of model.branches) { if (hushed(n)) continue; const d = dist(n); if (d < bd) { best = n; bd = d; } }
   // A fir's baubles and a plum's red pockets grow with the view (routes.js), and take the pointer all over
-  const hit = hungNodes() ? Math.max(NODE_HIT, baubleR() + 4) : NODE_HIT;
+  const hit = hungNodes() ? Math.max(NODE_HIT, hungTall() + 4) : NODE_HIT;
   if (prefer && prefer !== best && !hushed(prefer)) { const d = dist(prefer); if (d <= hit && d <= bd + NODE_KEEP) return prefer; }
   return bd <= hit ? best : null;
 }

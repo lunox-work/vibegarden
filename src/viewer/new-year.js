@@ -38,27 +38,45 @@ function drawPetals(now) {
 // ---------- A red pocket ------------------------------------------------------------------------
 // A page's node on the plum tree: an envelope hung by a thread where a fir has
 // its bauble (drawStops, routes.js), half as wide as POCKET_W and half as tall
-// as POCKET_H of a bauble's radius. Red with a gold edge, its seal in its
-// line's colour, for a page the browser opened; its outline alone, the seal a
-// ring, for a pending one
-const POCKET_W = 0.86, POCKET_H = 1.2;
+// as POCKET_H of a bauble's radius. Red with a gold edge, 福 (good fortune) in
+// gold on its front and the seal of its flap in its line's colour, for a page
+// the browser opened; its outline alone, the seal a ring, for a pending one
+const POCKET_W = 1.28, POCKET_H = 1.72;
 function pocketShape(R, grow = 0) {
   const w = R * POCKET_W + grow, h = R * POCKET_H + grow, path = new Path2D();
-  path.roundRect(-w, -h, w * 2, h * 2, R * 0.2 + grow);
+  path.roundRect(-w, -h, w * 2, h * 2, R * 0.22 + grow);
   return path;
 }
+// 福 as a round paper cut, in a circle of radius 1: drawn, since not every
+// computer has a font for it. Its strokes, FU_LINE wide
+const FU_LINE = 0.15;
+const fuPath = (() => {
+  const p = new Path2D(), rim = 1 - FU_LINE / 2, deg = Math.PI / 180;
+  const line = (x0, y0, x1, y1) => { p.moveTo(x0, y0); p.lineTo(x1, y1); }, arc = (from, to) => { p.moveTo(rim * Math.cos(from * deg), rim * Math.sin(from * deg)); p.arc(0, 0, rim, from * deg, to * deg); };
+  // How far the circle reaches at x, or at y
+  const edge = (v) => Math.sqrt(1 - v * v);
+  // Its left side
+  arc(103, 156); line(-0.22, edge(0.22), -0.22, 0.42);
+  line(-edge(0.25), 0.25, -0.145, 0.25); arc(165, 219); line(-0.54, 0.25, -0.54, -edge(0.54)); line(-0.22, 0.25, -0.22, -edge(0.22));
+  // Its right: a stroke, a mouth and a field
+  arc(47, 86);
+  line(0.05, 0.53, 0.83, 0.53); line(0.05, 0.23, edge(0.23), 0.23); line(0.125, 0.53, 0.125, 0.23); arc(13, 34);
+  line(0.05, -0.03, 1, -0.03); line(0.125, -0.03, 0.125, -edge(0.125)); line(0.125, -0.4, edge(0.4), -0.4); line(0.5, -0.03, 0.5, -edge(0.5)); arc(-86, -1);
+  return p;
+})();
 // p: its middle; up: the way its thread goes; ring: the colour of the ring
 // round it, in hand or on a traced line, or null; solid: the alpha that lets
 // nothing show through it
 function drawPocket(p, up, R, px, { colour, opened, solid, ring }) {
-  const w = R * POCKET_W, h = R * POCKET_H, faint = ctx.globalAlpha, whole = pocketShape(R), line = Math.max(R * 0.12, 0.7 * px), sealY = h * 0.2, seal = R * 0.44;
+  const w = R * POCKET_W, h = R * POCKET_H, faint = ctx.globalAlpha, whole = pocketShape(R), line = Math.max(R * 0.11, 0.7 * px), sealY = R * 0.98, seal = R * 0.27, fu = R * 0.94;
   ctx.save();
   ctx.translate(p.x, p.y); ctx.rotate(Math.atan2(up.y, up.x) - Math.PI / 2);
   ctx.globalAlpha = solid; ctx.fillStyle = col("paper"); ctx.fill(whole);
   ctx.globalAlpha = faint;
-  ctx.lineJoin = "round";
+  ctx.lineJoin = "round"; ctx.lineCap = "butt";
   const flap = new Path2D();
-  flap.moveTo(-w, h * 0.72); flap.quadraticCurveTo(-w * 0.4, sealY, 0, sealY); flap.quadraticCurveTo(w * 0.4, sealY, w, h * 0.72);
+  flap.moveTo(-w, h * 0.82); flap.quadraticCurveTo(-w * 0.45, sealY, 0, sealY); flap.quadraticCurveTo(w * 0.45, sealY, w, h * 0.82);
+  const fortune = (c) => { ctx.save(); ctx.translate(0, -R * 0.44); ctx.scale(fu, fu); ctx.strokeStyle = c; ctx.lineWidth = FU_LINE; ctx.stroke(fuPath); ctx.restore(); };
   if (opened) {
     const body = ctx.createLinearGradient(-w, -h, w, h);
     body.addColorStop(0, col("pocketShade")); body.addColorStop(0.55, col("pocket")); body.addColorStop(1, col("pocketLit"));
@@ -71,11 +89,13 @@ function drawPocket(p, up, R, px, { colour, opened, solid, ring }) {
     ctx.strokeStyle = col("ingot"); ctx.lineWidth = line; ctx.stroke(flap);
     ctx.restore();
     ctx.strokeStyle = col("ingot"); ctx.lineWidth = line; ctx.stroke(pocketShape(R, -line / 2));
-    ctx.fillStyle = col("ingotLit"); ctx.beginPath(); ctx.arc(0, sealY, seal + line * 0.9, 0, Math.PI * 2); ctx.fill();
+    fortune(col("ingotLit"));
+    ctx.fillStyle = col("ingotLit"); ctx.beginPath(); ctx.arc(0, sealY, seal + line * 0.8, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = colour; ctx.beginPath(); ctx.arc(0, sealY, seal, 0, Math.PI * 2); ctx.fill();
   } else {
     ctx.strokeStyle = col("pocket"); ctx.lineWidth = NODE_RING * px; ctx.stroke(pocketShape(R, (-NODE_RING / 2) * px));
     ctx.lineWidth = px; ctx.stroke(flap);
+    fortune(col("pocket", 0.5));
     ctx.fillStyle = col("paper"); ctx.strokeStyle = colour; ctx.lineWidth = NODE_RING * px;
     ctx.beginPath(); ctx.arc(0, sealY, seal, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
   }
@@ -102,7 +122,7 @@ const ingotOutline = (gift) => { const w = ingotWide(gift); return ingotShape().
 // above (GIFT_CX, GIFT_CY, festive.js), its length along a present's right
 // side but turned a little to the front (INGOT_TURN), so both ends show: a
 // deep boat of gold on a long flat foot, its broad ends swept up, a rolled
-// lip, and a low oval round of gold that all but fills its hollow. In shares
+// lip, and a low oval round of gold in the middle of its hollow. In shares
 // of its length: small flat faces, the farthest first, { p: corners on the
 // page, light, shine }, lit from above on the right. Worked out once
 const INGOT_TURN = (26 * Math.PI) / 180;
@@ -114,8 +134,8 @@ function ingotShape() {
   const page = ([a, b, z]) => [GIFT_CX * (a - b), GIFT_CY * (a + b) + z];
   const eye = norm([-0.59, -0.59, 0.55]), sun = norm([-0.05, -0.62, 0.78]), half = norm(eye.map((x, i) => x + sun[i]));
   // The rim at turn t, less k all round: a long oval, its broad ends swept up
-  const rim = (t, k = 0) => { const c = Math.cos(t), s = Math.sin(t); return [(0.5 - k) * Math.sign(c) * Math.abs(c) ** 0.92, (0.25 - k) * Math.sign(s) * Math.abs(s) ** 0.92, 0.28 + 0.18 * Math.abs(c) ** 2.3]; };
-  const foot = (t) => [0.29 * Math.cos(t), 0.145 * Math.sin(t), 0];
+  const rim = (t, k = 0) => { const c = Math.cos(t), s = Math.sin(t); return [(0.5 - k) * Math.sign(c) * Math.abs(c) ** 0.92, (0.215 - k) * Math.sign(s) * Math.abs(s) ** 0.92, 0.3 + 0.17 * Math.abs(c) ** 2.2]; };
+  const foot = (t) => [0.29 * Math.cos(t), 0.125 * Math.sin(t), 0];
   const lathe = (rows, at, dim = () => 1) => {
     for (let j = 0; j < rows; j++) for (let i = 0; i < AROUND; i++) {
       const [t0, t1] = [i, i + 1].map((x) => (x / AROUND) * Math.PI * 2), q = [at(t0, j / rows), at(t1, j / rows), at(t1, (j + 1) / rows), at(t0, (j + 1) / rows)].map(turned);
@@ -130,10 +150,10 @@ function ingotShape() {
   // Its lip, rolled over
   lathe(6, (t, v) => { const r = rim(t, 0.013 - 0.013 * Math.cos((v - 0.5) * Math.PI) + 0.03 * v); return [r[0], r[1], r[2] - 0.012 + 0.018 * Math.sin(v * Math.PI)]; }, () => 1.12);
   // The hollow, sloping in from the lip to the round
-  const HEAP = [0.33, 0.178, 0.265];
+  const HEAP = [0.265, 0.118, 0.275];
   lathe(8, (t, v) => { const r = rim(t, 0.043), k = Math.sin((v * Math.PI) / 2) ** 0.9; return [lerp(r[0], HEAP[0] * Math.cos(t), v), lerp(r[1], HEAP[1] * Math.sin(t), v), lerp(r[2] - 0.012, HEAP[2], k)]; }, (v) => 0.86 - 0.36 * v);
-  // The round: a low oval that all but fills it
-  lathe(20, (t, v) => { const e = (v * Math.PI) / 2; return [HEAP[0] * Math.cos(t) * Math.cos(e), HEAP[1] * Math.sin(t) * Math.cos(e), HEAP[2] + 0.2 * Math.sin(e)]; }, (v) => 0.55 + 0.5 * smooth(0, 0.5, v));
+  // The round: a low oval, the hollow open round it
+  lathe(20, (t, v) => { const e = (v * Math.PI) / 2; return [HEAP[0] * Math.cos(t) * Math.cos(e), HEAP[1] * Math.sin(t) * Math.cos(e), HEAP[2] + 0.125 * Math.sin(e)]; }, (v) => 0.55 + 0.5 * smooth(0, 0.5, v));
   faces.sort((a, b) => b.far - a.far);
   // Its outline: the farthest out it goes each way from its middle
   const mid = [0, 0.2], reach = Array.from({ length: 48 }, () => null);
