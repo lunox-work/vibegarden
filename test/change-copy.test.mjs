@@ -232,7 +232,7 @@ test("the first error line of what a dev server said", () => {
 test("a version that can't be run says so in plain words, with what follows", async (t) => {
   const { start, repo, git } = await app(t, NEXT, { scripts: { dev: "node server.js" } });
   await assert.rejects(start(), { message: NO_DEV });
-  assert.equal(NO_DEV, "This version of the app has no dev script that starts Vite or Next, so the garden can’t run it.");
+  assert.equal(NO_DEV, "This version of the app has no dev script that starts Vite, Next or Astro, so the garden can’t run it.");
   await assert.rejects(start({ version: { rev: "0".repeat(40) } }), { message: NO_FILES });
   await assert.rejects(start({ app: "web" }), { message: NO_APP_FOLDER });
   assert.deepEqual(await comparisonVersions(repo, {}), { before: { reason: NO_VERSIONS }, after: { reason: NO_VERSIONS } });
@@ -364,15 +364,14 @@ test("a warm copy keeps its dev server across a dependency bump its packages sui
   assert.equal(await started(), 3);
 });
 
-test("a version a warm copy can't show is left to a copy of its own: another framework, other packages, every copy busy", async (t) => {
+test("a version a warm copy can't show is left to a copy of its own: a framework that has none, other packages, every copy busy", async (t) => {
   const { warm, commit, open, first, git } = await viteApp(t);
   // Other packages, with none to install them from: as a version's own copy says
   const locked = await commit({ "package-lock.json": "{}" }, "Lock");
   git("rm", "-q", "package-lock.json"); git("commit", "-qm", "Unlock");
   await assert.rejects(open(locked), { message: OTHER_PACKAGES });
-  // Next
-  const next = await commit({ "package.json": JSON.stringify({ scripts: { dev: "next dev" }, dependencies: { next: "16" } }) }, "Next");
-  await assert.rejects(open(next), (error) => error === NOT_WARM);
+  const astro = await commit({ "package.json": JSON.stringify({ scripts: { dev: "astro dev" }, dependencies: { astro: "7" } }) }, "Astro");
+  await assert.rejects(open(astro), (error) => error === NOT_WARM);
   // One copy, busy: the other version doesn't wait for it
   let free;
   const held = warm.with({ version: first, signal: new AbortController().signal }, () => new Promise((done) => { free = done; }));
@@ -380,6 +379,110 @@ test("a version a warm copy can't show is left to a copy of its own: another fra
   await assert.rejects(open(first), (error) => error === NOT_WARM);
   free();
   await held;
+});
+
+// A Next of its own: "/" is page.txt, and it serves what it builds of the
+// garden's two files, each address as it was first built until its watcher has
+// seen the files (WATCH_MS after they change). It notes its starts, and what its
+// port was named. HIDES: it sends the garden's route away, as a middleware may.
+// SLASH: its addresses end in one (trailingSlash)
+const WARM_NEXT = `#!/usr/bin/env node
+const { createServer } = require("node:http"), { appendFileSync, readFileSync, watch } = require("node:fs");
+const arg = (name) => process.argv[process.argv.indexOf(name) + 1], read = (file) => { try { return readFileSync(file, "utf8"); } catch { return null; } };
+appendFileSync(process.env.STARTS, arg("--hostname") + "\\n");
+const FILES = { "/": "page.txt", "/_next/static/chunks/pages/vibegarden-seen.js": "pages/vibegarden-seen.js", "/api/vibegarden-seen": "pages/api/vibegarden-seen.js" };
+let built = new Map(), waiting = null;
+const changed = () => { clearTimeout(waiting); waiting = setTimeout(() => { built = new Map(); }, Number(process.env.WATCH_MS || 0)); };
+if (process.env.WATCH_MS !== "never") for (const folder of [".", "pages", "pages/api"]) watch(folder, changed);
+createServer((req, res) => {
+  const slash = process.env.SLASH && req.url.startsWith("/api") && (req.url.endsWith("/") ? req.url.slice(0, -1) : null);
+  if (slash === null) { res.writeHead(308, { location: req.url + "/" }); res.end(); return; }
+  if (slash) req.url = slash;
+  if (process.env.HIDES && req.url.startsWith("/api")) { res.writeHead(307, { location: "/sign-in" }); res.end(); return; }
+  if (!built.has(req.url)) built.set(req.url, FILES[req.url] ? read(FILES[req.url]) : null);
+  const said = built.get(req.url);
+  res.writeHead(said === null ? 404 : 200); res.end(said ?? "");
+}).listen(Number(arg("--port")), "localhost");
+`;
+async function nextApp(t, { env = {}, ...options } = {}) {
+  const repo = await tempFolder(t, "warm-next", { "package.json": { scripts: { dev: "next dev" } }, ".gitignore": "node_modules\n", "page.txt": "one", "node_modules/.bin/next": WARM_NEXT });
+  await chmod(join(repo, "node_modules/.bin/next"), 0o755);
+  const git = (...args) => execFileSync("git", ["-C", repo, "-c", "user.name=T", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8" }).trim();
+  git("init", "-q"); git("add", "."); git("commit", "-qm", "One");
+  const commit = async (files, message = "Change") => { await putFiles(repo, files); git("add", "."); git("commit", "-qm", message); return { rev: git("rev-parse", "HEAD") }; };
+  const out = await tempFolder(t, "warm-next-out", {}), starts = join(out, "starts.txt"), warm = createWarmCopies({ repo, out, ...options });
+  // Set for the whole test: two of its versions are asked for at once
+  let end;
+  const set = withEnv({ STARTS: starts, ...env }, () => new Promise((done) => { end = done; }));
+  t.after(async () => { await warm.close(); end(); await set; });
+  const open = (version, more = {}, run = async (url) => (await fetch(url)).text()) => warm.with({ version, signal: new AbortController().signal, ...more }, run);
+  const started = async () => (await readFile(starts, "utf8").catch(() => "")).split("\n").filter(Boolean);
+  return { repo, out, warm, git, commit, open, started, first: { rev: git("rev-parse", "HEAD") } };
+}
+const cold = (error) => error === NOT_WARM;
+
+test("a warm copy of a Next app shows one version after another from one start, each once its server has built it", async (t) => {
+  const { warm, commit, open, started, first, out, repo } = await nextApp(t, { env: { WATCH_MS: "250" } });
+  const second = await commit({ "page.txt": "two" });
+  assert.equal(await open(first), "one");
+  // Its server goes on saying "one" until it has seen the files
+  assert.equal(await open(second), "two");
+  assert.equal(await open(first), "one", "and back");
+  assert.deepEqual(await started(), ["localhost"], "started once, at the name Next asks itself by");
+  assert.deepEqual((await readdir(repo)).sort(), [".git", ".gitignore", "node_modules", "package.json", "page.txt"], "the garden's two files are in the copy alone");
+  await warm.close();
+  assert.deepEqual(await readdir(join(out, "worktrees")), []);
+});
+
+test("a Next server is started again for what it reads as it starts, for a route that came or went, and where it doesn't see the files", async (t) => {
+  const { commit, open, started, first } = await nextApp(t);
+  assert.equal(await open(first), "one");
+  const times = async (version, said, n, why) => { assert.equal(await open(version), said); assert.equal((await started()).length, n, why); };
+  await times(await commit({ "page.txt": "two", "next.config.mjs": "export default {}" }), "two", 2, "its config");
+  await times(await commit({ "page.txt": "three", "src/middleware.ts": "export {}" }), "three", 3, "a middleware");
+  await times(await commit({ "page.txt": "four", "app/shop/page.tsx": "one" }), "four", 4, "a new page");
+  await times(await commit({ "page.txt": "five", "app/shop/page.tsx": "two" }), "five", 4, "a page it has, changed");
+  await times(await commit({ "page.txt": "six", "app/shop/Card.tsx": "one" }), "six", 4, "a file that is no route");
+});
+
+test("a Next server that never says it has seen the files is started again, never shown as the version before", async (t) => {
+  const { commit, open, started, first } = await nextApp(t, { env: { WATCH_MS: "never" }, seenMs: 200 });
+  const second = await commit({ "page.txt": "two" });
+  assert.equal(await open(first), "one");
+  assert.equal(await open(second), "two");
+  assert.equal((await started()).length, 2);
+});
+
+test("a Next app that sends the garden's files away has no warm copy, and isn't tried twice", async (t) => {
+  const { warm, commit, open, started, first } = await nextApp(t, { env: { HIDES: "1" } });
+  const second = await commit({ "page.txt": "two" });
+  assert.equal(await open(first), "one", "its first version needs no switch");
+  await assert.rejects(open(second), cold);
+  assert.equal(await warm.fits(second), false);
+  await assert.rejects(open(second), cold);
+  assert.equal((await started()).length, 1);
+});
+
+test("a Next app whose addresses end in a slash is asked there", async (t) => {
+  const { commit, open, started, first } = await nextApp(t, { env: { SLASH: "1" } });
+  const second = await commit({ "page.txt": "two" });
+  assert.equal(await open(first), "one");
+  assert.equal(await open(second), "two");
+  assert.equal((await started()).length, 1);
+});
+
+test("one Next server runs at a time: the next version waits for the pages before it, not for a long hold", async (t) => {
+  const { warm, commit, open, started, first } = await nextApp(t);
+  const second = await commit({ "page.txt": "two" });
+  const hold = (long) => { let free, held; const begun = new Promise((up) => { held = open(first, { long }, () => { up(); return new Promise((done) => { free = done; }); }); }); return begun.then(() => ({ end: () => { free(); return held; } })); };
+  const brief = await hold(false), waits = open(second);
+  setTimeout(brief.end, 150);
+  assert.equal(await waits, "two");
+  assert.equal(warm.lanes, 1);
+  assert.equal((await started()).length, 1);
+  const long = await hold(true);
+  await assert.rejects(open(second), cold, "many pictures are being taken in it");
+  await long.end();
 });
 
 test("building ahead asks the dev server once for every module the app's start reaches, a page loaded later too, and nothing of another site", async (t) => {
