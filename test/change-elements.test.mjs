@@ -233,3 +233,19 @@ test("the key of a missing translation is no name, and a switch with none takes 
   assert.equal(parts.find((x) => x.k === "field").n, "Compact mode");
   assert.deepEqual(parts.filter((x) => x.k === "button").map((x) => x.n), [undefined, "Close: all"]);
 });
+
+test("an icon a font draws by CSS is a picture, told by what it is in, and one that is left without a font's letter isn't", async () => {
+  const icon = (code) => `<i class="pi" style="--c:'\\${code}'"></i>`;
+  const site = (cart, tile) => partsOf(`<style>.pi{font:normal 20px Symbols,serif}.pi::before{content:var(--c)}.dot::before{content:"";display:inline-block;width:8px;height:8px;background:red}</style>
+    <button>${icon(cart)} Add to cart</button><div class="card"><div class="card" style="width:40px;height:40px;background:${tile}">${icon(cart)}</div><h3>Clean code</h3><p>Easy to read<span class="dot"></span></p></div>`);
+  const { parts } = await site("e980", "gold");
+  assert.equal(parts.filter((x) => x.k === "picture" && x.d).length, 2);
+  assert.ok(parts.every((x) => !(x.e ?? []).some((shape) => shape.x)));
+  const lines = changesBetween(await site("e980", "gold"), await site("e9f3", "lime")).flatMap((g) => g.lines.map((l) => l.text));
+  assert.ok(lines.some((line) => /Button “Add to cart”: icon changed/.test(line)) && lines.some((line) => /^Icon.*changed|“Clean code”.*icon changed|icon changed.*Clean code/i.test(line)) && lines.some((line) => /colour changed/.test(line)), lines.join("\n"));
+});
+
+test("words left straight in a drawing are nobody's: a browser draws none", async () => {
+  const { parts } = await partsOf('<div class="card"><svg width="40" height="40">undefined<path d="M0 0h9v9z"/></svg></div><a href="/x"><svg width="20" height="20">undefined<path d="M0 0h9v9z"/></svg> Users</a>');
+  assert.deepEqual(parts.filter((x) => x.x || x.n).map((x) => [x.k, x.x ?? x.n]), [["link", "Users"]]);
+});

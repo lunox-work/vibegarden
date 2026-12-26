@@ -289,6 +289,11 @@ test("words written see-through and shown by a library, as it starts or as they 
 new IntersectionObserver(([e], me) => { if (e.isIntersecting) { e.target.classList.add("shown"); me.disconnect(); } }).observe(document.getElementById("far"));</script></body></html>`;
   const seen = async (html) => { const { parts } = JSON.parse((await sideOf(t, { "/": html })).parts); return parts.filter((part) => part.x).map((part) => part.x).join(" | "); };
   assert.equal(await seen(page), "Hello there, this is the first thing on the page | What people say about it, further down");
+  // One in the window that waits to be well inside it, as a person scrolls, isn't waited for before the page is scrolled
+  const edge = `<!doctype html><html><head><title>App</title><style>.in { opacity: 0 } .shown { opacity: 1 }</style></head><body style="margin:0"><h1 style="margin:0">Our work</h1><div style="height:calc(100vh - 160px)"></div>
+<section class="in" style="height:300px">Shown once it is well inside the window</section><div style="height:1400px"></div><section class="in" style="height:300px">And this one far below it, the same way</section>
+<script>for (const one of document.querySelectorAll(".in")) new IntersectionObserver(([e]) => { if (e.isIntersecting) e.target.classList.add("shown"); }, { rootMargin: "0px 0px -200px 0px" }).observe(one);</script></body></html>`;
+  assert.equal(await seen(edge), "Our work | Shown once it is well inside the window | And this one far below it, the same way");
   // One that never shows is waited for a little, and left out as nobody sees it
   const began = Date.now();
   assert.equal(await seen('<!doctype html><title>App</title><h1>Plans</h1><p style="opacity:0">Never to be shown to anybody at all</p>'), "Plans");

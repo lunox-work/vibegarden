@@ -82,8 +82,11 @@ export function partsIn({ width, tallest }) {
   // An icon written as a word in a font that draws it (Material Symbols'
   // "home"), or as a letter no alphabet has: a word as wide as one letter, in
   // another font than what is round it. Nobody reads that word
+  // or drawn by CSS alone in an element with nothing else in it (Font Awesome)
+  const drawnBy = (el) => { for (const which of ["::before", "::after"]) { const css = getComputedStyle(el, which), letter = /^"(\p{Co})"/u.exec(css.content)?.[1]; if (letter) return `${css.fontFamily} ${letter}`; } return ""; };
   const icons = new Set([...document.querySelectorAll("body *")].filter((el) => {
     const word = !el.childElementCount && el.textContent.trim();
+    if (!word && !el.childElementCount && /^(?:I|SPAN|EM|B)$/.test(el.tagName) && drawnBy(el)) return !looks(getComputedStyle(el));
     if (!word || !el.parentElement || (!/^\p{Co}$/u.test(word) && !/^[a-z][a-z0-9_]{2,}$/.test(word))) return false;
     const css = getComputedStyle(el), size = parseFloat(css.fontSize), range = document.createRange();
     if (css.fontFamily === getComputedStyle(el.parentElement).fontFamily) return false;
@@ -206,7 +209,8 @@ export function partsIn({ width, tallest }) {
     cutsIn.set(el, within);
     // A row to click is a row of its table still
     const given = tag === "TR" ? "row" : ROLE[el.getAttribute("role")];
-    const text = line ? "" : wordsOf(el);
+    // Words straight in a drawing, in no <text>, are never drawn
+    const text = line || tag === "SVG" ? "" : wordsOf(el);
     let kind = null, words = "", whole = false, aside = "";
     // An icon cut out of its own colour by a picture (mask-image)
     const cutOut = !el.childElementCount && !el.textContent.trim() && /url\(/.test(css.maskImage) && !clear(css.backgroundColor);
@@ -256,7 +260,7 @@ export function partsIn({ width, tallest }) {
         if (!numbers.has(key)) { numbers.set(key, styles.length); styles.push(style); }
         part.s = numbers.get(key);
         part.d = printOf(css.maskImage.replace(/https?:\/\/[^/"')]+|\?[^"')]*/g, ""));
-      } else if (kind === "picture" && tag !== "IMG") part.d = printOf(icon ? `${css.fontFamily} ${css.fontVariationSettings} ${el.textContent.trim()}` : tag === "SVG" ? `${[css.fill === "none", css.stroke === "none", css.strokeWidth].join(" ")} ${el.innerHTML}`.replace(/\s(?:id|class|data-[\w-]+)="[^"]*"|url\(["']?#[^)]*\)|href="#[^"]*"/g, "").replace(/\s+/g, " ").slice(0, 20000) : window.__vibegardenDrawn?.get(el) || (el.currentSrc || el.src || "").replace(location.origin, "")); // each version has a port of its own
+      } else if (kind === "picture" && tag !== "IMG") part.d = printOf(icon ? `${css.fontFamily} ${css.fontVariationSettings} ${el.textContent.trim() || drawnBy(el)}` : tag === "SVG" ? `${[css.fill === "none", css.stroke === "none", css.strokeWidth].join(" ")} ${el.innerHTML}`.replace(/\s(?:id|class|data-[\w-]+)="[^"]*"|url\(["']?#[^)]*\)|href="#[^"]*"/g, "").replace(/\s+/g, " ").slice(0, 20000) : window.__vibegardenDrawn?.get(el) || (el.currentSrc || el.src || "").replace(location.origin, "")); // each version has a port of its own
       // Ticked, chosen or on, or not: what it is set to is no words of it
       const set = tag === "INPUT" ? { checkbox: "ticked", radio: "chosen" }[el.type] : { switch: "on", checkbox: "ticked", radio: "chosen" }[el.getAttribute("role")];
       if (set && (kind === "field" || el.hasAttribute("aria-checked"))) part.q = [set, (tag === "INPUT" ? el.checked : el.getAttribute("aria-checked") === "true") ? 1 : 0];

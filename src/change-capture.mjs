@@ -154,15 +154,16 @@ const unshown = (page) => page.evaluate(() => {
 }).catch(() => ({ here: 0, below: 0 }));
 async function reveal(page, row) {
   const began = Date.now();
-  let left = await unshown(page), scrolled = false;
+  let left = await unshown(page), scrolled = false, waited = 0;
   if (!left.here && !left.below) return;
   row.phase("words not shown yet", "wait");
   while ((left.here || (left.below && !scrolled)) && Date.now() - began < UNSHOWN_MS) {
     // Not those on their way: an animation the browser runs, brought to its end
     await atRest(page);
     left = await unshown(page);
-    if (left.here) { await new Promise((done) => setTimeout(done, 100)); continue; }
-    if (!left.below || scrolled) break;
+    // One in the window may wait to be scrolled further into it
+    if (left.here && (scrolled || waited++ < 8)) { await new Promise((done) => setTimeout(done, 100)); continue; }
+    if (scrolled || !(left.here || left.below)) break;
     scrolled = true;
     // Down the page a window at a time, as a person would, and back
     await page.evaluate(async (tallest) => {

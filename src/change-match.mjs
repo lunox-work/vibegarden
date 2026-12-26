@@ -58,14 +58,18 @@ const dotted = (part) => part.k === "box" && part.size < 2 && !part.all && Math.
 const plural = (kind, n) => `${n} ${PLURAL[kind] ?? `${NOUN[kind].toLowerCase()}s`}`;
 
 // The parts as a tree: each with its children, what is in it, and its words
+const EMPTY = /^(?:undefined|null|NaN|\[object Object\])$/;
 function treeOf({ styles, parts }) {
   const all = parts.map((part, at) => ({ ...part, at, style: styles[part.s], children: [], size: 1, words: part.x ?? "" }));
-  for (const part of all) if (part.p >= 0) all[part.p].children.push(part);
+  // What code wrote where it had no words is no name
+  for (const part of all) { if (EMPTY.test(part.n ?? "")) delete part.n; if (part.p >= 0) all[part.p].children.push(part); }
   for (let at = all.length - 1; at > 0; at--) all[all[at].p].size += all[at].size;
   const wordsIn = (part) => (part.all ??= [part.x ?? "", ...part.children.map(wordsIn)].filter(Boolean).join(" ").slice(0, 2000));
   for (const part of all) { part.all = wordsIn(part); part.bag = null; }
   // One with nothing but a picture in it is called as that is
   for (const part of all) if (["item", "link", "button"].includes(part.k) && !part.all && !part.n && part.size <= 4) { const names = new Set(all.slice(part.at + 1, part.at + part.size).map((x) => x.n).filter(Boolean)); if (names.size === 1) [part.n] = names; }
+  // A header, foot or aside with a title, set in the page's text, is a box there: no bar of the page's
+  for (const part of all) if (["header", "footer", "aside"].includes(part.k) && part.b[3] < 400 && all.slice(part.at + 1, part.at + part.size).some((x) => x.k === "heading" && x.x)) for (let at = all[part.p]; at; at = all[at.p]) if (["main", "article", "section", "form", "dialog"].includes(at.k)) part.set = true;
   const pressed = all.filter((part) => ["button", "link"].includes(part.k) && part.x);
   for (const part of all) {
     // An icon or a line in something to press is told by the words of that
@@ -340,20 +344,35 @@ function columnsOf(before, a, after, b) {
   const [from, to] = heads, low = (list) => list.map((words) => words.toLowerCase()), only = [from, to].every((list) => new Set(low(list).filter(Boolean)).size === list.filter(Boolean).length), pairs = from.map((words, n) => [n, words ? (only ? low(to).indexOf(words.toLowerCase()) : to.indexOf(words)) : -1]).filter(([, m]) => m >= 0), left = (n, m) => [from.map((_, i) => i).filter((i) => !pairs.some(([p]) => p === i) && !from[i] === n), to.map((_, i) => i).filter((i) => !pairs.some(([, q]) => q === i) && !to[i] === m)];
   // Those with no words over them (a box to tick, a menu), in their order
   const [mute, muted] = left(true, true);
+  const partner = (n) => (n < 0 ? -1 : pairs.find(([p]) => p === n)?.[1]);
   if (mute.length === muted.length) mute.forEach((n, i) => pairs.push([n, muted[i]]));
+  // Else each beside the one it stood beside. A heading out of view, in a
+  // table that scrolls, may have words nobody could read
+  else {
+    const out = (rows, n) => { const its = rows[0].children.filter((x) => x.c === n); return its.length > 0 && its.every((x) => x.v === 2); };
+    const free = (m) => m >= 0 && m < to.length && !pairs.some(([, q]) => q === m);
+    for (let n = 0; n < from.length; n++) {
+      if (partner(n) !== undefined || partner(n - 1) === undefined) continue;
+      const m = partner(n - 1) + 1;
+      if (free(m) && ((!from[n] && !to[m]) || (!from[n] && out(as, n)) || (!to[m] && out(bs, m)))) pairs.push([n, m]);
+    }
+  }
   // Called otherwise now: in the same place, and as many of it say the same
   const says = (row, n) => row.children.filter((x) => x.c === n).map((x) => x.all).join(" "), [went, came] = left(false, false);
+  const alike = (x, y) => x === y || (Math.min(x.length, y.length) >= 4 && (x.includes(y) || y.includes(x)));
   for (const n of went) for (const m of came) {
-    const n1 = pairs.find(([p]) => p === n - 1)?.[1] ?? (n ? null : -1);
-    if (n1 !== m - 1 || pairs.some(([, q]) => q === m)) continue;
-    const body = as.slice(1).filter((row) => says(row, n)), found = new Set(bs.slice(1).map((row) => says(row, m)));
+    if (pairs.some(([p, q]) => p === n || q === m || p < n !== q < m)) continue;
+    const body = as.slice(1).filter((row) => says(row, n)), found = [...new Set(bs.slice(1).map((row) => says(row, m)))].filter(Boolean);
+    const stayed = body.length > 0 && body.filter((row) => found.some((x) => alike(says(row, n), x))).length >= body.length / 2;
+    // Beside another that went or came, only by what stands in it
+    if (partner(n - 1) !== m - 1) { if (stayed) pairs.push([n, m]); continue; }
     const [p, q] = [from[n], to[m]].map((words) => new Set(words.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean)));
-    if ([...p].every((word) => q.has(word)) || [...q].every((word) => p.has(word)) || !body.length || body.filter((row) => found.has(says(row, n))).length >= body.length / 2) pairs.push([n, m]);
+    if ([...p].every((word) => q.has(word)) || [...q].every((word) => p.has(word)) || (!body.length && went.length === 1) || stayed) pairs.push([n, m]);
   }
   const rest = (count, k) => new Set(Array.from({ length: count }, (_, i) => i).filter((i) => !pairs.some((one) => one[k] === i)));
   return { pairs: pairs.sort((p, q) => p[0] - q[0]), gone: rest(from.length, 0), came: rest(to.length, 1), from, to };
 }
-const NEAR = 48, FAR = 96, EDGE = 16;
+const NEAR = 48, FAR = 96, EDGE = 16, SECTION = 240, TOLD = 8;
 const anyPaired = (part) => part.children.some((child) => child.with || anyPaired(child));
 const home = (all, part) => { let at = all[part.p]; while (!at.with) at = all[at.p]; return at; };
 const framed = (all, part) => { for (let at = all[part.p]; !at.with; at = all[at.p]) if (!anyPaired(at)) return false; return true; };
@@ -384,6 +403,9 @@ function cardTitle(part) {
   const body = part.children[1]?.k === "box" && part.children[1].children.length === 1 ? part.children[1].children[0] : part.children[1];
   const pictured = part.children.length === 2 && ["picture", "table"].includes(body.k) && body.b[3] >= 60;
   if (part.k !== "box" || !boxed(part.style) || (part.children.length < 3 && !pictured) || part.b[3] < 60 || part.b[2] < 120) return undefined;
+  // The first of a list whose rows after it have a box each is a row as they are
+  const begins = (x) => x.children.slice(0, 3).map((y) => y.k).join();
+  if (part.children[0].k === "picture" && part.children.some((x) => x.k === "box" && x.children.length > 2 && begins(x) === begins(part))) return undefined;
   const [first, second, third] = part.children, bar = first.k === "box" && first.children.length === 1 && first.b[3] < 60 && first.b[2] > part.b[2] * 0.8, title = bar ? first.children[0] : first.k === "picture" ? second : first;
   // The words over a field are the field's
   if ((title === first ? second : third)?.k === "field") return undefined;
@@ -540,7 +562,8 @@ function moved(list) {
   // Of as many either way, one that is still the second or the last of them
   // stayed: where two changed places, what stands between them moved nowhere
   const rank = new Map([...list.keys()].sort((p, q) => at[p] - at[q]).map((i, n) => [list[i], n]));
-  const worth = (part, i) => (titles && part.k === "heading" ? 4.5 : 1) + (rank.get(part) === i ? 1e-4 : 0);
+  // and of the rest, the one that is the least far from its place
+  const worth = (part, i) => (titles && part.k === "heading" ? 4.5 : 1) + (1e-4 * (list.length - Math.abs(rank.get(part) - i))) / list.length;
   for (let i = 0; i < at.length; i++) {
     best[i] = { n: worth(list[i], i), from: -1 };
     for (let j = Math.max(0, i - 400); j < i; j++) if (at[j] < at[i] && best[j].n + worth(list[i], i) > best[i].n) best[i] = { n: best[j].n + worth(list[i], i), from: j };
@@ -609,6 +632,9 @@ export function changesBetween(before, after, { pixels = null, areas = [] } = {}
   function ownTitle(all, part) {
     const title = headed(all, part), lead = cardTitle(part);
     if (!title || (lead && lead.style.z > title.style.z)) return lead?.x;
+    // The headline of the first of several sections, where another has words nearly as large
+    const first = part.children.find((x) => title.at > x.at && title.at < x.at + x.size);
+    if (first && first.b[3] >= SECTION && all.slice(first.at + first.size, part.at + part.size).some((x) => ["heading", "text"].includes(x.k) && x.style.z >= title.style.z * 0.8 && /\p{L}{3}/u.test(x.x ?? ""))) return null;
     const like = (x) => x && x.style.z === title.style.z && x.style.w === title.style.w;
     // One with no box of its own beside others that have one: made of the same things
     const kinds = (list) => list.filter((x) => !CONTAINERS.has(x.k)).map((x) => x.k).join();
@@ -882,6 +908,7 @@ export function changesBetween(before, after, { pixels = null, areas = [] } = {}
   // How many in a part have no counterpart, from how many before each have none
   const sums = [A, B].map((all) => { const n = [0]; for (const part of all) n.push(n.at(-1) + (part.with ? 0 : 1)); return n; });
   const lost = (side, part) => sums[side][part.at + part.size] - sums[side][part.at + 1];
+  const telling = (b) => [...groups].reduce((n, [container, lines]) => n + (container === b || inside(B, container, new Set([b])) ? lines.length : 0), 0);
   // Outermost first, but the one in it that all of that is in, if there is one
   for (const b of B) {
     const a = b.with;
@@ -890,6 +917,8 @@ export function changesBetween(before, after, { pixels = null, areas = [] } = {}
     // A few words where a list was ("Nothing yet"), or the other way round
     if (Math.min(...its) <= 3 && Math.max(...its) >= 2 * Math.min(...its) + 2 && few[0].slice(few[1].at + 1, few[1].at + few[1].size).every((y) => y.with || (y.k !== "field" && y.k !== "table")) && few[0].slice(few[1].at + 1, few[1].at + few[1].size).some((y) => !y.with && y.k === "text")) continue;
     if (went <= (a.size - 1) / 2 || (came < went / 2 && (came <= 2 || came <= (b.size - 1) / 2))) continue;
+    // What takes few lines to tell is told
+    if (telling(b) <= TOLD) continue;
     if (!B.slice(b.at + 1, b.at + b.size).some((x) => x.with && holds(x) && x.with.size >= 5 && lost(0, x.with) === went && lost(1, x) === came)) redesigned.add(b);
   }
   function inside(all, part, set) { for (let at = up(all, part); at; at = up(all, at)) if (set.has(at)) return at; return null; }
@@ -1315,6 +1344,8 @@ export function changesBetween(before, after, { pixels = null, areas = [] } = {}
       if (only(line, PUSHED)) { const [, far, way] = /moved (\d+) px (\w+)/.exec(line.said[0]), by = Number(far); return line.part === container ? plain.length > 0 : plain.some((x) => x.line.how === (way === "up" ? "removed" : "added") && by - x.line.part.b[3] >= -1 && by - x.line.part.b[3] <= 40); }
       if (!line.now || !line.was) return false;
       if (only(line, ROOM)) return !others.some((x) => x.line.said?.join() === line.said.join()) && others.some((x) => by(x.line, line) && (["added", "removed", "moved"].includes(x.line.how) || x.line.said?.some((one) => /^moved /.test(one))));
+      // An icon in its button's or its tile's new colour, and a tile whose icon is said to have changed with it
+      if (only(line, /^colour changed$/)) return others.some(({ line: { now, said } }) => now && said?.includes("colour changed") && ((line.now.k === "picture" && !line.now.n && within(line.now, now) && (["button", "link"].includes(now.k) || now.size === 2)) || (line.now.size === 2 && now === line.now.children[0] && now.k === "picture")));
       if (line.now.k !== "picture" || line.now.n || !only(line, SIZED)) return false;
       // As its container is: by as much, or by the same share of it
       const n = SIZED.exec(line.said[0])[1] === "wide" ? 2 : 3, box = up(B, line.now), was = box?.with;
@@ -1389,12 +1420,12 @@ function linesOf(container, all) {
   const titled = (part) => { const lead = cardTitle(part), first = lead && firstHeading(part); if (lead && first && lead.style.z > first.style.z) return lead.x; if (part.children.find((x) => x.k === "heading" && x.x && !/\p{L}/u.test(x.x)) || part.children[0]?.children.some((x) => x.k === "heading" && x.x && !/\p{L}/u.test(x.x))) return ""; for (const child of part.children) { const words = child.k === "heading" && /\p{L}/u.test(child.x ?? "") ? child.x : titled(child); if (words) return words; } return cardTitle(part)?.x ?? ""; };
   // A card that begins with a figure is told by the words after it
   const unnumbered = (part) => { const its = (at) => (at.x ? [at.x] : at.children.flatMap(its)), words = part.k === "box" && !part.x ? its(part) : []; return words.length > 1 && !/\p{L}/u.test(words[0]) ? words.find((x) => /\p{L}{3}/u.test(x) && x.length <= 40) ?? part.all : part.all; };
-  const labelled = (part) => (PLAIN.has(part.k) && !["form", "dialog", "table"].includes(part.k) ? "" : part.x || titled(part) || part.n || (CONTAINERS.has(part.k) || part.k === "row" ? unnumbered(part) : ""));
+  const labelled = (part) => (PLAIN.has(part.k) && !part.set && !["form", "dialog", "table"].includes(part.k) ? "" : part.x || titled(part) || part.n || (CONTAINERS.has(part.k) || part.k === "row" ? unnumbered(part) : ""));
   // Button "Save", "Trial", Title: as few words as tell it from the others
   function called(part, always = false) {
     // The frame of one picture is that picture
     if (part.k === "box" && part.size === 2 && part.children[0].k === "picture" && !part.all && !part.n) return called(part.children[0], always);
-    const words = labelled(part) || (part.k === "field" ? part.l : ""), noun = thin(part) ? "Line" : dotted(part) ? "Dot" : part.k === "picture" && Math.max(part.b[2], part.b[3]) <= 40 ? "Icon" : NOUN[part.k];
+    const words = labelled(part) || (part.k === "field" ? part.l : ""), noun = thin(part) ? "Line" : dotted(part) ? "Dot" : part.k === "picture" && Math.max(part.b[2], part.b[3]) <= 40 ? "Icon" : part.set ? "Box" : NOUN[part.k];
     if (part.k === "text" && words) return quoted(words);
     // "Box" alone says nothing, but where its title names what it is in too
     if (!words && part.k === "box") for (const kind of ["button", "link", "field", "picture"]) { const n = count(part, kind); if (n > 1 && part.size <= 6 * n) return `${noun} with ${plural(kind, n)}`; }

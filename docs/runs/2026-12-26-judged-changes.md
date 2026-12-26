@@ -103,11 +103,65 @@ A Next app's old version is kept running and switched in place, as a Vite app's 
 - **Containers named by a figure** ("$24 K", "$ 9.99/per month"), and round corners said to have changed on a panel that only came first in its stack.
 - **The wrong one of two.** Where two columns changed places, the one between them was said to have moved.
 
+## Then: known changes, and four apps with no fix between
+
+What a new app showed was mostly not a change missed but a line too many, or one that didn't say of what. A judge finds those a few at a time. So a change was made on purpose in frozen pages, one at a time, on 93 pages of the apps above (`scripts/known-changes.mjs`, see [Tests](../development.md#tests)): the engine should say that and nothing else.
+
+| Known changes | Cases | Told, and nothing else: before | After |
+|---|---|---|---|
+| One at a time, a first pick | 573 | 474 | 536 |
+| One at a time, a second pick | 576 | 477 | 532 |
+| Two at once | 412 | 281 | 348 |
+| One at a time, a third pick, words on every page | 665 | 566 | 619 |
+
+Only the third pick was made after the rules were written, and it led to one more fix, worth 2 of its cases. The others shaped the rules. With two changes at once, a first version of the rules hid seven that had been told: other room over a thing, because something went elsewhere on the page. The rules were narrowed until none was.
+
+What came of it, in every kind of app:
+
+- **One thing in two lines.** A label and its list, words and their icon or their box, a person's row with no frame of its own: one line now, that names each part.
+- **What only follows.** A page that got longer, words that wrap, "what is in it moved 22 px down", a small place drawn otherwise beside a real change.
+- **"Now 3 in a row, was 4"** where one of the row had gone.
+- **Icons said to have changed** when two things had changed places with their icons.
+- **No name.** A box of icon buttons, an icon gone from each of 15 links, the line under a tab, a redesigned card that had also got another title.
+
+### Judged with no fix between
+
+Then the engine was left as it was (40218ef), and four apps that nothing here had seen were judged with it, blind as before: 32 edits, 111 things a person would see. No line was looked at until all four were judged, so this is the rate to expect on a new app.
+
+| App | Edits | Faults on `main` | New | Missed | Wrong | Needless | Unclear |
+|---|---|---|---|---|---|---|---|
+| [sakai-vue](https://github.com/primefaces/sakai-vue) (Vite, Vue, PrimeVue) | 8 | 27 | 16 | 3 → 4 | 13 → 9 | 6 → 2 | 5 → 1 |
+| [coreui-free-vue-admin-template](https://github.com/coreui/coreui-free-vue-admin-template) (Vite, Vue, Bootstrap) | 8 | 21 | 14 | 2 → 1 | 4 → 4 | 10 → 7 | 5 → 2 |
+| [studio](https://github.com/chrhi/studio) (Next.js, Framer Motion) | 8 | 3 | 1 | 0 → 0 | 2 → 0 | 1 → 1 | 0 → 0 |
+| [astro-erudite](https://github.com/jktrn/astro-erudite) (Astro) | 8 | 9 | 9 | 3 → 4 | 1 → 1 | 2 → 1 | 3 → 3 |
+| **All** | **32** | **60** | **40** | 8 → 9 | 20 → 14 | 19 → 11 | 13 → 6 |
+
+- **A third fewer faults,** 40 in 118 lines where `main` had 60 in 137. Changes told with no fault at all: 11 of 32, where `main` had 7.
+- **About one thing in twelve is still missed,** as on `main`: 9 of 111. The gain is in lines that were wrong, needless or unclear.
+- **No gain on astro-erudite,** whose lists and rows have little for a rule to hold on to.
+- **One wrong name is counted at each line it stands over.** Eight of the 14 wrong lines are two such names.
+- **Our own picture hid 13 more things,** all on studio: sections shown only once they are well inside the window stayed blank on both sides. They are not in the count, as no engine could tell them.
+
+### Fixed from it since
+
+The table above is from before these fixes. No app is unseen after them, so there is no blind number for the engine as it is now. Counted by hand from the new lines, not blind: 24 of the 40 faults are gone, and no line changed in the 144 earlier pairs, nor in how many of the known changes are told.
+
+- **A page called by its first section's headline, a list by the first row in it.** Neither names what is around it any more.
+- **Icons a font draws through CSS** (Font Awesome, PrimeIcons, Bootstrap Icons) were not read as icons, so another icon was missed when anything else changed beside it.
+- **"Column “Activity” removed" and "Column “Last login” added"** for a heading that was reworded beside a column that went; a column that only came into view said to be new.
+- **"“or” moved down"** for what stands between two groups that changed places.
+- **"undefined" as a name,** and stray words in an SVG, which no browser draws.
+- **"Header added", "Sidebar added"** for a titled box in the page's text.
+- **"Redesigned"** where a few lines tell what changed.
+- **Sections shown only once they are well inside the window.** The page was scrolled only after waiting for them. Two of the studio edits had come out as no difference at all; taken again, both are told.
+
 ## Still open
 
 - **A changed article reaches no page** where the app keeps its articles as Markdown or MDX apart from its pages (Astro's collections, contentlayer): nothing in the code of a page names the file.
 - **An app that isn't Vite, Next or Astro has no before and after** ([known issue](../known-issues.md#history-of-changes)).
 - **A file an app writes as it is installed is missing from its old versions** ([known issue](../known-issues.md#history-of-changes)). The Vue app does this; its file was put into its copy's history to compare it at all.
+- **An icon or a picture with nothing to call it by** is "3 icons changed" or "Picture changed".
+- **A picture that went from beside the words of a card to over them** is not told, nor is the colour of a list's numbers, or fields that went from two in a row to three.
 - **A list rebuilt as a table** is "Redesigned" and says nothing of the words that changed with it.
 - **A number in a badge** is "“8” → “3”", without what it counts.
 - **Four icons to press** are "4 buttons removed": an icon with no name has nothing to be called by.
