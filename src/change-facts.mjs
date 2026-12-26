@@ -6,57 +6,13 @@
 // Pure: which code a version reaches is src/change-code.mjs's to say.
 // Spec: docs/specs/2026-12-23-backend-changes-design.md
 import ts from "typescript";
+import { bare, chainOf, dataOf, keyOf, isOwn, nameOf, queriesSaid, queryIn, said as tableSaid, textOf } from "./change-queries.mjs";
 
 const ANSWERS = { 400: "that isn’t right", 401: "sign in first", 402: "pay first", 403: "not allowed", 404: "not found", 409: "already there", 413: "too large", 422: "that isn’t right", 429: "too many requests", 503: "not available now" };
 const TRPC = { UNAUTHORIZED: 401, FORBIDDEN: 403, NOT_FOUND: 404, CONFLICT: 409, BAD_REQUEST: 400, TOO_MANY_REQUESTS: 429, PAYLOAD_TOO_LARGE: 413 };
 // One word that says enough by itself
 const REFUSES = /^(?:unauthori[sz]ed|unauthenticated|forbidden)[.!]?$/i;
-const bare = (node) => { while (node && (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isNonNullExpression(node) || ts.isAwaitExpression(node) || ts.isSatisfiesExpression(node))) node = node.expression; return node; };
-const textOf = (node) => { node = bare(node); return node && (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) ? node.text : null; };
 const codeOf = (node) => { node = bare(node); return node && ts.isNumericLiteral(node) && Object.hasOwn(ANSWERS, node.text) ? node.text : null; };
-const nameOf = (node) => (ts.isIdentifier(node) ? node.text : ts.isPropertyAccessExpression(node) ? node.name.text : "");
-const keyOf = (p) => (p.name && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) ? p.name.text : null);
-
-// The names a call goes through, first to last, and each call's arguments:
-// supabase.from("x").delete() is [supabase, from(…), delete(…)]
-function chainOf(node) {
-  const out = [];
-  for (let at = bare(node), args = null; at;) {
-    if (ts.isCallExpression(at)) { args = at.arguments; at = bare(at.expression); continue; }
-    if (ts.isPropertyAccessExpression(at)) { out.unshift({ name: at.name.text, args }); at = bare(at.expression); args = null; continue; }
-    out.unshift({ name: ts.isIdentifier(at) ? at.text : null, args });
-    break;
-  }
-  return out;
-}
-const PRISMA = { findMany: "read", findUnique: "read", findFirst: "read", findUniqueOrThrow: "read", findFirstOrThrow: "read", count: "read", aggregate: "read", groupBy: "read", create: "add", createMany: "add", createManyAndReturn: "add", update: "change", updateMany: "change", upsert: "save", delete: "delete", deleteMany: "delete" };
-const SUPABASE = { insert: "add", upsert: "save", update: "change", delete: "delete" }, DRIZZLE = { insert: "add", update: "change", delete: "delete" };
-// A table's name as code has it, said: calendarShares is "calendar shares"
-const tableSaid = (name) => name.replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").trim().toLowerCase();
-// import { shares as sharesTable }: what a name was where it is written
-const aliases = new WeakMap();
-function firstName(node) {
-  const name = nameOf(node), source = node.getSourceFile();
-  if (!ts.isIdentifier(node)) return name;
-  if (!aliases.has(source)) aliases.set(source, new Map(source.statements.flatMap((s) => (ts.isImportDeclaration(s) && s.importClause?.namedBindings && ts.isNamedImports(s.importClause.namedBindings) ? s.importClause.namedBindings.elements.filter((e) => e.propertyName).map((e) => [e.name.text, e.propertyName.text]) : []))));
-  return aliases.get(source).get(name) ?? name;
-}
-const CLIENT = /^(?:db|database|prisma|tx|trx)$/i, GIVES_CLIENT = /^(?:get|use|create|make|connect)(?:db|database|prisma|drizzle)$/i;
-// What a chain of calls does to which table: [verb, table] or null
-function dataOf(chain) {
-  const from = chain.findIndex((c) => c.name === "from" && c.args);
-  const table = from > 0 && chain[from - 1].name !== "storage" ? textOf(chain[from].args[0]) : null;
-  if (table) { const verb = chain.slice(from + 1).map((c) => (c.args ? SUPABASE[c.name] : null)).find(Boolean); return verb ? [verb, table] : chain.slice(from + 1).some((c) => c.args && c.name === "select") ? ["read", table] : null; }
-  // ctx.db.project.delete(…), getDb().project.delete(…)
-  if (chain[1] && !chain[1].args && !chain[0].args && !CLIENT.test(chain[0].name ?? "") && CLIENT.test(chain[1].name)) chain = chain.slice(1);
-  if (!CLIENT.test(chain[0].name ?? "") && !(chain[0].args && GIVES_CLIENT.test(chain[0].name ?? ""))) return null;
-  if (chain.length === 3 && !chain[1].args && chain[2].args && Object.hasOwn(PRISMA, chain[2].name)) return [PRISMA[chain[2].name], chain[1].name];
-  if (chain[1]?.name === "query" && chain[3]?.args && /^find(?:Many|First)$/.test(chain[3].name)) return ["read", chain[2].name];
-  const given = chain[1]?.args?.length ? bare(chain[1].args[0]) : null, name = given && (ts.isIdentifier(given) || ts.isPropertyAccessExpression(given)) ? firstName(given) : null;
-  if (name && Object.hasOwn(DRIZZLE, chain[1].name)) return [DRIZZLE[chain[1].name], name];
-  const of = chain[1]?.name?.startsWith("select") && from > 0 ? bare(chain[from].args[0]) : null;
-  return of && (ts.isIdentifier(of) || ts.isPropertyAccessExpression(of)) ? ["read", firstName(of)] : null;
-}
 // The service an address written out is at, never one on this computer
 function hostIn(node) {
   node = bare(node);
@@ -72,9 +28,48 @@ const REPLY = /^(?:json|text|html|body|Response|NextResponse)$/, FAILS = /^(?:er
 // What some packages' calls do, by how they are written
 const DOES = [[/\b(?:emails|sgMail|mailer|mail|resend|postmark)\.(?:send|sendEmail)$|\.sendMail$/i, "send an email"], [/\bmessages\.create$/, "send a message", /twilio/i], [/\bcheckout\.sessions\.create$/, "start a payment"], [/\brefunds\.create$/, "refund a payment"], [/\bsubscriptions\.(?:cancel|del)$/, "cancel a subscription"]];
 
+// What a page's own code asks of a sign-in, a file bucket or the app's server
+const SIGNS = { signUp: "sign people up", createUserWithEmailAndPassword: "sign people up", signInWithPassword: "sign people in with a password", signInWithEmailAndPassword: "sign people in with a password", signInWithOtp: "sign people in with an emailed code or link", sendSignInLinkToEmail: "sign people in with an emailed code or link", signInAnonymously: "let people in without an account", resetPasswordForEmail: "send a password reset email", sendPasswordResetEmail: "send a password reset email", forgetPassword: "send a password reset email", requestPasswordReset: "send a password reset email", updatePassword: "change a password", changePassword: "change a password", confirmPasswordReset: "change a password", sendEmailVerification: "send an email to confirm an address", deleteUser: "delete an account", signOut: "sign people out" };
+const PROVIDERS = { GoogleAuthProvider: "Google", GithubAuthProvider: "GitHub", FacebookAuthProvider: "Facebook", TwitterAuthProvider: "Twitter" };
+function clientDoes(node, chain, out) {
+  const last = chain.at(-1), { name } = last, first = bare(last.args?.[0]), option = (of, key) => { of = bare(of); const p = of && ts.isObjectLiteralExpression(of) ? of.properties.find((x) => keyOf(x) === key) : null; return p && ts.isPropertyAssignment(p) ? p.initializer : null; };
+  if (!last.args) return;
+  const auth = chain.some((c, i) => i < chain.length - 1 && /auth/i.test(c.name ?? "")) || (chain.length === 1 && /@?firebase\/auth|next-auth|better-auth|auth-client/.test(node.getSourceFile().text));
+  if (auth && Object.hasOwn(SIGNS, name)) out.add(`does ${SIGNS[name]}`);
+  if (auth && name === "updateUser" && option(first, "password")) out.add("does change a password");
+  // signIn("google"), signInWithOAuth({ provider: "google" }), signIn.social({ provider })
+  const social = auth || chain[0].name === "signIn" ? (name === "signIn" ? textOf(first) : /^(?:signInWithOAuth|social|linkSocial)$/.test(name) ? textOf(option(first, "provider")) : null) : null;
+  if (social && /^[a-z]+$/.test(social) && !/^(?:credentials|email)$/.test(social)) out.add(`does sign people in with ${social.replace(/^./, (c) => c.toUpperCase()).replace("Github", "GitHub")}`);
+  if (/^signInWith(?:Popup|Redirect)$/.test(name)) for (const [made, words] of Object.entries(PROVIDERS)) if (new RegExp(`new ${made}\\(`).test(node.getSourceFile().text)) out.add(`does sign people in with ${words}`);
+  const at = chain.findIndex((c) => c.name === "from" && c.args), bucket = at > 0 && chain[at - 1].name === "storage" ? textOf(chain[at].args[0]) ?? "storage" : null;
+  if (bucket && /^(?:upload|uploadToSignedUrl)$/.test(name)) out.add(`does upload files to ${bucket}`);
+  if (bucket && name === "remove") out.add(`does delete files from ${bucket}`);
+  if (/^uploadBytes(?:Resumable)?$/.test(name)) out.add("does upload files");
+  if (name === "setItem" && chain.at(-2)?.name === "localStorage" && textOf(first)) out.add(`keep ${tableSaid(textOf(first))}`);
+  // fetch("/api/x", { method: "POST" }), axios.post("/api/x"): what is sent, never what is only read
+  const sends = /^(?:post|put|patch|delete)$/i.test(name) && chain.length > 1 ? name : ASKS.test(name) || /^(?:apiRequest|apiFetch)$/.test(name) ? textOf(option(last.args[1], "method")) : null;
+  const head = first && ts.isTemplateExpression(first) ? `${first.head.text}…` : textOf(first), to = head && /^\/(?!\/)[\w\-/.…]*/.exec(head)?.[0];
+  if (sends && !/^get$/i.test(sends) && to && to.length > 1) out.add(`call ${/^delete$/i.test(sends) ? "delete through" : "send to"} ${to}`);
+}
+// if (!user.firstName) throw …: what has to be there for it to go on
+const SIGNED = /\b(?:user|session|signed in|logged in|authenticated|user id|uid|token|auth|current user|viewer)$/;
+function needsOf(node, out) {
+  if (!ts.isIfStatement(node)) return;
+  const last = ts.isBlock(node.thenStatement) ? node.thenStatement.statements.at(-1) : node.thenStatement;
+  if (!last || !(ts.isThrowStatement(last) || (ts.isReturnStatement(last) && last.expression && /\b4\d\d\b|error|unauthor|forbidden|invalid|success\s*:\s*false/i.test(last.expression.getText())))) return;
+  (function each(n) {
+    n = bare(n);
+    if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.BarBarToken) { each(n.left); each(n.right); return; }
+    const none = ts.isBinaryExpression(n) && /^={2,3}$/.test(n.operatorToken.getText()) && /^(?:null|undefined|""|'')$/.test(n.right.getText()) ? n.left : ts.isPrefixUnaryExpression(n) && n.operator === ts.SyntaxKind.ExclamationToken ? n.operand : null, of = none && bare(none);
+    if (!of || !(ts.isIdentifier(of) || ts.isPropertyAccessExpression(of)) || isOwn(of)) return;
+    const words = tableSaid(nameOf(of));
+    if (/[a-z]{2}/.test(words) && !SIGNED.test(words) && !/^(?:ok|success|is |has |can )|\b(?:response|result|res|data|valid)$/.test(words)) out.add(`need ${words}`);
+  })(node.expression);
+}
+
 // "kind value" of everything some code spells out. skip: nodes left out
 export function factsIn(root, skip = null, out = new Set()) {
-  const said = (node) => { const words = textOf(node)?.trim(); if (words && words.length <= 80 && (/ /.test(words) || REFUSES.test(words))) out.add(`stop ${words}`); };
+  const said = (node) => { const words = textOf(node)?.trim(); if (words && words.length <= 80 && (/ /.test(words) || REFUSES.test(words))) out.add(`stop ${words}`); else if (node && !words) out.add("unsaid stop"); };
   (function walk(node) {
     if (skip?.has(node)) return;
     if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
@@ -86,8 +81,9 @@ export function factsIn(root, skip = null, out = new Set()) {
       if (ts.isCallExpression(node)) {
         const chain = chainOf(node), asks = ASKS.test(chain[0].name ?? "") ? chain.map((c) => c.args?.[0]).find(Boolean) : null, host = asks && hostIn(asks);
         if (host) out.add(`ask ${host}`);
-        const data = !(ts.isPropertyAccessExpression(node.parent) && ts.isCallExpression(node.parent.parent)) ? dataOf(chain) : null;
-        if (data) out.add(`${data[0]} ${tableSaid(data[1])}`);
+        const data = !(ts.isPropertyAccessExpression(node.parent) && ts.isCallExpression(node.parent.parent)) ? dataOf(node) : null;
+        if (data) { out.add(`${data.verb} ${tableSaid(data.table)}`); out.add(queryIn(node, data)); }
+        clientDoes(node, chain, out);
         const way = chain.map((c) => c.name ?? "").join("."), does = DOES.find(([re, , from]) => re.test(way) && (!from || from.test(node.getSourceFile().text)));
         if (does) out.add(`does ${does[1]}`);
         if (/^(?:permanentR|r)edirect$/.test(name)) {
@@ -96,6 +92,7 @@ export function factsIn(root, skip = null, out = new Set()) {
         }
       }
     }
+    needsOf(node, out);
     // case "invoice.paid": and event.type === "invoice.paid", what a webhook acts on
     const event = ts.isCaseClause(node) ? (/\b(?:type|event|eventType)$/.test(node.parent.parent.expression.getText()) ? textOf(node.expression) : null) : ts.isBinaryExpression(node) && /^={2,3}$/.test(node.operatorToken.getText()) && /\b(?:event|evt)\w*\.type$/.test(node.left.getText()) ? textOf(node.right) : null;
     if (event && /^[a-z_]+(?:\.[a-z_]+)+$/.test(event)) out.add(`hear ${event}`);
@@ -133,20 +130,20 @@ export function writtenIn(root, skip = null, out = new Set()) {
 export function stillWritten(fact, written) {
   const at = fact.indexOf(" "), kind = fact.slice(0, at), what = fact.slice(at + 1);
   if (kind === "answer" || kind === "stop" || kind === "send" || kind === "hear") return written.has(what);
-  if (["does", "open", "guard", "look"].includes(kind)) return false;
+  if (["does", "open", "guard", "look", "query", "need", "call", "keep"].includes(kind)) return false;
   return [...written].some((text) => (kind === "ask" ? text.toLowerCase().includes(what) : tableSaid(text) === what));
 }
 
 // ---- In words ----
 const and = (list) => (list.length < 2 ? list.join("") : `${list.slice(0, -1).join(", ")} and ${list.at(-1)}`);
 // What a person may lose by comes first
-const VERBS = [["answer", "answer"], ["stop", "stop with"], ["send", "send people to"], ["open", "let anyone open"], ["guard", "ask first at"], ["look", "look out for"], ["does", ""], ["hear", "act on"], ["delete", "delete from"], ["change", "change"], ["save", "save to"], ["add", "add to"], ["ask", "contact"], ["read", "read"]];
-const MOST = 2;
+const VERBS = [["answer", "answer"], ["stop", "stop with"], ["send", "send people to"], ["open", "let anyone open"], ["guard", "ask first at"], ["look", "look out for"], ["does", ""], ["call", ""], ["keep", "remember in this browser"], ["hear", "act on"], ["delete", "delete from"], ["change", "change"], ["save", "save to"], ["add", "add to"], ["ask", "contact"], ["read", "read"]];
+const MOST = 2, MOST_SAID = 3;
 function clause(facts) {
   const said = [];
   for (const [kind, words] of VERBS) {
     const of = facts.filter((f) => f.startsWith(`${kind} `)).map((f) => f.slice(kind.length + 1));
-    if (of.length) said.push([words, and((of.length > 3 ? [...of.slice(0, 2), `${of.length - 2} more`] : of).map((v) => (kind === "answer" && ANSWERS[v] ? `“${ANSWERS[v]}” (${v})` : kind === "stop" || kind === "hear" ? `“${v}”` : v)))]);
+    if (of.length) said.push([words, and((of.length > 3 ? [...of.slice(0, 2), `${of.length - 2} more`] : of).map((v) => (kind === "answer" && ANSWERS[v] ? `“${ANSWERS[v]}” (${v})` : ["stop", "hear", "keep"].includes(kind) ? `“${v}”` : v)))]);
   }
   // "add to and read projects", of one table
   const [a, b] = said;
@@ -156,5 +153,8 @@ function clause(facts) {
 export function factsSaid({ state, gains = [], losses = [] }) {
   // Of something new, what it does: that it can refuse is no news
   const more = clause(state === "new" ? gains.filter((f) => !/^(?:answer|stop) /.test(f)) : gains), less = clause(losses);
-  return [...(more ? [state === "new" ? `can ${more}` : `can now ${more}`] : []), ...(less && state === "changed" ? [`can no longer ${less}`] : [])].join(", ");
+  const needs = (facts) => { const told = facts.filter((f) => f.startsWith("stop ")).join(" ").toLowerCase(), of = facts.filter((f) => f.startsWith("need ") && !told.includes(f.slice(5))).map((f) => `“${f.slice(5)}”`); return of.length ? and(of.length > 3 ? [...of.slice(0, 2), `${of.length - 2} more`] : of) : null; }, [needed, dropped] = state === "changed" ? [needs(gains), needs(losses)] : [];
+  // How what it reads and saves is another comes after what it can do at all
+  const other = state === "changed" ? queriesSaid(gains, losses) : [];
+  return [...(more ? [state === "new" ? `can ${more}` : `can now ${more}`] : []), ...(less && state === "changed" ? [`can no longer ${less}`] : []), ...(needed ? [`now stops without ${needed}`] : []), ...(dropped ? [`no longer stops without ${dropped}`] : []), ...other.slice(0, MOST_SAID), ...(other.length > MOST_SAID ? [`and ${other.length - MOST_SAID} more`] : [])].join(", ");
 }

@@ -13,11 +13,11 @@ import { squash } from "./util.mjs";
 // The files read, relative to the app: any .sql in a folder of migrations
 // (Supabase's, Prisma's, Drizzle's, or the app's own), and a database set up
 // from one file. A file that undoes another, and one of sample rows, is none
-const MIGRATION = /(?:^|\/)(?:migrations|drizzle)\/(?:[^/]+\/)*[^/]+\.sql$|(?:^|\/)schema\.sql$/i;
+const MIGRATION = /(?:^|\/)(?:migrations|drizzle)\/(?:[^/]+\/)*[^/]+\.sql$|(?:^|\/)(?:supabase|db|database|sql|migrate)\/(?:\d[\w.-]*|V\d[\w.-]*__[\w.-]*)\.sql$|(?:^|\/)schema\.sql$/i;
 const NOT_ONE = /(?:^|\/)node_modules\/|(?:^|\/)(?:down|seeds?)(?:\/|\.sql$)|[._-](?:down|seed)\.sql$/i;
 export const isMigration = (path) => MIGRATION.test(path) && !NOT_ONE.test(path);
 // The folder of migrations a file is in: Before is looked for in the same one
-const toolOf = (path) => /^(.*?(?:^|\/)(?:migrations|drizzle))\//i.exec(path)?.[1] ?? path;
+const toolOf = (path) => /^(.*?(?:^|\/)(?:migrations|drizzle|supabase|db|database|sql|migrate))\//i.exec(path)?.[1] ?? path;
 
 // Nothing a person meets: said by no line, and no gap
 const SKIPPED = new Set(["CommentStmt", "VariableSetStmt", "CreateExtensionStmt", "VacuumStmt", "TransactionStmt", "NotifyStmt", "AlterRoleSetStmt", "AlterOwnerStmt"]);

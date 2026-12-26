@@ -109,27 +109,42 @@ function fixedIn(source) {
   }
   return all;
 }
+// One name in a line's piece, as the other version has it
+const calledNow = (piece, called) => { if (!called?.size) return piece; const name = /^(?:made\(\S* )?([\w$]+) $/.exec(piece)?.[1]; return name && called.has(name) ? piece.replace(`${name} `, `${called.get(name)} `) : piece; };
+// Functions and constants called something else now, whose code is what it
+// was: old name → new. files: { file, before, after } of a whole change
+export function calledOtherwise(files) {
+  const [was, now] = ["before", "after"].map((side) => { const out = new Map(); for (const { file, [side]: text } of files) if (text && isSource(file)) try { for (const [name, of] of partsOf(file, text).units) if (/^[A-Za-z_$][\w$]*$/.test(name)) (out.get(name) ?? out.set(name, []).get(name)).push(of.pieces); } catch { /* one that can't be parsed */ } return out; });
+  const out = new Map(), taken = new Set(), body = (name, pieces) => pieces.map((piece) => (piece === `${name} ` || (piece.startsWith("made(") && piece.endsWith(` ${name} `)) ? piece.replace(`${name} `, "@ ") : piece)).join("");
+  const fresh = new Map([...now].filter(([name, of]) => !was.has(name) && of.length === 1).map(([name, [pieces]]) => [body(name, pieces), name]));
+  for (const [name, of] of was) if (!now.has(name) && of.length === 1 && of[0].length > 12) { const to = fresh.get(body(name, of[0])); if (to && !taken.has(to)) { out.set(name, to); taken.add(to); } }
+  return out;
+}
+// How somebody signs in, written for a library: every page and route that
+// asks who is there brings it in, and none of them is what changed in it
+export const setsUpSignIn = (text) => /\b(?:betterAuth|NextAuth|createAuth|Lucia)\s*(?:<[^>]*>)?\(|:\s*(?:NextAuthOptions|AuthOptions|NextAuthConfig|AuthConfig|BetterAuthOptions)\b|satisfies\s+(?:NextAuthConfig|NextAuthOptions|AuthConfig|BetterAuthOptions)\b|\bproviders\s*:\s*\[\s*(?:\w*Provider|Credentials|Google|GitHub|Facebook|Discord|Email|Resend)\b/i.test(text);
 // A script's units (code-reach.mjs) by name: name → { said: its tokens, from,
 // to: its place in the text }. "(imports)" and "(loaded)": what it imports, and what runs as it is loaded
-function partsOf(file, text) {
+function partsOf(file, text, called = null) {
   const out = new Map(), kind = JSX.test(file) || /\.[cm]?js$/.test(file) ? ts.ScriptKind.TSX : ts.ScriptKind.TS, source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, kind);
   // pieces, values: what it is said in, for the one value that is another
   const fixed = fixedIn(source);
   const add = (name, node, skip = null) => {
-    const values = new Map(), pieces = piecesOf(node, skip, values, fixed), said = pieces.join(""), old = out.get(name);
+    const values = new Map(), pieces = piecesOf(node, skip, values, fixed).map((piece) => calledNow(piece, called)), said = pieces.join(""), old = out.get(name);
     if (old) { old.said += ` ${said}`; for (const [at, of] of values) old.values.set(old.pieces.length + at, of); old.pieces.push(...pieces); }
     else out.set(name, { said, pieces, values, from: node.getStart(source), to: node.getEnd(), facts: () => factsIn(node, skip) });
   };
   for (const unit of unitsIn(source)) {
     // Told where it is used
     if (unit.names.length === 1 && fixed.has(unit.names[0])) continue;
-    add(unit.names[0] ?? "(loaded)", unit.node, unit.skip);
-    for (const name of unit.names.slice(1)) out.set(name, out.get(unit.names[0]));
+    const as = unit.names.map((name) => called?.get(name) ?? name);
+    add(as[0] ?? "(loaded)", unit.node, unit.skip);
+    for (const name of as.slice(1)) out.set(name, out.get(as[0]));
   }
   // In any order, and by the file's name: where it is kept is no news
   const brings = source.statements.filter((one) => (ts.isImportDeclaration(one) && !one.importClause?.isTypeOnly) || (ts.isExportDeclaration(one) && !one.isTypeOnly));
   for (const one of brings) add("(imports)", one);
-  if (brings.length) { const of = out.get("(imports)"); of.said = brings.map((one) => { const from = one.moduleSpecifier?.text ?? "", names = one.importClause ? [one.importClause.name?.text ?? "", ...(one.importClause.namedBindings?.elements ?? []).filter((e) => !e.isTypeOnly).map((e) => squash(e.getText(source))).sort()].join() || shapeOf(one.importClause) : squash(one.exportClause?.getText(source) ?? "*"); return `${names} ${/^(?:[.~]|@\/|#)/.test(from) ? from.split("/").at(-1).replace(/\.\w+$/, "") : from}`; }).sort().join("\n"); }
+  if (brings.length) { const of = out.get("(imports)"); of.said = brings.map((one) => { const from = one.moduleSpecifier?.text ?? "", names = one.importClause ? [one.importClause.name?.text ?? "", ...(one.importClause.namedBindings?.elements ?? []).filter((e) => !e.isTypeOnly).map((e) => squash(e.getText(source))).map((name) => called?.get(name) ?? name).sort()].join() || shapeOf(one.importClause) : squash(one.exportClause?.getText(source) ?? "*"); return `${names} ${/^(?:[.~]|@\/|#)/.test(from) ? from.split("/").at(-1).replace(/\.\w+$/, "") : from}`; }).sort().join("\n"); }
   // "use server": the whole file's functions, or those that say so inside
   const says = (body) => body?.statements?.some((s, i) => i < 3 && ts.isExpressionStatement(s) && ts.isStringLiteral(s.expression) && s.expression.text === "use server");
   const actions = new Map();
@@ -196,6 +211,12 @@ function optionIn(more, less) {
     if (its.length === 1) return its[0][1];
   }
   return null;
+}
+// The settings of a config written as code: a value that is another, or an
+// option that came or went, all else the same
+function settingIn(file, before, after) {
+  const [a, b] = [before, after].map((text) => partsOf(file, text).units), names = [...new Set([...a.keys(), ...b.keys()])].filter((name) => name !== "(imports)" && a.get(name)?.said !== b.get(name)?.said);
+  return names.length ? oneValue(names, a, b) : null;
 }
 function sayValue(found) {
   const sides = found.map((node) => (node ? calledOf(node) : undefined)), was = sides[0] ?? sides[1], now = sides[1] ?? sides[0];
@@ -349,6 +370,9 @@ export function toldBy(rules, file) {
   const asks = about(/ sign-in$/), who = about(/ (?:lets in|role checked)$/);
   return (fact) => (asks && /^(?:answer 401$|stop .*(?:unauth|sign(?:ed)?.?in|log(?:ged)?.?in)|send \/(?:[\w-]+\/)*(?:log-?in|sign-?in|auth)\b)/i.test(fact)) || (who && /^(?:answer 40[13]$|stop .*(?:forbidden|unauth|not allowed|permission|admin|owner))/i.test(fact)) || (fact.startsWith("send ") && to.has(fact.slice(5)));
 }
+// What stops somebody may be said in words only one version writes out:
+// throw new Error(t("full")) where it was "Full"
+const sureOf = (fact, without, having) => fact !== "unsaid stop" && !(fact.startsWith("stop ") && without.has("unsaid stop") && !having.has("unsaid stop"));
 // What a guard's own list or test names: the pages it lets anyone open, or
 // holds back. "open /pricing", "guard /settings", "look /x" where it isn't told
 function pathsNamed(text) {
@@ -388,7 +412,7 @@ function askedOf(text) {
   })(source);
   return { procedures, before };
 }
-export function backendLines({ files, rules = [], migrated = false }) {
+export function backendLines({ files, rules = [], migrated = false, called = null }) {
   const out = [];
   // Lines a rule has said already, on each side
   const said = { before: new Map(), after: new Map() };
@@ -456,12 +480,12 @@ export function backendLines({ files, rules = [], migrated = false }) {
       if (state === "new" && /^(?:next|nuxt)\.config/.test(file)) continue;
       const [was, now] = file.endsWith(".toml") ? [askedIn(before), askedIn(after)] : [new Map(), new Map()], asks = [...now].filter(([name, on]) => (was.get(name) ?? true) !== on);
       if (asks.length) { for (const [name, on] of asks) line("config", null, { label: `Function ${name}`, state, value: { called: "sign-in asked first", before: on ? "no" : "yes", after: on ? "yes" : "no" }, ...code(hunks[0]) }); continue; }
-      line("config", null, { label: "App settings", state, value: file.endsWith(".json") ? oneSetting(before, after) : null, ...code(hunks.find((h) => [...linesOf(before).slice(...h.a), ...linesOf(after).slice(...h.b)].some((l) => !NOTHING.test(l) && !IMPORTS.test(l))) ?? hunks[0]) });
+      line("config", null, { label: "App settings", state, value: file.endsWith(".json") ? oneSetting(before, after) : state === "changed" && isSource(file) ? settingIn(file, before, after) : null, ...code(hunks.find((h) => [...linesOf(before).slice(...h.a), ...linesOf(after).slice(...h.b)].some((l) => !NOTHING.test(l) && !IMPORTS.test(l))) ?? hunks[0]) });
       continue;
     }
     if (!isSource(file)) continue;
 
-    const a = before === null ? null : partsOf(file, before), b = after === null ? null : partsOf(file, after), jsx = JSX.test(file) && !addressOf(file) && !functionOf(file) && !(b ?? a).serves;
+    const a = before === null ? null : partsOf(file, before, called), b = after === null ? null : partsOf(file, after), jsx = JSX.test(file) && !addressOf(file) && !functionOf(file) && !(b ?? a).serves;
     const differ = (x, y) => [...new Set([...x?.keys() ?? [], ...y?.keys() ?? []])].filter((name) => x?.get(name)?.said !== y?.get(name)?.said);
     // The run of lines to show: the first in what changed, that no rule has said
     const lineOf = (text, pos) => text.slice(0, pos).split("\n").length - 1;
@@ -478,7 +502,7 @@ export function backendLines({ files, rules = [], migrated = false }) {
     const aside = toldBy(rules, file);
     const meaning = (names, had, has) => ({
       ...(state === "changed" ? { value: oneValue(names, a?.units, b?.units) } : {}),
-      gains: [...has].filter((f) => !had.has(f) && !aside(f)), losses: [...had].filter((f) => !has.has(f) && !aside(f)),
+      gains: [...has].filter((f) => !had.has(f) && !aside(f) && sureOf(f, had, has)), losses: [...had].filter((f) => !has.has(f) && !aside(f) && sureOf(f, has, had)),
     });
     const NONE = new Set(), one = (units, name) => units?.get(name)?.facts() ?? NONE;
 
@@ -491,19 +515,31 @@ export function backendLines({ files, rules = [], migrated = false }) {
     // A component's own code is what a page shows, and is compared as pages
     // are: of it only the calls for data are said
     if (jsx) {
-      if (before === null || after === null) continue;
+      if (after === null) continue;
+      // What somebody can newly do on it, or no longer, whichever file asks
+      const can = (of) => new Set([...of ?? []].filter((f) => before !== null ? !/^(?:need|send|hear) /.test(f) : /^(?:does|call|keep|add|change|save|delete) /.test(f))), [had, has] = [can(a?.facts), can(b.facts)], gains = [...has].filter((f) => !had.has(f) && sureOf(f, had, has)), losses = [...had].filter((f) => !has.has(f) && sureOf(f, has, had));
+      if (before === null) {
+        if (gains.length && !PAGE.test(file)) { const at = show([...b.units.keys()].filter((name) => name !== "(imports)")); if (at) line("part", null, { label: partSaid(file, b), state, gains, losses, in: [...b.units.keys()].filter((name) => name !== "(imports)"), ...code(at) }); }
+        continue;
+      }
       const x = dataCalls(file, before), y = dataCalls(file, after), keys = new Set([...differ(new Map([...x].map(([k]) => [k, { said: 1 }])), new Map([...y].map(([k]) => [k, { said: 1 }])))].map((k) => (y.get(k) ?? x.get(k)).key));
-      if (!keys.size) continue;
+      if (!keys.size) {
+        const units = differ(a.units, b.units).filter((name) => name !== "(imports)"), at = gains.length || losses.length ? show(units) : null;
+        // The run of lines that does it, not the first that differs
+        if (at) line("part", null, { label: partSaid(file, b), state, gains, losses, in: units, ...code(at) });
+        continue;
+      }
       const places = [...x].filter(([k]) => !y.has(k)).map(([, at]) => ({ side: "a", ...at })).concat([...y].filter(([k]) => !x.has(k)).map(([, at]) => ({ side: "b", ...at }))), hunk = hunks.find((h) => within(h, places) && unsaid(h));
       const names = [...new Set(placesIn(a.units, places.filter((p) => p.side === "a")).concat(placesIn(b.units, places.filter((p) => p.side === "b"))))];
-      if (hunk) line("data", null, { state, keys: [...keys].sort(), in: names, gains: [...b.facts].filter((f) => !a.facts.has(f)), losses: [...a.facts].filter((f) => !b.facts.has(f)), ...code(hunk) });
+      if (hunk) line("data", null, { state, keys: [...keys].sort(), in: names, gains, losses, ...code(hunk) });
       continue;
     }
     let names = differ(a?.units, b?.units);
     const others = names.filter((name) => name !== "(imports)");
     // Only what it imports: said where nothing else of it changed, and then
-    // only where that is what made it work
+    // only where a name it uses comes from another package now
     const importsAlone = !others.length && names.length > 0;
+    if (importsAlone && a && b && !bringsOther(before, after, called)) continue;
     if (!importsAlone) names = others;
     if (!names.length) continue;
     const hunk = importsAlone ? hunks[0] : show(names);
@@ -558,9 +594,24 @@ export function backendLines({ files, rules = [], migrated = false }) {
     if (DRIZZLE.test(after ?? before)) { if (!migrated) defined(); continue; }
     const text = (side, units) => names.map((name) => { const at = units?.get(name); return at ? side.slice(at.from, at.to) : ""; }).join("\n"), touched = `${text(before ?? "", a?.units)}\n${text(after ?? "", b?.units)}`;
     if (toldAll(hunk, more)) continue;
+    if (!importsAlone && names.some((name) => [a, b].some((side, i) => { const at = side?.units.get(name); return at && setsUpSignIn((i ? after : before).slice(at.from, at.to)); }))) { line("server", null, { ...more, label: "How people sign in" }); continue; }
     // server: it says itself that it only runs there
     line("server", null, { ...more, keys: [...keysIn(touched)].sort(), ...(/["']server-only["']/.test(after ?? before) || /\.server\.[jt]s$|^(?:src\/)?server\//.test(file) ? { sure: true } : {}) });
   }
   return out;
+}
+// Whether a name both versions import is another package's now, one used
+// already is only now brought in, or what is loaded for its own sake is
+// another: an import that nothing used says nothing
+function bringsOther(before, after, called) {
+  const read = (text, as) => { const names = new Map(), alone = new Set(), source = ts.createSourceFile("a.tsx", text, ts.ScriptTarget.Latest, false, ts.ScriptKind.TSX); for (const one of source.statements) if (ts.isImportDeclaration(one) && !one.importClause?.isTypeOnly) { const from = one.moduleSpecifier.text, own = /^(?:[.~]|@\/|#|\$)/.test(from); if (!one.importClause) { if (!/\.(?:css|scss)$/.test(from)) alone.add(own ? from.split("/").at(-1) : from); continue; } if (own) continue; const { name, namedBindings: many } = one.importClause; for (const e of [name, ...(many?.elements?.map((x) => x.name) ?? [many?.name])]) if (e) names.set(as?.get(e.text) ?? e.text, from); } const text2 = source.statements.filter((s) => !ts.isImportDeclaration(s)).map((s) => s.getText(source)).join("\n"), all = new Set(source.statements.filter(ts.isImportDeclaration).flatMap((s) => [s.importClause?.name?.text, ...(s.importClause?.namedBindings?.elements?.map((e) => e.name.text) ?? [s.importClause?.namedBindings?.name?.text])]).filter(Boolean).map((n) => as?.get(n) ?? n)); return { names, alone, all, uses: (n) => new RegExp(`(?<![\\w$.])${n.replace(/\$/g, "\\$")}(?![\\w$])`).test(text2) }; };
+  const [x, y] = [read(before, called), read(after)];
+  return [...y.all].some((name) => !x.all.has(name) && x.uses(name)) || [...x.names].some(([name, from]) => y.names.has(name) && y.names.get(name) !== from) || [...x.alone, ...y.alone].some((from) => x.alone.has(from) !== y.alone.has(from));
+}
+// A page's or part's own name: "feedback modal" → "Feedback modal"
+const PAGE = /(?:^|\/)(?:page|layout|template|\+page|\+layout|_app|_document|__root|root|app|App|main)\.[jt]sx$/;
+function partSaid(file, of) {
+  const named = [...of.shown].find((name) => /^[A-Z][a-z]/.test(name)) ?? [...of.units.keys()].find((name) => /^[A-Z][a-z]/.test(name)), words = wordsOf(named && !/^(?:Page|Layout|Index|Default|Home|Route)$/.test(named) ? named : file.split("/").slice(/\/(?:index|page|layout)\.[jt]sx$/.test(file) ? -2 : -1)[0].replace(/\.[jt]sx$/, "").replace(/[[\]()$.]+/g, " "));
+  return words.replace(/^./, (c) => c.toUpperCase());
 }
 const placesIn = (units, places) => [...units].filter(([, at]) => places.some((p) => p.from >= at.from && p.to <= at.to)).map(([name]) => name);

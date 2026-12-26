@@ -88,7 +88,8 @@ test("each kind of change behind an app says a line, on the pages that use it", 
     ["/api/webhooks/pay: new []"],
     // A comment
     [],
-    ["Code behind /api/profile: new [/settings]"],
+    // A helper of its own: news once something calls it
+    [],
     // Moved into a helper: never "no longer"; nor "now", where it did already
     ["/api/profile: changed [/settings]"],
     ["/api/profile: changed, can now answer “not allowed” (403) [/settings]"],

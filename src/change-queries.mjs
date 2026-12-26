@@ -1,0 +1,249 @@
+// What a call that reads or saves data asks for, part by part: whose rows,
+// in what order, how many, and which fields it saves. Two versions of one
+// query are held against each other by these, so that a change says "now reads
+// projects only where “user id” is their own", and not only that it changed.
+// Read as each library writes it (Supabase, Prisma, Drizzle, Firestore,
+// Mongoose, Knex); a part that isn't written out is left out, never guessed.
+// Pure. Spec: docs/specs/2026-12-23-backend-changes-design.md
+import ts from "typescript";
+import { hidden } from "./change-secrets.mjs";
+
+const K = ts.SyntaxKind;
+export const bare = (node) => { while (node && (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isNonNullExpression(node) || ts.isAwaitExpression(node) || ts.isSatisfiesExpression(node))) node = node.expression; return node; };
+export const textOf = (node) => { node = bare(node); return node && (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) ? node.text : null; };
+export const nameOf = (node) => (ts.isIdentifier(node) ? node.text : ts.isPropertyAccessExpression(node) ? node.name.text : "");
+export const keyOf = (p) => (p.name && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) ? p.name.text : null);
+// A table's or field's name as code has it, said: calendarShares is "calendar shares"
+export const said = (name) => name.replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2").replace(/[_.-]+/g, " ").trim().toLowerCase();
+
+// The names a call goes through, first to last, and each call's arguments:
+// supabase.from("x").delete() is [supabase, from(…), delete(…)]
+export function chainOf(node) {
+  const out = [];
+  for (let at = bare(node), args = null; at;) {
+    if (ts.isCallExpression(at)) { args = at.arguments; at = bare(at.expression); continue; }
+    if (ts.isPropertyAccessExpression(at)) { out.unshift({ name: at.name.text, args }); at = bare(at.expression); args = null; continue; }
+    out.unshift({ name: ts.isIdentifier(at) ? at.text : null, args });
+    break;
+  }
+  return out;
+}
+const PRISMA = { findMany: "read", findUnique: "read", findFirst: "read", findUniqueOrThrow: "read", findFirstOrThrow: "read", count: "read", aggregate: "read", groupBy: "read", create: "add", createMany: "add", createManyAndReturn: "add", update: "change", updateMany: "change", upsert: "save", delete: "delete", deleteMany: "delete" };
+const SUPABASE = { insert: "add", upsert: "save", update: "change", delete: "delete" }, DRIZZLE = { insert: "add", update: "change", delete: "delete" };
+const FIRESTORE = { addDoc: "add", setDoc: "save", updateDoc: "change", deleteDoc: "delete", getDoc: "read", getDocs: "read", onSnapshot: "read", getCountFromServer: "read" };
+const MONGOOSE = { find: "read", findOne: "read", findById: "read", countDocuments: "read", create: "add", insertMany: "add", updateOne: "change", updateMany: "change", findByIdAndUpdate: "change", findOneAndUpdate: "change", deleteOne: "delete", deleteMany: "delete", findByIdAndDelete: "delete", findOneAndDelete: "delete" };
+const KNEX = { insert: "add", update: "change", del: "delete", delete: "delete", select: "read", first: "read", where: "read" };
+// import { shares as sharesTable }: what a name was where it is written; and
+// which names are a database's models, by the folder they come from
+const brought = new WeakMap();
+function broughtIn(source) {
+  if (!brought.has(source)) {
+    const named = new Map(), models = new Set();
+    for (const s of source.statements) if (ts.isImportDeclaration(s) && s.importClause) {
+      const { name, namedBindings: many } = s.importClause, from = ts.isStringLiteral(s.moduleSpecifier) ? s.moduleSpecifier.text : "", kept = /(?:^|\/)(?:models?|schemas?)(?:\/|$)|\.model$/i.test(from);
+      if (name && kept) models.add(name.text);
+      if (many && ts.isNamedImports(many)) for (const e of many.elements) { if (e.propertyName) named.set(e.name.text, e.propertyName.text); if (kept) models.add(e.name.text); }
+    }
+    for (const s of source.statements) if (ts.isVariableStatement(s)) for (const d of s.declarationList.declarations) if (ts.isIdentifier(d.name) && d.initializer && /^(?:mongoose\.)?models?\b[\s\S]*\bmodel\b|^(?:mongoose\.)?model(?:<[^>]*>)?\(/.test(d.initializer.getText(source))) models.add(d.name.text);
+    brought.set(source, { named, models });
+  }
+  return brought.get(source);
+}
+const firstName = (node) => { const name = nameOf(node); return ts.isIdentifier(node) ? broughtIn(node.getSourceFile()).named.get(name) ?? name : name; };
+const CLIENT = /^(?:db|database|prisma|tx|trx|knex)$/i, GIVES_CLIENT = /^(?:get|use|create|make|connect)(?:db|database|prisma|drizzle)$/i;
+// collection(db, "users"), doc(db, "users", id), query(collection(…), …)
+function kept(node) {
+  node = bare(node);
+  if (!node) return null;
+  if (ts.isIdentifier(node)) { const from = heldBy(node); return from && from !== node ? kept(from) : null; }
+  if (!ts.isCallExpression(node)) return null;
+  const name = nameOf(node.expression), names = node.arguments.map(textOf);
+  if (name === "query") { const of = kept(node.arguments[0]); return of && { ...of, asks: [...of.asks, ...node.arguments.slice(1)] }; }
+  if (name === "doc" && names[1] === null) { const of = kept(node.arguments[0]); return of; }
+  // The last collection of a path: users/{id}/notes
+  const at = names.reduce((last, text, i) => (i > 0 && i % 2 === 1 && text ? i : last), -1);
+  return /^(?:collection|doc|collectionGroup)$/.test(name) && at > 0 ? { table: names[at].split("/").filter(Boolean).at(names[at].includes("/") && name === "doc" ? 0 : -1), asks: [] } : null;
+}
+// const q = query(…), in the function the name is used in or at the file's top
+function heldBy(node) {
+  for (let at = node.parent; at; at = at.parent) if (ts.isBlock(at) || ts.isSourceFile(at)) for (const s of at.statements) if (ts.isVariableStatement(s)) for (const d of s.declarationList.declarations) if (ts.isIdentifier(d.name) && d.name.text === node.text && d.initializer) return d.initializer;
+  return null;
+}
+
+// What a chain of calls does to which table: { verb, table, how, … } or null
+export function dataOf(node) {
+  let chain = chainOf(node);
+  const from = chain.findIndex((c) => c.name === "from" && c.args), table = from > 0 && chain[from - 1].name !== "storage" ? textOf(chain[from].args[0]) : null;
+  if (table) { const does = chain.slice(from + 1).find((c) => c.args && SUPABASE[c.name]); return does ? { verb: SUPABASE[does.name], table, how: "supabase", rest: chain.slice(from + 1), does } : chain.slice(from + 1).some((c) => c.args && c.name === "select") ? { verb: "read", table, how: "supabase", rest: chain.slice(from + 1) } : null; }
+  if (chain.length === 1 && chain[0].args && Object.hasOwn(FIRESTORE, chain[0].name ?? "")) { const of = kept(chain[0].args[0]); return of && { verb: FIRESTORE[chain[0].name], table: of.table, how: "firestore", asks: of.asks, given: chain[0].args[1] }; }
+  if (chain[0].name && chain[1]?.args && Object.hasOwn(MONGOOSE, chain[1].name) && broughtIn(node.getSourceFile()).models.has(chain[0].name)) return { verb: MONGOOSE[chain[1].name], table: chain[0].name, how: "mongoose", does: chain[1], rest: chain.slice(2) };
+  // db("users").where({ email }).first()
+  const named = chain[0].args?.length === 1 && CLIENT.test(chain[0].name ?? "") ? textOf(chain[0].args[0]) : null;
+  if (named) { const does = chain.slice(1).find((c) => c.args && KNEX[c.name] && KNEX[c.name] !== "read") ?? chain.slice(1).find((c) => c.args && KNEX[c.name]); return does ? { verb: KNEX[does.name], table: named, how: "knex", rest: chain.slice(1), does } : null; }
+  // ctx.db.project.delete(…), getDb().project.delete(…)
+  if (chain[1] && !chain[1].args && !chain[0].args && !CLIENT.test(chain[0].name ?? "") && CLIENT.test(chain[1].name)) chain = chain.slice(1);
+  if (!CLIENT.test(chain[0].name ?? "") && !(chain[0].args && GIVES_CLIENT.test(chain[0].name ?? ""))) return null;
+  if (chain.length === 3 && !chain[1].args && chain[2].args && Object.hasOwn(PRISMA, chain[2].name)) return { verb: PRISMA[chain[2].name], table: chain[1].name, how: "prisma", given: chain[2].args[0] };
+  if (chain[1]?.name === "query" && chain[3]?.args && /^find(?:Many|First)$/.test(chain[3].name)) return { verb: "read", table: chain[2].name, how: "prisma", given: chain[3].args[0] };
+  const at = chain.findIndex((c) => c.name === "from" && c.args), given = chain[1]?.args?.length ? bare(chain[1].args[0]) : null, name = given && (ts.isIdentifier(given) || ts.isPropertyAccessExpression(given)) ? firstName(given) : null;
+  if (name && Object.hasOwn(DRIZZLE, chain[1].name)) return { verb: DRIZZLE[chain[1].name], table: name, how: "drizzle", rest: chain.slice(2) };
+  const of = chain[1]?.name?.startsWith("select") && at > 0 ? bare(chain[at].args[0]) : null;
+  return of && (ts.isIdentifier(of) || ts.isPropertyAccessExpression(of)) ? { verb: "read", table: firstName(of), how: "drizzle", rest: chain.slice(at + 1) } : null;
+}
+
+// ---- A value, as far as it says something ----
+const OWN = /(?:^|\.)(?:(?:current_?)?(?:user|session|viewer|me|auth|account|profile)(?:\.user|\.data)?\.(?:id|_id|uid|sub|userId|email)|(?:current_?|auth_?|session_?)?user_?id|uid)$/i;
+const pathOf = (node) => { const out = []; for (node = bare(node); node; node = bare(node.expression)) { if (ts.isPropertyAccessExpression(node)) { out.unshift(node.name.text); continue; } if (ts.isIdentifier(node)) { out.unshift(node.text); return out; } return null; } return null; };
+// Whether it is who is signed in: user.id, session.user.id
+export const isOwn = (node) => { const path = pathOf(node); return !!path && OWN.test(path.join(".")); };
+// "own", "=draft", ".first name" (a part of something), "now", or "" where
+// only the running app knows
+function valueIn(node) {
+  node = bare(node);
+  if (!node) return "";
+  const text = textOf(node);
+  if (text !== null) return text.length <= 40 && !/[\n|;]/.test(text) && hidden(`value: "${text}"`) === `value: "${text}"` ? `=${text}` : "";
+  if (ts.isNumericLiteral(node)) return `=${node.text}`;
+  if (ts.isPrefixUnaryExpression(node) && node.operator === K.MinusToken && ts.isNumericLiteral(node.operand)) return `=-${node.operand.text}`;
+  if (node.kind === K.TrueKeyword) return "=yes";
+  if (node.kind === K.FalseKeyword) return "=no";
+  if (node.kind === K.NullKeyword) return "=nothing";
+  if (/^(?:new Date\(\)(?:\.toISOString\(\))?|Date\.now\(\)|serverTimestamp\(\)|sql`now\(\)`|["'`]now\(\)["'`])$/.test(node.getText())) return "now";
+  if (ts.isArrayLiteralExpression(node) && node.elements.length && node.elements.length <= 5) { const all = node.elements.map(valueIn); return all.every((v) => v.startsWith("=")) ? `=${all.map((v) => v.slice(1)).sort().join(", ")}` : ""; }
+  const path = pathOf(node);
+  if (!path) return "";
+  if (OWN.test(path.join("."))) return "own";
+  return path.length > 1 ? `.${said(path.at(-1))}` : "";
+}
+const OPS = { eq: "is", equals: "is", "==": "is", is: "is", neq: "not", ne: "not", not: "not", "!=": "not", gt: "over", ">": "over", gte: "from", ">=": "from", lt: "under", "<": "under", lte: "upto", "<=": "upto", in: "in", inArray: "in", array_contains: "has", "array-contains": "has", contains: "has", overlaps: "has", has: "has", like: "like", ilike: "like", startsWith: "like", search: "like", $ne: "not", $gt: "over", $gte: "from", $lt: "under", $lte: "upto", $in: "in", $regex: "like", isNull: "is" };
+const members = (node) => { node = bare(node); if (node && ts.isIdentifier(node)) node = bare(heldBy(node)) ?? node; return node && ts.isObjectLiteralExpression(node) ? node.properties : []; };
+// { userId, status: { in: [...] }, AND: [...] } as Prisma and Mongoose write it
+function asked(node, add, before = "") {
+  for (const p of members(node)) {
+    const key = keyOf(p);
+    if (!key) continue;
+    const of = ts.isPropertyAssignment(p) ? bare(p.initializer) : p.name;
+    if (/^(?:AND|\$and)$/.test(key)) { for (const one of ts.isArrayLiteralExpression(of) ? of.elements : [of]) asked(one, add, before); continue; }
+    if (/^(?:OR|NOT|\$or|\$nor)$/.test(key)) { add(before ? `${before}` : "one of several things", "any", ""); continue; }
+    const field = said(before && key === "id" ? `${before} id` : before ? `${before} ${key}` : key);
+    if (!ts.isObjectLiteralExpression(of)) { add(field, "is", valueIn(of)); continue; }
+    for (const q of of.properties) { const op = keyOf(q); if (op && Object.hasOwn(OPS, op)) add(field, OPS[op], valueIn(ts.isPropertyAssignment(q) ? q.initializer : q.name)); else if (op && !/^(?:mode|\$options)$/.test(op)) asked(of, add, /^(?:some|is|every)$/.test(op) ? field : field); }
+  }
+}
+// and(eq(projects.userId, user.id), gt(…)), as Drizzle writes it
+function drizzled(node, add) {
+  node = bare(node);
+  if (node && ts.isArrowFunction(node) && !ts.isBlock(node.body)) node = bare(node.body);
+  if (!node || !ts.isCallExpression(node)) return;
+  const name = nameOf(node.expression), [of, value] = node.arguments;
+  if (name === "and") { for (const one of node.arguments) drizzled(one, add); return; }
+  if (name === "or") { add("one of several things", "any", ""); return; }
+  const field = of && pathOf(of);
+  if (Object.hasOwn(OPS, name) && field) add(said(field.at(-1)), OPS[name], name === "isNull" ? "=nothing" : valueIn(value));
+}
+const down = (node) => /desc|-1|false/i.test(node?.getText() ?? "");
+// [{ field, value }] a save writes; a spread or a name handed on whole gives none
+function saved(node, add) {
+  node = bare(node);
+  if (node && ts.isArrayLiteralExpression(node)) node = node.elements.length === 1 ? bare(node.elements[0]) : null;
+  if (!node) return;
+  for (const p of members(node)) { const key = keyOf(p); if (/^\$(?:set|inc|push|setOnInsert)$/.test(key ?? "")) { saved(p.initializer, add); continue; } if (key) add(said(key), ts.isPropertyAssignment(p) ? valueIn(p.initializer) : ""); }
+}
+
+// A query in one line, for a set: "query read|projects|by user id is own|…",
+// its parts in one order whatever the code's. null where it does nothing known
+export function queryIn(node, data = dataOf(node)) {
+  if (!data) return null;
+  const parts = new Set(), by = (field, op, value) => parts.add(`by ${field}\t${op}\t${value}`), order = (field, last) => parts.add(`order ${field}\t${last ? "down" : "up"}`), most = (n) => { const of = valueIn(n); if (/^=\d+$/.test(of)) parts.add(`most ${of.slice(1)}`); }, set = (field, value) => parts.add(`set ${field}\t${value}`);
+  const { how, verb, rest = [], given, does } = data, option = (name) => { const p = members(given).find((x) => keyOf(x) === name); return p && ts.isPropertyAssignment(p) ? p.initializer : null; };
+  if (how === "prisma") {
+    const where = option("where"), sorts = option("orderBy");
+    if (where) { if (members(where).length) asked(where, by); else drizzled(where, by); }
+    // What it brings along, where only some of it
+    for (const also of ["include", "with", "select"]) for (const p of members(option(also))) if (ts.isPropertyAssignment(p) && keyOf(p)) { const inner = members(p.initializer).find((x) => keyOf(x) === "where"); if (inner && ts.isPropertyAssignment(inner)) asked(inner.initializer, by, keyOf(p)); }
+    for (const one of sorts ? (ts.isArrayLiteralExpression(bare(sorts)) ? bare(sorts).elements : [sorts]) : []) for (const p of members(one)) if (keyOf(p) && ts.isPropertyAssignment(p)) order(said(keyOf(p)), down(p.initializer));
+    for (const name of ["take", "limit"]) if (option(name)) most(option(name));
+    for (const name of ["data", "create", "update"]) if (option(name)) saved(option(name), set);
+  } else if (how === "firestore") {
+    for (const one of data.asks) { const call = bare(one); if (!ts.isCallExpression(call)) continue; const [a, b, c] = call.arguments, name = nameOf(call.expression); if (name === "where" && textOf(a) && OPS[textOf(b)]) by(said(textOf(a)), OPS[textOf(b)], valueIn(c)); if (name === "orderBy" && textOf(a)) order(said(textOf(a)), down(b)); if (name === "limit") most(a); }
+    if (verb !== "read" && given) saved(given, set);
+  } else if (how === "mongoose") {
+    const args = [...does.args], byId = /ById/.test(does.name);
+    if (byId) by("id", "is", valueIn(args.shift())); else if (verb !== "add") asked(args.shift(), by);
+    if (verb === "add" || verb === "change") saved(args.shift(), set);
+  } else {
+    if (does?.args[0] && verb !== "read") saved(does.args[0], set);
+    for (const { name, args } of rest) {
+      if (!args) continue;
+      const [a, b, c] = args;
+      if (how === "drizzle" && name === "where") drizzled(a, by);
+      else if (how === "drizzle" && /^(?:set|values)$/.test(name)) saved(a, set);
+      else if (name === "orderBy" && how === "drizzle") for (const one of args) { const call = bare(one), field = pathOf(ts.isCallExpression(call) ? call.arguments[0] : call); if (field) order(said(field.at(-1)), ts.isCallExpression(call) && nameOf(call.expression) === "desc"); }
+      else if (/^(?:order|orderBy)$/.test(name) && textOf(a)) order(said(textOf(a)), how === "supabase" ? /ascending\s*:\s*false/.test(b?.getText() ?? "") : down(b));
+      else if (name === "limit") most(a);
+      else if (name === "match" || (how === "knex" && /^(?:where|andWhere)$/.test(name) && !textOf(a))) asked(a, by);
+      else if (how === "knex" && /^(?:where|andWhere)$/.test(name)) { if (c) by(said(textOf(a)), OPS[textOf(b)] ?? "any", valueIn(c)); else by(said(textOf(a)), "is", valueIn(b)); }
+      else if (how === "supabase" && name === "not" && textOf(a)) by(said(textOf(a)), "not", valueIn(c));
+      else if (how === "supabase" && name === "or") by("one of several things", "any", "");
+      else if (how === "supabase" && Object.hasOwn(OPS, name) && textOf(a)) by(said(textOf(a)), OPS[name], valueIn(b));
+    }
+    for (const { name, args } of rest) if (args && /^(?:sort)$/.test(name)) for (const p of members(args[0])) if (keyOf(p)) order(said(keyOf(p)), down(p.initializer));
+  }
+  return `query ${[`${verb}|${said(data.table)}`, ...[...parts].sort()].join("|")}`;
+}
+
+// ---- In words ----
+const DOES = { read: "reads", add: "adds", change: "changes", save: "saves", delete: "deletes" }, q = (field) => `“${field}”`;
+const and = (list) => (list.length < 2 ? list.join("") : `${list.slice(0, -1).join(", ")} and ${list.at(-1)}`);
+const some = (list, most = 3) => and(list.length > most ? [...list.slice(0, most - 1), `${list.length - most + 1} more`] : list);
+function asksFor(part) {
+  const [field, op, value] = part.split("\t"), of = value.startsWith("=") ? (/^=-?[\d.]+$|^=(?:yes|no|nothing)$/.test(value) ? value.slice(1) : `“${value.slice(1)}”`) : value === "now" ? "the time now" : value === "own" ? "their own" : null;
+  if (op === "any") return field === "one of several things" ? "one of several things is so" : `${q(field)} is one of several`;
+  const verbs = { is: "is", not: "isn’t", over: "is over", from: "is at least", under: "is under", upto: "is at most", in: "is one of", has: "has", like: "matches" };
+  return of && op !== "like" ? `${q(field)} ${verbs[op]} ${of}` : `${q(field)} ${{ is: "matches", not: "doesn’t match", in: "is one of those given", has: "has what is given", over: "is over what is given", from: "is at least what is given", under: "is under what is given", upto: "is at most what is given" }[op] ?? "matches"}`;
+}
+const read = (fact) => { const [head, table, ...parts] = fact.slice(6).split("|"); return { verb: head, table, parts }; };
+const of = (parts, kind) => parts.filter((p) => p.startsWith(`${kind} `)).map((p) => p.slice(kind.length + 1));
+const sorts = (part) => { const [field, way] = part.split("\t"); return `${q(field)}, ${/\b(?:at|date|time|day|created|updated|timestamp)$/.test(field) ? (way === "down" ? "newest first" : "oldest first") : /\b(?:name|title|email|label)$/.test(field) ? (way === "down" ? "Z to A" : "A to Z") : way === "down" ? "highest first" : "lowest first"}`; };
+const gives = (value) => (value.startsWith("=") ? (/^=-?[\d.]+$|^=(?:yes|no|nothing)$/.test(value) ? value.slice(1) : `“${value.slice(1)}”`) : value === "now" ? "the time now" : value === "own" ? "their own" : value.startsWith(".") ? `the ${value.slice(1)}` : null);
+// What one query does otherwise than another of the same table and kind
+function between(was, now) {
+  const { verb, table } = now, out = [], kinds = (x, y) => (kind) => of(x.parts, kind).filter((p) => !of(y.parts, kind).includes(p)), more = kinds(now, was), less = kinds(was, now);
+  const [by, no] = [more("by"), less("by")];
+  if (by.length && no.length) out.push(`now ${DOES[verb]} ${table} where ${some(by.map(asksFor))}, no longer where ${some(no.map(asksFor))}`);
+  else if (by.length) out.push(`now ${DOES[verb]} ${table} only where ${some(by.map(asksFor))}`);
+  else if (no.length) out.push(`now ${DOES[verb]} ${table} without asking that ${some(no.map(asksFor))}`);
+  const [set, unset] = [more("set"), less("set")].map((all) => new Map(all.map((p) => p.split("\t"))));
+  const both = [...set.keys()].filter((f) => unset.has(f)), told = both.filter((f) => gives(set.get(f)) || gives(unset.get(f)));
+  const extra = [...set.keys()].filter((f) => !unset.has(f)), gone = [...unset.keys()].filter((f) => !set.has(f));
+  if (told.length) out.push(`now saves ${some(told.map((f) => { const [a, b] = [gives(unset.get(f)), gives(set.get(f))]; return `${q(f)} as ${b ?? "something else"}${a ? `, not ${a}` : ""}`; }), 2)} in ${table}`);
+  if (extra.length) out.push(`now also saves ${some(extra.map((f) => (/^=|^now$/.test(set.get(f)) ? `${q(f)} as ${gives(set.get(f))}` : q(f))))} in ${table}`);
+  if (gone.length) out.push(`no longer saves ${some(gone.map(q))} in ${table}`);
+  const [order, had] = [more("order"), less("order")];
+  if (order.length) out.push(`now sorts ${table} by ${order.map(sorts).join(", then ")}${had.length ? `, not ${had.map(sorts).join(", then ")}` : ""}`);
+  else if (had.length) out.push(`no longer sorts ${table} by ${had.map(sorts).join(", then ")}`);
+  const [most, was0] = [more("most")[0], less("most")[0]];
+  if (most) out.push(`now reads ${was0 ? `${most} ${table} at most, not ${was0}` : `${most} ${table} at most`}`);
+  else if (was0) out.push(`no longer stops at ${was0} ${table}`);
+  return out;
+}
+// A query its code didn't have, of a table it already reads or saves
+function onceMore({ verb, table, parts }) {
+  const [by, set, order] = ["by", "set", "order"].map((kind) => of(parts, kind)), where = by.length ? ` where ${some(by.map(asksFor))}` : "";
+  if (set.length) return [`now also ${DOES[verb]} ${{ add: "to ", save: "to " }[verb] ?? ""}${table}${where}, saving ${some(set.map((p) => q(p.split("\t")[0])))}`];
+  return where || order.length ? [`now also ${DOES[verb]} ${{ delete: "from " }[verb] ?? ""}${table}${where}${order.length ? `${where ? "," : ""} by ${order.map(sorts).join(", then ")}` : ""}`] : [];
+}
+// What the queries of one version and not the other say, in words. bases:
+// "read projects" and such that came or went whole, told in other words
+export function queriesSaid(gains, losses) {
+  const whole = new Set([...gains, ...losses].filter((f) => /^(?:read|add|change|save|delete) /.test(f))), mine = (facts) => facts.filter((f) => f.startsWith("query ")).map(read).filter(({ verb, table }) => !whole.has(`${verb} ${table}`));
+  const now = mine(gains), was = mine(losses), out = [], key = ({ verb, table }) => `${verb}|${table}`;
+  // One of each is the same query, asked otherwise; one alone is one more.
+  // Two that changed can't be told apart
+  for (const one of now) {
+    const [mates, olds] = [now, was].map((all) => all.filter((x) => key(x) === key(one)));
+    if (olds.length === 1 && mates.length === 1) out.push(...between(olds[0], one));
+    else if (!olds.length && one.parts.length && mates[0] === one) out.push(...onceMore(one));
+  }
+  return out;
+}

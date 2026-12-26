@@ -13,8 +13,8 @@ import { execFile, spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { addressOf, backendParts, everyPart, partsCalled } from "./behind.mjs";
-import { backendLines, functionOf, guardFile, matched, mayBeBehind, named, toldBy, wordsOf } from "./change-backend.mjs";
-import { factsIn, stillWritten, writtenIn } from "./change-facts.mjs";
+import { backendLines, calledOtherwise, functionOf, guardFile, matched, mayBeBehind, named, setsUpSignIn, toldBy, wordsOf } from "./change-backend.mjs";
+import { factsIn, factsSaid, stillWritten, writtenIn } from "./change-facts.mjs";
 import { constantsChanged, rulesReader } from "./change-rules.mjs";
 import { hidden, hiddenCode } from "./change-secrets.mjs";
 import { isMigration, sqlLines } from "./change-sql.mjs";
@@ -33,7 +33,7 @@ const MAX_FILES = 400, MAX_USERS = 60;
 // is on the page; 3: what its migrations do; 4: the code behind the pages, and which part
 // of a file a rule is in; 5: what that code means, and no key shown; 6: limits
 // and checks that came or went, and who is let in)
-const READ = 7;
+const READ = 8;
 // What a change with migrations says where the SQL reader isn't installed
 export const SQL_MISSING = "The database setup changed. It couldn’t be read here.";
 
@@ -101,7 +101,7 @@ async function migrationsAt(repo, version, prefix) {
 
 // A change's lines on the code behind the pages: so many at most, what
 // decides who gets in first
-const MAX_BEHIND = 30, ORDER = ["guard", "access", "api", "action", "function", "job", "redirect", "env", "schema", "data", "server", "other", "config"];
+const MAX_BEHIND = 30, ORDER = ["guard", "access", "api", "action", "function", "job", "redirect", "env", "schema", "part", "data", "server", "other", "config"];
 const listed = (names) => (names.length > 2 ? `${names[0]} and ${names.length - 1} more` : names.join(" and "));
 // A file by its name, and its folder's where the name is any folder's
 const fileSaid = (file) => file.split("/").slice(/(?:^|\/)(?:index|route|page|\+server|main|mod|__init__)\.\w+$/.test(file) ? -2 : -1).join("/");
@@ -254,7 +254,9 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
       for (const [path, names] of units) {
         const here = await reach.at(path);
         if (!here) { whole = false; continue; }
-        for (const one of here.units) if (one.side || one.names.some((name) => names.has(name))) { factsIn(one.node, one.skip, out); writtenIn(one.node, one.skip, written); }
+        // What another file does as it is loaded, and how people sign in, is
+        // no news of the code that brings it in
+        for (const one of here.units) if (one.side ? path === file : one.names.some((name) => names.has(name)) && (path === file || !setsUpSignIn(one.node.getText()))) { factsIn(one.node, one.skip, out); writtenIn(one.node, one.skip, written); }
         for (const name of here.lost) whole &&= !name;
         if (path === file) for (const name of here.outside) calls.add(name);
       }
@@ -268,7 +270,9 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
       const [was, is] = await Promise.all(sides.map((side) => known(side, line).catch(() => ({ out: new Set(), written: new Set(), calls: new Set(), whole: false }))));
       const less = (a, b) => [...a.calls].every((name) => b.calls.has(name));
       const more = (a, b) => (calls(line) && a.whole && b.whole ? [...a.out].filter((f) => /^(?:answer|stop|send) /.test(f) && !b.out.has(f)) : []), all = (own, others) => [...new Set([...own ?? [], ...others])];
-      const gains = was.whole && less(was, is) ? all(line.gains, more(is, was)).filter((f) => !was.out.has(f) && !lost.has(f) && !stillWritten(f, was.written)) : [], losses = is.whole && less(is, was) ? all(line.losses, more(was, is)).filter((f) => !is.out.has(f) && !gained.has(f) && !stillWritten(f, is.written)) : [];
+      // A package may refuse in its own words, and never reads the app's tables
+      const PLAIN = /^(?:query|need|does|call|keep|read|add|change|save|delete|ask) /, may = (a, b) => { const same = less(a, b); return (f) => same || PLAIN.test(f); };
+      const gains = was.whole ? all(line.gains, more(is, was)).filter((f) => !was.out.has(f) && !lost.has(f) && !stillWritten(f, was.written)).filter(may(was, is)) : [], losses = is.whole ? all(line.losses, more(was, is)).filter((f) => !is.out.has(f) && !gained.has(f) && !stillWritten(f, is.written)).filter(may(is, was)) : [];
       const aside = toldBy(rules, line.file);
       done.push(named({ ...line, gains: gains.filter((f) => !aside(f)), losses: losses.filter((f) => !aside(f)) }));
       await new Promise((go) => { setImmediate(go); });
@@ -311,12 +315,14 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
     // One moved or renamed is held against what it was: into a group's
     // folder, .js to .ts, middleware.ts to Next's proxy.ts
     const was = renamed(paths.filter((file) => before.get(file) === null && after.get(file) !== null), paths.filter((file) => before.get(file) && after.get(file) === null), before, after, (from, to) => guardFile(from) === guardFile(to) && addressOf(from) === addressOf(to) && functionOf(from) === functionOf(to)), moved = new Set(was.values()), calledProxy = (text) => text.replace(/\bmiddleware\b/g, "proxy");
+    const called = calledOtherwise(paths.map((file) => ({ file, before: before.get(file) ?? null, after: after.get(file) ?? null })));
+    await new Promise((go) => { setImmediate(go); });
     for (const file of paths) {
       if (moved.has(file)) continue;
       const from = was.get(file);
       if (from && (before.get(from) === after.get(file) || (guardFile(file) && calledProxy(before.get(from)) === calledProxy(after.get(file))))) continue;
       // One that can't be parsed or lined up says nothing, and stops no other
-      try { found.push(...backendLines({ files: [{ file, before: before.get(from ?? file), after: after.get(file) }], rules, migrated })); } catch { /* the rest */ }
+      try { found.push(...backendLines({ files: [{ file, before: before.get(from ?? file), after: after.get(file) }], rules, migrated, called })); } catch { /* the rest */ }
       await new Promise((go) => { setImmediate(go); });
     }
     return settled(found);
@@ -401,6 +407,10 @@ export function createRules({ repo, app, out, store, scan = () => null, sql = sq
   // A line on the code behind the pages, named by the parts it is behind and
   // the tables it uses, or null for code of the pages alone
   function placedBehind(line, now) {
+    // A part of a page is seen: of its code only what it can do is news. New
+    // code of the server's is told by what calls it, unless it says what it does
+    if (line.about === "part" && !line.means) return null;
+    if (line.about === "server" && line.state === "new" && !factsSaid(line) && !line.label && !line.name) return null;
     const { about, file, in: units = [] } = line, on = (pages, label = null) => ({ ...(label ? named({ ...line, label }) : line), pages: [...pages].sort(byText) });
     if (about === "guard") {
       const [was, is] = [line.was, line.matcher].map((matcher) => now.routes.filter((path) => matched(matcher, path))), more = is.filter((path) => !was.includes(path)), less = was.filter((path) => !is.includes(path));

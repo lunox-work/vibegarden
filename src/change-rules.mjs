@@ -603,15 +603,16 @@ function rulesIn(code, file) {
   const inEffect = (node) => { for (let at = node.parent; at; at = at.parent) if (ts.isCallExpression(at) && /(?:^|\.)use(?:Layout)?Effect$/.test(at.expression.getText(here.source))) return true; return false; };
   // Who isn't signed in is sent to sign in
   const where = (node) => { const of = around(node); return of.find((name) => /^[A-Z]/.test(name)) ?? of.at(-1) ?? null; };
+  const pressed = (node) => { const inner = around(node), last = inner.at(-1); return inner.length > 1 && /^[a-z]/.test(last) && !/^(?:use|get|load|fetch|init|check|require|ensure|verify|run|main)(?=[A-Z]|$)/.test(last) && /^[A-Z]/.test(inner[0]) && !inEffect(node); };
   function signIn(node) {
     const no = ts.isPrefixUnaryExpression(node) && node.operator === K.ExclamationToken, of = squash((no ? node.operand : node.left).getText(here.source)).replace(/[?!]/g, ""), at = joined(node), { parent } = at;
     if (no ? !SIGNED.test(wordsOf(of)) : !/["']unauthenticated["']/.test(node.right.getText(here.source))) return;
     if (!ts.isIfStatement(parent) || parent.expression !== at || !where(node)) return;
     // Refused in other words: asked all the same
-    if (!TO_SIGN_IN.test(parent.thenStatement.getText(here.source))) { if (refuses(node)) for (const how of ["signin", "signin press"]) unread.add(`${around(node).join(" > ")}|${how}`); return; }
+    if (!TO_SIGN_IN.test(parent.thenStatement.getText(here.source))) { if (refuses(node) && tells(node) && pressed(node)) { add(node, "signin press", `${handler(around(node).at(-1))} asks to sign in first`, "yes", "limit", { cut: "signin", sided: true, none: "no", as: "signin", subject: of }); return; } if (refuses(node)) for (const how of ["signin", "signin press"]) unread.add(`${around(node).join(" > ")}|${how}`); return; }
     // What a click does, and not the page
-    const inner = around(node), last = inner.at(-1), press = inner.length > 1 && /^[a-z]/.test(last) && !/^(?:use|get|load|fetch|init|check|require|ensure|verify|run|main)(?=[A-Z]|$)/.test(last) && /^[A-Z]/.test(inner[0]) && !inEffect(node);
-    if (press) { add(node, "signin press", `${handler(last)} asks to sign in first`, "yes", "limit", { cut: "signin", sided: true, none: "no", as: "signin", subject: of }); return; }
+    const last = around(node).at(-1);
+    if (pressed(node)) { add(node, "signin press", `${handler(last)} asks to sign in first`, "yes", "limit", { cut: "signin", sided: true, none: "no", as: "signin", subject: of }); return; }
     add(node, "signin", `${wordsOf(where(node).replace(/^(?:handle|on)(?=[A-Z])/, ""))} sign-in`, "needed", "limit", { cut: "signin", sided: true, none: "not needed", as: "signin", subject: of });
   }
   // if (!name.trim()) { toast.error("Name is required"); return; }
@@ -655,9 +656,16 @@ function rulesIn(code, file) {
   function does(tag, element) {
     const attr = attribute(tag, "onClick") ?? attribute(tag, "onSubmit"), name = attr && doneBy(attr), words = element && wordsIn(element);
     if (name && words && /button/i.test(tag.tagName.getText(here.source))) add(tag, `does ${words}`, `button “${short(words)}” does`, handler(name), "link", { at: { here, node: attr }, match: { k: "button", x: words }, does: name });
+    else if (!name && !attr && words && idle(tag)) add(tag, `does ${words}`, `button “${short(words)}” does`, "nothing", "link", { match: { k: "button", x: words }, still: true });
     // Off until something is agreed to
     const off = attribute(tag, "disabled") ?? attribute(tag, "isDisabled"), wants = off?.initializer && ts.isJsxExpression(off.initializer) && off.initializer.expression ? wantedBy(off.initializer.expression) : { names: new Set(), vague: false }, until = [...wants.names];
     if (words && /button/i.test(tag.tagName.getText(here.source))) add(tag, `off ${words}`, `button “${short(words)}” is off until`, until.length ? until.join(" and ") : "never", "limit", { at: { here, node: off ?? tag }, off: true, cut: [...until].sort().join("\n"), vague: wants.vague });
+  }
+  // A button nothing is asked of: in no form, no link and no trigger round it
+  function idle(tag) {
+    if (!/^(?:button|Button)$/.test(tag.tagName.getText(here.source)) || tag.attributes.properties.some((p) => ts.isJsxSpreadAttribute(p) || /^(?:on[A-Z]\w*|type|asChild|href|to|as|form\w*|disabled|component|render)$/.test(p.name.getText(here.source)))) return false;
+    for (let at = (ts.isJsxOpeningElement(tag) ? tag.parent : tag).parent; at; at = at.parent) if (ts.isJsxElement(at) && /^(?:form|a)$|Form$|Link$|Trigger$|Close$|Action$|Cancel$/.test(at.openingElement.tagName.getText(here.source))) return false;
+    return true;
   }
   // disabled={!name.trim() || !agreed}: what it waits for. vague: something
   // only the running app knows as well
@@ -984,7 +992,9 @@ function rulesIn(code, file) {
   const attribute = (tag, name) => tag.attributes.properties.find((p) => ts.isJsxAttribute(p) && p.name.getText(here.source) === name);
   const given = (attr) => (!attr ? null : !attr.initializer ? { value: true, at: { here, node: attr } } : ts.isStringLiteral(attr.initializer) ? { value: attr.initializer.text, at: { here, node: attr.initializer } } : code.valueOf(here, attr.initializer.expression));
   const written = (attr) => { const of = given(attr)?.value; return typeof of === "string" ? squash(of) : null; };
-  const wordsIn = (node) => squash(node.children?.map((c) => (ts.isJsxText(c) ? c.text : ts.isJsxElement(c) ? wordsIn(c) : ts.isJsxExpression(c) && c.expression && ts.isStringLiteral(c.expression) ? c.expression.text : "")).join(" ") ?? "");
+  const wordsIn = (node) => squash(node.children?.map((c) => (ts.isJsxText(c) ? c.text : ts.isJsxElement(c) ? wordsIn(c) : ts.isJsxExpression(c) && c.expression && ts.isStringLiteral(c.expression) ? c.expression.text : ts.isJsxExpression(c) ? keyed(c.expression) : "")).join(" ") ?? "");
+  // {t("nav.sign_up")}: no words, but a key that says which
+  const keyed = (n) => (n && ts.isCallExpression(n) && /^(?:t|i18n\.t|\$t|translate|intl\.formatMessage)$/.test(n.expression.getText(here.source)) && n.arguments[0] && ts.isStringLiteralLike(n.arguments[0]) && /^[\w.:-]+$/.test(n.arguments[0].text) ? wordsOf(n.arguments[0].text.split(/[.:]/).at(-1)) : "");
   const labels = new Map();
   (function walk(node) {
     if (ts.isJsxElement(node) && /^(?:label|.*Label)$/.test(node.openingElement.tagName.getText(here.source))) {
@@ -1211,7 +1221,7 @@ export function rulesReader(before, after) {
       // Another part than before, which may ask for it inside
       if (a.by !== b.by && ((a.gone && /^[A-Z]/.test(a.by ?? "")) || (b.gone && /^[A-Z]/.test(b.by ?? "")))) return;
       // Both functions are there in both: another is called, and none renamed
-      if (a.does && !(was.at(file)?.source.text.includes(b.does) && now.at(file)?.source.text.includes(a.does))) return;
+      if (a.does && b.does && !(was.at(file)?.source.text.includes(b.does) && now.at(file)?.source.text.includes(a.does))) return;
       // Asked for another way than by the field itself
       if (/ required$/.test(a.what) && a.value !== b.value) { const asks = (a.value === "required" ? B : A).softly, name = b.name.toLowerCase(), key = b.what.replace(/ required$/, "").toLowerCase(); if ([...asks].some((w) => w === name || wordsOf(key) === w || new RegExp(`\\b${w}\\b`).test(name))) return; }
       // Waits for something only the running app knows, or is asked for a
@@ -1310,8 +1320,9 @@ export function rulesReader(before, after) {
     const news = new Set(came.filter((x) => x.file === file).map((x) => x.rule));
     for (const rule of once(B)) if (pairs.has(rule)) tell(pairs.get(rule), rule); else if (news.has(rule)) tell(null, rule);
     for (const { file: of, rule } of went) if (of === file) tell(rule, null);
-    // Buttons shown to others all alike, and pages asked for another role
-    for (const [ends, least] of [[/ shown to$/, 2], [/ role checked$/, 3]]) {
+    // Buttons shown to others all alike, pages asked for another role, and
+    // links that all lead somewhere else
+    for (const [ends, least] of [[/ shown to$/, 2], [/ role checked$/, 3], [/ leads to$/, 3]]) {
       const by = grouped(changed.filter((one) => ends.test(one.name)), (one) => `${one.before}\n${one.after}`);
       for (const [first, ...more] of by.values()) if (more.length + 1 >= least) { first.name = `${first.name.replace(ends, "")} and ${more.length} more${ends.source.replace("$", "")}`; for (const one of more) changed.splice(changed.indexOf(one), 1); }
     }
