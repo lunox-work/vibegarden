@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { test } from "node:test";
-import { instruction, instructionWrites, withInstruction, withoutInstruction } from "../src/agent-instruction.mjs";
+import { instruction, instructionWrites, withInstruction, withTop, withoutInstruction, withoutTop } from "../src/agent-instruction.mjs";
 import { buildChanges, changesForGraph } from "../src/changes.mjs";
 import { objectsAt } from "../src/change-code.mjs";
 import { createNotes, isNote, placeOf, readNote, routeOf, withNotes } from "../src/change-notes.mjs";
@@ -41,6 +41,9 @@ test("a line counts only where the change holds its code, in what it added or to
 test("a page is one of the app's: itself, or the route its address is of", () => {
   const routes = ["/", "/products/:id", "/products/new", "/blog/[slug]"];
   assert.deepEqual(["/", "/products/7?tab=1", "/products/new", "/blog/x", "/gone", null].map((p) => routeOf(p, routes)), ["/", "/products/:id", "/products/new", "/blog/[slug]", null, null]);
+  // A language in front of every address, which a note leaves out
+  const spoken = ["/:locale", "/:locale/app/calendar", "/:locale/blog/:slug", "/:team/settings", "/about"];
+  assert.deepEqual(["/", "/app/calendar", "/en/app/calendar", "/blog/x", "/about", "/settings", "/app", "/[locale]/app/calendar"].map((p) => routeOf(p, spoken)), ["/:locale", "/:locale/app/calendar", "/:locale/app/calendar", "/:locale/blog/:slug", "/about", null, null, "/:locale/app/calendar"], "a word is no language");
 });
 
 test("beside the code's lines: said once where the code gave both values, in place of a bare “changed”", () => {
@@ -96,6 +99,20 @@ test("a note goes with its change, committed or not, is none of its files, and a
   assert.equal((await list())[0].label, "Longer notes");
 });
 
+test("in a monorepo a note's file is found from the app's folder, from the repository's, and in a package beside the app", async (t) => {
+  const { write, commit, list, said, lost } = await app(t);
+  await write("apps/web/src/a.js", "const most = 20;\n");
+  await write("packages/api/limit.js", "const size = 20;\n");
+  commit("Two folders");
+  await write("apps/web/src/a.js", "const most = 50;\n");
+  await write("packages/api/limit.js", "const size = 100;\n");
+  const api = (file, says) => line({ says, file, code: "size = 100" });
+  await write(`apps/web/${NOTE}`, noteOf(line({ says: "own", file: "src/a.js", code: "most = 50" }), api("packages/api/limit.js", "from the top"), api("../../packages/api/limit.js", "beside"), api("../../../packages/api/limit.js", "outside the repository")));
+  commit("Longer");
+  assert.deepEqual((await said((await list())[0])).map((l) => [l.name, l.file]), [["own", "apps/web/src/a.js"], ["from the top", "packages/api/limit.js"], ["beside", "packages/api/limit.js"]]);
+  assert.deepEqual(lost, [1]);
+});
+
 test("a key in a note, or in the code it names, is never shown", async (t) => {
   const { write, commit, list, said } = await app(t), key = `sk_live_${"a1B2c3D4".repeat(4)}`;
   await write("src/Checkout.jsx", `const stripe = "${key}";\n`);
@@ -130,6 +147,26 @@ test("init's lines for the agent: added once, updated in place, taken out whole,
   await symlink("AGENTS.md", join(dir, "CLAUDE.md"));
   assert.equal((await instructionWrites({ dir, shown: (p) => p })).length, 1, "one file by two names");
   assert.equal(await readFile(join(dir, "AGENTS.md"), "utf8"), mine, "nothing is written here");
+});
+
+test("an app in a folder of its repository: the top leads to its lines, with one for each app, and only its own is taken out", async (t) => {
+  const mine = "# Top\n", web = withTop(mine, "apps/web"), both = withTop(web, "apps/admin");
+  assert.ok(web.startsWith(mine) && web.includes("`apps/web/AGENTS.md`") && !web.includes("```"), "a line, not the whole of it again");
+  assert.deepEqual(both.match(/first read `[^`]+`/g), ["first read `apps/admin/AGENTS.md`", "first read `apps/web/AGENTS.md`"]);
+  assert.equal(withTop(both, "apps/web"), null);
+  assert.equal(withoutTop(both, "apps/admin"), web);
+  assert.equal(withoutTop(web, "apps/web"), mine);
+  assert.equal(withoutTop(web, "apps/admin"), null);
+
+  const repo = await tempFolder(t, "agent-top", { "apps/web/package.json": "{}", "CLAUDE.md": "# Mine\n" }), dir = join(repo, "apps/web");
+  const ask = (more = {}) => instructionWrites({ dir, at: "apps/web", repo, shown: (p) => relative(repo, p), ...more });
+  const writes = await ask();
+  assert.deepEqual(writes.map((w) => relative(repo, w.path)), ["apps/web/AGENTS.md", "apps/web/CLAUDE.md", "AGENTS.md", "CLAUDE.md"]);
+  assert.equal(writes[0].text, `${instruction("apps/web")}\n`);
+  assert.equal(writes[2].said, "Wrote a note for your coding agent in AGENTS.md: it leads to the one in apps/web/AGENTS.md, for a change made outside the app’s folder");
+  for (const w of writes) await writeFile(w.path, w.text);
+  assert.deepEqual(await ask(), [], "run again, nothing changes");
+  assert.deepEqual((await ask({ on: false })).map((w) => [relative(repo, w.path), w.text]), [["apps/web/AGENTS.md", ""], ["AGENTS.md", ""], ["CLAUDE.md", "# Mine\n"]]);
 });
 
 test("the setting: “agent” or “deterministic”, and a folder of notes alone hides no settings above it", async (t) => {

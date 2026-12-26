@@ -9,8 +9,10 @@
 import { readFile, realpath, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { NOTES_FOLDER } from "./change-notes.mjs";
+import { byText } from "./util.mjs";
 
 const START = "<!-- vibegarden:changes:start -->", END = "<!-- vibegarden:changes:end -->";
+const TOP_START = "<!-- vibegarden:apps:start -->", TOP_END = "<!-- vibegarden:apps:end -->";
 const OLD_START = "<!-- vibegarden:start -->", OLD_END = "<!-- vibegarden:end -->";
 
 // at: the app's folder from the repository's top, "" for the repository's own.
@@ -56,6 +58,14 @@ When you change what this app does or shows, finish by writing one new file, \`$
 ${END}`;
 }
 
+// The one for the repository's top, where the app is in a folder of it: agents
+// read the app's own file only once they open something beside it, and a change
+// may be all in a package next door. A line for each app, so that two apps set
+// up in one repository don't write over each other
+const topLine = (at) => `- When you change what the app in \`${at}\` does or shows, also where the code you change is in another folder, first read \`${at}/AGENTS.md\`, then finish as it says under this heading.`;
+const topOf = (apps) => `${TOP_START}\n\n## Write down what you change (Vibegarden)\n\n${apps.map(topLine).join("\n")}\n\n${TOP_END}`;
+const appsIn = (text) => { const from = text?.indexOf(TOP_START) ?? -1, to = text?.indexOf(TOP_END) ?? -1; return from >= 0 && to > from ? [...text.slice(from, to).matchAll(/^- [^`\n]*`([^`\n]+)`/gm)].map((m) => m[1]) : []; };
+
 function without(text, start, end) {
   const from = text?.indexOf(start) ?? -1, to = text?.indexOf(end) ?? -1;
   if (from < 0 || to < from) return null;
@@ -65,26 +75,44 @@ function without(text, start, end) {
 // The file without 0.5.0's note, or without ours; null where it has none
 export const withoutOldNote = (text) => without(text, OLD_START, OLD_END);
 export const withoutInstruction = (text) => without(text, START, END);
-// The file with ours, in place of an older one or at its end; null where it is
-// there as it should be
-export function withInstruction(text, at = "") {
-  const wanted = instruction(at);
+// The file with a block, in place of an older one or at its end; null where it
+// is there as it should be
+function withBlock(text, wanted, start, end) {
   if (text === null || !text.trim()) return `${wanted}\n`;
-  const from = text.indexOf(START), to = text.indexOf(END);
-  const next = from >= 0 && to > from ? text.slice(0, from) + wanted + text.slice(to + END.length) : `${text.trimEnd()}\n\n${wanted}\n`;
+  const from = text.indexOf(start), to = text.indexOf(end);
+  const next = from >= 0 && to > from ? text.slice(0, from) + wanted + text.slice(to + end.length) : `${text.trimEnd()}\n\n${wanted}\n`;
   return next === text ? null : next;
+}
+export const withInstruction = (text, at = "") => withBlock(text, instruction(at), START, END);
+// The same for the repository's top: this app's line put in, or taken out with
+// the block where it was the last. Null where nothing changes
+export const withTop = (text, at) => withBlock(text, topOf([...new Set([...appsIn(text), at])].sort(byText)), TOP_START, TOP_END);
+export function withoutTop(text, at) {
+  const apps = appsIn(text), left = apps.filter((app) => app !== at);
+  if (left.length === apps.length) return null;
+  return left.length ? withBlock(text, topOf(left), TOP_START, TOP_END) : without(text, TOP_START, TOP_END);
 }
 
 const textOf = (path) => readFile(path, "utf8").catch((error) => { if (error.code === "ENOENT") return null; throw error; });
 const isThere = (path) => stat(path).then(() => true, () => false);
 const IMPORTS_AGENTS = /^@(?:\.\/)?AGENTS\.md\s*$/m;
 
+const WROTE = "it writes down what each change did, and Changes shows it";
 // What init writes for the agent, as its other writes: [{ path, text, said }].
 // Most agents read AGENTS.md; Claude Code reads CLAUDE.md, which may import it;
 // Replit's reads replit.md, and Bolt's .bolt/prompt, written only for an app
-// that is theirs. on: false takes ours out. preview: an app builder's, with no
-// Claude Code to write a CLAUDE.md for
-export async function instructionWrites({ dir, at = "", shown, on = true, preview = false }) {
+// that is theirs. repo: the repository's top, which gets a line that leads to
+// the app's where that is in a folder of it. on: false takes ours out.
+// preview: an app builder's, with no Claude Code to write a CLAUDE.md for
+export async function instructionWrites({ dir, at = "", repo = dir, shown, on = true, preview = false }) {
+  const given = { shown, on, preview }, own = { put: (text) => withInstruction(text, at), take: withoutInstruction, why: WROTE };
+  if (!at || repo === dir) return writesIn(dir, own, given);
+  const top = { put: (text) => withTop(text, at), take: (text) => withoutTop(text, at), has: (text) => appsIn(text).length > 0, why: `it leads to the one in ${shown(join(dir, "AGENTS.md"))}, for a change made outside the app’s folder` };
+  return [...await writesIn(dir, own, given), ...await writesIn(repo, top, given)];
+}
+// put, take: a file's text with the block and without it, null where it is so
+// already; has: whether one is there, of this app or another
+async function writesIn(dir, { put, take, why, has = (text) => take(text) !== null }, { shown, on, preview }) {
   const writes = [], met = new Set();
   const edit = async (name, { wanted = on, create = true } = {}) => {
     const path = join(dir, name), text = await textOf(path);
@@ -94,12 +122,12 @@ export async function instructionWrites({ dir, at = "", shown, on = true, previe
     if (met.has(real)) return;
     met.add(real);
     const cleaned = withoutOldNote(text), held = cleaned ?? text;
-    const next = wanted ? withInstruction(held, at) : withoutInstruction(held);
+    const next = wanted ? put(held) : take(held);
     if (next === null && cleaned === null) return;
     const said = [];
     if (cleaned !== null) said.push(`Took the old Vibegarden note out of ${shown(path)}: recording every change before and after is set aside for now`);
     if (next !== null) said.push(!wanted ? `Took the Vibegarden note for your coding agent out of ${shown(path)}`
-      : `${text === null ? "Wrote a note for your coding agent in" : withoutInstruction(held) !== null ? "Updated the note for your coding agent in" : "Added a note for your coding agent to"} ${shown(path)}: it writes down what each change did, and Changes shows it`);
+      : `${text === null ? "Wrote a note for your coding agent in" : has(held) ? "Updated the note for your coding agent in" : "Added a note for your coding agent to"} ${shown(path)}: ${why}`);
     writes.push({ path, text: next ?? cleaned, said: said.join("\n") });
   };
   await edit("AGENTS.md");
