@@ -181,6 +181,9 @@ function pair(before, after) {
   // told by them, are told by where they stand
   byPlace(before, after, (a, b) => a.k !== b.k && CONTAINERS.has(a.k) && CONTAINERS.has(b.k) && a.all && a.all === b.all && overlap(a.b, b.b) > 0.7);
   again();
+  // The same drawing, set in a box of its own now or no longer
+  const drawn = (all, d) => all.filter((x) => !x.with && x.k === "picture" && x.d === d).length;
+  byPlace(before, after, (a, b) => a.k === "picture" && b.k === "picture" && !!a.d && a.d === b.d && (strayed(a, b) <= 2 * NEAR || (drawn(before, a.d) === 1 && drawn(after, b.d) === 1)), true);
   byPlace(before, after, (a, b) => a.k === b.k && a.k !== "page" && !CONTAINERS.has(a.k) && sameWords(a) === sameWords(b) && Math.abs(a.b[2] - b.b[2]) <= 2 && Math.abs(a.b[3] - b.b[3]) <= 2 && strayed(a, b) <= NEAR);
   again();
   // How far one stands from where the other did, or from where that would be
@@ -201,13 +204,14 @@ function pair(before, after) {
   }
   // The nearest first. Only what stands in the same part, whatever unmatched
   // frames are between: what is in a part that came or went whole is its own
-  function byPlace(as, bs, same) {
-    const free = (all) => all.filter((x) => !x.with && x.p >= 0 && framed(all, x)), left = free(as), right = free(bs), found = [];
-    for (const a of left) for (const b of right) if (same(a, b) && home(as, a).with === home(bs, b)) found.push([strayed(a, b), a, b]);
+  function byPlace(as, bs, same, any = false) {
+    const room = (all, x) => { let at = home(all, x); while (any && at.p >= 0 && !CONTAINERS.has(at.k)) at = home(all, at); return at; };
+    const free = (all) => all.filter((x) => !x.with && x.p >= 0 && (any || framed(all, x))), left = free(as), right = free(bs), found = [];
+    for (const a of left) for (const b of right) if (same(a, b) && room(as, a).with === room(bs, b)) found.push([strayed(a, b), a, b]);
     for (const [, a, b] of found.sort((p, q) => p[0] - q[0] || p[1].at - q[1].at || p[2].at - q[2].at)) if (!a.with && !b.with) join(a, b);
   }
 }
-const NEAR = 48;
+const NEAR = 48, FAR = 96;
 const anyPaired = (part) => part.children.some((child) => child.with || anyPaired(child));
 const home = (all, part) => { let at = all[part.p]; while (!at.with) at = all[at.p]; return at; };
 const framed = (all, part) => { for (let at = all[part.p]; !at.with; at = all[at.p]) if (!anyPaired(at)) return false; return true; };
@@ -403,10 +407,21 @@ export function changesBetween(before, after, { pixels = null, areas = [] } = {}
   const A = treeOf(before), B = treeOf(after);
   pair(A, B);
   const up = (all, part) => (part.p < 0 ? null : all[part.p]);
-  const headingIn = (all, part) => (part.head ??= [all.slice(part.at + 1, part.at + part.size).find((x) => x.k === "heading" && x.x)?.x])[0];
+  // Its own title: that of the first of several things in it, each with one, isn't
+  const titleIn = (all, part) => all.slice(part.at + 1, part.at + part.size).find((x) => x.k === "heading" && x.x);
+  function ownTitle(all, part) {
+    const title = titleIn(all, part), like = (x) => x && x.style.z === title.style.z && x.style.w === title.style.w;
+    // One with no box of its own beside others that have one: made of the same things
+    const kinds = (list) => list.filter((x) => !CONTAINERS.has(x.k)).map((x) => x.k).join();
+    for (let at = title; at && at !== part; at = all[at.p]) if (all[at.p].children.some((x) => x !== at && CONTAINERS.has(x.k) && like(titleIn(all, x)) && (at !== title || kinds(x.children) === kinds(all[at.p].children)))) return null;
+    return title?.x;
+  }
+  const headingIn = (all, part) => (part.head ??= [ownTitle(all, part)])[0];
+  // What it is called after the change, or was where it has no title now
+  const titleOf = (b) => headingIn(B, b) ?? (titleIn(B, b) ? undefined : headingIn(A, b.with));
   // One a person would point at. One with a single thing in it is that
   // thing's frame, and one with no name would be called "Box"
-  const holds = (b) => b.p < 0 || (b.with && CONTAINERS.has(b.k) && Math.max(b.size, b.with.size) > 2 && (PLAIN.has(b.k) || !!(headingIn(B, b) ?? headingIn(A, b.with) ?? b.n)));
+  const holds = (b) => b.p < 0 || (b.with && CONTAINERS.has(b.k) && Math.max(b.size, b.with.size) > 2 && (PLAIN.has(b.k) || !!(titleOf(b) ?? b.n)));
   // The container of a part, as the part after the change
   function containerOf(all, part) {
     let at = part;
@@ -496,6 +511,7 @@ export function changesBetween(before, after, { pixels = null, areas = [] } = {}
   function inColumn(part) { for (let at = up(B, part); at; at = up(B, at)) if (at.with && column(B, at) && column(A, at.with)) return true; return false; }
   // What differs in those that are there on both sides
   const stands = (all, part) => { let at = up(all, part); while (at && !at.with) at = up(all, at); return at; };
+  const cameFrom = (a, container) => { const at = containerOf(A, up(A, a)); return at === container || stands(A, a)?.with === container ? null : at; };
   const inOrder = new Map(), squares = pixels && squaresOf(pixels), cover = pixels && [coverOf(A, squares), coverOf(B, squares)];
   for (const b of B) {
     const a = b.with;
@@ -505,7 +521,7 @@ export function changesBetween(before, after, { pixels = null, areas = [] } = {}
     if (column(B, b) && column(A, a) && wider(a.b[2], b.b[2], 4) && !inColumn(b)) said.unshift(`${b.b[2] > a.b[2] ? "wider" : "narrower"}, ${Math.round(a.b[2])} → ${Math.round(b.b[2])} px`);
     if (said.length || words) say(around(B, b), { part: b, how: "changed", said, words, was: a, now: b });
     if (b.p < 0) continue;
-    if (stands(A, a)?.with !== stands(B, b)) say(around(B, up(B, b)), { part: b, how: "moved", said: ["moved"], was: a, now: b });
+    if (stands(A, a)?.with !== stands(B, b)) say(around(B, up(B, b)), { part: b, how: "moved", said: ["moved"], was: a, now: b, from: cameFrom(a, around(B, up(B, b))) });
     else if (B[b.p].with && A[a.p].with === B[b.p]) (inOrder.get(b.p) ?? inOrder.set(b.p, []).get(b.p)).push(b);
   }
   for (const list of inOrder.values()) for (const b of moved(list)) {
@@ -568,7 +584,9 @@ export function changesBetween(before, after, { pixels = null, areas = [] } = {}
       // Its box is another and what is seen of the two isn't
       const round = [Math.min(p.b[0], b.b[0]), Math.min(p.b[1], b.b[1])], u = [...round, Math.max(p.b[0] + p.b[2], b.b[0] + b.b[2]) - round[0], Math.max(p.b[1] + p.b[3], b.b[1] + b.b[3]) - round[1]];
       if (seenSame(u, p.b[0] - p.with.b[0], p.b[1] - p.with.b[1])) continue;
-      say(container, { part: b, how: "space", said: [`${now > was ? "more" : "less"} space ${row ? "beside" : "above"}`], was: b.with, now: b });
+      // In a part that stayed as large, one that went far went elsewhere in it
+      const P = B[b.p], n = row ? 0 : 1, by = (b.b[n] - P.b[n]) - (b.with.b[n] - P.with.b[n]), went = Math.abs(by) >= FAR && Math.abs(by - now + was) <= 1 && Math.abs(P.b[n + 2] - P.with.b[n + 2]) < 1;
+      say(container, { part: b, how: "space", said: [went ? `moved ${Math.round(Math.abs(by))} px ${row ? (by > 0 ? "right" : "left") : by > 0 ? "down" : "up"}` : `${now > was ? "more" : "less"} space ${row ? "beside" : "above"}`], was: b.with, now: b });
     }
   }
   for (const { container, found } of strayed.values()) for (const { part, said } of found) say(container, { part, how: "space", said: [said], was: part.with, now: part });
@@ -591,6 +609,7 @@ export function changesBetween(before, after, { pixels = null, areas = [] } = {}
     for (const line of parts) line.said = line.said.filter((x) => x !== one);
     say(B[0], { part: B[0], how: "swept", said: [one], was: null, now: null, boxes: parts.slice(0, MARKS).map(({ was, now }) => ({ was: was.b, now: now.b })) });
   }
+  const allOver = [...sweeping].some(([one, { parts }]) => one === "colour changed" && parts.length && !parts.some((line) => line.said.includes(one)));
   const left = (line) => line.how !== "changed" || line.said.length || line.words;
   // Told of all the same, so it isn't said to look different for no reason
   const told = new Set([...groups.values()].flat().filter((line) => line.how !== "rowed").map((line) => line.now).filter(Boolean));
@@ -631,6 +650,8 @@ export function changesBetween(before, after, { pixels = null, areas = [] } = {}
       if (part.x?.includes("…") && part.with && fullOf(part) !== fullOf(part.with)) { line.said = line.said.filter((one) => !/^(?:words (?:drawn|break)|part of it|now on \d+ line)/.test(one)); if (!line.said.length) continue; }
       // An icon that came or went beside its words is said
       if (part.with && [part, part.with].some((x) => x.children.some((y) => !y.with))) { line.said = line.said.filter((one) => !/^words (?:drawn|in it moved)|^part of it/.test(one)); if (!line.said.length && !line.words) continue; }
+      // Of all in other colours, one more is no news
+      if (allOver && !line.words) { line.said = line.said.filter((one) => !/^(?:“.*” )?colour changed$/.test(one)); if (!line.said.length) continue; }
       const lines = [...groups.values()].flat(), same = lines.find((x) => x.part === part && x.how === "because" && x.said.join() === line.said.join());
       if (same) { if (same.places && small(place.was) && small(place.now)) same.boxes.push(place); else if (same.places) { delete same.boxes; delete same.places; } continue; }
       if (lines.some((x) => x.now === part)) continue;
@@ -720,6 +741,9 @@ export function changesBetween(before, after, { pixels = null, areas = [] } = {}
       // Room round what is in it, where it has no look of its own to say so
       const room = (x) => x.style.d.reduce((sum, n) => sum + n, 0), roomier = room(b) - room(a);
       if (Math.abs(roomier) >= 4 && !boxed(b.style) && CONTAINERS.has(b.k) && same && b.children.some((x) => x.with && (Math.abs(by(x, 2)) >= 2 || Math.abs(by(x, 0) - by(b, 0)) >= 2 || Math.abs(by(x, 1) - by(b, 1)) >= 2))) { tell([`${roomier > 0 ? "more" : "less"} space inside`], !stirred(b) || b.children.some((x) => x.with && Math.abs(by(x, 1) - by(b, 1)) >= 2)); continue; }
+      // The same where something in it that is no part holds that room: all in it stands further in
+      const inset = (x, n) => Math.min(...b.children.filter((y) => y.with).map((y) => (x === b ? y : y.with).b[n] - x.b[n])), further = [0, 1].map((n) => inset(b, n) - inset(a, n));
+      if (same && !line && boxed(b.style) && !stirred(b) && Math.abs(dw) < 1 && Math.min(...further.map(Math.abs)) >= 4 && further.every(Number.isFinite) && Math.sign(further[0]) === Math.sign(further[1]) && Math.abs(dh - 2 * further[1]) <= 2) { tell([`${further[0] > 0 ? "more" : "less"} space inside`]); continue; }
       const filled = b.children.some((x) => x.with && !stirred(x) && Math.abs(by(x, 2) - dw) < 1);
       const padded = line ? b.style.d[1] + b.style.d[3] - a.style.d[1] - a.style.d[3] : 0;
       if (Math.abs(dw) >= 4 && (same || odd) && !crowd && !spaced && (!spacedOnly || Math.abs(dw - padded) >= 4) && (!stirred(b) || (CONTAINERS.has(b.k) && filled))) {
@@ -778,12 +802,13 @@ export function changesBetween(before, after, { pixels = null, areas = [] } = {}
   function twin(plain) {
     const found = new Map();
     for (const [container, lines] of groups) if (container.p >= 0) for (const line of lines) {
-      if (line.boxes || !line.part || !["changed", "because", "added", "removed", "space"].includes(line.how)) continue;
+      if (line.boxes || !line.part || !["changed", "because", "added", "removed", "space", "moved"].includes(line.how)) continue;
       const said = line.text ?? (["added", "removed"].includes(line.how) ? `${line.how} ${line.part.all || line.part.n || ""}` : line.words ? `${line.words.join(" → ")}; ${line.said.join("; ")}` : plain(line.said.join("; "))), key = [container.p, container.k, line.part === container ? "" : line.part.k, said].join("\n");
-      (found.get(key) ?? found.set(key, new Map()).get(key)).set(container, line);
+      const its = found.get(key) ?? found.set(key, new Map()).get(key);
+      (its.get(container) ?? its.set(container, []).get(container)).push(line);
     }
     for (const its of found.values()) if (its.size >= 3) {
-      const gone = new Set(its.values());
+      const gone = new Set([...its.values()].flat());
       drop((line) => gone.has(line));
       const apart = new Set([...gone].map((line) => line.said?.join())).size > 1;
       for (const line of gone) say(around(B, B[[...its.keys()][0].p]), apart && !line.words ? { ...line, said: line.said.map(plain) } : line);
@@ -794,10 +819,12 @@ export function changesBetween(before, after, { pixels = null, areas = [] } = {}
   const nameOf = (container) => {
     if (container.p < 0 || container.k === "main") return NOUN.page;
     if (FRAME.has(container.k) && container.k !== "nav") return NOUN[container.k];
-    const name = headingIn(B, container) ?? headingIn(A, container.with) ?? container.n;
+    if (column(B, container)) return NOUN.aside;
+    const name = titleOf(container) ?? container.n;
     if (container.k === "nav") return name ? `${NOUN.nav} ${quoted(name, 30)}` : NOUN.nav;
     return cut(name ?? NOUN[container.k]);
   };
+  for (const lines of groups.values()) for (const line of lines) if (line.from) { const name = nameOf(line.from); line.said = [`moved here from ${Object.values(NOUN).includes(name) ? `the ${name.toLowerCase()}` : /“/.test(name) ? name : quoted(name)}`]; }
   const placed = [...groups].map(([container, lines]) => ({ container, name: nameOf(container), before: container.with.b, after: container.b, lines: linesOf(container, lines) })).filter((g) => g.lines.length);
   placed.sort((p, q) => p.after[1] - q.after[1] || p.after[0] - q.after[0] || p.container.at - q.container.at);
   const found = placed.slice(0, GROUPS).map(({ container: _, ...group }) => group);
@@ -826,7 +853,8 @@ function linesOf(container, all) {
   function called(part, always = false) {
     const words = labelled(part) || (part.k === "field" ? part.l : ""), noun = thin(part) ? "Line" : part.k === "picture" && Math.max(part.b[2], part.b[3]) <= 40 ? "Icon" : NOUN[part.k];
     if (part.k === "text" && words) return quoted(words);
-    return words && (always || !alone(part.k)) ? `${noun} ${quoted(words)}` : noun;
+    // "Box" alone says nothing, but where its title names what it is in too
+    return words && (always || (part.k === "box" && words !== titled(container)) || !alone(part.k)) ? `${noun} ${quoted(words)}` : noun;
   }
   const rows = said.map((line) => {
     const { part, how } = line, box = line.now?.b ?? line.was?.b ?? line.boxes[0];
@@ -838,13 +866,13 @@ function linesOf(container, all) {
     if (how === "swept") return { ...line, box, same: rest, text: `${capital(rest)} all over` };
     // By what it was, where what it is now is the news
     const turned = /^now a (?:link|button)/.test(line.said[0] ?? "") && line.was && ["button", "link"].includes(line.was.k) ? { ...part, k: line.was.k } : part;
-    const own = part === container, apart = /^(?:moved|changed)/.test(rest) ? " " : ": ";
+    const own = part === container, name = called(turned, !!line.from), apart = /^(?:moved|changed)/.test(rest) ? " " : ": ";
     if (line.words) {
       const [from, to] = line.words, noun = NOUN[part.k].toLowerCase(), change = !from ? `${quoted(to)} added to a ${noun}` : !to ? `${quoted(from)} removed from a ${noun}` : fromTo(from, to);
       const text = `${change}${rest ? `; ${rest}` : ""}`;
       return { ...line, box, same: `words ${text}`, text, many: (n) => `${text}, in ${n} places` };
     }
-    return { ...line, box, same: thin(part) ? `line ${rest}` : rest, text: own ? capital(rest) : `${called(turned)}${called(turned).endsWith("”") || /^(?:more|less|what|shape|painted|drawn|part of|now on|words|column|“|\w+ now \d)/.test(rest) ? apart : " "}${rest}`, many: (n) => `${called(part, true)} and ${n - 1} more${apart}${rest}` };
+    return { ...line, box, same: thin(part) ? `line ${rest}` : rest, text: own ? capital(rest) : `${name}${name.endsWith("”") || /^(?:more|less|what|shape|painted|drawn|part of|now on|words|column|“|\w+ now \d)/.test(rest) ? apart : " "}${rest}`, many: (n) => `${called(part, true)} and ${n - 1} more${apart}${rest}` };
   }).sort((p, q) => p.box[1] - q.box[1] || p.box[0] - q.box[0] || byText(p.text, q.text));
   // Too few to be a number of things: those that read the same are one line
   const again = (alike) => { const by = new Map(); for (const row of alike) (by.get(row.text) ?? by.set(row.text, []).get(row.text)).push(row); return [...by].map(([text, rows]) => ({ text: rows.length < 2 ? text : /“/.test(text) || !rows[0].many ? `${text}, in ${rows.length} places` : rows[0].many(rows.length), rows })); };

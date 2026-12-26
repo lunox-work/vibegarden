@@ -37,6 +37,8 @@ export function runs(a, b) {
     // One no longer set apart has the look of the line
     if (!(a.x ?? "").includes(words) || !(b.x ?? "").includes(words)) continue;
     const p = was.get(words)?.slice(1) ?? plain(a), q = now.get(words)?.slice(1) ?? plain(b), one = [];
+    // What the whole line did as well is the line's
+    for (const [n, [was, now]] of plain(a).map((v, n) => [v, plain(b)[n]]).entries()) if (was !== now && p[n] === was && q[n] === now) q[n] = p[n];
     if (p[0] !== q[0]) one.push("colour changed");
     if (p[1] !== q[1]) one.push(q[1] > p[1] ? "bolder" : "lighter");
     if (p[2] !== q[2]) one.push(q[2] ? "now italic" : "no longer italic");
@@ -110,7 +112,8 @@ function inkOf(data, width, height, [x, y, w, h], ground = null) {
     if (by > 16) { n++; strength = Math.max(strength, by); rows[j - y0]++; for (let c = 0; c < 3; c++) sum[c] += data[p + c]; left = Math.min(left, i); right = Math.max(right, i + 1); top = Math.min(top, j); foot = Math.max(foot, j + 1); }
   }
   let lines = 0;
-  for (let j = 0; j < rows.length; j++) if (rows[j] && !rows[j - 1]) lines++;
+  // A row or two is the edge of something else, and no line of words
+  for (let j = 0, high = 0; j <= rows.length; j++) { if (rows[j]) high++; else { if (high > 2) lines++; high = 0; } }
   return { back, n, strength, lines, mean: sum.map((v) => v / Math.max(1, n)), size: `${Math.max(0, right - left)} × ${Math.max(0, foot - top)} px` };
 }
 // How far what is drawn in a box moved, or null: the least of the ways that
@@ -161,6 +164,13 @@ function overlaid({ a, b, width, height }, [x, y, w, h], was, p, q, most = 255) 
   }
   return both >= (both + one) * 0.8;
 }
+// How many pixels clearly differ where one place is laid on the other
+function laid({ a, b, width, height }, [x, y, w, h], was) {
+  const dx = whole(was[0] - x), dy = whole(was[1] - y);
+  let n = 0;
+  for (let j = Math.max(0, whole(y), -dy); j < Math.min(height, y + h, height - dy); j++) for (let i = Math.max(0, whole(x), -dx); i < Math.min(width, x + w, width - dx); i++) if (apart(a, ((j + dy) * width + i + dx) * 4, b, (j * width + i) * 4, INK)) n++;
+  return n;
+}
 // Whether only the edges of what is drawn were smoothed otherwise: what is
 // solid on both has its colour still, and all that differs is beside it
 function smoothed({ a, b, width, height }, [x, y, w, h], was, p, q) {
@@ -200,6 +210,8 @@ function seenAt(pixels, box, was, part) {
   // The same words or shape in the same place and colour: only its edges were
   // smoothed otherwise by the browser, which nobody changed
   if (p.n > 4 && q.n > 4 && !apart(p.back, 0, q.back, 0, 8) && Math.abs(p.strength - q.strength) <= 16 && smoothed(pixels, box, was, p, q) && overlaid(pixels, box, was, p, q, Math.min(p.strength, q.strength) / 2)) return null;
+  // The same words went elsewhere as they were: what differs is the edge of what they stand in
+  if (worded && !still && part.x === part.with.x && part.s === part.with.s && !apart(p.back, 0, q.back, 0, 8) && laid(pixels, part.b, part.with.b) <= 4) return null;
   if (worded) {
     // Its words as a whole, not only the squares that differ
     const [m, n] = ink(part.b, part.with.b), by = still && like(m, n, 0.85) && slid(pixels, part.b);

@@ -62,7 +62,7 @@ export function partsIn({ width, tallest }) {
       // One only shifted is told by where it stands
       turn: [css.transform.replace(/^matrix\(1, 0, 0, 1, .*\)$/, ""), css.rotate, css.scale].filter((v) => v && v !== "none").join(" "), filter: [veil.filter, css.filter, css.backdropFilter, css.mixBlendMode].filter((v) => v && v !== "none" && v !== "normal").join(" "),
       outline: css.outlineStyle === "none" || !px(css.outlineWidth) || clear(css.outlineColor) ? "" : `${css.outlineWidth} ${css.outlineStyle} ${css.outlineColor}`,
-      under: css.textDecorationLine === "none" || (css.textDecorationStyle === "solid" && css.textDecorationColor === css.color && /^(?:auto|from-font)$/.test(css.textDecorationThickness) && css.textUnderlineOffset === "auto") ? "" : `${css.textDecorationStyle} ${tint(css.textDecorationColor)} ${css.textDecorationThickness} ${css.textUnderlineOffset}`,
+      under: css.textDecorationLine === "none" || (css.textDecorationStyle === "solid" && css.textDecorationColor === css.color && /^(?:auto|from-font)$/.test(css.textDecorationThickness) && css.textUnderlineOffset === "auto") ? "" : `${css.textDecorationStyle} ${css.textDecorationColor === css.color ? "" : tint(css.textDecorationColor)} ${css.textDecorationThickness} ${css.textUnderlineOffset}`,
       mark: css.display !== "list-item" || (css.listStyleType === "none" && css.listStyleImage === "none") ? "" : `${css.listStyleType} ${css.listStyleImage}`,
       caps: css.textTransform !== "none" ? css.textTransform : /small-caps/.test(css.fontVariantCaps) ? "small-caps" : "",
       glow: css.textShadow === "none" ? "" : css.textShadow, shape: [css.clipPath, css.maskImage].filter((v) => v && v !== "none").join(" "), cut: cut ? 1 : 0,
@@ -91,7 +91,8 @@ export function partsIn({ width, tallest }) {
   }
   // Words in the line that don't look like the rest of it
   function runsOf(el, css) {
-    const look = (c, own = true) => [tint(c.color), Number(c.fontWeight) || 400, c.fontStyle === "normal" ? "" : "italic", c.textDecorationLine === "none" ? "" : c.textDecorationLine, clear(c.backgroundColor) ? "" : tint(c.backgroundColor), px(c.fontSize), own && looks(c) ? px(c.borderTopLeftRadius) : 0, own && px(c.borderTopWidth) && c.borderTopStyle !== "none" && !clear(c.borderTopColor) ? `${c.borderTopWidth} ${c.borderTopStyle} ${tint(c.borderTopColor)}` : ""];
+    const ink = (c) => ((c.backgroundClip || c.webkitBackgroundClip) === "text" && c.backgroundImage !== "none" ? c.backgroundImage : tint(c.color));
+    const look = (c, own = true) => [ink(c), Number(c.fontWeight) || 400, c.fontStyle === "normal" ? "" : "italic", c.textDecorationLine === "none" ? "" : c.textDecorationLine, clear(c.backgroundColor) ? "" : tint(c.backgroundColor), px(c.fontSize), own && looks(c) ? px(c.borderTopLeftRadius) : 0, own && px(c.borderTopWidth) && c.borderTopStyle !== "none" && !clear(c.borderTopColor) ? `${c.borderTopWidth} ${c.borderTopStyle} ${tint(c.borderTopColor)}` : ""];
     const own = look(css, false).join(), runs = [];
     for (const node of el.querySelectorAll("*")) {
       const words = squash([...node.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("")).slice(0, 80);

@@ -299,3 +299,56 @@ test("an edge smoothed otherwise is no change, wherever its words stand", () => 
     assert.deepEqual(changesBetween(one, one, { pixels: pixels(edge(110), edge(60)), areas: [{ x: 96, y: 64, w: 8, h: 8 }] }), [], `one square, at ${y}`);
   }
 });
+
+test("one that went far in a part that stayed as large has moved: it isn't only more space", () => {
+  const card = (y) => ["box", [20, y, 200, 120], { g: "grey" }, [["heading", [30, y + 10, 180, 20], { x: "Go further" }], ["button", [30, y + 60, 180, 40], { x: "Buy", g: "blue" }]]];
+  const side = (y) => page(["aside", [0, 0, 240, 800], { g: "white" }, [["link", [20, 20, 200, 30], { x: "Home" }], ["link", [20, 60, 200, 30], { x: "Pages" }], card(y)]]);
+  assert.deepEqual(said(changesBetween(side(110), side(660))).map((s) => s.replace(/^.*?: /, "")), ["Box moved 550 px down"]);
+  const bar = (x) => page(["header", [0, 0, 1280, 60], { g: "white" }, [["text", [20, 20, 80, 20], { x: "Shop" }], ["button", [x, 10, 100, 40], { x: "Sign in", g: "blue" }]]]);
+  assert.deepEqual(said(changesBetween(bar(120), bar(1160))), ["Header: Button moved 1040 px right"]);
+  // One that grew with the room in it only has more of it
+  const tall = (y) => page(["section", [0, 0, 1280, y + 80], { g: "white" }, [["heading", [20, 20, 200, 30], { x: "Plans" }], ["text", [20, y, 200, 20], { x: "Pick one" }]]]);
+  assert.deepEqual(said(changesBetween(tall(60), tall(220))), ["Plans: “Pick one”: more space above"]);
+});
+
+const cards = (names, more, x = (i) => 20 + i * 310) => names.map((name, i) => ["box", [x(i), 100, 290, 200], { g: "grey" }, [["heading", [x(i) + 20, 110, 200, 30], { x: name }], ...more(x(i) + 20, i)]]);
+test("the same of several things in each of several cards is one line, not one for each card", () => {
+  const plans = (w) => page(["section", [0, 0, 1280, 400], {}, [["heading", [20, 20, 300, 40], { x: "Plans", z: 30 }], ...cards(["Free", "Plus", "Team"], (x) => Array.from({ length: 5 }, (_, i) => ["text", [x, 150 + i * 28, 200, 20], { x: `Point ${x} ${i}`, w }]))]]);
+  assert.deepEqual(said(changesBetween(plans(400), plans(700))), ["Plans: “Point 40 0” and 14 more: bolder"]);
+});
+
+test("more room inside a card is that, whoever holds it, and not only a taller card", () => {
+  const card = (by) => page(["section", [0, 0, 1280, 600], {}, [["heading", [20, 20, 300, 40], { x: "Services" }], ["box", [20, 100, 400, 100 + 2 * by], { g: "grey" }, [["heading", [20 + by, 100 + by, 400 - 2 * by, 30], { x: "Planning" }], ["text", [20 + by, 140 + by, 400 - 2 * by, 20], { x: "By the week" }]]]]]);
+  const pixels = { a: new Uint8Array(1280 * 800 * 4).fill(255), b: new Uint8Array(1280 * 800 * 4).fill(255), width: 1280, height: 800 };
+  for (const [side, by] of [["a", 24], ["b", 40]]) for (let y = 100; y < 200 + 2 * by; y++) for (let x = 20; x < 420; x++) pixels[side][(y * 1280 + x) * 4] = y < 100 + by || x < 20 + by ? 200 : 180;
+  assert.deepEqual(said(changesBetween(card(24), card(40), { pixels })), ["Planning: More space inside"]);
+});
+
+test("words set apart in a title say only what the title's own line doesn't", () => {
+  const title = (z, w, own = w) => form(["heading", [20, 60, 300, 50], { x: "Join our newsletter", z, w, t: [["newsletter", "green", own, "", "", "", z, 0, ""]] }]);
+  const run = (page, t) => { page.parts.at(-1).t = t; return page; };
+  const of = (z, w, own) => run(title(z, w), [["newsletter", "green", own, "", "", "", z, 0, ""]]);
+  assert.deepEqual(said(changesBetween(of(48, 700, 700), of(36, 600, 600))).map((s) => s.replace(/^.*?: /, "")), ["Title “Join our newsletter”: smaller, 48 → 36 px; lighter"]);
+  assert.match(said(changesBetween(of(48, 700, 700), of(36, 700, 400)))[0], /smaller, 48 → 36 px; “newsletter” lighter$/);
+});
+
+test("what went into another part is named, and where it came from", () => {
+  const stats = (x, y) => ["section", [x, y, 600, 60], {}, [text(x + 20, y + 10, { x: "2.7K users" }), text(x + 20, y + 30, { x: "112 downloads" })].map(([k, , more], i) => [k, [x + 20, y + 10 + i * 20, 200, 20], more])];
+  const at = (first, second) => page(["section", [0, 0, 1280, 300], {}, [["heading", [20, 20, 300, 40], { x: "About us" }], ...first]], ["section", [0, 300, 1280, 300], {}, [["heading", [20, 320, 300, 40], { x: "All in one place" }], ...second]]);
+  assert.deepEqual(said(changesBetween(at([stats(0, 100)], []), at([], [stats(0, 400)]))), ["All in one place: Section “2.7K users 112 downloads” moved here from “About us”"]);
+});
+
+test("a list isn't called by the title of the first thing in it", () => {
+  const list = (names) => page(["section", [0, 0, 1280, 600], {}, [["heading", [20, 20, 300, 40], { x: "How it works", z: 30 }], ["box", [20, 80, 1000, 500], { b: [0, 0, 0, 4], bc: "blue" }, names.map((name, i) => ["box", [40, 90 + i * 100, 900, 90], { g: "grey" }, [["heading", [60, 100 + i * 100, 300, 30], { x: name }], ["text", [60, 140 + i * 100, 300, 20], { x: `About ${name}` }]]])]]]);
+  assert.deepEqual(said(changesBetween(list(["Plan", "Build", "Ship"]), list(["Plan", "Build", "Ship", "Rest"]))), ["How it works: Box “Rest” added"]);
+  // Nor where the first has no box of its own, as one with a line over all but the first
+  const lined = (names) => { const of = list(names), [first] = of.parts.flatMap((x, i) => (x.k === "box" && x.p !== 1 ? [i] : [])); for (const x of of.parts) if (x.p === first) x.p = 3; of.parts.splice(first, 1); for (const x of of.parts) if (x.p > first) x.p--; return of; };
+  assert.deepEqual(said(changesBetween(lined(["Plan", "Build", "Ship"]), lined(["Plan", "Build", "Ship", "Rest"]))), ["How it works: Box “Rest” added"]);
+});
+
+test("the same drawing set in another box isn't one gone and one come", () => {
+  const item = (framed) => page(["section", [0, 0, 1280, 400], {}, [["heading", [20, 20, 300, 40], { x: "Why us" }], framed ? ["box", [20, 100, 60, 60], { g: "grey" }, [["picture", [30, 110, 40, 40], {}]]] : ["picture", [20, 100, 40, 40], {}], ["text", [20, 170, 300, 20], { x: "It is quick" }]]]);
+  const drawn = (page) => { page.parts.find((x) => x.k === "picture").d = "star"; return page; };
+  const lines = said(changesBetween(drawn(item(false)), drawn(item(true))));
+  assert.ok(!lines.some((s) => /(?:Icon|Picture).* (?:added|removed)/.test(s)), lines.join("\n"));
+});
