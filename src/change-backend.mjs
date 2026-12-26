@@ -24,7 +24,7 @@ const OTHER = /\.(?:py|go|rb|php|rs|java|kt|cs|exs?)$/, ASIDE = /(?:^|\/)(?:test
 const GUARD = /^(?:src\/)?(?:middleware|proxy)\.[cm]?[jt]s$/;
 const CONFIG = /^(?:next\.config\.[cm]?[jt]s|nuxt\.config\.[cm]?[jt]s|vercel\.json|netlify\.toml|wrangler\.(?:toml|jsonc?)|firebase\.json|supabase\/config\.toml)$/;
 const ACCESS = /(?:^|\/)(?:firestore|storage|database)\.rules(?:\.json)?$/;
-const ENV = /(?:^|\/)\.env(?:\.[\w.-]+)?$/, EXAMPLE = /(?:example|sample|template|dist)$/;
+export const ENV = /(?:^|\/)\.env(?:\.[\w.-]+)?$/, EXAMPLE = /(?:example|sample|template|dist)$/;
 export const guardFile = (file) => GUARD.test(file);
 // Whether a file may have a line here, by its name
 export const mayBeBehind = (file) => ENV.test(file) || CONFIG.test(file) || ACCESS.test(file) || file.endsWith(".prisma") || isSource(file) || COMPONENT.test(file) || (OTHER.test(file) && !ASIDE.test(file));
@@ -87,6 +87,8 @@ function piecesOf(node, taken = null, values = null, fixed = null) {
     if (taken?.has(n)) { out.push("#"); return; }
     // What is only written to the log
     if (isLog(n)) return;
+    // void start(): said not to be waited for, and not waited for before
+    if (ts.isExpressionStatement(n) && ts.isVoidExpression(n.expression)) { out.push(`${n.kind}(`); walk(n.expression.expression); out.push(")"); return; }
     if (ts.isBlock(n) && (ts.isIfStatement(n.parent) || isLoop(n.parent))) { const all = n.statements.filter((s) => !isLog(s)); if (all.length === 1) { walk(all[0]); return; } }
     if (ts.isFunctionDeclaration(n) && n.name && n.body) { made(locals.get(n.name.text)?.trim() ?? n.name.text, n, n); return; }
     if (ts.isVariableStatement(n) && n.declarationList.declarations.length === 1 && ts.isIdentifier(n.declarationList.declarations[0].name) && isMade(n.declarationList.declarations[0].initializer) && !taken?.has(n.declarationList.declarations[0].initializer)) { const { name, initializer } = n.declarationList.declarations[0]; made(locals.get(name.text)?.trim() ?? name.text, n, initializer); return; }
@@ -325,7 +327,7 @@ const NOTHING = /^\s*(?:(?:\/\/|\*|\/\*|#).*|[{}()[\];,]*)$/, IMPORTS = /^\s*(?:
 
 // ---- Files that are no script ----
 // A value in quotes may go on over many lines, and a private key's own lines read as names
-const envNames = (text) => new Map([...(text ?? "").replace(/-----BEGIN [\s\S]*?(?:-----END [^\n]*|$)/g, (key) => key.replace(/\n/g, "")).matchAll(/^[ \t]*(?:export[ \t]+)?([A-Za-z_]\w*)[ \t]*=[ \t]*("(?:\\[\s\S]|[^"\\])*"|'[^']*'|`[^`]*`|[^\n]*)/gm)].map((m) => [m[1], m[2].trim()]));
+export const envNames = (text) => new Map([...(text ?? "").replace(/-----BEGIN [\s\S]*?(?:-----END [^\n]*|$)/g, (key) => key.replace(/\n/g, "")).matchAll(/^[ \t]*(?:export[ \t]+)?([A-Za-z_]\w*)[ \t]*=[ \t]*("(?:\\[\s\S]|[^"\\])*"|'[^']*'|`[^`]*`|[^\n]*)/gm)].map((m) => [m[1], m[2].trim()]));
 const json = (text) => { try { return JSON.parse(text.replace(/^\s*\/\/.*$/gm, "")); } catch { return null; } };
 // Every value of a settings file by its place, those it hands the app aside
 const leavesOf = (of, at = "", out = new Map()) => { for (const [key, value] of Object.entries(of)) { if (/^(?:env|vars|secrets)$/.test(key)) out.set(`${at}${key} `, JSON.stringify(value)); else if (value && typeof value === "object") leavesOf(value, `${at}${key} `, out); else out.set(`${at}${key}`, value); } return out; };
@@ -469,7 +471,10 @@ function askedOf(text) {
 }
 // deep: a part's line is wanted before anything is known of it, for what it
 // calls in other files is still to be read
-export function backendLines({ files, rules = [], migrated = false, called = null, deep = false }) {
+// elsewhere: what the change's other files say, before and after, unplaced.
+// asked: settings the code read before
+export const unplaced = (text) => text.replace(/\bexport\s+(?:default\s+)?/g, "").replace(/\s+/g, "");
+export function backendLines({ files, rules = [], migrated = false, called = null, deep = false, elsewhere = null, asked = null }) {
   const out = [];
   // Lines a rule has said already, on each side
   const said = { before: new Map(), after: new Map() };
@@ -498,7 +503,7 @@ export function backendLines({ files, rules = [], migrated = false, called = nul
     };
     if (ENV.test(file)) {
       // Names alone: a value may be a secret
-      const a = envNames(before), b = envNames(after), more = [...b.keys()].filter((n) => !a.has(n)), less = [...a.keys()].filter((n) => !b.has(n)), other = EXAMPLE.test(file) ? [] : [...b.keys()].filter((n) => a.has(n) && a.get(n) !== b.get(n));
+      const a = envNames(before), b = envNames(after), more = [...b.keys()].filter((n) => !a.has(n) && !asked?.has(n)), less = [...a.keys()].filter((n) => !b.has(n)), other = EXAMPLE.test(file) ? [] : [...b.keys()].filter((n) => a.has(n) && a.get(n) !== b.get(n));
       for (const [names, one, many, verb] of [[more, "New setting", "New settings", ""], [less, "Setting", "Settings", " removed"], [other, "Setting", "Settings", " changed"]]) if (names.length) line("env", `${names.length > 1 ? many : one} ${listed(names)}${verb}`, { plain: true });
       continue;
     }
@@ -594,6 +599,9 @@ export function backendLines({ files, rules = [], migrated = false, called = nul
         if (gains.length && !PAGE.test(file)) { const at = show([...b.units.keys()].filter((name) => name !== "(imports)")); if (at) line("part", null, { label: partSaid(file, b, gains), state, gains, losses, in: [...b.units.keys()].filter((name) => name !== "(imports)"), ...code(at) }); }
         continue;
       }
+      // What Remix and Next run on the server for it: its form's, and what it loads
+      const served = before === null ? [] : differ(a.units, b.units).filter((name) => /^(?:action|loader|getServerSideProps|getStaticProps)$/.test(name) && a.units.has(name) && b.units.has(name) && a.shown.has(name));
+      for (const name of served) { const at = show([name]), means = meaning([name], one(a.units, name), one(b.units, name)); if (at) line("server", null, { label: name === "action" ? "Form action" : "What the page loads", state, ...code(at), places: at.more, in: [name], unit: name, ...means }); }
       const x = dataCalls(file, scriptAt(file, before)), y = dataCalls(file, scriptAt(file, after)), keys = new Set([...differ(new Map([...x].map(([k]) => [k, { said: 1 }])), new Map([...y].map(([k]) => [k, { said: 1 }])))].map((k) => (y.get(k) ?? x.get(k)).key));
       if (!keys.size) {
         const units = differ(a.units, b.units).filter((name) => name !== "(imports)"), at = gains.length || losses.length ? show(units) : null;
@@ -607,11 +615,17 @@ export function backendLines({ files, rules = [], migrated = false, called = nul
       if (hunk) line("data", null, { state, keys: [...keys].sort(), in: names, gains, losses, ...code(hunk) });
       continue;
     }
-    let names = differ(a?.units, b?.units);
+    let names = differ(a?.units, b?.units), all = names.length;
+    // Moved to another file, or from one, as it was
+    if (elsewhere && state === "changed") names = names.filter((name) => {
+      const [x, y] = [a.units.get(name), b.units.get(name)], one = x ?? y, text = unplaced((x ? before : after).slice(one.from, one.to));
+      return !!x === !!y || name.startsWith("(") || text.length < 40 || !elsewhere[x ? 1 : 0].includes(text) || elsewhere[x ? 0 : 1].includes(text);
+    });
     const others = names.filter((name) => name !== "(imports)");
     // Only what it imports: said where nothing else of it changed, and then
     // only where a name it uses comes from another package now
     const importsAlone = !others.length && names.length > 0;
+    if (importsAlone && names.length < all) continue;
     if (importsAlone && a && b && !bringsOther(before, after, called)) continue;
     if (!importsAlone) names = others;
     if (!names.length) continue;
@@ -660,7 +674,9 @@ export function backendLines({ files, rules = [], migrated = false, called = nul
     // One line for each of some units: an action, a server's route
     const each = (about, of, labelOf) => { for (const name of of) { const own = show([name]), means = own && meaning([name], one(a?.units, name), one(b?.units, name)); if (own && !toldAll(own, means)) line(about, null, { label: labelOf(name), ...code(own), places: own.more, in: [name], unit: name, ...means, state: stateOf(name, a?.units, b?.units) }); } };
     if ((b ?? a).serves) {
-      const actions = others.filter((name) => (b ?? a).shown.has(name) || a?.shown.has(name));
+      // What it gives that is no function is none: a schema, a list
+      const isCode = (name) => [[a, before], [b, after]].some(([side, text]) => { const at = side?.units.get(name); return at && /\bfunction\b|=>|\w\(/.test(text.slice(at.from, at.to)) && !/^(?:export\s+)?const\s+\w+\s*(?::[^=]+)?=\s*(?:z|yup|Yup|v|t)\.\w+\(/.test(text.slice(at.from, at.to)); });
+      const actions = others.filter((name) => ((b ?? a).shown.has(name) || a?.shown.has(name)) && isCode(name));
       each("action", actions.filter((name) => !(JSX.test(file) && /^[A-Z][a-z]/.test(name))), (name) => (name === "default" ? "Form action" : `Action ${wordsOf(name)}`));
       if (!actions.length) line("server", null, more);
       continue;

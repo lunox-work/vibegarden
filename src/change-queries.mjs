@@ -176,6 +176,17 @@ function saved(node, add) {
   node = bare(node);
   if (node && ts.isArrayLiteralExpression(node)) node = node.elements.length === 1 ? bare(node.elements[0]) : null;
   if (!node) return;
+  // const payload = done ? { … } : { … }; payload.completed_at = …
+  if (ts.isIdentifier(node)) {
+    const from = bare(heldBy(node)), both = from && ts.isConditionalExpression(from) ? [from.whenTrue, from.whenFalse].map(bare) : [from], all = new Map(), put = (field, value) => all.set(field, all.has(field) && all.get(field) !== value ? "" : value);
+    if (!from || !both.every((of) => of && ts.isObjectLiteralExpression(of))) { add("*", ""); return; }
+    for (const of of both) saved(of, put);
+    let within = node.parent;
+    while (within.parent && !ts.isFunctionLike(within)) within = within.parent;
+    (function walk(n) { if (ts.isBinaryExpression(n) && n.operatorToken.kind === K.EqualsToken && ts.isPropertyAccessExpression(n.left) && ts.isIdentifier(n.left.expression) && n.left.expression.text === node.text) put(said(n.left.name.text), valueIn(n.right)); ts.forEachChild(n, walk); })(within);
+    for (const [field, value] of all) add(field, value);
+    return;
+  }
   for (const p of members(node)) { if (ts.isSpreadAssignment(p)) { const of = bare(p.expression), from = ts.isIdentifier(of) ? bare(heldBy(of)) : of; if (from && ts.isObjectLiteralExpression(from)) saved(from, add); else add("*", ""); continue; } const key = keyOf(p); if (/^\$(?:set|inc|push|setOnInsert)$/.test(key ?? "")) { saved(p.initializer, add); continue; } if (key) add(said(key), ts.isPropertyAssignment(p) ? valueIn(p.initializer) : ""); }
 }
 

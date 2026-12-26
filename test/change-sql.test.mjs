@@ -320,3 +320,9 @@ test("an edited migration's policy is the one of its name, and a helper it moves
   const loose = await linesOf(Object.fromEntries(base), { [at]: rule("app", "true") });
   assert.ok(said(loose).every((l) => !/new rule/.test(JSON.stringify(l))) && loose.length === 1);
 });
+
+test("a function written again by the same change is told once, as it ends", async () => {
+  const fn = (body) => `create or replace function public.who() returns text language sql as $$ select ${body} $$;`;
+  const lines = await linesOf({ "supabase/migrations/20250101_a.sql": fn("'a'") }, { "supabase/migrations/20250102_b.sql": fn("'b'"), "supabase/migrations/20250103_c.sql": fn("'c'") });
+  assert.deepEqual(lines.map((l) => [l.name, l.file]), [["Function who: changed", "supabase/migrations/20250103_c.sql"]]);
+});

@@ -711,6 +711,9 @@ export function sqlLines({ added, older }) {
   const made = new Set(out.map((l) => /^(Function .+): new$/.exec(l?.name)?.[1]).filter(Boolean)), given = new Set(out.map((l) => /^(Function .+): permission to run it given to/.exec(l?.name)?.[1]).filter(Boolean));
   for (const l of out) { const of = /^(Function .+): permission to run it taken from/.exec(l?.name)?.[1]; if (made.has(of) && given.has(of)) undone.add(l); }
   // Rows moved in many steps are said once: the same words, with no values
+  // A function written again and again by the same change is the last of them
+  const fns = new Map();
+  for (const l of out) { const of = l && !undone.has(l) && /^(Function .+): (new|changed)$/.exec(l.name); if (!of) continue; const had = fns.get(of[1]); if (had) { undone.add(had); l.name = had.name; if (l.code && !had.code?.before) delete l.code.before; else if (l.code && had.code?.before) l.code.before = had.code.before; } fns.set(of[1], l); }
   const told = new Set(), twice = new Map();
   return out.filter((l) => {
     if (undone.has(l)) return false;

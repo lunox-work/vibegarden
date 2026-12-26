@@ -3,7 +3,7 @@
 // docs/specs/2026-12-23-backend-changes-design.md
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { backendLines, calledOtherwise } from "../src/change-backend.mjs";
+import { backendLines, calledOtherwise, unplaced } from "../src/change-backend.mjs";
 import { rulesReader } from "../src/change-rules.mjs";
 
 const lines = (file, before, after, more = {}) => backendLines({ files: [{ file, before, after }], ...more });
@@ -166,4 +166,14 @@ test("what every answer carries, and what an app's settings run first", () => {
   const next = (top, body) => `${top}\nmodule.exports = { ${body} };\n`;
   assert.deepEqual(said("next.config.js", next("", ""), next("", 'async headers() { return [{ source: "/(.*)", headers: [{ key: "X-Frame-Options", value: "DENY" }] }]; }')), ["App settings: changed, now answers with X-Frame-Options “DENY”"]);
   assert.deepEqual(said("next.config.js", next("", 'output: "standalone"'), next('require("./env.check");', 'output: "standalone"')), ["App settings, “runs first”: none → env.check"]);
+});
+
+test("a record put together first is read, a schema moved out is no action, and void is no change", () => {
+  const save = (record) => `${record}\n  await db.note.update({ where: { id: 1 }, data: payload });`;
+  assert.deepEqual(change('await db.note.update({ where: { id: 1 }, data: { name } });', save("const payload = content ? { name, done: true } : { name, done: false };")), ["now also saves “done” in note"]);
+  assert.ok(change('await db.note.update({ where: { id: 1 }, data: { name, done: true } });', save("const payload = shape(name);")).every((l) => !/no longer/.test(l)));
+  const schema = "export const Input = z.object({ to: z.string().email(), subject: z.string() });\n", action = "export async function send(input) {\n  return post(Input.parse(input));\n}\n", before = `"use server";\nimport { z } from "zod";\n${schema}${action}`, after = `"use server";\nimport { Input } from "./types";\n${action}`;
+  const moved = backendLines({ files: [{ file: "app/send.ts", before, after }], deep: true, elsewhere: ["", unplaced(schema)] });
+  assert.deepEqual(moved, []);
+  assert.deepEqual(said("lib/db.ts", "const client = make();\nclient.connect();\n", "const client = make();\nvoid client.connect();\n"), []);
 });

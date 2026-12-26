@@ -58,7 +58,7 @@ function membersOf(node) {
 export function unitsIn(source) {
   const units = [], served = SERVER_LIB.test(source.text);
   for (const stmt of source.statements) {
-    if (ts.isImportDeclaration(stmt) || ts.isInterfaceDeclaration(stmt) || ts.isTypeAliasDeclaration(stmt) || (ts.isExportDeclaration(stmt))) continue;
+    if (ts.isImportDeclaration(stmt) || ts.isInterfaceDeclaration(stmt) || ts.isTypeAliasDeclaration(stmt) || (ts.isExportDeclaration(stmt)) || stmt.modifiers?.some((m) => m.kind === K.DeclareKeyword)) continue;
     const unit = { names: [], node: stmt, skip: new Set(), side: false };
     units.push(unit);
     if (ts.isVariableStatement(stmt)) {
@@ -89,7 +89,8 @@ const CALLS = [
 ];
 const PRISMA = /\.\s*([a-z]\w*)\s*\.\s*(?:findMany|findUnique|findFirst|findUniqueOrThrow|findFirstOrThrow|create|createMany|createManyAndReturn|update|updateMany|upsert|delete|deleteMany|count|aggregate|groupBy)\s*\(/g;
 const RELATIONAL = /\.\s*query\s*\.\s*(\w+)\s*\.\s*(?:findMany|findFirst)\s*\(/g;
-const SQL_TEXT = /^\s*(?:select|insert|update|delete|with|replace)\b/i, SQL_TABLE = /\b(?:from|into|update|join)\s+(?:"?\w+"?\.)?["'`]?([A-Za-z_]\w*)["'`]?/gi;
+// "Update failed:" is no query: each has a word of its own after it
+const SQL_TEXT = /^\s*(?:select\b[\s\S]*\bfrom\s|(?:insert|replace)\s+(?:or\s+\w+\s+)?into\s|update\s+\S+\s+(?:(?:as\s+)?\w+\s+)?set\s|delete\s+from\s|with\b[\s\S]*\b(?:select|update|insert|delete)\s)/i, SQL_TABLE = /\b(?:from|into|update|join)\s+(?:"?\w+"?\.)?["'`]?([A-Za-z_]\w*)["'`]?/gi;
 export const keysIn = (text) => new Set(CALLS.flatMap(([kind, re]) => [...text.matchAll(re)].map((m) => `${kind}:${m[1].toLowerCase()}`)));
 
 // uses: the names it reads, "x" or "x.y"; strings: what it spells out, each
@@ -259,8 +260,9 @@ function makeReach(ctx, names) {
   // Everything reached from some places: starts, [{ file, unit? }], a whole
   // file or one unit of it. { units: file → the units' names, keys: the
   // tables, functions and buckets used, each with who uses it (unitKeys:
-  // "file\\nname" → keys), paths: the addresses asked for }
-  async function from(starts) {
+  // "file\\nname" → keys), paths: the addresses asked for }. ends: units whose
+  // own calls aren't followed
+  async function from(starts, { ends = null } = {}) {
     const units = new Map(), keys = new Set(), unitKeys = new Map(), paths = new Set(), done = new Set(), entered = new Set(), queue = [];
     const add = (unit) => { if (!done.has(unit)) { done.add(unit); queue.push(unit); } };
     async function enter(here, whole = false) {
@@ -304,7 +306,7 @@ function makeReach(ctx, names) {
       for (const name of unit.side ? ["(loaded)"] : unit.names) units.get(unit.file).add(name);
       // A table points at others: using one is not using those
       if (unit.table) { keys.add(`table:${unit.table}`); continue; }
-      if (unit.joins) continue;
+      if (unit.joins || (ends?.(unit) && !starts.some(({ file }) => file === unit.file))) continue;
       const read = unit.read;
       const mine = new Set([...read.keys, ...[...read.tables].filter((name) => known.has(name)).map((name) => `table:${known.get(name)}`)]);
       for (const { text, callee } of read.strings) for (const path of await addresses(here, unit, text, callee)) paths.add(path);

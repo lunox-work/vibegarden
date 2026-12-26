@@ -253,7 +253,9 @@ export function factsIn(root, skip = null, out = new Set()) {
     if (event && /^[a-z_]+(?:\.[a-z_]+)+$/.test(event)) out.add(`hear ${event}`);
     // throw new Error("Upgrade to add more"), and an action's { error: "…" }
     const stops = ts.isThrowStatement(node) ? bare(node.expression) : null;
-    if (stops && ts.isNewExpression(stops) && nameOf(stops.expression) === "TRPCError") {
+    // throw new Response("Invalid token", { status: 403 })
+    if (stops && ts.isNewExpression(stops) && nameOf(stops.expression) === "Response") { const words = textOf(stops.arguments?.[0])?.trim(); if (words && / /.test(words) && words.length <= 80) out.add(`stop ${words.replace(/[.!]$/, "")}`); }
+    else if (stops && ts.isNewExpression(stops) && nameOf(stops.expression) === "TRPCError") {
       const of = bare(stops.arguments?.[0]), code = of && ts.isObjectLiteralExpression(of) ? of.properties.find((p) => ts.isPropertyAssignment(p) && keyOf(p) === "code") : null, answer = code && TRPC[textOf(code.initializer) ?? ""];
       if (answer) out.add(`answer ${answer}`);
     } else if (stops && ts.isNewExpression(stops) && /(?:Error|Exception)$/.test(nameOf(stops.expression))) {

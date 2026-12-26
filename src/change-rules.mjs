@@ -700,13 +700,16 @@ function rulesIn(code, file) {
     if (!kind || !from || !node.arguments[0]) return;
     const given = bare(node.arguments[0]), more = ts.isObjectLiteralExpression(given) ? given.properties : ts.isObjectLiteralExpression(bare(node.arguments[1]) ?? given) ? bare(node.arguments[1]).properties : [], under = more.find((p) => ts.isPropertyAssignment(p) && p.name.getText(here.source) === "description")?.initializer;
     const of = ts.isObjectLiteralExpression(given) ? ["title", "description"].map((name) => given.properties.find((p) => ts.isPropertyAssignment(p) && p.name.getText(here.source) === name)?.initializer).find(Boolean) : given, words = of && code.valueOf(here, of);
+    // One of several it may say, or one the server words: not to be told apart
+    const catches = (() => { for (let at = node.parent; at; at = at.parent) { if (ts.isCatchClause(at)) return true; if (ts.isFunctionLike(at)) return false; } return false; })();
+    if (typeof words?.value !== "string" && catches) { add(node, `says ${kind} failed`, `${handler(from)} says`, "", "field", { at: { here, node }, cut: "", vague: true, quiet: true, sided: false }); return; }
     if (typeof words?.value !== "string" || !/[a-z]{2}/i.test(words.value) || words.value.length > 160) return;
     // "Error" over "Your card was declined": both are read
     const also = under && under !== of ? code.valueOf(here, under)?.value : null, all = typeof also === "string" && also ? `${words.value.replace(/[.:]$/, "")}: ${also}` : words.value;
     // What it says where it fails is not what it says where it works
-    let failed = false;
-    for (let at = node.parent; at && !failed; at = at.parent) failed = ts.isCatchClause(at) || (ts.isCallExpression(at) && ts.isPropertyAccessExpression(at.expression) && at.expression.name.text === "catch");
-    add(node, `says ${kind}${failed ? " failed" : ""}`, `${handler(from).replace(/^use /, "")} says`, `“${all.length > 80 ? `${all.slice(0, 79).trimEnd()}…` : all}”`, "field", { at: words.at, cut: all });
+    let failed = false, some = "";
+    for (let at = node.parent; at && !failed; at = at.parent) if (ts.isIfStatement(at)) some = " some"; else failed = ts.isCatchClause(at) || (ts.isCallExpression(at) && ts.isPropertyAccessExpression(at.expression) && at.expression.name.text === "catch");
+    add(node, `says ${kind}${failed ? ` failed${some}` : ""}`, `${handler(from).replace(/^use /, "")} says`, `“${all.length > 80 ? `${all.slice(0, 79).trimEnd()}…` : all}”`, "field", { at: words.at, cut: all });
   }
   // errors.name = "Enter your name"
   function faulted(node) {

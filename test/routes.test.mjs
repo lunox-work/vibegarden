@@ -50,6 +50,7 @@ test("tsconfig paths survive globs, comments and trailing commas", async () => {
   const based = await tsconfigAliases(async (name) => (name === "jsconfig.json" ? '{ "compilerOptions": { "baseUrl": "src" } }' : null)), has = (file) => file === "src/models/invoice.ts";
   assert.equal(resolveImport("src/pages/index.tsx", "models/invoice", has, based), "src/models/invoice.ts");
   assert.equal(resolveImport("src/pages/index.tsx", "react", has, based), null);
+  assert.equal(resolveImport("src/pages/index.tsx", "models/invoice.js", has, based), "src/models/invoice.ts", "as TypeScript has a module's import written");
   // A target written as a string, not a list, is a list of one; a target or
   // baseUrl of another kind is left out, never the end of the scan
   const loose = JSON.stringify({ compilerOptions: { baseUrl: 1, paths: { "@/*": "./src/*", "~/*": 5, "#lib": ["lib/index.ts", null] } } });

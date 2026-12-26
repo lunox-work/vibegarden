@@ -67,7 +67,10 @@ async function work(repo, cases, dir) {
       const t = Date.now(), out = { id: one.id, subject: one.subject, lines: [] };
       try {
         await git(tree, "checkout", "-q", "-f", one.sha);
-        const scan = await scanRepository(tree), app = scan.app ?? null;
+        // An app in a folder of its repository, as somebody would open it there
+        const web = async (path) => /"(?:next|vite|nuxt|@sveltejs\/kit|astro|@remix-run\/dev|react-scripts)"\s*:/.test(await readFile(join(tree, path), "utf8").catch(() => ""));
+        const within = (await web("package.json")) ? null : (await Promise.all((await git(tree, "ls-files", "--", "*/package.json")).split("\n").filter((path) => path && !path.includes("node_modules/")).map(async (path) => ((await web(path)) ? path.replace(/\/package\.json$/, "") : null)))).find(Boolean) ?? null;
+        const scan = await scanRepository(within ? join(tree, within) : tree), app = within ?? scan.app ?? null;
         const files = (await git(tree, "diff", "--name-only", "--no-renames", "-z", one.parent, one.sha)).split("\0").filter(Boolean).map((path) => ({ path }));
         let failed = null;
         const store = { key: (...p) => JSON.stringify(p), rules: () => undefined, setRules: async () => {} };
