@@ -8,6 +8,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { hunksOf, snippet } from "./change-backend.mjs";
+import { framesOf, readReplay } from "./change-replay.mjs";
 import { hidden } from "./change-secrets.mjs";
 import { byText, isObj } from "./util.mjs";
 
@@ -22,10 +23,9 @@ const plain = (value, most) => (typeof value === "string" ? value.replace(/[\u00
 
 // A note's text as its lines, [{ kind, says, file, code, page }]: what isn't
 // whole is left out, and a file that is no note has none
+const parsed = (text) => { if (typeof text !== "string" || text.length > MAX_BYTES) return null; try { return JSON.parse(text); } catch { return null; } };
 export function readNote(text) {
-  if (typeof text !== "string" || text.length > MAX_BYTES) return [];
-  let data;
-  try { data = JSON.parse(text); } catch { return []; }
+  const data = parsed(text);
   if (!isObj(data) || !Array.isArray(data.lines)) return [];
   return data.lines.slice(0, MAX_LINES).flatMap((line) => {
     if (!isObj(line) || !["logic", "visual"].includes(line.kind)) return [];
@@ -121,6 +121,7 @@ function within(line, rule) {
 // ---- A change's notes, read ----
 // repo, out: where git and the archive's blobs are; objects: many of git's
 // objects at once (objectsAt); left: told how many lines were left out
+// { notesOf, framesIn }
 export function createNotes({ repo, out, objects, left = () => {} }) {
   const kept = new Map();
   const blob = async (name) => (await readFile(join(out, "changes", "blobs", name), "utf8").catch(() => null)) ?? (await objects(repo, [name])).get(name) ?? null;
@@ -151,10 +152,17 @@ export function createNotes({ repo, out, objects, left = () => {} }) {
   }
   // [{ kind: "agent", about, file, name, code, pages }]; none where a side of
   // the change can't be read. routes: the app's, as addresses
-  return async function notesOf(entry, versions, routes = []) {
+  async function notesOf(entry, versions, routes = []) {
     if (!entry.notes?.length || versions.some((v) => v.reason)) return [];
     const key = JSON.stringify([entry.notes.map((n) => n.blob), versions.map((v) => v.key ?? [v.rev, v.files]), (entry.files ?? []).map((f) => f.path)]);
     if (!kept.has(key)) kept.set(key, read(entry, versions).catch(() => { kept.delete(key); return []; }));
     return (await kept.get(key)).map(({ page, ...line }) => { const route = routeOf(page, routes); return { ...line, pages: route ? [route] : [] }; });
-  };
+  }
+  // The pages its steps lead to (src/change-replay.mjs), where it left any
+  async function framesIn(entry, routes = []) {
+    if (!entry?.notes?.length) return [];
+    const replays = await Promise.all(entry.notes.slice(0, MAX_NOTES).map(async (note) => readReplay(parsed(await blob(note.blob).catch(() => null)))));
+    return framesOf(replays.filter(Boolean), (address) => routeOf(address, routes));
+  }
+  return { notesOf, framesIn };
 }

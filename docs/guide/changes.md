@@ -45,6 +45,7 @@ The code alone doesn't always say what a change means. So `vibegarden init` leav
 - **It is the agent's word.** The garden checks that the code a line names is in what the change added or took out, and leaves the line out where it isn't. It can't check that the line describes that code rightly, which is why it says whose line it is.
 - **It adds to what the garden finds.** The lines from the code are there with a note or without one. What both say is said once, or counted once.
 - **Nothing makes the agent do it.** A change with no note, one from before the note or a hand edit, is read from the code alone.
+- **It may leave steps for what only a click shows,** such as a dialog. The garden plays them in its copies of the two versions, never in your running app or with your sign-in, and shows the page after each step where the two differ. Requests that may save are stopped. An app that saves on a plain page load (a GET) could still do so, as it could when its pages are opened.
 - **Your git has to keep the files.** Where it ignores `.vibegarden/`, `init` says so, and Changes can’t show them.
 
 `"changes": "deterministic"` in your [settings](settings.md#the-settings-file) turns it off: the garden leaves the notes aside, and the next `vibegarden init` takes its own out of your agent's files. Vibegarden calls no model either way: the notes are your own agent's.

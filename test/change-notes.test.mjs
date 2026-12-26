@@ -68,7 +68,7 @@ async function app(t) {
   git("init", "-q");
   await write("src/Checkout.jsx", "<input maxLength={20} />\n<p>old</p>\n");
   commit("Start");
-  const notes = createNotes({ repo, out, objects: objectsAt, left: (n) => lost.push(n) }), lost = [];
+  const { notesOf: notes } = createNotes({ repo, out, objects: objectsAt, left: (n) => lost.push(n) }), lost = [];
   const list = async () => (await buildChanges({ app: repo, scan: null, dir })).changes;
   const said = async (entry) => { const { before, after } = await comparisonVersions(repo, entry.recipe); return notes(entry, [before, after], ["/checkout"]); };
   return { repo, out, dir, git, write, commit, list, said, lost };

@@ -51,7 +51,7 @@ function setColumn(on) {
 // ---- The timeline, in its own panel ----
 const timelineOpen = () => !$("timelinePanel").hidden;
 // An open page's, once it is read; else the app's
-const timelineOfPage = () => (mode === "replay" && !inChange() && hasHistory() && historyShown?.path === replay?.target.path ? historyShown : null);
+const timelineOfPage = () => (mode === "replay" && !inChange() && hasHistory() && historyShown?.path === steppedOn(replay?.target.path) ? historyShown : null);
 // One of the app's changes: its words, who and the day, and how many pages.
 // A click opens the pages it changed, before and after
 function appNode(c) {

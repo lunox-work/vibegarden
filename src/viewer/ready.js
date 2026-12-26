@@ -58,8 +58,18 @@ function changedNode(c, path) {
   const [other] = ALIKE.includes(state) ? journeysSaying(c, path, ["ready", "rule", ...KINDS]) : state === "none" ? journeysSaying(c, path, KINDS) : [];
   return (other && pageIn(graph, other, path)) ?? n;
 }
+// What the steps of the agent's note lead to (src/change-replay.mjs) stands
+// among a change's pages by a path of its own, "/checkout#step-1": the page it
+// is on, and what was done there last. Only ever changed, never new or removed:
+// the page it is on may be neither
+const steppedPath = (path) => /#step-\d+$/.test(path ?? "");
+const steppedOn = (path) => (path ?? "").replace(/#step-\d+$/, "");
+function steppedLabel(c, path) {
+  const on = steppedOn(path), said = compared?.frames?.[c.id]?.[path]?.said;
+  return `${pageForChange(on)?.label ?? on}${said ? `, ${said}` : ""}`;
+}
 // "new" or "gone": the page came or went with the change (src/change-routes.mjs)
-const changedKind = (c, path) => { const [name] = journeysSaying(c, path, KINDS); return name ? compared.pages[c.id][name][path] : null; };
+const changedKind = (c, path) => { if (steppedPath(path)) return null; const [name] = journeysSaying(c, path, KINDS); return name ? compared.pages[c.id][name][path] : null; };
 // A page that is in no tree today, as the page view holds one: it is in the
 // version of the app that had it, and opens from Changes alone. Where the host
 // hasn't looked at it yet, it opens in the open journey and the host works out
@@ -68,7 +78,7 @@ const unseenPage = (c, path) => !!LIVE?.visual && !journeysSaying(c, path, ["non
 function removedPage(c, path) {
   if (!path || pageForChange(path)) return null;
   const [name = unseenPage(c, path) ? role : null] = journeysSaying(c, path, ["ready", "rule", "signin", ...KINDS]);
-  return name ? { id: `removed:${name}:${path}`, type: "page", role: name, path, label: path, status: "source-only", evidence: [], removed: true } : null;
+  return name ? { id: `removed:${name}:${path}`, type: "page", role: name, path, label: steppedPath(path) ? steppedLabel(c, path) : path, status: "source-only", evidence: [], removed: true } : null;
 }
 // A changed page in the list: "open", a button; "coming", a grey shape;
 // "same", "unsure" and "unseen", left out, and "none" (a version of it can't
