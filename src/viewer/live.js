@@ -64,7 +64,8 @@ function refreshTree({ from, camFrom, moved, growing, grew, rolesChanged }, runn
   model = buildModel(role);
   // A stone open whose saplings are planted on the tree meanwhile, or gone:
   // the whole tree again, at once (nursery.js)
-  const wasOpen = bedOpenOn(old), lost = wasOpen && !bedKeep(model);
+  const wasOpen = bedOpenOn(old), cell = wasOpen ? bedOpen.grid?.L : 0, lost = wasOpen && !bedKeep(model);
+  if (plotTurn && !lost) plotTurn.L1 = bedOpen.grid.L;
   if (wasOpen && !lost) bedPose(model, performance.now());
   layoutGarden();
   reshapeFx = null;
@@ -103,6 +104,7 @@ function refreshTree({ from, camFrom, moved, growing, grew, rolesChanged }, runn
   if (first) { growStart = freshStart(); camAnim = null; Object.assign(cam, treeView()); positionPoints(); return; }
   // A stone opening or closing, or open: the camera carries on, and the
   // tree takes its new shape where it lands
+  if (wasOpen && !lost && !bedFx && dressOf(old) !== dressOf(model)) startPlotTurn(old, cell);
   if (bedFx || (wasOpen && !lost)) { renderStones(); positionPoints({ decide: false }); treeNeedsPaint = true; return; }
   // Still growing: the camera glides on to fit the bigger tree, if it no
   // longer fits where the camera is going
@@ -118,7 +120,7 @@ function refreshTree({ from, camFrom, moved, growing, grew, rolesChanged }, runn
   // The same shape (a picture or a status changed): nothing moves, and a
   // move already under way carries on to the same place
   if (sameShape(old, model)) {
-    if (running) { reshapeFx = running; running.to = model; }
+    if (running) { reshapeFx = running; running[running.back ? "from" : "to"] = model; }
     positionPoints();
     treeNeedsPaint = true;
     return;
@@ -131,9 +133,10 @@ function refreshTree({ from, camFrom, moved, growing, grew, rolesChanged }, runn
   // Labels are laid out for where the move lands (draw-tree.js)
   positionPoints({ decide: !camAnim });
 }
-// Two trees with every page in the same place at the same girth
+// Two trees with every page in the same place at the same girth, on the same
+// kind of tree
 function sameShape(a, b) {
-  if (!a || !b || a.empty || b.empty || a.info.size !== b.info.size) return false;
+  if (!a || !b || a.empty || b.empty || a.info.size !== b.info.size || a.plum !== b.plum) return false;
   for (const [id, n] of b.info) {
     const m = a.info.get(id);
     if (!m || Math.abs(m.pos.x - n.pos.x) > 0.01 || Math.abs(m.pos.y - n.pos.y) > 0.01 || Math.abs(m.weight - n.weight) > 1e-6) return false;

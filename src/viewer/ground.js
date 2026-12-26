@@ -112,10 +112,13 @@ function nurseryGroups(paths) {
 // by bedA (nursery.js): seen from above at an angle, as the lawn is
 const bedAt = (a, r, turn = bedA) => ({ x: Math.sin(a - turn) * r, y: -Math.cos(a - turn) * r * ISO });
 
+// The room young tree S takes at rest and how tall its trunk stands: those of
+// the ordinary leafy tree, also when S is a season's (model.js)
+const restOf = (S) => (S.rest ??= { bounds: S.bounds, trunk: S.root.pos.y });
 // Reserve room on the bed for each sapling's tree. Its resting seedling
 // uses a smaller share of that room.
 function saplingScale(S, trunk) {
-  const H = Math.max(1, S.bounds.maxY), W = Math.max(1, S.bounds.maxX - S.bounds.minX);
+  const { bounds } = restOf(S), H = Math.max(1, bounds.maxY), W = Math.max(1, bounds.maxX - bounds.minX);
   const want = trunk * clamp(0.62 + 0.13 * Math.log2(S.branches.length), 0.62, 0.98);
   return Math.min(want / H, (trunk * 1.25) / W, 0.7);
 }
@@ -174,9 +177,9 @@ function settleGround(info, R, limbs, crown) {
   const fallen = units.filter((u) => !u.young).sort((a, b) => a.f.lie.at.pos.y - b.f.lie.at.pos.y || a.f.page.path.localeCompare(b.f.page.path));
   const young = units.filter((u) => u.young).sort((a, b) => a.f.page.path.localeCompare(b.f.page.path));
   // How far out the bed may reach: under the crown's spread
-  const spread = Math.max(R.r * 5, ...room.pts.filter((p) => !p.trunk).map((p) => Math.abs(p.x))) * 0.8;
+  const spread = Math.max(R.r * 5, ...room.pts.filter((p) => !p.trunk).map((p) => Math.abs(p.x) / (R.wider ?? 1))) * 0.8;
   const sized = (u, c) => {
-    const S = u.S, k = (u.k = u.k0 * c), b = S.bounds;
+    const k = (u.k = u.k0 * c), b = restOf(u.S).bounds;
     u.rel = { x0: b.minX * k, x1: b.maxX * k, y0: 0, y1: b.maxY * k };
   };
   let bed = null;
@@ -305,7 +308,7 @@ function plantSapling(f, S, k, foot, limbs, info, pagesByPath = null) {
   for (let i = limbs.length - 1; i >= 0; i--) if (planted.has(limbs[i].owner)) limbs.splice(i, 1);
   const made = new Map(), nodes = [];
   const limbOf = (l) => {
-    if (!made.has(l)) made.set(l, { from: T(l.from), c1: T(l.c1), c2: T(l.c2), to: T(l.to), endDir: l.endDir, len: l.len * k, limb: true, owner: nodeFor(l.owner), pages: [], r0: l.r0 * k, r1: l.r1 * k, arc0: base + l.arc0 * k, arc1: base + l.arc1 * k, next: [] });
+    if (!made.has(l)) made.set(l, { from: T(l.from), c1: T(l.c1), c2: T(l.c2), to: T(l.to), endDir: l.endDir, len: l.len * k, limb: true, pole: l.pole, owner: nodeFor(l.owner), pages: [], r0: l.r0 * k, r1: l.r1 * k, arc0: base + l.arc0 * k, arc1: base + l.arc1 * k, next: [] });
     return made.get(l);
   };
   for (const s of S.info.values()) {
@@ -317,7 +320,8 @@ function plantSapling(f, S, k, foot, limbs, info, pagesByPath = null) {
   }
   limbs.push(...made.values());
   f.sapRoot = true;
-  Object.assign(f.lie, { foot: f.from, tree: S, scale: k, box: { x0: foot.x + S.bounds.minX * k, x1: foot.x + S.bounds.maxX * k, y0: foot.y, y1: foot.y + S.bounds.maxY * k }, made: { nodes, limbs: [...made], k0: k, base }, posed: `${foot.x},${foot.y},${k}` });
+  const { bounds } = restOf(S);
+  Object.assign(f.lie, { foot: f.from, tree: S, scale: k, box: { x0: foot.x + bounds.minX * k, x1: foot.x + bounds.maxX * k, y0: foot.y, y1: foot.y + bounds.maxY * k }, made: { nodes, limbs: [...made], k0: k, base }, posed: `${foot.x},${foot.y},${k}` });
 }
 // A page's twigs and leaves on a sapling: those of its young tree (worked
 // out there, as up close), drawn k times their size; their place along the
@@ -328,7 +332,7 @@ function youngCrown(S, s, T, k, base, kArc) {
   const c = s.crown, at = (v) => base + v * kArc;
   return {
     twigs: c.twigs.map((w) => ({ from: T(w.from), c1: T(w.c1), c2: T(w.c2), to: T(w.to), r0: w.r0 * k, r1: w.r1 * k, len: w.len * k, at: at(w.at), g: w.g })),
-    sprigs: c.sprigs.map((sp) => ({ from: T(sp.from), c: T(sp.c), to: T(sp.to), r: sp.r * k, len: sp.len * k, at: at(sp.at), g: sp.g, order: sp.order })),
+    sprigs: c.sprigs.map((sp) => ({ from: T(sp.from), c: T(sp.c), to: T(sp.to), r: sp.r * k, len: sp.len * k, at: at(sp.at), g: sp.g, order: sp.order, skirt: sp.skirt })),
     leaves: c.leaves.map((l) => { const q = T({ x: l[0], y: l[1] }); return [q.x, q.y, l[2], l[3], l[4] * k, ...l.slice(5)]; }),
     groups: c.groups.map((g) => { const q = T(g); return { x: q.x, y: q.y, dx: g.dx * k, dy: g.dy * k, ...(g.tip ? { tip: true } : {}) }; }),
     twigsGrown: at(c.twigsGrown), full: null, twigPath: null, plan: null,
@@ -614,10 +618,10 @@ function drawBed(m, now, px, { only = null, omit = null } = {}) {
     // An open stone's earth gives way to its plot's cells as its trees
     // grow (fence.js); its outline still takes the pointer
     ctx.globalAlpha *= (st.alpha ?? 1) * (only ? 1 - plotShown(grow) : 1);
-    // At Christmas the presents stand on the grass (festive.js): no earth
+    // In season the presents, or ingots, stand on the grass (festive.js): no earth
     // until a plot opens, and the present glows under the pointer, not the ground
     const whole = ctx.globalAlpha;
-    ctx.globalAlpha = whole * (festive ? smooth(0, 0.45, grow) : 1);
+    ctx.globalAlpha = whole * lerp(seasonEarth(m), 1, smooth(0, 0.45, grow));
     const point = plot ? openedPlotPoints(st, ring, pad, grow, plot) : bedAt;
     const path = stonePath(st.a0, st.a1, ring.r0, ring.r1, pad, point, grow);
     if (only) bed.openPath = path;

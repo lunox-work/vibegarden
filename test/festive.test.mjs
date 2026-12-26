@@ -1,6 +1,6 @@
 // Christmas on the tree (src/viewer/festive.js, fir.js): a fir with a star,
 // lights and snow, on by itself in season, off and on with one button that is
-// remembered, and gone the rest of the year
+// remembered. Chinese New Year has its own tests (new-year.test.mjs)
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -13,6 +13,7 @@ import { sampleGraph } from "./fixtures/sample-graph.mjs";
 
 // The date alone decides here (test/fixtures/own-sessions.mjs)
 delete process.env.VIBEGARDEN_CHRISTMAS;
+delete process.env.VIBEGARDEN_LUNAR_NEW_YEAR;
 let browser, dir, url;
 before(async () => {
   dir = await mkdtemp(join(tmpdir(), "vibegarden-festive-"));
@@ -71,11 +72,11 @@ test("in season the tree is dressed, and one button undresses it for good", asyn
   assert.deepEqual(errors, []);
 });
 
-test("the season is December to 6 January, and the rest of the year has no sign of it", async (t) => {
-  await Promise.all([["2026-11-30", false], ["2026-12-01", true], ["2027-01-06", true], ["2027-01-07", false]].map(async ([day, on]) => {
+test("Christmas is on by itself from December to 6 January, its switch stays until the Lantern Festival, and the rest of the year has no sign of it", async (t) => {
+  await Promise.all([["2026-11-30", false, false], ["2026-12-01", true, true], ["2027-01-06", true, true], ["2027-01-07", false, true], ["2027-02-20", false, true], ["2027-02-21", false, false]].map(async ([day, on, there]) => {
     const { page, errors, button } = await gardenOn(t, day);
-    assert.equal(await button.isVisible(), on, day);
-    assert.equal(await page.evaluate(() => document.querySelector(".app").hasAttribute("data-season")), on, day);
+    assert.equal(await button.isVisible(), there, day);
+    assert.equal(await page.evaluate(() => document.querySelector(".app").hasAttribute("data-season")), there, day);
     assert.equal((await dressing(page)).star > 0, on, day);
     assert.deepEqual(errors, []);
   }));
@@ -148,7 +149,7 @@ test("a page that joins a live garden grows into the fir", async (t) => {
 
 test("on a phone both footer buttons fit beside the line, clear of each other", async (t) => {
   const { page, button } = await gardenOn(t, "2026-12-23", { viewport: { width: 390, height: 844 } });
-  const star = await button.boundingBox(), sun = await page.locator("#theme").boundingBox(), line = await page.locator("#headLine, #wallLine").evaluateAll((ls) => Math.max(0, ...ls.filter((l) => !l.hidden && l.textContent).map((l) => { const r = document.createRange(); r.selectNodeContents(l); return r.getBoundingClientRect().right; })));
+  const star = await page.locator("#festiveLooks").boundingBox(), sun = await page.locator("#theme").boundingBox(), line = await page.locator("#headLine, #wallLine").evaluateAll((ls) => Math.max(0, ...ls.filter((l) => !l.hidden && l.textContent).map((l) => { const r = document.createRange(); r.selectNodeContents(l); return r.getBoundingClientRect().right; })));
   assert.ok(star.x + star.width <= sun.x + 0.5 && sun.x + sun.width <= 390);
   assert.ok(line <= star.x, `${line} runs under ${star.x}`);
 });

@@ -42,9 +42,12 @@ function startReshape(from, camFrom, { running = null, camWas = null, keepGrowin
   const to = model, now = moveStart();
   const goal = camAnim ? camAnim.to : { ...cam };
   // The camera starts from where it was, and arrives with the tree
-  reshapeFx = { ...reshapeOf(role, from, to, now, running), then: running?.then };
+  // Into another season's tree it has a move of its own (season-move.js)
+  const season = seasonMove(role, from, to, now, running);
+  reshapeFx = { ...(season ?? reshapeOf(role, from, to, now, running)), then: running?.then };
   // The camera arrives with the tree
-  camAnim = { from: camFrom, to: goal, t0: now, ...carryOn(camWas, now, reshapeFx.dur, RESHAPE_EASE), W0: W, H0: H };
+  const left = Math.max(1, reshapeFx.t0 + reshapeFx.dur - now);
+  camAnim = { from: camFrom, to: goal, t0: now, ...carryOn(camWas, now, left, reshapeFx.ease), W0: W, H0: H };
   Object.assign(cam, camFrom);
   // A tree still growing in is drawn whole as it moves
   if (!keepGrowing && now - growStart < GROW_MS) growStart = -Infinity;
@@ -87,9 +90,10 @@ function blendSeedling(shape, id, a, b, beds, e) {
   const slot = (seat, edge) => edge ? (seat.a - edge.a0) / (edge.a1 - edge.a0) : 0.5;
   const x = first ? slot(first, beds.from.get(key)) : slot(last, beds.to.get(key));
   const y = last ? slot(last, beds.to.get(key)) : x;
-  const young = (last ? to : from).lie.tree;
-  const height = (n) => n.lie.tree.root.pos.y * n.lie.bed.k;
-  const k = first && last ? lerp(height(from), height(to), e) / young.root.pos.y : (last ?? first).k;
+  // The seedlings a move draws are the leafy ones (drawTurningPlots, season-move.js)
+  const young = ([last && to, first && from].find((n) => n && !dressOf(n.lie.tree)) || (last ? to : from)).lie.tree;
+  const height = (n) => restOf(n.lie.tree).trunk * n.lie.bed.k;
+  const k = first && last ? lerp(height(from), height(to), e) / restOf(young).trunk : (last ?? first).k;
   const seat = { group: key, a: lerp(plot.a0, plot.a1, lerp(x, y, e)), r: (plot.r0 + plot.r1) / 2, k };
   const foot = bedAt(seat.a, seat.r, 0);
   const t = changingGroup ? (e < 0.5 ? e * 2 : e * 2 - 1) : e;
@@ -118,14 +122,15 @@ function blendFir(a, b, e) {
 }
 // One frame of a move that starts or ends as a fir (fir.js), e of the way.
 // Its boughs leave a pole, which no limb of the other tree becomes, so the
-// wood forks as in the old tree until halfway, then as in the new
-function firFrame(fx, e) {
-  const early = e < 0.5;
+// wood forks as in the old tree (early) until halfway, then as in the new.
+// Between two seasons' trees both are drawn all the way (season-move.js)
+function firFrame(fx, e, early = e < 0.5) {
   // A piece on the ground (ground.js): its foot goes down from where it
   // joined, or rises back there
   // A sapling (ground.js) keeps the young tree it is drawn from
   const beds = blendBeds(fx.from.bed, fx.to.bed, e);
-  const shape = { mix: { from: fx.from.salt, to: fx.to.salt, e }, pos: new Map(), weight: new Map(), theta: new Map(), split: new Map(), foot: new Map(), off: new Map(), rest: new Map(), saplings: new Map(), beds: new Map(), bed: beds.bed, extra: [], color: new Map(), fade: new Map(), fir: blendFir(fx.from.fir, fx.to.fir, e), attach: new Map(), pole: new Set() };
+  const shape = { mix: { from: fx.from.salt, to: fx.to.salt, e }, pos: new Map(), weight: new Map(), theta: new Map(), split: new Map(), foot: new Map(), off: new Map(), rest: new Map(), saplings: new Map(), beds: new Map(), bed: beds.bed, extra: [], color: new Map(), fade: new Map(), fir: fx.season ? seasonFir(fx, e, early) : blendFir(fx.from.fir, fx.to.fir, e), attach: new Map(), pole: new Set(), plum: (early ? fx.from : fx.to).plum, wound: lerp(fx.from.plum, fx.to.plum, e) };
+  const rootAt = lerp(fx.from.root.pos.y, fx.to.root.pos.y, e);
   for (const id of fx.to.info.keys()) {
     const a = fx.from.info.get(id), b = fx.to.info.get(id);
     const pa = a ? a.pos : anchorIn(fx.from, fx.to, id), pb = b.pos;
@@ -133,7 +138,7 @@ function firFrame(fx, e) {
     shape.weight.set(id, lerp(a?.weight ?? 0, b.weight, e));
     // On a fir, where its bough leaves the pole (fir.js)
     const ya = a?.attach ?? b.attach, yb = b.attach ?? a?.attach;
-    if (ya != null) shape.attach.set(id, lerp(ya, yb, e));
+    if (ya != null) shape.attach.set(id, fx.season ? risingBough(shape.pos.get(id), rootAt, ya, early ? 1 - e : e) : lerp(ya, yb, e));
     if ((early ? a ?? b : b).pole) shape.pole.add(id);
     // A new page's node comes in as it grows out
     if (!a) shape.fade.set(id, e);
@@ -383,7 +388,7 @@ function shapeAt(plan, e) {
   const { from, to, pages, sides: [A, B] } = plan;
   const beds = blendBeds(from.bed, to.bed, e);
   // A sapling (ground.js) keeps the young tree it is drawn from
-  const shape = { mix: { from: from.salt, to: to.salt, e }, pos: new Map(), weight: new Map(), theta: new Map(), bough: new Map(), leads: new Map(), forks: new Map(), hangs: new Map(), foot: new Map(), off: new Map(), rest: new Map(), saplings: new Map(), beds: new Map(), bed: beds.bed, extra: plan.extra, color: new Map(), fade: new Map() };
+  const shape = { mix: { from: from.salt, to: to.salt, e }, pos: new Map(), weight: new Map(), theta: new Map(), bough: new Map(), leads: new Map(), forks: new Map(), hangs: new Map(), foot: new Map(), off: new Map(), rest: new Map(), saplings: new Map(), beds: new Map(), bed: beds.bed, extra: plan.extra, color: new Map(), fade: new Map(), plum: lerp(from.plum, to.plum, e) };
   for (const p of pages.values()) {
     const { id, a, b } = p, pa = A.pos.get(id), pb = B.pos.get(id), any = b ?? a;
     shape.pos.set(id, { x: lerp(pa.x, pb.x, e), y: lerp(pa.y, pb.y, e) });
@@ -453,11 +458,16 @@ function giveBack(plan, e) {
 function blendFrame(fx, now) {
   const t = clamp((now - fx.t0) / fx.dur, 0, 1);
   if (t >= 1) return null;
+  if (fx.season) return seasonFrame(fx, (fx.x = lerp(fx.x0, fx.x1, fx.ease(t))));
   // A fir's boughs are no limbs: such a move is of its own
   if (fx.from.fir || fx.to.fir) return firFrame(fx, fx.ease(t));
+  return woodFrame(fx, fx.ease(t));
+}
+// One frame, e of the way, of a move between two trees that are no firs
+function woodFrame(fx, e) {
   // The tree it is going to may be a newer one of the same shape (live.js)
-  if (fx.plan?.to !== fx.to) fx.plan = movePlan(fx);
-  const e = fx.ease(t), shape = shapeAt(fx.plan, e);
+  if (fx.plan?.to !== fx.to || fx.plan.from !== fx.from) fx.plan = movePlan(fx);
+  const shape = shapeAt(fx.plan, e);
   shape.settle = giveBack(fx.plan, e);
   const m = buildModel(fx.name, shape);
   m.frame = true;

@@ -1,6 +1,7 @@
 :root{--device-r-tablet:16px;--device-r-phone:26px;interpolate-size:allow-keywords;--sans:"Overpass",ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;view-transition-name:none;--side:288px;--list:clamp(var(--side),25vw,420px);--morph:.38s;--sheet:cubic-bezier(.32,.72,0,1);--ease-out:cubic-bezier(.23,1,.32,1);--dock:0px}
 *{box-sizing:border-box}
-html,body{height:100%;overflow:hidden;overscroll-behavior:none}
+/* Sideways it is the browser's: a two-finger swipe goes back or forward (input.js) */
+html,body{height:100%;overflow:hidden;overscroll-behavior:auto none}
 body{margin:0;background:var(--paper);color:var(--ink);font-family:var(--sans);-webkit-font-smoothing:antialiased}
 button,input,select{font:inherit;color:inherit}
 button{cursor:pointer}
@@ -720,7 +721,7 @@ button.change-chip:active{transform:scale(.97)}
 .controls button:disabled{opacity:.32;cursor:default}
 @media(hover:hover){.controls button:not(:disabled):hover{background:var(--hover)}}
 .panel-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding:13px 10px 11px 18px;border-bottom:1px solid var(--line)}
-.panel-body{position:relative;flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:6px 16px 10px 8px}
+.panel-body{position:relative;flex:1;min-height:0;overflow:auto;overscroll-behavior:auto contain;scrollbar-width:thin;padding:6px 16px 10px 8px}
 .close{flex:none;border:0;background:transparent;width:28px;height:28px;margin:-4px 0;border-radius:50%;font-size:20px;line-height:1;color:var(--muted);transition:background-color .15s ease}
 @media(hover:hover){.close:hover{background:var(--hover-3);color:var(--ink)}}
 .glide{position:absolute;left:0;top:0;z-index:0;pointer-events:none;border-radius:4px;background:var(--glide);opacity:0;transition:transform .34s var(--sheet),width .34s var(--sheet),height .34s var(--sheet),opacity .2s ease}
@@ -1033,7 +1034,7 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 @keyframes turn-in{from{clip-path:circle(0 at var(--turn-at))}to{clip-path:circle(var(--turn-r) at var(--turn-at))}}
 /* The paper's grain lightens the night instead of darkening it */
 :root[data-theme=night] .app::after{mix-blend-mode:screen;opacity:.05}
-/* The toggles, at the right end of the footer: a sun by day, a moon at night, and in season a star for Christmas (festive.js) */
+/* The toggles, at the right end of the footer: a sun by day, a moon at night, and from December to the Lantern Festival a star for Christmas and a red lantern for Chinese New Year (festive.js) */
 .looks{position:absolute;right:10px;top:50%;translate:0 -50%;display:flex}
 .theme{display:grid;place-items:center;width:32px;height:32px;padding:0;border:1px solid transparent;border-radius:50%;background:transparent;color:var(--muted);transition:background-color .15s ease,color .15s ease,scale .16s var(--ease-out)}
 .theme:active{scale:.92}
@@ -1044,19 +1045,26 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 :root[data-theme=night] .theme .sun{opacity:0;transform:rotate(60deg) scale(.6)}
 :root[data-theme=night] .theme .moon{opacity:1;transform:none}
 /* It dresses the tree, so it is there with the tree */
-.festive[hidden],.app[data-mode=replay] .festive{display:none}
-/* A plain switch: a flat track, grey when off and the fir's green when on, and a white knob that slides across with a small star on it, gold when on. Only colour and transform move */
-.festive{position:relative;align-self:center;flex:none;width:38px;height:22px;margin:0 6px 0 8px;padding:0;border:0;border-radius:999px;background:color-mix(in srgb,var(--muted) 34%,transparent);cursor:pointer;transition:background-color .2s ease,scale .16s var(--ease-out)}
-.festive:active{scale:.95}
-.festive-star{position:absolute;left:2px;top:2px;display:grid;place-items:center;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgb(0 0 0/.22);transition:transform .22s var(--ease-out)}
-.festive-star svg{display:block;width:12px;height:12px;fill:#b8bdb6;transition:fill .2s ease}
-.festive[aria-checked=true]{background:var(--green)}
-.festive[aria-checked=true] .festive-star{transform:translateX(16px)}
-.festive[aria-checked=true] .festive-star svg{fill:#e0a92e}
-@media(hover:hover){.festive:hover{background:color-mix(in srgb,var(--muted) 48%,transparent)}.festive[aria-checked=true]:hover{background:color-mix(in srgb,var(--green) 86%,#000)}}
-@media(prefers-reduced-motion:reduce){.festive,.festive *{transition:none}}
+.festive[hidden],.app[data-mode=replay] .festive-looks{display:none}
+/* Two switches on one flat track, a star for Christmas and a red lantern for Chinese New Year: the one that is on, if any, stands on a white knob in its own colour. Only colour, scale and opacity move */
+.festive-looks{display:flex;align-self:center;flex:none;height:24px;margin:0 6px 0 8px;padding:2px;box-sizing:border-box;border-radius:999px;background:color-mix(in srgb,var(--muted) 24%,transparent)}
+.festive-looks[hidden]{display:none}
+.festive{position:relative;display:grid;place-items:center;width:24px;height:20px;padding:0;border:0;border-radius:999px;background:transparent;cursor:pointer;transition:scale .16s var(--ease-out)}
+.festive::before{content:"";position:absolute;inset:0 2px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgb(0 0 0/.22);opacity:0;scale:.6;transition:opacity .16s ease,scale .22s var(--ease-out)}
+.festive[aria-checked=true]::before{opacity:1;scale:1}
+.festive:active{scale:.92}
+.festive-mark{position:relative;display:grid;place-items:center}
+.festive-mark svg{display:block;width:13px;height:13px;fill:var(--muted);opacity:.75;transition:fill .2s ease,opacity .2s ease}
+.festive-mark .rib{fill:none;stroke:color-mix(in srgb,var(--paper-2) 55%,var(--muted));stroke-width:1.1;transition:stroke .2s ease}
+.festive[aria-checked=true] svg{fill:#e0a92e;opacity:1}
+#festiveNewYear svg{width:14px;height:14px}
+#festiveNewYear[aria-checked=true] svg{fill:#cf2230}
+#festiveNewYear[aria-checked=true] .trim{fill:#d9a032}
+#festiveNewYear[aria-checked=true] .rib{stroke:#8f1420}
+@media(hover:hover){.festive:hover svg{opacity:1}}
+@media(prefers-reduced-motion:reduce){.festive,.festive::before,.festive *{transition:none}}
 .summary{padding-inline:52px}
-@media(width <= 680px){.app[data-season][data-mode=tree] .summary{padding-inline:102px}}
+@media(width <= 680px){.app[data-season][data-mode=tree] .summary{padding-inline:116px}}
 .agent-dialog .copy::before,.copy.ask-agent::before{content:none}
 .copy.ask-agent{background:var(--ink);color:var(--on-ink);border-color:var(--ink)}
 .agent-dialog{box-sizing:border-box;width:min(570px,calc(100vw - 24px));max-height:calc(100dvh - 24px);padding:20px;border:1px solid var(--line);border-radius:12px;background:var(--paper-2);color:var(--ink);box-shadow:0 18px 60px -22px var(--shade);overflow:auto}
@@ -1083,7 +1091,7 @@ kbd{font:10px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 .traffic-controls button[hidden],.traffic-panel[hidden]{display:none}
 .summary:has(#trafficToggle:not([hidden])) .line{padding-left:55px}
 .summary:has(#trafficCounts:not([hidden])) .line{padding-left:102px}
-.traffic-panel{position:absolute;left:9px;bottom:calc(100% + 8px);width:min(390px,calc(100vw - 18px));max-height:min(430px,45dvh);padding:13px 15px;text-align:left;background:var(--paper-2);border:1px solid var(--line);border-radius:9px;box-shadow:0 16px 28px -16px var(--shade);overflow:auto;overscroll-behavior:contain}
+.traffic-panel{position:absolute;left:9px;bottom:calc(100% + 8px);width:min(390px,calc(100vw - 18px));max-height:min(430px,45dvh);padding:13px 15px;text-align:left;background:var(--paper-2);border:1px solid var(--line);border-radius:9px;box-shadow:0 16px 28px -16px var(--shade);overflow:auto;overscroll-behavior:auto contain}
 .traffic-panel h2{font:500 18px var(--sans);margin:0 0 3px}
 .traffic-provenance,.traffic-sample{color:var(--muted);font-size:12px;margin:4px 0;overflow-wrap:anywhere}
 .traffic-sample{color:var(--traffic-ink)}
@@ -1911,8 +1919,8 @@ body{background:var(--s-bg)}
   .summary .wall-line{margin-right:4px}
   .looks{position:static;translate:none;flex:none}
   .looks .theme{width:34px;height:34px}
-  .app[data-season][data-mode=tree] .summary{max-width:228px}
-  .app[data-season][data-mode=tree] .find{right:calc(var(--gut) + 238px)}
+  .app[data-season][data-mode=tree] .summary{max-width:242px}
+  .app[data-season][data-mode=tree] .find{right:calc(var(--gut) + 252px)}
   .traffic-controls{position:static;transform:none}
   .summary:has(#trafficToggle:not([hidden])) .line,.summary:has(#trafficCounts:not([hidden])) .line{padding-left:6px}
   /* A notice and the count behind a sign-in stand one over the other: side by

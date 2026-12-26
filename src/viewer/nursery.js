@@ -235,6 +235,7 @@ function hidePointsNow() {
 function closeBed({ then = null } = {}) {
   if (!bedOpen) { then?.(); return; }
   if (bedFx?.dir < 0) { if (then) bedFx.then = then; return; }
+  endPlotTurn();
   setHotSection(null);
   clearRouteHover();
   focusSec = null;
@@ -274,6 +275,7 @@ function landBed(then) {
 // tree's buttons and trail itself (a live snapshot, live.js)
 function dropBed({ cam: back = false, quiet = false } = {}) {
   if (!bedOpen) return;
+  endPlotTurn();
   const was = back ? bedBackCam() : null, lens0 = bedOpen.lens0;
   bedOpen = null;
   bedFx = null;
@@ -353,7 +355,7 @@ function bedHit(sx, sy) {
     ctx.restore();
     return hit ? bedOpen.key : null;
   }
-  // At Christmas a plot is its present (festive.js), also where it stands before the trunk
+  // In season a plot is its present, or its ingots (festive.js), also where it stands before the trunk
   if (festive) return giftAt(model, w);
   if (trunkHit(sx, sy)) return null;
   const r = Math.hypot(w.x, w.y / ISO), a = Math.atan2(w.x, -w.y / ISO) + bedA;
@@ -422,7 +424,7 @@ function positionStones() {
     b.classList.toggle("hot", b.dataset.key === hot);
     let at = null;
     for (const ring of m.bed.rings) for (const st of ring.stones) if (st.key === b.dataset.key) at = bedAt((st.a0 + st.a1) / 2, (ring.r0 + ring.r1) / 2);
-    // At Christmas on its present
+    // In season on its present
     const gift = festive ? giftsOf(m).find((o) => o.key === b.dataset.key) : null;
     if (gift) at = { x: gift.at.x, y: gift.at.y + giftTall(gift) / 2 };
     if (!at) continue;
@@ -591,11 +593,13 @@ function treeLayers(m) {
   const was = model;
   model = m;
   try { for (const n of m.branches) crownOf(n); } finally { model = was; }
-  const part = (keep) => ({ ...m, branches: m.branches.filter(keep), segments: m.segments.filter((s) => keep(s.node ?? s.owner)), ground: m.ground.filter(keep), crownMerge: null, layers: null });
+  const part = (keep) => ({ ...m, branches: m.branches.filter(keep), segments: m.segments.filter((s) => keep(s.node ?? s.owner)), ground: m.ground.filter(keep), crownMerge: null, stillArts: null, layers: null });
   const wooded = (t) => { t.allWood = new Path2D(); for (const n of t.branches) if (n.secPath) t.allWood.addPath(n.secPath); return t; };
-  const opened = up.size ? wooded({ ...part((n) => up.has(n)), fir: null }) : null;
+  // Of the season they were grown in, which a move changes halfway
+  const dress = growing[0] ? { fir: growing[0].lie.tree.fir, plum: growing[0].lie.tree.plum } : null;
+  const opened = up.size ? wooded({ ...part((n) => up.has(n)), ...dress }) : null;
   // Each young tree alone too, to push up out of the ground at its own foot
-  const each = new Map(growing.map((f) => { const own = new Set(offUnder(f)); return [f, wooded({ ...part((n) => own.has(n)), fir: null })]; }));
+  const each = new Map(growing.map((f) => { const own = new Set(offUnder(f)); return [f, wooded({ ...part((n) => own.has(n)), ...dress })]; }));
   return (m.layers = { key, main: part((n) => !rest.has(n) && !up.has(n)), up: opened, each, back, front, growing });
 }
 // The tree without what lies on the ground or stands by the trunk: its
@@ -611,7 +615,7 @@ function standingTree(m) {
     model = m;
     try { for (const n of m.branches) crownOf(n); } finally { model = was; }
     const keep = (n) => !groundRootOf(n, m.info);
-    part = { ...m, branches: m.branches.filter(keep), segments: m.segments.filter((s) => keep(s.node ?? s.owner)), ground: [], crownMerge: null, layers: null, standing: null };
+    part = { ...m, branches: m.branches.filter(keep), segments: m.segments.filter((s) => keep(s.node ?? s.owner)), ground: [], crownMerge: null, stillArts: null, layers: null, standing: null };
     part.allWood = new Path2D();
     for (const n of part.branches) if (n.secPath) part.allWood.addPath(n.secPath);
   }
@@ -626,9 +630,10 @@ function drawSprouts(fs, now, a = 1) {
   const fr = front(now), px = 1 / cam.k, was = ctx.globalAlpha;
   // Give the short saplings time to emerge while the main tree is growing.
   const growth = GROW_MS ? clamp((now - growStart - SPROUT_DELAY_MS) / SPROUT_GROW_MS, 0, 1) : 1;
+  if (model.season) { ctx.globalAlpha = was * a; drawTurningPlots(fs, now, px); ctx.globalAlpha = was; return; }
   for (const f of fs) {
     ctx.globalAlpha = was * a * (f.fade ?? 1);
-    // At Christmas it is a present (festive.js), which stands on no mound
+    // In season it is a present (festive.js), which stands on no mound
     if (!festive) drawSaplingFoot(f, growth, px);
   }
   for (const f of fs) {
@@ -639,7 +644,7 @@ function drawSprouts(fs, now, a = 1) {
     ctx.globalAlpha = was * a * (f.fade ?? 1);
     if (!festive) drawSprout(f, growth, px, now);
   }
-  // At Christmas each plot's seedlings are one present (festive.js), drawn
+  // In season each plot's seedlings are one present (festive.js), drawn
   // with the one of them nearest the front
   if (festive) for (const gift of giftsOf(model)) if (fs.includes(gift.lead)) {
     ctx.globalAlpha = was * a * (gift.lead.fade ?? 1);
@@ -685,7 +690,15 @@ function drawTreeLayers(now, m, inGarden) {
     }
     try {
       if (inGarden && open) drawGardenBack(now, false);
-      if (L.main === m) drawTree(now, { ground: ground && !open, roots: ground });
+      // The tree it is turning from, under it (season-move.js)
+      const turning = () => {
+        for (const [t, growth] of [[m.twin, m.twin?.foliage], [m.leaving?.tree, m.leaving?.foliage]]) if (t) try { model = treeLayers(t).main; drawTree(now, { ...rest, growth }); } finally { model = m; }
+      };
+      if (L.main === m && m.foliage) {
+        drawTree(now, { ground, roots: ground, wood: false, marks: false });
+        turning();
+        drawTree(now, { ...rest, marks: true, growth: m.foliage });
+      } else if (L.main === m) drawTree(now, { ground: ground && !open, roots: ground });
       else {
         drawTree(now, { ground: ground && !open, roots: ground, omitPlot: open, wood: false, marks: false });
         drawSprouts(L.back, now);
@@ -695,8 +708,9 @@ function drawTreeLayers(now, m, inGarden) {
         // It shrinks into a small tree, then is pulled under
         const sh = open ? burrowShape(b.t) : { k: 1, g: 1, down: 0 }, mouth = hole * (0.45 + 0.55 * sh.k);
         if (open) drawBurrowHole(foot, mouth, sh.down, false, 1 / cam.k);
+        turning();
         model = L.main;
-        if (sh.down < 1) sunk(foot, sh.down * tall * sh.k * 1.06, () => drawTree(now, { ...rest, quiet: !!open, growth: sh.g < 1 ? grownTo(L.main, sh.g) : null }), open ? tremble(b.t, hole) : 0, sh.k);
+        if (sh.down < 1) sunk(foot, sh.down * tall * sh.k * 1.06, () => drawTree(now, { ...rest, quiet: !!open, growth: sh.g < 1 ? grownTo(L.main, sh.g) : m.foliage ?? null }), open ? tremble(b.t, hole) : 0, sh.k);
         model = m;
         if (open) {
           drawBurrowHole(foot, mouth, sh.down, true, 1 / cam.k);
@@ -731,7 +745,7 @@ function drawTreeLayers(now, m, inGarden) {
   // Back to front, so the nearer stand over the farther
   const plants = [...L.growing].sort((a, b) => b.lie.foot.y - a.lie.foot.y);
   const rises = plants.map((f, i) => ({ f, w: riseWindow(i, plants.length) })).map((o) => ({ ...o, ...burrowAt(p, o.w, true) }));
-  // At Christmas their present, unwrapped where it stands (festive.js)
+  // In season their present, unwrapped where it stands (festive.js)
   const gift = festive ? giftsOf(m).find((o) => plants.includes(o.lead)) : null;
   if (gift) drawPresent(gift, 1, px, now, seed.down);
   else if (seed.down < 1) for (const f of plants) {
@@ -751,7 +765,8 @@ function drawTreeLayers(now, m, inGarden) {
     drawBurrowHole(F, h * 0.24, seed.down, true, px);
     drawSoilSpray(F, h * 0.5, seed.age, `burrow:seed:${f.page.path}`, 12, BURROW.seed[1] - BURROW.seed[0], px);
   }
-  if (rises.length && rises.every((o) => o.t >= 1)) {
+  if (plotTurn && rises.every((o) => o.t >= 1)) drawPlotTurn(now, () => drawTree(now, { ...rest, marks: true }));
+  else if (rises.length && rises.every((o) => o.t >= 1)) {
     try {
       model = L.up;
       drawTree(now, { ...rest, marks: !bedFx, quiet: !!bedFx });

@@ -15,6 +15,7 @@ test("what a policy lets, and to whom", async () => {
   assert.deepEqual(await policy("for select to authenticated using (auth.uid() = owner_id)"), { what: "who can read", value: "signed-in people: their own" });
   assert.deepEqual(await policy("for insert to anon with check (true)"), { what: "who can add", value: "visitors: all of them" });
   assert.deepEqual(await policy("for update using (owner_id = auth.uid())"), { what: "who can change", value: "everyone: their own" }, "either way round, no role");
+  assert.deepEqual(await policy("for select to anon, authenticated using (true)"), { what: "who can read", value: "everyone: all of them" }, "visitors and signed-in people are everyone there is");
   assert.deepEqual(await policy("for delete to public using (false)"), { what: "who can delete", value: "everyone: nobody" });
   assert.deepEqual(await policy("for all to authenticated using (public.has_role(auth.uid(), 'admin'))"), { what: "who can read and change", value: "signed-in people: admins" });
   assert.deepEqual(await policy("to authenticated using (has_role(auth.uid(), 'moderator'::app_role))"), { what: "who can read and change", value: "signed-in people: moderators" }, "no command is all");
@@ -38,7 +39,7 @@ test("nothing is guessed", async () => {
   assert.deepEqual(await policy("for select to authenticated using (archived = false and live = true)"), { what: "who can read", value: null }, "and, of nobody's own");
   assert.deepEqual(await policy("for select to authenticated using (team_id in (select team_id from members where user_id = auth.uid()))"), { what: "who can read", value: null }, "a sub-select");
   assert.deepEqual(await policy("for select to service_role using (true)"), { what: "who can read", value: null }, "another role");
-  assert.deepEqual(await policy("for select to anon, authenticated using (true)"), { what: "who can read", value: null }, "two roles");
+  assert.deepEqual(await policy("for select to authenticated, service_role using (true)"), { what: "who can read", value: null }, "two roles, one with no words");
   assert.deepEqual(await policy("for update to authenticated using (auth.uid() = owner_id) with check (true)"), { what: "who can change", value: null }, "two conditions that differ");
   assert.deepEqual(await policy("for select using (is_member(auth.uid()))"), { what: "who can read", value: null }, "another function");
 });
