@@ -174,7 +174,7 @@ function settleGround(info, R, limbs, crown) {
   const fallen = units.filter((u) => !u.young).sort((a, b) => a.f.lie.at.pos.y - b.f.lie.at.pos.y || a.f.page.path.localeCompare(b.f.page.path));
   const young = units.filter((u) => u.young).sort((a, b) => a.f.page.path.localeCompare(b.f.page.path));
   // How far out the bed may reach: under the crown's spread
-  const spread = Math.max(R.r * 5, ...room.pts.filter((p) => !p.trunk).map((p) => Math.abs(p.x))) * 0.8;
+  const spread = Math.max(R.r * 5, ...room.pts.filter((p) => !p.trunk).map((p) => Math.abs(p.x) / (R.wider ?? 1))) * 0.8;
   const sized = (u, c) => {
     const S = u.S, k = (u.k = u.k0 * c), b = S.bounds;
     u.rel = { x0: b.minX * k, x1: b.maxX * k, y0: 0, y1: b.maxY * k };

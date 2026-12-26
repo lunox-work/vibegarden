@@ -48,7 +48,7 @@ const PALETTE = {
   // Its red pockets, and gold: their edge and the ingots (new-year.js). The
   // red is truer than a broken page's terracotta, and nothing else has it
   pocket: ["#cf2230", "#d63340"], pocketLit: ["#e23c45", "#e54e57"], pocketShade: ["#a31523", "#a71f2d"],
-  ingot: ["#dcb04a", "#d3a94c"], ingotLit: ["#f6dd92", "#efd58a"], ingotGlint: ["#fff6d6", "#fdf0c8"], ingotShade: ["#9a7022", "#866222"], ingotEdge: ["#7d5716", "#5c4212"],
+  ingot: ["#d0a243", "#c89d45"], ingotLit: ["#ebca74", "#e2c16e"], ingotGlint: ["#fff6d6", "#fdf0c8"], ingotShade: ["#7f5a1a", "#6e4f18"], ingotEdge: ["#7d5716", "#5c4212"],
   // The outline of a leaf still to come, and the wash inside it
   leafLine: ["#4f7442", "#b4d494"], leafWash: ["#6e9152", "#8fb877"],
   pendingFill: ["rgba(225,230,208,.78)", "rgba(120,138,122,.3)"],

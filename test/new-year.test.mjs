@@ -127,13 +127,18 @@ test("pockets are red, ingots gold and leaves blossom, with nothing of them on t
   assert.deepEqual(errors, []);
 });
 
-test("every ingot stands clear of the others, in the same place each time", async (t) => {
+test("an ingot is larger the more pages it has, and stands clear of the others, in the same place each time", async (t) => {
   const { page, errors } = await gardenOn(t, "2027-02-06", { file: "plots.html" });
-  const spots = async () => { await page.waitForFunction(() => vibegardenTest.model.gifts?.length); return page.evaluate(() => vibegardenTest.model.gifts.map((g) => ({ key: g.key, unit: g.unit, x: g.at.x, y: g.at.y }))); };
+  const spots = async () => { await page.waitForFunction(() => vibegardenTest.model.gifts?.length); return page.evaluate(() => vibegardenTest.model.gifts.map((g) => ({ key: g.key, pages: g.fs.length, wide: g.wide / g.unit, x: g.at.x / g.unit, y: g.at.y / g.unit }))); };
   const at = await spots();
   assert.ok(at.length > 1);
-  // In a present's own measures: as far apart as an ingot is long, or two thirds of that one behind the other
-  for (const [i, a] of at.entries()) for (const b of at.slice(i + 1)) assert.ok(Math.hypot((a.x - b.x) / 3.2, (a.y - b.y) / 2.3) > a.unit * 0.95, `${a.key} and ${b.key}`);
+  for (const [i, a] of at.entries()) for (const b of at.slice(i + 1)) {
+    const wide = (a.wide + b.wide) / 2;
+    assert.ok(Math.hypot((a.x - b.x) / wide, (a.y - b.y) / (wide * 0.7)) > 0.92, `${a.key} and ${b.key} apart`);
+    assert.ok((a.pages - b.pages) * (a.wide - b.wide) >= 0, `${a.key} and ${b.key} by their pages`);
+  }
+  // One page's is about as wide as its present: 1.6 of the same measure
+  assert.ok(at.filter((g) => g.pages === 1).every((g) => g.wide < 2) && at.some((g) => g.pages > 1 && g.wide > 2), JSON.stringify(at));
   await page.reload();
   assert.deepEqual(await spots(), at);
   assert.deepEqual(errors, []);

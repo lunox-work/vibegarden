@@ -31,6 +31,7 @@ function layPlum(R, crown, k, place) {
   const T = R.pos.y, O = { ...R.pos };
   if (place) {
     R.pos.x = T * PLUM_TRUNK;
+    let was = 1, now = 1;
     (function sweep(n, by) {
       for (const c of n.kids) {
         const u = (c.pos.x - O.x) / crown, v = (c.pos.y - O.y) / crown;
@@ -39,11 +40,14 @@ function layPlum(R, crown, k, place) {
         c.was = { ...c.pos };
         if (to) c.pos = { x: c.pos.x + to.x, y: c.pos.y + to.y };
         else c.pos = { x: R.pos.x + crown * (u * PLUM_WIDE + v * PLUM_LEAN + Math.max(0, u) * PLUM_REACH), y: Math.max(O.y + crown * (v * PLUM_LOW - Math.max(0, u) * PLUM_DIP - u * u * PLUM_BOW), T * 0.8) };
+        if (!to) { was = Math.max(was, Math.abs(c.was.x)); now = Math.max(now, Math.abs(c.pos.x)); }
         sweep(c, to);
         delete c.was;
       }
     })(Object.assign(R, { was: O }), null);
     delete R.was;
+    // How much wider it stands: its bed is no larger for it (settleGround, ground.js)
+    R.wider = Math.max(1, now / was);
   }
   const bent = (p, x, y) => ({ x: lerp(p.x, x * T, k), y: lerp(p.y, y * T, k) });
   // Straight out of the ground, so its foot sits level, then over and back
