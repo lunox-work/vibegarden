@@ -1301,6 +1301,9 @@ export function changesBetween(before, after, { pixels = null, areas = [] } = {}
     const WRAPS = /^now on \d+ lines?, was on \d+$/, ROOM = /^(?:more|less) space (?:above|beside)$/, SIZED = /^(?:larger|smaller), [\d.]+ → [\d.]+ px (wide|high)$/;
     // Traces of something else: a shape cut otherwise, words a hair off, a page as long as what is in it, all of it further down
     const TRACE = /^(?:(?:shape (?:added|removed)|drawn otherwise|background colour changed|painted shape [^:]*)(?:, \d+ × \d+ px)?|words (?:drawn otherwise|break into lines otherwise|in it moved .*)|part of it (?:now|no longer) shows)$/, PUSHED = /^(?:what is in it moved \d+ px \w+|moved \d+ px (?:up|down))$/, LONGER = /^(?:taller|shorter), /;
+    // In the same part as it: beside it on either side, or right before it
+    const next = (parent, x, y) => !!parent && parent.children.includes(x) && (beside(x.b, y.b) || parent.children.indexOf(y) - parent.children.indexOf(x) === 1);
+    const by = (x, line) => (x.how !== "added" && next(up(A, line.was), x.was ?? x.part, line.was)) || (x.how !== "removed" && next(up(B, line.now), x.now ?? x.part, line.now));
     const within = (part, round) => part.at > round.at && part.at < round.at + round.size;
     const only = (line, test) => line.said?.length > 0 && !line.words && !line.text && line.said.every((one) => test.test(one));
     const weak = ({ container, line }, others) => {
@@ -1308,9 +1311,10 @@ export function changesBetween(before, after, { pixels = null, areas = [] } = {}
       const plain = others.filter((x) => !only(x.line, TRACE) && !only(x.line, PUSHED) && !(x.line.part === x.container && only(x.line, LONGER))), related = plain.some((x) => x.container === container || within(x.container, container) || within(container, x.container));
       if (only(line, TRACE)) { const [, w, h] = /(\d+) × (\d+) px$/.exec(line.said.at(-1)) ?? [0, 0, 0]; return (plain.length > 0 && w * h < PATCH) || (container.p >= 0 && related); }
       if (line.part === container && only(line, LONGER)) return related || others.some((x) => only(x.line, PUSHED));
-      if (only(line, PUSHED)) return line.part === container ? plain.length > 0 : related;
+      // One thing as far down or up as something that came or went is high
+      if (only(line, PUSHED)) { const [, far, way] = /moved (\d+) px (\w+)/.exec(line.said[0]), by = Number(far); return line.part === container ? plain.length > 0 : plain.some((x) => x.line.how === (way === "up" ? "removed" : "added") && by - x.line.part.b[3] >= -1 && by - x.line.part.b[3] <= 40); }
       if (!line.now || !line.was) return false;
-      if (only(line, ROOM)) return !others.some((x) => x.line.said?.join() === line.said.join()) && others.some((x) => x.container === container && (["added", "removed", "moved"].includes(x.line.how) || x.line.said?.some((one) => /^moved /.test(one))));
+      if (only(line, ROOM)) return !others.some((x) => x.line.said?.join() === line.said.join()) && others.some((x) => by(x.line, line) && (["added", "removed", "moved"].includes(x.line.how) || x.line.said?.some((one) => /^moved /.test(one))));
       if (line.now.k !== "picture" || line.now.n || !only(line, SIZED)) return false;
       // As its container is: by as much, or by the same share of it
       const n = SIZED.exec(line.said[0])[1] === "wide" ? 2 : 3, box = up(B, line.now), was = box?.with;
@@ -1437,13 +1441,15 @@ function linesOf(container, all) {
   // A label and its list, words and their icon or their box, that came or went
   // side by side, are one thing
   const joined = (list) => {
-    const whole = ({ rows }) => { const [{ how, part }] = rows; return ["added", "removed"].includes(how) && part.p >= 0 && rows.every((row) => row.how === how && !row.boxes && !row.frame && row.part.p === part.p) ? { how, p: part.p, at: Math.min(...rows.map((row) => row.part.at)), end: Math.max(...rows.map((row) => row.part.at + row.part.size)), size: rows.reduce((n, row) => n + row.part.size, 0) } : null; };
+    const whole = ({ rows }) => { const [{ how, part }] = rows; return ["added", "removed"].includes(how) && part.p >= 0 && rows.every((row) => row.how === how && !row.boxes && !row.frame && !row.part.owner && row.part.p === part.p) ? { how, p: part.p, at: Math.min(...rows.map((row) => row.part.at)), end: Math.max(...rows.map((row) => row.part.at + row.part.size)), size: rows.reduce((n, row) => n + row.part.size, 0) } : null; };
     const kinds = (line, ...its) => (line.more ? line.rows.slice(0, 1) : line.rows).every((row) => its.includes(row.part.k)), named = (line) => /“/.test(line.text), out = [...list];
     for (let again = true; again;) { again = false; for (const first of [...out]) for (const second of [...out]) {
       const [a, b] = [first, second].map((line) => out.includes(line) && whole(line));
       if (first === second || !a || !b || b.how !== a.how || b.p !== a.p || !named(first) || second.more || Math.max(a.end, b.end) - Math.min(a.at, b.at) !== a.size + b.size) continue;
       const unnamed = !named(second) && kinds(second, "picture", "box"), under = a.at < b.at && (kinds(first, "text", "heading") ? kinds(second, "item") || (kinds(first, "heading") && kinds(second, "text")) : false);
-      if (!unnamed && !under) continue;
+      // Or a few of other kinds, one after another: a name, an e-mail and a button
+      const few = a.at < b.at && first.rows.length + second.rows.length <= 4 && !kinds(second, "row", "table", "form", "section", "article") && !kinds(first, "row", "table", "form", "section", "article");
+      if (!unnamed && !under && !few) continue;
       const what = second.text.replace(new RegExp(` ${a.how}$`), ""), said = /^[\d“]/.test(what) ? what : `${unnamed ? (/^[AEIOU]/.test(what) ? "an " : "a ") : ""}${what[0].toLowerCase()}${what.slice(1)}`;
       const more = [...(first.more ?? []), said], text = first.more ? first.plain : first.text;
       out[out.indexOf(first)] = { text: `${text}, with ${more.slice(0, -1).join(", ")}${more.length > 1 ? " and " : ""}${more.at(-1)}`, plain: text, rows: [...first.rows, ...second.rows], more };

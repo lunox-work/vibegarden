@@ -790,3 +790,16 @@ test("a change of its own is said beside others, however the page grew for them"
   assert.ok(lines.some((line) => /Title “Orders”: larger|Title larger/.test(line)) && lines.some((line) => /“Nothing late”.*(?:more space above|moved)/.test(line)), lines.join("\n"));
   assert.ok(!lines.some((line) => /Taller|What is in it/.test(line)), lines.join("\n"));
 });
+
+test("other room over one thing is said, with something else gone elsewhere on the page", () => {
+  const site = (gap, all) => page(["heading", [0, 0, 400, 40], { x: "Apps" }], ["text", [0, 50 + gap, 400, 20], { x: "All that can be connected" }], ["list", [0, 100 + gap, 900, 100], {}, ["Mail", "Chat", "Docs"].slice(0, all ? 3 : 2).map((x, i) => ["item", [i * 300, 100 + gap, 280, 100], { g: "white", b: [1, 1, 1, 1], bc: "grey" }, [["heading", [i * 300 + 10, 110 + gap, 200, 30], { x }]]])]);
+  const lines = between(site(0, true), site(40, false));
+  assert.ok(lines.some((line) => /“All that can be connected”: more space above/.test(line)) && lines.some((line) => /“Docs” removed/.test(line)) && lines.length === 2, lines.join("\n"));
+});
+
+test("a few things of other kinds that stood together and went together are one line, a tab's own line not", () => {
+  const bills = (days) => form(...days.flatMap((x, i) => [["text", [20, 60 + i * 40, 120, 20], { x }], ["button", [260, 56 + i * 40, 100, 28], { x: `Download ${i + 1}` }]]));
+  assert.deepEqual(between(bills(["1 May", "1 June", "1 July"]), bills(["1 May", "1 June"])), ["Sign up: “1 July” removed, with button “Download 3”"]);
+  const tabs = (more) => form(["button", [20, 60, 80, 40], { x: "Latest" }], ...(more ? [["box", [20, 98, 80, 2], { g: "blue" }], ["button", [110, 60, 80, 40], { x: "Popular" }]] : []));
+  assert.deepEqual(between(tabs(false), tabs(true)).sort(), ["Sign up: Button “Latest”: line added", "Sign up: Button “Popular” added"]);
+});
