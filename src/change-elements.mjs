@@ -11,7 +11,9 @@
 // page itself, each { k: kind, p: parent, b: [x, y, w, h], s: style, x?: its
 // words, n?: its label, id?, i?: a picture's address, l?: a field's <label>,
 // t?: words in its line with a style of their own, e?: what ::before and
-// ::after draw in it }. A style's m, where it has any, is what is rarer
+// ::after draw in it, c?: the column of a table it is in, w?: its whole size
+// where the box it scrolls in cuts it, v?: not seen, 1 under something, 2
+// scrolled out of the box it is in }. A style's m, where it has any, is what is rarer
 export function partsIn({ width, tallest }) {
   const LAND = { HEADER: "header", NAV: "nav", FOOTER: "footer", MAIN: "main", ASIDE: "aside", SECTION: "section", ARTICLE: "article", FORM: "form", DIALOG: "dialog", LI: "item", TABLE: "table", TR: "row" };
   const ROLE = { banner: "header", navigation: "nav", contentinfo: "footer", main: "main", complementary: "aside", region: "section", form: "form", search: "form", dialog: "dialog", alertdialog: "dialog", listitem: "item", table: "table", row: "row", button: "button", tab: "button", switch: "field", checkbox: "field", radio: "field", combobox: "field", textbox: "field", searchbox: "field", slider: "field", link: "link", heading: "heading", img: "picture" };
@@ -117,6 +119,13 @@ export function partsIn({ width, tallest }) {
     // An id a library numbered is another on the next page
     return given || (el.id && !/[:«»]|\d{2}|^(?:_r_|radix|headlessui|mui|react-)/.test(el.id) ? `#${el.id}` : "");
   };
+  // Words for a screen reader alone are no words of a control, but its name
+  const spoken = (el) => [...el.querySelectorAll("*")].filter((one) => { if (!one.textContent.trim() || one.closest("svg")) return false; const { width, height } = one.getBoundingClientRect(); return width <= 1 && height <= 1 && getComputedStyle(one).position === "absolute"; });
+  function shownIn(el, aside) {
+    if (!aside.length) return squash(el.innerText);
+    const read = (node) => (node.nodeType === 3 ? node.textContent : node.nodeType !== 1 || aside.includes(node) || getComputedStyle(node).display === "none" ? "" : [...node.childNodes].map(read).join(getComputedStyle(node).display === "inline" ? "" : " "));
+    return squash(read(el));
+  }
   const labelOf = (el) => squash(el.getAttribute("aria-label") || el.getAttribute("alt") || el.getAttribute("title")
     || (el.getAttribute("aria-labelledby") ?? "").split(/\s+/).map((id) => (id && document.getElementById(id)?.textContent) || "").join(" ")).slice(0, 80);
 
@@ -146,7 +155,8 @@ export function partsIn({ width, tallest }) {
     return hidden > 0;
   }
 
-  // clip: what of the page can be seen here. line: inside words already taken
+  // clip: what of the page can be seen here, its corners, and whether a box
+  // that scrolls cuts it. line: inside words already taken
   function take(el, parent, clip, line) {
     const tag = el.tagName.toUpperCase();
     if (SKIP.has(tag)) return;
@@ -159,15 +169,20 @@ export function partsIn({ width, tallest }) {
     // A line of a pixel is seen where it is long; a pixel by a pixel is words for a screen reader
     const across = x1 - x0, down = y1 - y0, seen = !contents && ((across > 1 && down > 1) || (Math.max(across, down) >= 8 && Math.min(across, down) >= 0.5 && looks(css))) && css.visibility !== "hidden" && !/^rect\(0px,? 0px,? 0px,? 0px\)$/.test(css.clip);
     const cuts = !contents && el !== document.body && (css.overflowX !== "visible" || css.overflowY !== "visible");
-    if (cuts && !seen && css.visibility !== "hidden") return;
-    const within = cuts ? [x0, y0, x1, y1, Math.min(/%/.test(css.borderTopLeftRadius) ? Infinity : parseFloat(css.borderTopLeftRadius) || 0, Math.min(rect.width, rect.height) * (/%/.test(css.borderTopLeftRadius) ? Math.min(50, parseFloat(css.borderTopLeftRadius)) / 100 : 0.5))] : clip;
+    // Out of what can be seen of a box that scrolls: there all the same
+    const off = !seen && !contents && !!clip[5] && Math.min(rect.width, rect.height) >= 0.5 && Math.max(rect.width, rect.height) > 1 && css.visibility !== "hidden" && (across <= 1 || down <= 1) && outside < 300;
+    if (cuts && !seen && !off && css.visibility !== "hidden") return;
+    const scrolls = cuts && ((/auto|scroll/.test(css.overflowX) && el.scrollWidth > el.clientWidth + 1) || (/auto|scroll/.test(css.overflowY) && el.scrollHeight > el.clientHeight + 1));
+    const within = off ? clip : cuts ? [x0, y0, x1, y1, Math.min(/%/.test(css.borderTopLeftRadius) ? Infinity : parseFloat(css.borderTopLeftRadius) || 0, Math.min(rect.width, rect.height) * (/%/.test(css.borderTopLeftRadius) ? Math.min(50, parseFloat(css.borderTopLeftRadius)) / 100 : 0.5)), scrolls || clip[5]] : clip;
     const given = ROLE[el.getAttribute("role")];
     const text = line ? "" : wordsOf(el);
-    let kind = null, words = "", whole = false;
+    let kind = null, words = "", whole = false, aside = "";
     if (PICTURE.has(tag) && tag !== "PICTURE") { kind = "picture"; whole = true; }
     else if (FIELD.has(tag) && !/^(?:submit|button|reset|hidden)$/.test(el.type)) {
       kind = "field"; whole = true;
       words = tag === "SELECT" ? squash(el.selectedOptions[0]?.textContent) : /^(?:checkbox|radio|range|file|color|password)$/.test(el.type) ? "" : squash(el.value || el.placeholder);
+    // A box to tick or a list to choose from, made of a button
+    } else if (tag === "BUTTON" && given === "field") { kind = "field"; whole = true; words = /^(?:switch|checkbox|radio)$/.test(el.getAttribute("role")) ? "" : squash(el.innerText);
     } else if (tag === "BUTTON" || tag === "SUMMARY" || tag === "INPUT" || given === "button") kind = "button";
     else if ((tag === "A" && el.hasAttribute("href")) || given === "link") kind = "link";
     else if (/^H[1-6]$/.test(tag) || given === "heading") kind = "heading";
@@ -175,7 +190,8 @@ export function partsIn({ width, tallest }) {
     if (["button", "link", "heading"].includes(kind)) {
       // One round a whole card is a box with things in it
       if (kind !== "heading" && el.querySelector("h1,h2,h3,h4,h5,h6,p,li,input,table")) kind = "box";
-      else words = tag === "INPUT" ? squash(el.value) : squash(el.innerText);
+      else if (tag === "INPUT") words = squash(el.value);
+      else { const its = spoken(el); words = shownIn(el, its); if (!words) aside = squash(its.map((one) => one.textContent).join(" ")).slice(0, 80); }
     } else if (text && !words) words = text;
     const held = ["button", "link", "heading"].includes(kind);
     if (!kind && text) kind = "text";
@@ -186,10 +202,13 @@ export function partsIn({ width, tallest }) {
     // One that something lies over is kept, and marked: it isn't gone. A
     // field is left: its look is often a shape drawn over it
     const hidden = seen && ["button", "link", "heading", "text", "picture"].includes(kind) && covered(el, x0, y0, x1, y1);
-    if (kind && seen) {
+    if (kind && (seen || off)) {
       at = parts.length;
-      const label = labelOf(el), id = idOf(el), part = { k: kind, p: parent, b: [x0, y0, x1 - x0, y1 - y0].map((n) => Math.round(n * 10) / 10), s: styleOf(css, [rect.width, rect.height], kind === "picture" && clip[4] && x0 - clip[0] < 1 && y0 - clip[1] < 1 && clip[2] - x1 < 1 && clip[3] - y1 < 1 ? clip[4] : 0, kind === "field" && words && !el.value && el.placeholder ? getComputedStyle(el, "::placeholder").color : undefined) };
+      const label = labelOf(el) || aside, id = idOf(el), part = { k: kind, p: parent, b: (off ? [rect.left + scrollX, rect.top + scrollY, rect.width, rect.height] : [x0, y0, x1 - x0, y1 - y0]).map((n) => Math.round(n * 10) / 10), s: styleOf(css, [rect.width, rect.height], kind === "picture" && clip[4] && x0 - clip[0] < 1 && y0 - clip[1] < 1 && clip[2] - x1 < 1 && clip[3] - y1 < 1 ? clip[4] : 0, kind === "field" && words && !el.value && el.placeholder ? getComputedStyle(el, "::placeholder").color : undefined) };
       if (hidden) part.v = 1;
+      if (off) { part.v = 2; outside++; } else if (clip[5] && (rect.width - across > 1 || rect.height - down > 1)) part.w = [rect.width, rect.height].map(px);
+      const cell = parts[parent].k === "row" && el.closest("td,th");
+      if (cell) part.c = cell.cellIndex;
       if (words) part.x = words;
       if (label && label !== words) part.n = label;
       else if (!label && !words && /^(?:switch|checkbox|radio)$/.test(el.getAttribute("role") ?? "")) { const near = besideIt(el); if (near) part.n = near; }
@@ -215,7 +234,7 @@ export function partsIn({ width, tallest }) {
       if (words && !whole) { const runs = runsOf(el, css); if (runs.length) part.t = runs; }
       parts.push(part);
     }
-    if (whole || hidden) return;
+    if (whole || hidden || (off && kind)) return;
     const round = veil, fades = !(kind && seen) && (Number(css.opacity) < 1 || css.filter !== "none");
     if (fades) veil = { o: veil.o * Number(css.opacity), filter: [veil.filter, css.filter].filter((v) => v && v !== "none").join(" ") };
     // Of an element that is no part, it is drawn in the part round it
@@ -227,6 +246,7 @@ export function partsIn({ width, tallest }) {
     // A box with nothing left in it that shows, under another
     if (at !== parent && !parts[at].v && kind !== "field" && parts.slice(at + 1).every((part) => part.v) && covered(el, x0, y0, x1, y1)) parts[at].v = 1;
   }
+  let outside = 0;
   const page = document.documentElement, body = document.body;
   parts.push({ k: "page", p: -1, b: [0, 0, width, Math.min(tallest, page.scrollHeight)], s: 0 });
   // The page is as its body, or where that has no colour, as what is behind it

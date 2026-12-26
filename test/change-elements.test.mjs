@@ -130,7 +130,7 @@ test("one cause is one line, and what is put round or beside something says so",
   const form = (more) => `<form>${["Name", ...more, "Email"].map((x) => `<div style="margin:8px"><div>${x}</div><input style="padding:8px"></div>`).join("")}</form>`;
   add(await said(form([]), form(["Company"])), ["Form: Field “Company” added"]);
   const alerts = (on) => `<div class="card"><h2>Alerts</h2><div style="display:flex;justify-content:space-between"><span>Push</span><button class="sw" role="switch" aria-checked="${on}" style="background:${on ? "#111" : "#ccc"}"></button></div></div>`;
-  add(await said(alerts(false), alerts(true)), ["Alerts: Button: now on"]);
+  add(await said(alerts(false), alerts(true)), ["Alerts: Field: now on"]);
   const list = (css) => `<h2>Why</h2><ul style="${css}"><li>Fast answers</li><li>Clear prices</li></ul>`;
   add(await said(list("list-style:none"), list("")), ["Page: Item “Fast answers” and 1 more: bullets added"]);
   assert.deepEqual(found, wanted);
@@ -172,4 +172,18 @@ test("each part that is on both pages says where it was and is, and which of the
   const page = (left, more = "") => `<main style="position:absolute;left:${left}px;top:0;width:600px"><h1>Plans</h1><p>Pay by the month</p>${more}</main>`;
   const [before, after] = [await partsOf(page(100)), await partsOf(page(300, "<button>Buy</button>"))], moves = movesBetween(before, after);
   assert.deepEqual(moves.map(({ from, to, p }) => [to[0] - from[0], p]), [[200, -1], [200, 0], [200, 0]], "the button, on one alone, isn't there");
+});
+
+test("a cell's column, what a scrolling box cuts or hides, and what a control is for a person", async () => {
+  const { parts } = await partsOf(`<div style="width:300px;overflow-x:auto"><table style="width:600px;border-spacing:0"><tr><th style="width:200px">Name</th><th style="width:150px">Role</th><th style="width:250px">City</th></tr><tr><td>Ann</td><td><button>Admin</button></td><td><button>Oslo</button></td></tr></table></div>
+    <button><svg width="16" height="16"><rect width="16" height="16"/></svg><span class="sr">Open menu</span></button>
+    <button role="checkbox" aria-checked="false" style="width:16px;height:16px" aria-label="Keep me in"></button>
+    <div style="height:0;overflow:hidden"><p>Folded away</p></div>`);
+  const of = (words) => parts.find((x) => x.x === words || x.n === words);
+  assert.deepEqual(["Name", "Role", "Ann", "Admin", "Oslo"].map((x) => of(x)?.c), [0, 1, 0, 1, 2]);
+  assert.equal(of("Oslo").v, 2, "scrolled out, there all the same");
+  assert.equal(of("Ann").v, undefined);
+  assert.equal(of("Open menu").x, undefined, "said to a reader alone");
+  assert.equal(of("Keep me in").k, "field");
+  assert.equal(of("Folded away"), undefined, "what is folded isn't there");
 });

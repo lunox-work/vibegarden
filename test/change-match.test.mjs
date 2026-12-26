@@ -352,3 +352,62 @@ test("the same drawing set in another box isn't one gone and one come", () => {
   const lines = said(changesBetween(drawn(item(false)), drawn(item(true))));
   assert.ok(!lines.some((s) => /(?:Icon|Picture).* (?:added|removed)/.test(s)), lines.join("\n"));
 });
+
+// A table as partsIn gives one: rows with their cells' columns; a cell with no look is no part
+const grid = (heads, rows, { x = 0, y = 100, high = 40, wide = 120 } = {}) => {
+  const line = (cells, i) => ["row", [x, y + i * high, heads.length * wide, high], {}, cells.map((words, c) => ["text", [x + c * wide, y + i * high + 10, wide - 20, 20], { x: words, c }])];
+  return ["table", [x, y, heads.length * wide, (rows.length + 1) * high], {}, [line(heads, 0), ...rows.map((cells, i) => line(cells, i + 1))]];
+};
+function withCells(of) { // c is the part's own, and no style
+  for (const part of of.parts) { const { c } = of.styles[part.s]; if (typeof c === "number") { part.c = c; part.s = 0; } }
+  for (const [at, part] of of.parts.entries()) if (part.k === "row") part.cells = of.parts.filter((x) => x.p === at).length;
+  return of;
+}
+const table = (...args) => withCells(page(grid(...args)));
+const PEOPLE = [["Ann", "Admin", "Oslo"], ["Bob", "Cook", "Rome"], ["Cid", "Clerk", "Lima"], ["Dee", "Dean", "Bonn"]];
+
+test("a column of a table that came, went, moved or was renamed is one line", () => {
+  const was = table(["Name", "Role", "City"], PEOPLE);
+  assert.deepEqual(said(changesBetween(was, table(["Name", "Phone", "Role", "City"], PEOPLE.map(([n, r, c], i) => [n, `55${i}`, r, c])))), ["Table: Column “Phone” added"]);
+  assert.deepEqual(said(changesBetween(was, table(["Name", "City"], PEOPLE.map(([n, , c]) => [n, c])))), ["Table: Column “Role” removed"]);
+  assert.deepEqual(said(changesBetween(was, table(["City", "Name", "Role"], PEOPLE.map(([n, r, c]) => [c, n, r])))), ["Table: Column “City” moved left"]);
+  assert.deepEqual(said(changesBetween(was, table(["Name", "Job", "City"], PEOPLE))), ["Table: “Role” → “Job”"]);
+  // One cell of it is still that cell
+  assert.deepEqual(said(changesBetween(was, table(["Name", "Role", "City"], PEOPLE.map((row, i) => (i === 1 ? ["Bob", "Chef", "Rome"] : row))))), ["Table: “Cook” → “Chef”"]);
+});
+
+test("a table that shows other rows, or the same in another order, says that and not each cell", () => {
+  const others = [["Eve", "Pilot", "Kyiv"], ["Fay", "Nurse", "Riga"], ["Gus", "Baker", "Bern"], ["Hal", "Judge", "Doha"]];
+  const heads = ["Name", "Role", "City"], was = table(heads, PEOPLE);
+  assert.deepEqual(said(changesBetween(was, table(heads, others))), ["Table: 4 rows replaced by others"]);
+  assert.deepEqual(said(changesBetween(table(heads, [...PEOPLE, ...others]), table(heads, [...PEOPLE, ...others].reverse()))), ["Table: Rows in another order"]);
+  assert.deepEqual(said(changesBetween(was, table(heads, [...PEOPLE, others[0]]))), ["Table: Row “Eve Pilot Kyiv” added"]);
+});
+
+test("cards that gave way to others are that, and new words in the same card are new words", () => {
+  const of = (cards) => page(["section", [0, 0, 1280, 300], {}, [["heading", [20, 20, 300, 40], { x: "At a glance", z: 30 }], ...cards.map(([title, n, more], i) => ["box", [20 + i * 310, 100, 290, 120], { g: "grey" }, [["text", [40 + i * 310, 110, 200, 20], { x: title }], ["picture", [270 + i * 310, 110, 16, 16], { i: `${title}.svg` }], ["text", [40 + i * 310, 140, 200, 20], { x: n }], ["text", [40 + i * 310, 170, 200, 20], { x: more }]]])]]);
+  const was = [["Revenue", "$45", "this month"], ["Orders", "2350", "since May"], ["Refunds", "12", "last week"], ["Users", "573", "right now"]];
+  assert.deepEqual(said(changesBetween(of(was), of([["Clicks", "1248", "by Friday"], ["Bounces", "42%", "of all"], ["Session", "3m", "on average"], ["Visitors", "832", "worldwide"]]))), ["At a glance: 4 boxes replaced by others"]);
+  // Named by its first words, where its title is no heading
+  assert.deepEqual(said(changesBetween(of(was), of([...was.slice(0, 3), ["Users", "574", "right now"]]))), ["Users: “573” → “574”"]);
+});
+
+test("what follows from another change says nothing: a border under all but the last, a page's own height, the middle", () => {
+  const rows = (n) => page(...Array.from({ length: n }, (_, i) => ["item", [0, i * 50, 1280, 50], i < n - 1 ? { b: [0, 0, 1, 0], bc: "grey" } : {}, [["text", [20, i * 50 + 10, 300, 20], { x: `Row ${i} of them` }], ["text", [400, i * 50 + 10, 300, 20], { x: `More on ${i}` }]]]));
+  assert.deepEqual(said(changesBetween(rows(4), rows(5))), ["Page: Item “Row 4 of them More on 4” added"]);
+  const middle = (extra) => page(["heading", [400, 300 - extra, 400, 30], { x: "Welcome back" }], ["form", [400, 350 - extra, 400, 200 + 2 * extra], { g: "white" }, [["field", [420, 370 - extra, 360, 30], { x: "Email" }], ["field", [420, 420 - extra, 360, 30], { x: "Password" }], ...(extra ? [["button", [420, 460 - extra, 360, 30], { x: "Keep me in" }]] : [])]]);
+  const lines = said(changesBetween(middle(0), middle(14)));
+  assert.ok(lines.some((s) => /“Keep me in” added|Button added/.test(s)) && !lines.some((s) => /moved/.test(s)), lines.join("\n"));
+});
+
+test("a sidebar a little in from the page's edge is one still, and is called that", () => {
+  const side = (w) => page(["box", [8, 8, w, 784], { g: "grey" }, [["item", [16, 16, w - 16, 40], {}, [["link", [16, 16, w - 16, 40], { x: "Home" }]]], ["item", [16, 60, w - 16, 40], {}, [["link", [16, 60, w - 16, 40], { x: "Tasks" }]]]]], ["main", [w + 16, 0, 1264 - w, 800], {}, [["heading", [w + 30, 20, 300, 40], { x: "Tasks" }]]]);
+  assert.deepEqual(said(changesBetween(side(240), side(272))), ["Sidebar: Wider, 240 → 272 px"]);
+});
+
+test("what scrolled out of its box isn't gone, and what the box cuts isn't smaller", () => {
+  const list = (away) => { const of = page(["table", [0, 0, 400, 100], {}, [["row", [0, 0, 400, 50], {}, [text(10, 10, { x: "Ann" }), ["button", [380, 10, 32, 32], { x: "Edit" }]]]]]); if (away) of.parts.at(-1).v = 2; return of; };
+  assert.deepEqual(said(changesBetween(list(false), list(true))), []);
+  const cut = (w) => { const of = page(["picture", [380, 10, w, 16], {}]); of.parts.at(-1).d = "dots"; if (w < 16) of.parts.at(-1).w = [16, 16]; return of; };
+  assert.deepEqual(said(changesBetween(cut(16), cut(8))), []);
+});

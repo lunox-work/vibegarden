@@ -211,7 +211,7 @@ function seenAt(pixels, box, was, part) {
   // smoothed otherwise by the browser, which nobody changed
   if (p.n > 4 && q.n > 4 && !apart(p.back, 0, q.back, 0, 8) && Math.abs(p.strength - q.strength) <= 16 && smoothed(pixels, box, was, p, q) && overlaid(pixels, box, was, p, q, Math.min(p.strength, q.strength) / 2)) return null;
   // The same words went elsewhere as they were: what differs is the edge of what they stand in
-  if (worded && !still && part.x === part.with.x && part.s === part.with.s && !apart(p.back, 0, q.back, 0, 8) && laid(pixels, part.b, part.with.b) <= 4) return null;
+  if (worded && !still && part.x === part.with.x && part.s === part.with.s && !apart(p.back, 0, q.back, 0, 8) && laid(pixels, part.b, part.with.b) <= Math.max(4, inkOf(b, width, height, part.b).n * 0.15)) return null;
   if (worded) {
     // Its words as a whole, not only the squares that differ
     const [m, n] = ink(part.b, part.with.b), by = still && like(m, n, 0.85) && slid(pixels, part.b);
