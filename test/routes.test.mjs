@@ -5,7 +5,7 @@ import { readRoutes } from "../src/routes/index.mjs";
 import { scanRepository } from "../src/scan.mjs";
 import { bracketSegment, isPattern, paramIn, routeMatcher } from "../src/routes/paths.mjs";
 import { shapeOf } from "../src/change-routes.mjs";
-import { parseJsonc, resolveImport, tsconfigAliases } from "../src/routes/imports.mjs";
+import { parseJsonc, resolveImport, tsconfigAliases, viteAliases } from "../src/routes/imports.mjs";
 import { tempFolder } from "./fixtures/folder.mjs";
 
 const repo = (t, files) => tempFolder(t, "routes", files);
@@ -45,7 +45,7 @@ test("tsconfig paths survive globs, comments and trailing commas", async () => {
     "exclude": ["src/**/*.test.ts",], // tests
   }`;
   assert.deepEqual(parseJsonc(text).include, ["src/**/*.ts", "http://not-a-comment"]);
-  assert.deepEqual(await tsconfigAliases(async (name) => (name === "tsconfig.json" ? text : null)), [{ prefix: "@/", exact: false, targets: ["src/"] }]);
+  assert.deepEqual(await tsconfigAliases(async (name) => (name === "tsconfig.json" ? text : null)), [{ prefix: "@/", exact: false, targets: ["src/"] }, { prefix: "", exact: false, targets: [""] }], "and any name from its baseUrl, last");
   // A target written as a string, not a list, is a list of one; a target or
   // baseUrl of another kind is left out, never the end of the scan
   const loose = JSON.stringify({ compilerOptions: { baseUrl: 1, paths: { "@/*": "./src/*", "~/*": 5, "#lib": ["lib/index.ts", null] } } });
@@ -53,6 +53,30 @@ test("tsconfig paths survive globs, comments and trailing commas", async () => {
     { prefix: "#lib", exact: true, targets: ["lib/index.ts"] },
     { prefix: "@/", exact: false, targets: ["src/"] },
   ]);
+});
+
+test("a baseUrl alone lets a file be named from there, and a package's name stays a package's", async () => {
+  const from = async (baseUrl) => tsconfigAliases(async (name) => (name === "tsconfig.json" ? JSON.stringify({ compilerOptions: { baseUrl } }) : null));
+  const files = new Set(["src/pages/user.tsx", "src/sections/user/view/index.ts"]), has = (f) => files.has(f);
+  assert.equal(resolveImport("src/pages/user.tsx", "src/sections/user/view", has, await from(".")), "src/sections/user/view/index.ts");
+  assert.equal(resolveImport("src/pages/user.tsx", "sections/user/view", has, await from("./src")), "src/sections/user/view/index.ts");
+  assert.equal(resolveImport("src/pages/user.tsx", "react", has, await from(".")), null);
+  assert.deepEqual(await from("../shared"), [], "one outside the app leads nowhere in it");
+});
+
+test("the folders an app names in its Vite config alone are followed, however they are written", async () => {
+  const of = (alias, name = "vite.config.js") => viteAliases(async (asked) => (asked === name ? `import path from "path";\nexport default defineConfig(() => ({ resolve: { alias: ${alias} } }));` : null));
+  const files = new Set(["src/ui/Card.jsx", "lib/index.js"]), to = async (alias, asked) => resolveImport("src/App.jsx", asked, (f) => files.has(f), await of(alias));
+  for (const at of ['path.resolve(__dirname, "./src")', 'path.join(__dirname, "src")', 'resolve(process.cwd(), "src")', 'path.resolve("src")', 'fileURLToPath(new URL("./src", import.meta.url))', 'new URL("./src/", import.meta.url).pathname', '"/src"']) {
+    assert.equal(await to(`{ "@": ${at} }`, "@/ui/Card"), "src/ui/Card.jsx", at);
+    assert.equal(await to(`[{ find: "@", replacement: ${at} }]`, "@/ui/Card"), "src/ui/Card.jsx", at);
+  }
+  assert.equal(await to('{ lib: path.resolve(__dirname, "lib") }', "lib"), "lib/index.js", "the name by itself too");
+  assert.equal(await to('[{ find: /^src(.+)/, replacement: path.resolve(process.cwd(), "src/$1") }]', "src/ui/Card"), "src/ui/Card.jsx");
+  assert.equal(await to('[{ find: /^@\\//, replacement: "/src/" }]', "@/ui/Card"), "src/ui/Card.jsx");
+  // A package under another's name, a folder outside the app, one worked out as it runs
+  assert.deepEqual(await of('{ react: "preact/compat", shared: path.resolve(__dirname, "../shared"), "@": folder("src") }'), []);
+  assert.deepEqual(await viteAliases(async () => null), []);
 });
 
 test("an alias for the app's own folder, as Next.js writes it with no src folder, leads into the app", async () => {

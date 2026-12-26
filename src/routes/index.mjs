@@ -5,7 +5,7 @@
 // falls back to guessing from paths in the code
 import { appContext, byCodeUnit, ignoredIn, walk } from "./files.mjs";
 import { findApp } from "./detect.mjs";
-import { tsconfigAliases } from "./imports.mjs";
+import { tsconfigAliases, viteAliases } from "./imports.mjs";
 import { astro, next, nuxt, sveltekit } from "./file-routers.mjs";
 import ts from "typescript";
 import { reactRouterFramework, redirectOnly, routerCode, tanstack } from "./code-routers.mjs";
@@ -41,10 +41,10 @@ export async function readRoutes(repo, { app = null, readdir, limit = 20000, lai
   if (laid) files = [...new Set([...files.filter((f) => laid.get(f) !== null), ...[...laid].filter(([, text]) => text !== null).map(([f]) => f)])].sort(byCodeUnit);
   const ctx = appContext(found.dir, files, laid ?? undefined, fs?.readFile);
   ctx.aliases = await tsconfigAliases(ctx.read);
-  // The aliases a framework sets in a config it generates, which the app's
+  // Those its Vite config gives, and those a framework sets in a config it generates, which the app's
   // own tsconfig only extends: SvelteKit's $lib, Nuxt's ~ and @ (its source
   // at the root, or in app/ from Nuxt 4)
-  const framed = [];
+  const framed = await viteAliases(ctx.read);
   if (found.frameworks.includes("sveltekit")) framed.push({ prefix: "$lib", exact: true, targets: ["src/lib"] }, { prefix: "$lib/", exact: false, targets: ["src/lib/"] });
   if (found.frameworks.includes("nuxt")) for (const prefix of ["~/", "@/"]) framed.push({ prefix, exact: false, targets: ["app/", ""] });
   for (const alias of framed) if (!ctx.aliases.some((a) => a.prefix === alias.prefix)) ctx.aliases.push(alias);

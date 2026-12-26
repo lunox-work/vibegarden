@@ -1,6 +1,6 @@
 // What an old version's Vite is told beside its own config (src/change-vite.mjs):
-// only where an icon package would be split into thousands of files, or where a
-// server of the app's own may not load the packages linked to it. The Vite
+// only where an icon package would be split into thousands of files, or where
+// its packages are linked from outside the folder it may serve. The Vite
 // here is a stand-in that reads the config as the real one does
 import assert from "node:assert/strict";
 import { access, mkdir, realpath, symlink } from "node:fs/promises";
@@ -38,7 +38,7 @@ test("an app whose icon package lists every icon as an import() is started with 
   assert.equal(of(few, "dynamic-import"), null, "a package that loads a few parts later is left alone");
 });
 
-test("an app whose own server makes its pages is let load its packages from where they are linked, beside the folders it allows", async (t) => {
+test("an app is let load its packages from where they are linked, beside the folders it allows", async (t) => {
   const NITRO = { "package.json": { dependencies: { nitro: "3", vite: "8" } }, "vite.config.ts": "export default {}" };
   const vite = (config) => `export const loadConfigFromFile = async () => ({ config: ${config}, dependencies: [] });\nexport const mergeConfig = (a, b) => ({ ...a, ...b });\nexport const searchForWorkspaceRoot = (root) => root;\n`;
   const allowed = async (config, files = NITRO, version = "8.3.4") => {
@@ -54,8 +54,10 @@ test("an app whose own server makes its pages is let load its packages from wher
   };
   assert.deepEqual(await allowed("{}"), ["app", "packages"], "Vite's own default goes once a folder is named, so it is named too");
   assert.deepEqual(await allowed('{ server: { fs: { allow: ["/else"] } } }'), ["packages"], "merged with the app's own");
-  assert.equal(await allowed("{}", { "package.json": { dependencies: { vite: "8" } } }), null, "an app drawn in the browser alone");
-  assert.equal(await allowed("{}", NITRO, "7.2.0"), null, "a Vite that doesn't ask");
+  // SvelteKit allows folders of its own, and its code for the browser is in its package; a font of a package's is asked for by its address in any app
+  assert.deepEqual(await allowed("{}", { "package.json": { devDependencies: { "@sveltejs/kit": "2", vite: "7" } } }, "7.2.2"), ["app", "packages"]);
+  assert.deepEqual(await allowed("{}", { "package.json": { dependencies: { vite: "5" } } }, "5.4.11"), ["app", "packages"]);
+  assert.equal(await allowed("{}", NITRO, "2.9.0"), null, "a Vite too old to be read");
 });
 
 test("no other app is started otherwise: one without the package, one that deals with it, one with a config named in its script, a Vite that takes no such plugin, no Vite at all", async (t) => {
