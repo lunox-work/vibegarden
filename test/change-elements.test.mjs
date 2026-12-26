@@ -208,4 +208,9 @@ test("a cell's column, what a scrolling box cuts or hides, and what a control is
   const { parts: clicked } = await partsOf('<table><tr><th>Name</th><th>City</th></tr><tr role="button" tabindex="0" aria-label="Open order"><td>Ann</td><td>Oslo</td></tr></table>');
   assert.equal(clicked.filter((x) => x.k === "row").length, 2);
   assert.deepEqual(["Ann", "Oslo"].map((x) => clicked.find((y) => y.x === x)?.c), [0, 1]);
+  // A button laid over a box that cuts what is in it, from a place further out, is whole
+  const over = (at) => `<div ${at}><div style="overflow:auto;height:50px"><p>Code</p><button style="position:absolute;top:32px;right:10px;width:80px;height:34px">Copy</button></div></div>`;
+  const copy = async (at) => (await partsOf(over(at))).parts.find((x) => x.x === "Copy").b[3];
+  assert.equal(await copy('style="position:relative;width:400px"'), 34);
+  assert.equal(await copy('style="position:relative;width:400px;height:50px;overflow:hidden"'), 18, "cut by the one it is laid in");
 });

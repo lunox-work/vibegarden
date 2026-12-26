@@ -158,6 +158,7 @@ export function partsIn({ width, tallest }) {
   // clip: what of the page can be seen here, its corners, and whether a box
   // that scrolls cuts it. line: inside words already taken
   const behind = (el) => { for (let at = el, n = 0; at && at !== document.body && n < 4; at = at.parentElement, n++) { const css = getComputedStyle(at); if (css.position === "absolute" && css.pointerEvents === "none" && (at.getAttribute("aria-hidden") === "true" || Number(css.zIndex) < 0)) return true; } return false; };
+  const cutsIn = new Map();
   function take(el, parent, clip, line) {
     const tag = el.tagName.toUpperCase();
     if (SKIP.has(tag)) return;
@@ -168,6 +169,8 @@ export function partsIn({ width, tallest }) {
     if (css.display === "none" || (Number(css.opacity) === 0 && !clearField)) return;
     // One fixed to the window isn't cut by what it stands in
     if (css.position === "fixed" && !el.offsetParent) clip = [0, 0, width, tallest];
+    // Nor one laid over it from a box further out: that box's cut is its own
+    else if (css.position === "absolute") clip = cutsIn.get(el.offsetParent) ?? clip;
     const rect = el.getBoundingClientRect(), contents = css.display === "contents";
     const x0 = Math.max(rect.left + scrollX, clip[0]), y0 = Math.max(rect.top + scrollY, clip[1]), x1 = Math.min(rect.right + scrollX, clip[2]), y1 = Math.min(rect.bottom + scrollY, clip[3]);
     // A line of a pixel is seen where it is long; a pixel by a pixel is words for a screen reader
@@ -182,6 +185,7 @@ export function partsIn({ width, tallest }) {
       // One at the side as tall as the window that hides the rest is scrolled by a script
       || (/hidden|clip/.test(css.overflowY) && el.clientHeight > innerHeight / 2 && rect.width < width / 3 && el.scrollHeight > el.clientHeight + 8));
     const within = off ? clip : cuts ? [x0, y0, x1, y1, Math.min(/%/.test(css.borderTopLeftRadius) ? Infinity : parseFloat(css.borderTopLeftRadius) || 0, Math.min(rect.width, rect.height) * (/%/.test(css.borderTopLeftRadius) ? Math.min(50, parseFloat(css.borderTopLeftRadius)) / 100 : 0.5)), scrolls || clip[5]] : clip;
+    cutsIn.set(el, within);
     // A row to click is a row of its table still
     const given = tag === "TR" ? "row" : ROLE[el.getAttribute("role")];
     const text = line ? "" : wordsOf(el);

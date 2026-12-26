@@ -6,15 +6,15 @@ import { test } from "node:test";
 import { changesBetween, inOneLine } from "../src/change-match.mjs";
 
 const STYLE = { f: "Inter", z: 16, w: 400, c: "black", u: "", g: "", i: "", b: [0, 0, 0, 0], bc: "", r: 0, h: "", o: 1, d: [0, 0, 0, 0] };
-// A page from nested [kind, box, { x, n, id, i, ...style }, children]
+// A page from nested [kind, box, { x, n, id, i, q, draw, ...style }, children]; draw: a drawing's own print
 function page(...children) {
   const styles = [], parts = [{ k: "page", p: -1, b: [0, 0, 1280, 800], s: 0 }];
   const styled = (more) => { const key = JSON.stringify({ ...STYLE, ...more }); if (!styles.includes(key)) styles.push(key); return styles.indexOf(key); };
   styled({});
   (function add(list, p) {
-    for (const [k, b, { x, n, id, i, ...style } = {}, inner = []] of list) {
+    for (const [k, b, { x, n, id, i, q, draw, ...style } = {}, inner = []] of list) {
       const at = parts.length;
-      parts.push({ k, p, b, s: styled(style), ...(x ? { x } : {}), ...(n ? { n } : {}), ...(id ? { id } : {}), ...(i ? { i } : {}) });
+      parts.push({ k, p, b, s: styled(style), ...(x ? { x } : {}), ...(n ? { n } : {}), ...(id ? { id } : {}), ...(i ? { i } : {}), ...(q ? { q } : {}), ...(draw ? { d: draw } : {}) });
       add(inner, at);
     }
   })(children, 0);
@@ -458,7 +458,7 @@ test("a button called otherwise is that button wherever it stands, where it is t
 test("“nothing yet” in the place of a list is said by its words, never as a redesign", () => {
   const list = [0, 1, 2, 3].flatMap((i) => [text(`Did thing ${i}`, 60 + i * 50), text(`${i} days ago`, 80 + i * 50)]);
   const lines = said(changesBetween(form(...list), form(text("No activity yet", 100), text("What you do shows up here", 130))));
-  assert.ok(lines.includes("Sign up: “No activity yet” added") && lines.includes("Sign up: “Did thing 0” and 7 more removed") && !lines.some((line) => /Redesigned/.test(line)), lines.join("\n"));
+  assert.ok(lines.includes("Sign up: “No activity yet” and “What you do shows up here” added") && lines.includes("Sign up: “Did thing 0” and 7 more removed") && !lines.some((line) => /Redesigned/.test(line)), lines.join("\n"));
 });
 
 test("what hangs from the page's foot follows it, and a number is no title", () => {
@@ -587,4 +587,111 @@ test("four icons to press that gave way to one wide button are gone, and it came
   const drawn = (its, marks) => { its.parts.filter((x) => x.k === "picture").forEach((x, i) => { x.d = marks[i]; }); return its; };
   const was = drawn(form(text("or", 270), ...icons("f", "t", "h", "g")), ["f", "t", "h", "g"]), now = drawn(form(text("or", 270), ["button", [20, 300, 360, 38], { x: "Continue with Google", b: [1, 1, 1, 1], bc: "grey" }, [["picture", [100, 310, 18, 18]]]]), ["g"]);
   assert.deepEqual(said(changesBetween(was, now)), ["Sign up: Button “Continue with Google” added", "Sign up: 4 buttons removed"]);
+});
+
+const between = (a, b, more) => said(changesBetween(a, b, more));
+const icon = (draw, x, y, size = 20) => ["picture", [x, y, size, size], { draw }];
+
+test("words written otherwise in the same way are said once, by the first, and other words each for themselves", () => {
+  const card = (i, when, title = `Post ${"ABCDE"[i]}`) => ["item", [0, 60 + i * 100, 1280, 90], {}, [["article", [0, 60 + i * 100, 1280, 90], {}, [["text", [20, 65 + i * 100, 120, 20], { x: when }], ["heading", [20, 90 + i * 100, 300, 30], { x: title, z: 24 }]]]]];
+  const was = ["August 5, 2023", "August 7, 2021", "May 2, 2021"], now = ["5 Aug 2023", "7 Aug 2021", "2 May 2021"];
+  assert.deepEqual(between(page(...was.map((d, i) => card(i, d))), page(...now.map((d, i) => card(i, d)))), ["Page: “August 5, 2023” → “5 Aug 2023”, and 2 more like it"]);
+  const tags = (n) => page(...["Astro", "Blog", "Docs", "Guide"].map((x, i) => ["link", [20, 60 + i * 30, 80, 20], { x: n ? `${x} ${i + 1}` : x }]));
+  assert.deepEqual(between(tags(false), tags(true)), ["Page: “Astro” → “Astro 1”, and 3 more like it"]);
+  // New prices are each news of their own
+  const plans = (...prices) => page(...prices.map((x, i) => ["text", [20 + i * 200, 60, 80, 20], { x }]));
+  assert.deepEqual(between(plans("$19", "$49", "$99"), plans("$29", "$59", "$89")), ["Page: “$19” → “$29”", "Page: “$49” → “$59”", "Page: “$99” → “$89”"]);
+});
+
+test("two or three that came or went together are named in one line", () => {
+  const nav = (...items) => page(["nav", [0, 0, 1280, 50], { n: "pages" }, items.map((x, i) => ["item", [20 + i * 40, 10, 30, 30], {}, [["button", [20 + i * 40, 10, 30, 30], { x }]]])]);
+  assert.deepEqual(between(nav("1", "2", "3", "9", "10"), nav("1", "2", "3")), ["Menu “pages”: Items “9” and “10” removed"]);
+  const row = (...tags) => form(text("Popular", 60), ...tags.map((x, i) => ["link", [20 + i * 70, 90, 60, 20], { x }]));
+  assert.deepEqual(between(row(), row("docs", "release", "faq")), ["Sign up: Links “docs”, “release” and “faq” added"]);
+  // A field by the words over it, not by what is typed in it
+  const fields = (more) => form(...["Work e-mail", ...(more ? ["Last name", "Team size"] : [])].flatMap((x, i) => [["text", [20, 60 + i * 70, 100, 16], { x }], ["field", [20, 80 + i * 70, 300, 36], { x: `e.g. ${i}` }]]));
+  assert.deepEqual(between(fields(false), fields(true)), ["Sign up: Fields “Last name” and “Team size” added"]);
+});
+
+test("an icon with no name is told by what it is pressed on, and buttons of icons alone by their drawing", () => {
+  const menu = (draw) => page(["nav", [0, 0, 200, 700], {}, [["link", [0, 60, 200, 40], { x: "Dashboard" }, [icon(draw, 10, 70)]], ["link", [0, 100, 200, 40], { x: "Users" }, [icon("u", 10, 110)]]]]);
+  assert.deepEqual(between(menu("old"), menu("new")), ["Sidebar: Link “Dashboard”: icon changed"]);
+  // An eye went with its field: those after it aren't it, moved up one
+  const social = (y) => ["g", "h", "x"].map((draw, i) => ["button", [100 + i * 50, y, 38, 38], { r: 19 }, [icon(draw, 108 + i * 50, y + 8)]]);
+  const field = [["text", [34, 116, 60, 17], { x: "Password" }], ["field", [20, 125, 280, 56], { n: "Password" }], ["button", [308, 135, 36, 36], { r: 18 }, [icon("eye", 316, 143)]], ["box", [20, 120, 330, 61], { r: 8 }]];
+  assert.deepEqual(between(form(...field, ...social(260)), form(...social(260))), ["Sign up: Field “Password” removed"]);
+});
+
+test("a card is called by its own title, not by the first smaller one in it", () => {
+  const card = (g) => page(["box", [900, 100, 300, 400], { g, r: 16 }, [["text", [920, 120, 200, 28], { x: "Order timeline", z: 18, w: 600 }], ...["1983, orders, $4220", "12 invoices paid"].map((x, i) => ["item", [920, 170 + i * 70, 260, 60], {}, [["heading", [950, 175 + i * 70, 200, 22], { x, z: 14 }], ["text", [950, 200 + i * 70, 120, 16], { x: "12:00", z: 12 }]]])]]);
+  assert.deepEqual(between(card("white"), card("black")), ["Order timeline: Colour changed"]);
+});
+
+test("the foot of an article isn't the page's, and a tall card down at the edge is no sidebar", () => {
+  const comment = (x) => page(["main", [0, 0, 1280, 700], {}, [["box", [20, 80, 500, 300], { g: "white" }, [["heading", [30, 90, 200, 28], { x: "Smart chat", z: 18 }], ["article", [30, 130, 480, 100], {}, [["footer", [30, 130, 480, 40], {}, [["text", [30, 140, 100, 20], { x }], ["text", [200, 140, 100, 20], { x: "Just now" }]]], text("Hello there", 180)]]]]]]);
+  assert.deepEqual(between(comment("Bonnie"), comment("Bonnie Green")), ["Smart chat: “Bonnie” → “Bonnie Green”"]);
+  const card = (x) => { const its = page(["box", [776, 1749, 488, 590], { g: "white", r: 8 }, [["heading", [800, 1775, 400, 28], { x, z: 20 }], ["text", [800, 1811, 400, 20], { x: "By e-mail" }], ["text", [800, 1851, 400, 20], { x: "Every week" }]]]); its.parts[0].b = [0, 0, 1280, 2400]; return its; };
+  assert.deepEqual(between(card("Alerts"), card("Alerts and news")), ["Alerts and news: “Alerts” → “Alerts and news”"]);
+});
+
+test("a switch nobody labelled is told by the words beside it, and its track isn't told again", () => {
+  const list = (on) => form(...["Comments", "Item updates"].map((x, i) => ["item", [20, 60 + i * 60, 360, 50], {}, [["text", [20, 65 + i * 60, 200, 20], { x }], ["field", [330, 70 + i * 60, 16, 16], { q: ["ticked", i === 1 && on ? 1 : 0] }], ["box", [331, 66 + i * 60, 44, 24], { g: i === 1 && on ? "blue" : "grey", r: 12 }]]]));
+  assert.deepEqual(between(list(false), list(true)), ["Sign up: Field “Item updates”: now ticked"]);
+});
+
+test("one thing in the place of another is said as that", () => {
+  const by = (one) => page(["box", [0, 0, 400, 100], { g: "white" }, [one, text("Just now", 60)]]);
+  assert.deepEqual(between(by(["picture", [20, 10, 24, 24], { n: "Bonnie Green", i: "face.png", r: 12 }]), by(["button", [20, 10, 24, 24], { x: "BG", g: "grey", r: 12 }])), ["Page: Icon “Bonnie Green” replaced by button “BG”"]);
+});
+
+test("what stands on the other side of its neighbour now has moved, though the code has both in the same order", () => {
+  const top = (left) => page(["section", [300, 90, 600, 140], {}, [["text", [left ? 460 : 300, 90, 300, 48], { x: "Hi, I am Mia", z: 48 }], ["box", [left ? 300 : 772, 90, 128, 128], { r: 64, b: [1, 1, 1, 1], bc: "grey grey grey grey" }, [["picture", [left ? 301 : 773, 91, 126, 126], { i: "me.png" }]]]]]);
+  assert.deepEqual(between(top(false), top(true)), ["Page: Picture moved left"]);
+  // Of a title and the tags under it, the tags
+  const post = (tagsFirst) => page(["article", [0, 0, 600, 200], {}, tagsFirst ? [["link", [20, 20, 60, 20], { x: "GUIDE" }], ["link", [90, 20, 60, 20], { x: "NEWS" }], ["heading", [20, 45, 400, 30], { x: "Version one" }]] : [["heading", [20, 20, 400, 30], { x: "Version one" }], ["link", [20, 55, 60, 20], { x: "GUIDE" }], ["link", [90, 55, 60, 20], { x: "NEWS" }]]]);
+  assert.deepEqual(between(post(false), post(true)), ["Version one: Link “GUIDE” and 1 more moved up"]);
+});
+
+test("a picture that is another size and another shape says both", () => {
+  const face = (size, r) => page(["picture", [200 - size / 2, 40, size, size], { n: "Me", i: "me.png", r }], ["text", [600, 40, 300, 20], { x: "Mia" }]);
+  assert.deepEqual(between(face(192, 96), face(256, 0)), ["Page: Picture larger, 192 → 256 px wide; corners squarer"]);
+  assert.deepEqual(between(face(192, 96), face(256, 128)), ["Page: Picture larger, 192 → 256 px wide"], "as round as it was");
+});
+
+test("boxes laid out otherwise say so, and not where the words in them break now", () => {
+  const cards = (across) => page(["main", [0, 0, 1280, 800], {}, [0, 1, 2, 3].map((i) => {
+    const [w, x, y] = across ? [600, 20 + (i % 2) * 620, 60 + Math.floor(i / 2) * 200] : [1220, 20, 60 + i * 200], lines = across ? 3 : 1;
+    return ["box", [x, y, w, 100 + lines * 20], { g: "white", r: 8 }, [["heading", [x + 20, y + 10, 200, 24], { x: `Card ${"ABCD"[i]}` }], ["text", [x + 20, y + 40, w - 40, lines * 20], { x: `A long text about ${"abcd"[i]} that breaks over several lines where there is little room for it` }], ["text", [x + 20, y + 50 + lines * 20, 90, 20], { x: "Read" }]]];
+  })]);
+  // Each box painted where it stands, and its words
+  const drawn = (its) => its.parts.filter((x) => x.k === "box" || x.x).map(({ k, b }) => [...b, k === "box" ? 200 : 60]), [was, now] = [cards(true), cards(false)];
+  assert.deepEqual(between(was, now, { pixels: pixels(drawn(was), drawn(now)) }), ["Page: Boxes now one below another, was 2 in a row"]);
+});
+
+test("a bar at the side is not said to lose what stands past the end of a page made shorter", () => {
+  const orders = (rows) => page(["aside", [0, 0, 240, 400], {}, [["link", [20, 260, 120, 20], { x: "Support" }]]],
+    ["main", [240, 0, 1040, rows ? 400 : 200], {}, [["text", [260, 20, 300, 20], { x: "Orders" }], ...(rows ? [["text", [260, 300, 300, 20], { x: "The last of the orders" }]] : [])]]);
+  const both = pixels([[20, 260, 120, 20, 60], [260, 20, 300, 20, 60], [260, 300, 300, 20, 60]], [[260, 20, 300, 20, 60]]);
+  // The shorter picture's end is empty
+  both.b.fill(0, 200 * both.width * 4);
+  assert.deepEqual(between(orders(true), orders(false), { pixels: both }), ["Page: “The last of the orders” removed"]);
+});
+
+test("of two columns that changed places, those two moved, and not the one between them", () => {
+  const five = ([n, r, c], i) => [n, `Likes ${c}`, r, c, `Since 20${10 + i}`];
+  assert.deepEqual(between(table(["Name", "Biography", "Position", "Country", "Status"], PEOPLE.map(five)), table(["Name", "Country", "Position", "Biography", "Status"], PEOPLE.map(five).map(([a, b, c, d, e]) => [a, d, c, b, e]))),
+    ["Table: Column “Biography” moved right", "Table: Column “Country” moved left"]);
+});
+
+test("tags that go on in the next line are in no number to a row, and a footer that stood still has no other space above", () => {
+  const tags = (widths, high) => { let x = 0, y = 100; return widths.map((w, i) => { if (x + w > 700) { x = 0; y += high + 12; } const at = [x, y, w, high]; x += w + 12; return ["item", at, high > 30 ? { r: 20, b: [1, 1, 1, 1], bc: "grey" } : {}, [["link", at, { x: `tag ${"abcdefghij"[i]}` }]]]; }); };
+  const site = (widths, high, end) => page(["main", [0, 0, 1280, end], {}, tags(widths, high)], ["footer", [0, 740, 1280, 60], {}, [["text", [20, 760, 200, 20], { x: "All rights reserved" }]]]);
+  const lines = between(site([200, 210, 160, 160, 130, 60], 30, 300), site([150, 158, 120, 120, 100, 50], 40, 400));
+  assert.deepEqual(lines.filter((line) => /in a row|below another|Footer/.test(line)), []);
+});
+
+test("the last of a row of badges says its other border too, with one put after it", () => {
+  const badges = (names, style) => form(...names.map((x, i) => ["box", [20 + i * 90, 60, 80, 32], { r: 14, ...style }, [["text", [30 + i * 90, 66, 60, 20], { x }]]]));
+  const thin = { b: [1, 1, 1, 1], bc: "grey", g: "white" }, thick = { b: [2, 2, 2, 2], bc: "black" };
+  assert.deepEqual(between(badges(["Go", "C++"], thin), badges(["Go", "C++", "Rust"], thick)), ["Sign up: Box “Go” and 1 more: background removed; border changed", "Sign up: Box “Rust” added"]);
 });
