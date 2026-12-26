@@ -1443,7 +1443,7 @@ function linesOf(container, all) {
   const joined = (list) => {
     const whole = ({ rows }) => { const [{ how, part }] = rows; return ["added", "removed"].includes(how) && part.p >= 0 && rows.every((row) => row.how === how && !row.boxes && !row.frame && !row.part.owner && row.part.p === part.p) ? { how, p: part.p, at: Math.min(...rows.map((row) => row.part.at)), end: Math.max(...rows.map((row) => row.part.at + row.part.size)), size: rows.reduce((n, row) => n + row.part.size, 0) } : null; };
     const kinds = (line, ...its) => (line.more ? line.rows.slice(0, 1) : line.rows).every((row) => its.includes(row.part.k)), named = (line) => /“/.test(line.text), out = [...list];
-    for (let again = true; again;) { again = false; for (const first of [...out]) for (const second of [...out]) {
+    for (let again = true; again;) { again = false; for (const first of [...out]) for (const second of again ? [] : [...out]) {
       const [a, b] = [first, second].map((line) => out.includes(line) && whole(line));
       if (first === second || !a || !b || b.how !== a.how || b.p !== a.p || !named(first) || second.more || Math.max(a.end, b.end) - Math.min(a.at, b.at) !== a.size + b.size) continue;
       const unnamed = !named(second) && kinds(second, "picture", "box"), under = a.at < b.at && (kinds(first, "text", "heading") ? kinds(second, "item") || (kinds(first, "heading") && kinds(second, "text")) : false);

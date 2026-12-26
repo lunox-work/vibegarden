@@ -769,6 +769,10 @@ test("a label and its list, and words and their icon, that came or went together
   const menu = (more) => page(["nav", [0, 0, 200, 700], {}, [["text", [10, 10, 100, 20], { x: "General" }], ...["Home", "Tasks"].map((x, i) => ["item", [0, 40 + i * 40, 200, 36], {}, [["link", [10, 45 + i * 40, 150, 24], { x }]]]),
     ...(more ? [["text", [10, 140, 100, 20], { x: "Other" }], ...["Settings", "Help"].map((x, i) => ["item", [0, 170 + i * 40, 200, 36], {}, [["link", [10, 175 + i * 40, 150, 24], { x }]]])] : [])]]);
   assert.deepEqual(between(menu(true), menu(false)), ["Sidebar: “Other” removed, with items “Settings” and “Help”"]);
+  // More of them, some with a list of their own: one line still
+  const more = (on) => page(["nav", [0, 0, 200, 700], {}, [["text", [10, 10, 100, 20], { x: "General" }], ["item", [0, 40, 200, 36], {}, [["link", [10, 45, 150, 24], { x: "Home" }]]], ...(on ? [["text", [10, 140, 100, 20], { x: "Other" }], ...["Charts", "Alerts, badges, buttons and pictures", "Help"].map((x, i) => ["item", [0, 170 + i * 40, 200, 36], {}, [["link", [10, 175 + i * 40, 150, 24], { x }]]])] : [])]]);
+  const [whole, ...others] = between(more(false), more(true));
+  assert.ok(!others.length && ["Other", "Charts", "Alerts, badges", "Help"].every((x) => whole.includes(`“${x}`)), [whole, ...others].join("\n"));
   const plan = (rows) => form(...rows.flatMap((x, i) => [["text", [20, 60 + i * 30, 200, 20], { x }], ["picture", [240, 60 + i * 30, 16, 16], { draw: `tick${x}` }]]));
   assert.deepEqual(between(plan(["Two users", "Ten projects", "One backup"]), plan(["Two users", "Ten projects"])), ["Sign up: “One backup” removed, with an icon"]);
 });
