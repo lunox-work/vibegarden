@@ -145,6 +145,22 @@ test("an earlier version's sign-up page with a provider's button opens, and a fe
   assert.deepEqual([locked.reason, locked.signin], ["This version asked for a sign-in.", true]);
 });
 
+test("a page sent to its own address without the language, or with it, is the page itself, and to another page isn't", async (t) => {
+  const to = { "/en/alerts": "/alerts", "/team": "/en/team", "/en/old": "/en/new" };
+  const server = createServer((req, res) => {
+    if (to[req.url]) { res.writeHead(307, { location: to[req.url] }); return res.end(); }
+    res.writeHead(200, { "content-type": "text/html" });
+    res.end("<!doctype html><title>App</title><h1>Here it is</h1><p>With enough said for a page of its own.</p>");
+  }).listen(0, "127.0.0.1");
+  await new Promise((done) => server.once("listening", done));
+  const browser = await launchBrowser({ installs: false });
+  t.after(async () => { await browser.close(); server.close(); });
+  const version = versionAt(new URL(`http://127.0.0.1:${server.address().port}/`), "/nowhere");
+  const reasons = [];
+  for (const address of Object.keys(to)) reasons.push((await capture(browser, version, { address, at: "2026-01-01T00:00:00Z", role: "guest", journeys: [] })).reason);
+  assert.deepEqual(reasons, [undefined, undefined, "This version sent the browser to /en/new."]);
+});
+
 test("a side whose requests for data failed isn't kept as it stood: it is tried again, while one turned away or a page's own missing file is kept", async (t) => {
   const page = (script) => `<!doctype html><html><head><title>App</title></head><body><h1>Orders</h1><p id="list">Loading</p><script>fetch(${JSON.stringify(script)}).then((r) => r.ok ? r.json() : { error: r.status }).then((d) => { document.getElementById("list").textContent = JSON.stringify(d); }, () => { document.getElementById("list").textContent = "Couldn’t load"; });</script></body></html>`;
   const server = createServer((req, res) => {

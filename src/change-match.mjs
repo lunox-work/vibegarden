@@ -157,6 +157,8 @@ function pair(before, after) {
     const rows = [left, right].every((list) => list.filter((x) => x.k === "row").length >= OTHERS), first = (x) => x.children.find((y) => y.x && /\p{L}|\d/u.test(y.x))?.x;
     // Nor of cards: other words, under another title, beside another picture
     const cards = [left, right].every((list) => list.filter(titledCard).length >= OTHERS), drawing = (x) => x.children.filter((y) => y.k === "picture").map((y) => y.i || y.d || "").join();
+    // Nor is a note in the place of a list ("Nothing yet") any one line of it
+    const texts = [left, right].map((list) => list.filter((x) => x.k === "text").length), sparse = Math.min(...texts) <= 3 && Math.max(...texts) >= 2 * Math.min(...texts) + 2;
     // Each by where it is among those of its kind. As many with no words on
     // both sides are told by their order, whatever their shape is now
     const ranked = (list) => { const n = new Map(), mute = new Map(); for (const x of list) { x.rank = n.get(x.k) ?? 0; n.set(x.k, x.rank + 1); if (!x.all && !x.i && !x.n) mute.set(x.k, (mute.get(x.k) ?? 0) + 1); } return [n, mute]; };
@@ -165,6 +167,7 @@ function pair(before, after) {
     for (const [i, x] of left.entries()) for (const [j, y] of right.entries()) {
       if (x.k !== y.k || (left.length * right.length > 40_000 && Math.abs(i - j) > 50)) continue;
       if (x.after !== y.after && x.all && y.all && !shared(x, y)) continue;
+      if (sparse && x.k === "text" && x.all && y.all && !shared(x, y)) continue;
       if (rows && x.k === "row" && shared(x, y) < 0.34 && first(x) !== first(y)) continue;
       if (cards && titledCard(x) && titledCard(y) && shared(x, y) < 0.2 && drawing(x) !== drawing(y)) continue;
       // "No projects yet" in the place of the rows is none of them
@@ -174,6 +177,12 @@ function pair(before, after) {
       if (score < TOO_UNLIKE) scores.push([Math.round(score * 1e6), i, j]);
     }
     for (const [, i, j] of scores.sort((p, q) => p[0] - q[0] || p[1] - q[1] || p[2] - q[2])) if (!left[i].with && !right[j].with) join(left[i], right[j]);
+    // The only button (title) of a part with no counterpart on either side, as
+    // manieth of as many: called otherwise now, wherever it stands
+    for (const kind of ["button", "heading"]) {
+      const [x, y] = [as, bs].map((list) => { const all = list.filter((z) => z.k === kind), free = all.filter((z) => !z.with); return free.length === 1 && free[0].x ? { part: free[0], n: all.indexOf(free[0]), of: all.length } : null; });
+      if (x && y && x.n === y.n && x.of === y.of) join(x.part, y.part);
+    }
     // What is in a row that came or went whole is its own, whatever says the same elsewhere
     if (rows) for (const [list, all] of [[left, before], [right, after]]) for (const x of list) if (!x.with && x.k === "row") for (const y of all.slice(x.at + 1, x.at + x.size)) y.lone = true;
     for (const x of as) if (x.with && !x.done) { x.done = true; children(x, x.with); }
@@ -214,6 +223,11 @@ function pair(before, after) {
   function unframed(as, bs, join) {
     for (const f of bs) {
       if (f.with || f.p < 0 || !bs[f.p].with || !CONTAINERS.has(f.k)) continue;
+      // In a cell that says something else now, by its column
+      if (bs[f.p].k === "row" && f.c !== undefined && f.all) {
+        const was = bs[f.p].with.children.filter((x) => x.c === f.c), its = bs[f.p].children.filter((x) => x.c === f.c), inner = f.children.filter((x) => x.x);
+        if (was.length === 1 && its.length === 1 && !was[0].with && was[0].k === "text" && bs[f.p].with.cells === bs[f.p].cells && inner.length === 1 && inner[0].k === "text" && !inner[0].with) { join(was[0], inner[0]); continue; }
+      }
       const had = bs[f.p].with.children.filter((x) => !x.with && x.k === "text" && (Math.abs(x.b[0] - f.b[0]) <= 3 || bs[f.p].with.children.indexOf(x) === bs[f.p].children.indexOf(f))).sort((p, q) => Math.abs(p.b[1] - f.b[1]) - Math.abs(q.b[1] - f.b[1]));
       for (const a of had) { const inner = bs.slice(f.at + 1, f.at + f.size).find((x) => !x.with && ["text", "link", "button"].includes(x.k) && unmarked(x.x) === unmarked(a.x)); if (inner) { join(a, inner); break; } }
     }
@@ -248,7 +262,8 @@ function columnsOf(before, a, after, b) {
     const n1 = pairs.find(([p]) => p === n - 1)?.[1] ?? (n ? null : -1);
     if (n1 !== m - 1 || pairs.some(([, q]) => q === m)) continue;
     const body = as.slice(1).filter((row) => says(row, n)), found = new Set(bs.slice(1).map((row) => says(row, m)));
-    if (!body.length || body.filter((row) => found.has(says(row, n))).length >= body.length / 2) pairs.push([n, m]);
+    const [p, q] = [from[n], to[m]].map((words) => new Set(words.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean)));
+    if ([...p].every((word) => q.has(word)) || [...q].every((word) => p.has(word)) || !body.length || body.filter((row) => found.has(says(row, n))).length >= body.length / 2) pairs.push([n, m]);
   }
   const rest = (count, k) => new Set(Array.from({ length: count }, (_, i) => i).filter((i) => !pairs.some((one) => one[k] === i)));
   return { pairs: pairs.sort((p, q) => p[0] - q[0]), gone: rest(from.length, 0), came: rest(to.length, 1), from, to };
@@ -276,8 +291,10 @@ function squaresOf({ width, height }) {
 }
 // The words a card with no heading begins with, where they read as its title
 function cardTitle(part) {
-  if (part.k !== "box" || !boxed(part.style) || part.children.length < 3 || part.b[3] < 60 || part.b[2] < 120) return undefined;
-  const [first, second, third] = part.children, title = first.k === "picture" ? second : first;
+  // Two things are a title and what it is of only where the other is no words: a chart, a table
+  const pictured = part.children.length === 2 && ["picture", "table"].includes(part.children[1].k) && part.children[1].b[3] >= 60;
+  if (part.k !== "box" || !boxed(part.style) || (part.children.length < 3 && !pictured) || part.b[3] < 60 || part.b[2] < 120) return undefined;
+  const [first, second, third] = part.children, bar = first.k === "box" && first.children.length === 1 && first.b[3] < 60 && first.b[2] > part.b[2] * 0.8, title = bar ? first.children[0] : first.k === "picture" ? second : first;
   // The words over a field are the field's
   if ((title === first ? second : third)?.k === "field") return undefined;
   return title.k === "text" && title.x && title.x.length <= 40 && /\p{L}/u.test(title.x) && !title.children.length ? title : undefined;
@@ -431,12 +448,20 @@ function strays(list, parent, pixels) {
   // A page is as long as what is in it
   if (!same(from[2], to[2]) || (parent.p >= 0 && !same(from[3], to[3]))) return [];
   const by = list.map(({ b, with: a }) => [0, 1].map((n) => (b[n] - to[n]) - (a.b[n] - from[n])));
+  // What stands as far from the page's foot as before, on a longer page, hangs from it
+  if (parent.p < 0 && !same(from[3], to[3])) for (const [i, one] of by.entries()) if (Math.abs(one[1] - to[3] + from[3]) <= 1) one[1] = 0;
   // What stands in the middle and is larger now moved nowhere
   const middle = [];
   for (const n of [0, 1]) {
     const ends = (side) => { const of = list.map((x) => side(x).b); return [Math.min(...of.map((b) => b[n])) - side(parent).b[n], Math.max(...of.map((b) => b[n] + b[n + 2])) - side(parent).b[n]]; };
     const [p, q] = [ends((x) => x.with), ends((x) => x)], [first, last] = [q[0] - p[0], q[1] - p[1]];
     if (Math.abs(first) >= 2 && Math.abs(first + last) <= 2) for (const [i, one] of by.entries()) if (Math.abs(one[n]) >= 1 && Math.abs(one[n]) <= Math.abs(first) + 1) { one[n] = 0; middle.push(list[i]); }
+    // One that grew by as much on either side did too, with what stands over and under it
+    for (const [i, { b, with: a }] of list.entries()) {
+      const grew = b[n + 2] - a.b[n + 2], up = by[i][n];
+      if (Math.abs(grew) < 4 || Math.abs(up + grew / 2) > 1) continue;
+      for (const [j, one] of by.entries()) if (Math.abs(one[n] - (j <= i ? up : -up)) <= 1) { one[n] = 0; middle.push(list[j]); }
+    }
   }
   const stayed = ([x, y]) => same(x, 0) && same(y, 0), found = [];
   for (let i = 0, end; i < list.length; i = end) {
@@ -469,7 +494,7 @@ export function changesBetween(before, after, { pixels = null, areas = [] } = {}
   // Its own title: that of the first of several things in it, each with one, isn't
   // A card's title is often only its first words
   const titleIn = (all, part) => headed(all, part) ?? cardTitle(part);
-  const headed = (all, part) => all.slice(part.at + 1, part.at + part.size).find((x) => x.k === "heading" && x.x);
+  const headed = (all, part) => all.slice(part.at + 1, part.at + part.size).find((x) => x.k === "heading" && x.x && /\p{L}/u.test(x.x)); // "5,359" is no title
   function ownTitle(all, part) {
     const title = headed(all, part);
     if (!title) return cardTitle(part)?.x;
@@ -503,7 +528,9 @@ export function changesBetween(before, after, { pixels = null, areas = [] } = {}
   }
 
   // Added and removed, each once for all that is in it
-  const gone = (all) => all.filter((part) => !part.with && up(all, part)?.with && !up(all, part).with.v && !unseen(all, part));
+  // A line between two of a list, where the one after it scrolled out of view, went with it
+  const scrolled = (all, part) => { if (part.all || part.n || part.i || part.size > 1) return false; const list = up(all, part).children, next = list[list.indexOf(part) + 1]; return next?.with?.v === 2 || (next?.v === 2 && !!next.with); };
+  const gone = (all) => all.filter((part) => !part.with && !(part.p >= 0 && scrolled(all, part)) && up(all, part)?.with && !up(all, part).with.v && !unseen(all, part));
   // One only the code tells apart: what stands there looks the same on the
   // other side, laid where the part round it or the one before it went
   function unseen(all, part) {
@@ -649,7 +676,7 @@ export function changesBetween(before, after, { pixels = null, areas = [] } = {}
     const only = pushed(container), those = [...B[list[0].p].children, ...B[list[0].p].with.children];
     for (let i = 1; i < list.length; i++) {
       const [p, b] = [list[i - 1], list[i]];
-      if (rowed.has(p) || rowed.has(b) || (p.k !== p.with.k && b.k === "text")) continue;
+      if ([p, b].some((x) => rowed.has(x) || centred.has(x)) || (p.k !== p.with.k && b.k === "text")) continue;
       if (only && (beside(p.b, b.b) || those.some((x) => (x.with ? B[x.at] === x && x !== p && x !== b && [p, b].some((y) => beside(x.b, y.b) || beside(x.with.b, y.with.b)) : [p, b].some((y) => beside(x.b, B[x.at] === x ? y.b : y.with.b)))))) continue;
       if (p.at + p.size !== b.at || p.with.at + p.with.size !== b.with.at) continue;
       const row = beside(p.b, b.b);
@@ -706,7 +733,9 @@ export function changesBetween(before, after, { pixels = null, areas = [] } = {}
   for (const b of B) {
     const a = b.with;
     if (!a || !holds(b) || a.size < 5 || (b.k === "table" && a.k === "table" && columnsOf(A, a, B, b)?.pairs.length > 1) || othersOnly(a, b) || inside(B, b, redesigned)) continue;
-    const went = lost(0, a), came = lost(1, b);
+    const went = lost(0, a), came = lost(1, b), its = [[A, a], [B, b]].map(([all, x]) => all.slice(x.at + 1, x.at + x.size).filter((y) => !y.with && y.x).length), few = its[0] < its[1] ? [A, a] : [B, b];
+    // A few words where a list was ("Nothing yet"), or the other way round
+    if (Math.min(...its) <= 3 && Math.max(...its) >= 2 * Math.min(...its) + 2 && few[0].slice(few[1].at + 1, few[1].at + few[1].size).every((y) => y.with || (y.k !== "field" && y.k !== "table")) && few[0].slice(few[1].at + 1, few[1].at + few[1].size).some((y) => !y.with && y.k === "text")) continue;
     if (went <= (a.size - 1) / 2 || (came < went / 2 && (came <= 2 || came <= (b.size - 1) / 2))) continue;
     if (!B.slice(b.at + 1, b.at + b.size).some((x) => x.with && holds(x) && x.with.size >= 5 && lost(0, x.with) === went && lost(1, x) === came)) redesigned.add(b);
   }
@@ -723,6 +752,9 @@ export function changesBetween(before, after, { pixels = null, areas = [] } = {}
 
   tabled();
   columns();
+  // The knob of a switch turned on went where it goes
+  const turned = (part) => { for (let at = part && up(B, part); at; at = up(B, at)) if (at.k === "field") return at.with && String(at.q) !== String(at.with.q); return false; };
+  drop((line) => line.now && turned(line.now));
   if (pixels && !before.nofonts && !after.nofonts) sizes();
 
   // What differs with nothing said of it
@@ -772,6 +804,25 @@ export function changesBetween(before, after, { pixels = null, areas = [] } = {}
         for (const n of by.gone) tell(n, null, "removed");
         const order = by.pairs.map(([n, m]) => ({ at: m, p: 0, with: { at: n, p: 0 } })).sort((p, q) => p.at - q.at);
         for (const one of moved(order)) tell(one.with.at, one.at, `moved ${order.filter((x) => x.at < one.at).length < order.filter((x) => x.with.at < one.with.at).length ? "left" : "right"}`);
+      }
+      // Most of a column's words written otherwise: once, by the first of them
+      if (by) for (const [, m] of by.pairs) {
+        const bodies = B.slice(b.at + 1, b.at + b.size).filter((x) => x.k === "row" && x.with && tableOf(B, x) === b).slice(1), cell = (part) => { for (let at = part; at && at !== b; at = up(B, at)) if (B[at.p]?.k === "row") return at; return null; };
+        const lines = [...groups.values()].flat().filter((line) => { const at = line.now && line.words && inTable(line) && cell(line.now); return at && at.c === m && bodies.includes(B[at.p]); });
+        if (lines.length < 3 || lines.length < bodies.length / 2 || new Set(lines.map((line) => line.words.join("\n"))).size === 1) continue;
+        drop((line) => lines.includes(line) && line !== lines[0]);
+        lines[0].rest = lines.length - 1; lines[0].column = by.to[m]; lines[0].boxes = lines.slice(0, MARKS).map(({ was, now }) => ({ was: was.b, now: now.b }));
+      }
+      // Its rows are closer together or further apart: of the rows, not of each cell
+      const both = B.slice(b.at + 1, b.at + b.size).filter((x) => x.k === "row" && x.with && tableOf(B, x) === b), spaced = /^(?:more|less) space inside$/, cells = new Set();
+      for (const line of [...groups.values()].flat()) if (line.now && line.said?.some((one) => spaced.test(one)) && inTable(line)) for (let at = line.now; at && at !== b; at = up(B, at)) if (at.k === "row") { cells.add(at); break; }
+      const by3 = (x) => x.b[3] - x.with.b[3], most = both.map(by3).sort((p, q) => p - q)[both.length >> 1] ?? 0, alike = both.filter((x) => Math.abs(by3(x) - most) <= 1);
+      const tall = Math.abs(most) >= 4 && alike.length >= both.length * 0.6 ? alike : both.filter((x) => cells.has(x) && Math.abs(by3(x)) >= 2);
+      if (tall.length >= 3 && tall.length >= both.length / 2) {
+        for (const [key, lines] of [...groups]) { for (const line of lines) if (line.now && line.said && inTable(line)) line.said = line.said.filter((one) => !spaced.test(one)); const kept = lines.filter(left); if (kept.length) groups.set(key, kept); else groups.delete(key); }
+        const [x] = tall, by = x.b[3] - x.with.b[3];
+        for (const row of tall) for (const cell of [row, ...row.children]) centred.add(cell);
+        say(container, { part: b, how: "rows", said: [], text: `Rows ${by > 0 ? "taller" : "shorter"}, ${Math.round(x.with.b[3])} → ${Math.round(x.b[3])} px`, was: a, now: b, boxes: tall.slice(0, MARKS).map((y) => ({ was: y.with.b, now: y.b })) });
       }
       const rows = [...groups.values()].flat().filter((line) => line.part?.k === "row" && inTable(line)), of = (how) => rows.filter((line) => line.how === how), [came, went, turned] = [of("added"), of("removed"), of("moved")];
       const others = Math.min(came.length, went.length);
@@ -838,7 +889,7 @@ export function changesBetween(before, after, { pixels = null, areas = [] } = {}
     const found = [], grew = [], lines = [...groups.values()].flat();
     for (const b of B) {
       const a = b.with, at = first.get(b);
-      if (!a || !at || b.v || a.v || a.w || b.w || boxed(a.style) !== boxed(b.style) || rowed.has(b) || redesigned.has(b) || inDone(b) || !over(b.b) && !over(a.b)) continue;
+      if (!a || !at || b.v || a.v || a.w || b.w || boxed(a.style) !== boxed(b.style) || rowed.has(b) || centred.has(b) || redesigned.has(b) || inDone(b) || !over(b.b) && !over(a.b)) continue;
       const P = B[at.p], line = mine(b), dw = by(b, 2), dh = by(b, 3), dx = by(b, 0) - by(P, 0);
       const spacedOnly = line?.said?.length && line.said.every((one) => /space/.test(one));
       if (line && ((line.how !== "changed" && !(line.how === "space" && spacedOnly)) || line.words || line.said.some((one) => (spacedOnly ? /px/ : /px|space|restyled/).test(one)))) continue;
@@ -980,7 +1031,7 @@ function linesOf(container, all) {
   const said = all.filter((line) => ![...labels.values()].includes(line));
   const thin = (part) => part.k === "box" && !part.children.length && !part.all && Math.min(part.b[2], part.b[3]) <= 2;
   const alone = (kind) => said.filter(({ part }) => part.k === kind && part !== container).length < 2 && count(container, kind) < 2;
-  const titled = (part) => { for (const child of part.children) { const words = child.k === "heading" ? child.x : titled(child); if (words) return words; } return cardTitle(part)?.x ?? ""; };
+  const titled = (part) => { for (const child of part.children) { const words = child.k === "heading" && /\p{L}/u.test(child.x ?? "") ? child.x : titled(child); if (words) return words; } return cardTitle(part)?.x ?? ""; };
   const labelled = (part) => (PLAIN.has(part.k) && !["form", "dialog", "table"].includes(part.k) ? "" : part.x || titled(part) || part.n || (CONTAINERS.has(part.k) || part.k === "row" ? part.all : ""));
   // Button "Save", "Trial", Title: as few words as tell it from the others
   function called(part, always = false) {
@@ -1003,6 +1054,7 @@ function linesOf(container, all) {
     if (line.words) {
       const [from, to] = line.words, noun = NOUN[part.k].toLowerCase(), change = !from ? `${quoted(to)} added to a ${noun}` : !to ? `${quoted(from)} removed from a ${noun}` : fromTo(from, to);
       const text = `${change}${rest ? `; ${rest}` : ""}`;
+      if (line.rest) return { ...line, box, same: null, few: true, text: `${line.column ? `Column ${quoted(line.column, 30)}: ` : ""}${text}, and ${line.rest} more like it` };
       return { ...line, box, same: `words ${text}`, text, many: (n) => `${text}, in ${n} places` };
     }
     return { ...line, box, same: thin(part) ? `line ${rest}` : rest, text: own ? capital(rest) : `${name}${name.endsWith("”") || /^(?:more|less|what|shape|painted|drawn|part of|now on|words|column|“|\w+ now \d)/.test(rest) ? apart : " "}${rest}`, many: (n) => `${called(part, true)} and ${n - 1} more${apart}${rest}` };

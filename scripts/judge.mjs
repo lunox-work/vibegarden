@@ -33,6 +33,7 @@ import { partsIn } from "../src/change-elements.mjs";
 import { changesBetween } from "../src/change-match.mjs";
 import { pixelsOf } from "../src/change-shot.mjs";
 import { createStore, digest } from "../src/change-store.mjs";
+import { LOCALE_PARAM } from "../src/locale.mjs";
 
 const [verb, ...argv] = process.argv.slice(2), { opt, flag } = options(argv);
 const json = (file) => readFile(file, "utf8").then(JSON.parse), save = (file, value) => writeFile(file, `${JSON.stringify(value, null, 1)}\n`);
@@ -88,12 +89,16 @@ async function partsAgain(browser, dir) {
 
 if (verb === "take") {
   const app = resolve(opt("--app")), to = resolve(opt("--to")), role = opt("--role", "guest"), only = opt("--only") ? await json(opt("--only")) : null;
-  const [{ buildChanges }, { buildGraph }, { pagesOf }, { scanRepository }, { DEMO_WAYS, createVisualHistory }, { createWorkLog }] = await Promise.all(["changes", "graph", "pages", "scan", "visual-history", "work-log"].map((name) => import(`../src/${name}.mjs`)));
+  const [{ buildChanges }, { addressesInCode }, { buildGraph }, { everyView, pagesOf }, { scanRepository }, { DEMO_WAYS, createVisualHistory }, { createWorkLog }] = await Promise.all(["changes", "code-addresses", "graph", "pages", "scan", "visual-history", "work-log"].map((name) => import(`../src/${name}.mjs`)));
   const scan = await scanRepository(app), graph = buildGraph({ repoName: basename(app), scan, configRoles: role === "guest" ? [] : [{ name: role }] });
-  const pages = pagesOf(graph, role).map((x) => x.path).filter((path) => !/[:*[\]]/.test(path)), kept = join(to, ".garden");
+  // A pattern's page (/:locale/orders) at the first address the code has for it, as a garden opens it
+  const found = await addressesInCode(scan), at = (path) => found.get(path)?.[0];
+  for (const page of everyView(graph)) if (at(page.path)) page.sketch = { ...page.sketch, url: `http://localhost${at(page.path)}` };
+  const patternOf = (path) => [...found].find(([, list]) => list.includes(path))?.[0] ?? [...found.keys()].find((x) => LOCALE_PARAM.test(x.split("/")[1]) && x.replace(/^\/[^/]+/, "") === path.replace(/\/$/, "")) ?? path;
+  const pages = pagesOf(graph, role).map((x) => x.path).filter((path) => !/[:*[\]]/.test(path) || at(path)), kept = join(to, ".garden");
   const { changes } = await buildChanges({ app, scan, dir: join(kept, "changes") });
   const visual = createVisualHistory({ repo: app, out: kept, log: createWorkLog({ max: 5000 }), scan: () => scan, ways: () => DEMO_WAYS, history: async () => ({ changes }), soFar: () => ({ changes, full: true }), push: () => {}, compareMs: 240_000 });
-  const wanted = only ? only.map(({ commit, path, truth }) => ({ change: changes.find((c) => c.recipe?.commit?.startsWith(commit)), commit, path, truth }))
+  const wanted = only ? only.map(({ commit, path, truth }) => ({ change: changes.find((c) => c.recipe?.commit?.startsWith(commit)), commit, path: patternOf(path), truth }))
     : changes.filter((c) => c.recipe?.commit).map((change) => ({ change, paths: Object.keys(change.byPage ?? {}).filter((path) => pages.includes(path)) })).filter((x) => x.paths.length).slice(0, Number(opt("--n", "8")))
       .flatMap(({ change, paths }) => paths.slice(0, Number(opt("--pages", "1"))).map((path) => ({ change, path })));
   const store = createStore(join(kept, "compare")), printed = new Map();

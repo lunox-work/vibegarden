@@ -153,7 +153,7 @@ test("a change beside another is still said, and what only moved along says noth
   // Rows of a table
   const names = ["Ana", "Ben", "Cy"], table = (cell, css = "") => `<style>td{${css}}</style><table style="width:600px"><tr><th>Name</th><th>Role</th></tr>${names.map((name) => `<tr>${cell(name)}<td>Viewer</td></tr>`).join("")}</table>`;
   const plain = (name) => `<td>${name}</td>`;
-  add(await said(table(plain), table(plain, "padding:4px 12px")), ["Table: “Ana” and 5 more: less space inside"]);
+  add(await said(table(plain), table(plain, "padding:4px 12px")), ["Table: Rows shorter, 43 → 27 px"]);
   add(await said(table(plain), `<table style="width:600px"><tr><th>Name</th><th>Role</th></tr><tr><td colspan="2">Nobody yet</td></tr></table>`), ["Table: Row “Ana Viewer” removed", "Table: Row “Ben Viewer” removed", "Table: Row “Cy Viewer” removed", "Table: Row “Nobody yet” added"]);
   add(await said(table(plain), table((name) => `<td><a href="/${name}">${name}</a></td>`)), ["Table: Link “Ana” and 2 more: now a link; underlined; colour changed"]);
   // Put round, numbered, chosen, and edited twice
@@ -186,4 +186,8 @@ test("a cell's column, what a scrolling box cuts or hides, and what a control is
   assert.equal(of("Open menu").x, undefined, "said to a reader alone");
   assert.equal(of("Keep me in").k, "field");
   assert.equal(of("Folded away"), undefined, "what is folded isn't there");
+  // A row to click is a row of its table, each cell with its own words
+  const { parts: clicked } = await partsOf('<table><tr><th>Name</th><th>City</th></tr><tr role="button" tabindex="0" aria-label="Open order"><td>Ann</td><td>Oslo</td></tr></table>');
+  assert.equal(clicked.filter((x) => x.k === "row").length, 2);
+  assert.deepEqual(["Ann", "Oslo"].map((x) => clicked.find((y) => y.x === x)?.c), [0, 1]);
 });

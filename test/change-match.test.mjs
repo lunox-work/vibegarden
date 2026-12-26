@@ -411,3 +411,73 @@ test("what scrolled out of its box isn't gone, and what the box cuts isn't small
   const cut = (w) => { const of = page(["picture", [380, 10, w, 16], {}]); of.parts.at(-1).d = "dots"; if (w < 16) of.parts.at(-1).w = [16, 16]; return of; };
   assert.deepEqual(said(changesBetween(cut(16), cut(8))), []);
 });
+
+test("what stands in the middle with a button afloat in the corner moved nowhere either", () => {
+  const of = (extra) => page(["heading", [500, 142 - extra, 200, 28], { x: "Acme" }], ["box", [448, 186 - extra, 384, 200 + 2 * extra], { g: "white" }, [["heading", [470, 200 - extra, 300, 30], { x: "Sign in" }], ["field", [470, 250 - extra, 300, 30], { n: "Email" }], ...(extra ? [["field", [470, 290 - extra, 16, 16], { n: "Keep me in" }]] : [])]], ["button", [1200, 750, 40, 40], { x: "?" }]);
+  assert.deepEqual(said(changesBetween(of(0), of(14))), ["Sign in: Field “Keep me in” added"]);
+});
+
+test("a card with a title and a chart in it is called by that title", () => {
+  const of = (d) => { const its = page(["main", [0, 0, 1280, 800], {}, [["box", [20, 20, 600, 400], { g: "white" }, [["text", [40, 40, 200, 20], { x: "Overview" }], ["picture", [40, 80, 560, 320], {}]]], ["box", [640, 20, 600, 400], { g: "white" }, [["text", [660, 40, 200, 20], { x: "Sales" }], ["picture", [660, 80, 560, 320], {}]]]]]); its.parts[4].d = d; its.parts[7].d = "same"; return its; };
+  assert.deepEqual(said(changesBetween(of("bars"), of("line"))), ["Overview: Picture changed"]);
+});
+
+test("a card with its title in a bar of its own is called by it", () => {
+  const of = (d) => { const card = (x, title) => ["box", [x, 20, 500, 400], { g: "white" }, [["box", [x, 20, 500, 40], { g: "grey" }, [["text", [x + 10, 30, 200, 20], { x: title }]]], ["picture", [x + 10, 80, 480, 300], {}], ["text", [x + 10, 390, 200, 20], { x: "Books" }]]], its = page(card(20, "Pie Chart"), card(560, "Bar Chart")); its.parts.find((x) => x.k === "picture").d = d; return its; };
+  assert.deepEqual(said(changesBetween(of("pie"), of("donut"))), ["Pie Chart: Picture changed"]);
+});
+
+test("the line after what scrolled out of a list went with it", () => {
+  const of = (away) => { const its = page(["box", [0, 0, 300, 200], { g: "white" }, [["heading", [10, 0, 200, 20], { x: "Inbox" }], ["button", [0, 40, 300, 50], { x: "Ann" }], ["box", [0, 95, 300, 1], { g: "grey" }], ["button", [0, 100, 300, 50], { x: "Bob" }], ...(away ? [] : [["box", [0, 155, 300, 1], { g: "grey" }]]), ["button", [0, 160, 300, 50], { x: "Cid" }]]]); if (away) its.parts.at(-1).v = 2; return its; };
+  assert.deepEqual(said(changesBetween(of(false), of(true))), []);
+});
+
+test("a column written otherwise is one line by its first cell, and a heading that only grew is the same column", () => {
+  const was = table(["Name", "Price", "City"], PEOPLE.map(([n, , c], i) => [n, `$${i + 1}299.5`, c]));
+  const now = table(["Name", "Price (USD)", "City"], PEOPLE.map(([n, , c], i) => [n, `$${i + 1},299.50`, c]));
+  assert.deepEqual(said(changesBetween(was, now)), ["Table: “Price” → “Price (USD)”", "Table: Column “Price (USD)”: “$1299.5” → “$1,299.50”, and 3 more like it"]);
+});
+
+test("rows closer together are one line of the rows, whatever else changed in them", () => {
+  const heads = ["Name", "Role", "City"];
+  assert.deepEqual(said(changesBetween(table(heads, PEOPLE), table(heads, PEOPLE.map((row, i) => (i ? row : ["Ann", "Owner", "Oslo"])), { high: 30 }))), ["Table: Rows shorter, 40 → 30 px", "Table: “Admin” → “Owner”"]);
+});
+
+test("a cell whose words are in a badge now, and say something else, is that cell", () => {
+  const of = (cell) => withCells(page(["table", [0, 0, 600, 120], {}, [["Name", "Status"], ["Ann", null], ["Bob", "Sent"]].map(([p, q], i) => ["row", [0, i * 40, 600, 40], {}, [["text", [0, i * 40 + 10, 200, 20], { x: p, c: 0 }], q ? ["text", [300, i * 40 + 10, 200, 20], { x: q, c: 1 }] : cell]])]));
+  const lines = said(changesBetween(of(["text", [300, 50, 200, 20], { x: "Paid", c: 1 }]), of(["box", [300, 48, 60, 24], { g: "green", r: 12, c: 1 }, [["text", [310, 50, 40, 20], { x: "Late" }]]])));
+  assert.ok(lines.some((line) => line.startsWith("Table: “Paid” → “Late”")) && !lines.some((line) => /(?<!background )(?:added|removed)/.test(line)), lines.join("\n"));
+});
+
+test("a button called otherwise is that button wherever it stands, where it is the only one", () => {
+  const of = (label, more) => form(["field", [20, 60, 300, 30], { n: "Name" }], ...(more ? [text("Fill in every field", 100)] : []), button({ x: label }, [20, more ? 140 : 100, more ? 300 : 80, 40]));
+  const lines = said(changesBetween(of("Submit", false), of("Create account", true)));
+  assert.ok(lines.some((line) => line.startsWith("Sign up: “Submit” → “Create account”")) && lines.includes("Sign up: “Fill in every field” added"), lines.join("\n"));
+});
+
+test("“nothing yet” in the place of a list is said by its words, never as a redesign", () => {
+  const list = [0, 1, 2, 3].flatMap((i) => [text(`Did thing ${i}`, 60 + i * 50), text(`${i} days ago`, 80 + i * 50)]);
+  const lines = said(changesBetween(form(...list), form(text("No activity yet", 100), text("What you do shows up here", 130))));
+  assert.ok(lines.includes("Sign up: “No activity yet” added") && lines.some((line) => /texts removed/.test(line)) && !lines.some((line) => /Redesigned/.test(line)), lines.join("\n"));
+});
+
+test("what hangs from the page's foot follows it, and a number is no title", () => {
+  const of = (more) => {
+    const its = page(["button", [1200, 720 + more, 60, 60], { n: "Open settings" }], ["box", [0, 0, 600, 200 + more], { g: "white" }, [["heading", [10, 10, 200, 30], { x: "5,359" }], ["text", [10, 60, 200, 20], { x: "Orders" }], ...(more ? [["text", [10, 210, 200, 20], { x: "Up from May" }]] : [])]]);
+    its.parts[0].b = [0, 0, 1280, 800 + more];
+    return its;
+  };
+  const lines = said(changesBetween(of(0), of(90)));
+  assert.equal(lines.length, 1, lines.join("\n"));
+  assert.match(lines[0], /“Up from May” added$/);
+  assert.doesNotMatch(lines[0], /^5,359/);
+});
+
+test("the knob of a switch that was turned on is no news", () => {
+  const of = (on) => {
+    const its = form(["field", [300, 60, 44, 20], { n: "Alerts", g: on ? "green" : "grey" }, [["box", [on ? 322 : 302, 62, 16, 16], { g: "white", r: 8 }]]]);
+    its.parts.find((x) => x.k === "field").q = ["on", on ? 1 : 0];
+    return its;
+  };
+  assert.deepEqual(said(changesBetween(of(false), of(true))), ["Sign up: Field: now on"]);
+});

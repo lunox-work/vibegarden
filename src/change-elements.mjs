@@ -174,7 +174,8 @@ export function partsIn({ width, tallest }) {
     if (cuts && !seen && !off && css.visibility !== "hidden") return;
     const scrolls = cuts && ((/auto|scroll/.test(css.overflowX) && el.scrollWidth > el.clientWidth + 1) || (/auto|scroll/.test(css.overflowY) && el.scrollHeight > el.clientHeight + 1));
     const within = off ? clip : cuts ? [x0, y0, x1, y1, Math.min(/%/.test(css.borderTopLeftRadius) ? Infinity : parseFloat(css.borderTopLeftRadius) || 0, Math.min(rect.width, rect.height) * (/%/.test(css.borderTopLeftRadius) ? Math.min(50, parseFloat(css.borderTopLeftRadius)) / 100 : 0.5)), scrolls || clip[5]] : clip;
-    const given = ROLE[el.getAttribute("role")];
+    // A row to click is a row of its table still
+    const given = tag === "TR" ? "row" : ROLE[el.getAttribute("role")];
     const text = line ? "" : wordsOf(el);
     let kind = null, words = "", whole = false, aside = "";
     if (PICTURE.has(tag) && tag !== "PICTURE") { kind = "picture"; whole = true; }

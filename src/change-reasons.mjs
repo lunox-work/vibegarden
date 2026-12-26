@@ -195,6 +195,8 @@ function sameHue(p, q) {
 }
 // A line's words with those of what is set in it
 export const fullOf = (part) => { let n = 0; const its = part.children.filter((x) => x.all); return (part.x ?? "").replace(/…/g, () => its[n++]?.all ?? "…"); };
+// The same look. Not told by its place in the page's list of looks, which is another on another page
+const alike = (part) => JSON.stringify(part.style) === JSON.stringify(part.with.style);
 // A picture whose own pixels differ in no way that has a word has changed
 function seen(...at) { const said = seenAt(...at); const { k, d, with: was } = at[3]; return k === "picture" && (/^(?:drawn otherwise|background colour)/.test(said ?? "") || (d !== was?.d && /^(?:colour changed|stronger|fainter)/.test(said ?? ""))) ? "changed" : said; }
 function seenAt(pixels, box, was, part) {
@@ -211,7 +213,7 @@ function seenAt(pixels, box, was, part) {
   // smoothed otherwise by the browser, which nobody changed
   if (p.n > 4 && q.n > 4 && !apart(p.back, 0, q.back, 0, 8) && Math.abs(p.strength - q.strength) <= 16 && smoothed(pixels, box, was, p, q) && overlaid(pixels, box, was, p, q, Math.min(p.strength, q.strength) / 2)) return null;
   // The same words went elsewhere as they were: what differs is the edge of what they stand in
-  if (worded && !still && part.x === part.with.x && part.s === part.with.s && !apart(p.back, 0, q.back, 0, 8) && laid(pixels, part.b, part.with.b) <= Math.max(4, inkOf(b, width, height, part.b).n * 0.15)) return null;
+  if (worded && !still && part.x === part.with.x && alike(part) && !apart(p.back, 0, q.back, 0, 8) && laid(pixels, part.b, part.with.b) <= Math.max(4, inkOf(b, width, height, part.b).n * 0.15)) return null;
   if (worded) {
     // Its words as a whole, not only the squares that differ
     const [m, n] = ink(part.b, part.with.b), by = still && like(m, n, 0.85) && slid(pixels, part.b);
@@ -230,7 +232,7 @@ function seenAt(pixels, box, was, part) {
   if (over && apart(p.mean, 0, q.mean, 0, 12)) return "colour changed";
   const [m, n] = worded ? ink(part.b, part.with.b) : [];
   // The same words a part of a pixel further are smoothed otherwise, no more
-  if (worded && part.x === part.with.x && part.s === part.with.s && [0, 1].some((k) => { const d = Math.abs(part.b[k] - part.with.b[k]); return Math.abs(d - Math.round(d)) > 0.06; })) return null;
+  if (worded && part.x === part.with.x && alike(part) && [0, 1].some((k) => { const d = Math.abs(part.b[k] - part.with.b[k]); return Math.abs(d - Math.round(d)) > 0.06; })) return null;
   return worded && Math.max(m.lines, n.lines) > 1 && Math.max(part.b[3], part.with.b[3]) > part.style.z * 2.2 ? "words break into lines otherwise" : worded ? "words drawn otherwise" : `drawn otherwise, ${size}`;
 }
 

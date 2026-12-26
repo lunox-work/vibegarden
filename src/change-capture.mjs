@@ -15,6 +15,7 @@ import { pixelsOf } from "./change-shot.mjs";
 import { assetName, digest } from "./change-store.mjs";
 import { readVersion, wayNamed } from "./change-demo.mjs";
 import { moveInside, openDemo, refusalsTo } from "./demo/open.mjs";
+import { sameUnderLocale } from "./locale.mjs";
 import { inItsPlace, look, snapshot, stillWaiting, STOPPED, stoppedAt } from "./screen.mjs";
 import { SIGNIN_HOST, SIGNIN_PATH } from "./signin-words.mjs";
 import { NO_ROW } from "./work-log.mjs";
@@ -476,7 +477,8 @@ async function freeze(page, address, at, { as = null, dir = null, away = () => n
   // sign-up's own
   const { gate } = await snapshot(page);
   const passwords = await page.evaluate(() => [...document.querySelectorAll("input[type=password]")].filter((e) => e.getBoundingClientRect().width > 0).length);
-  if (landed.replace(/\/$/, "") !== wanted.replace(/\/$/, "")) {
+  // The same address with its language in front or not (/en/alerts at /alerts) is the page itself
+  if (landed.replace(/\/$/, "") !== wanted.replace(/\/$/, "") && !sameUnderLocale(landed, wanted)) {
     // Nobody signed in may be sent anywhere, Home as well as a sign-in
     const nobody = (as === "demo" || as === "visitor") && !SIGNIN_PATH.test(wanted);
     throw stop(`This version sent the browser to ${landed}.`, { signin: nobody || SIGNIN_PATH.test(landed) || gate || passwords > 0 });
