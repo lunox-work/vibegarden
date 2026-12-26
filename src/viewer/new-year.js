@@ -43,8 +43,8 @@ function drawPetals(now) {
 // the browser opened; its outline alone, the seal a ring, for a pending one
 const POCKET_W = 1.28, POCKET_H = 1.72;
 function pocketShape(R, grow = 0) {
-  const w = R * POCKET_W + grow, h = R * POCKET_H + grow, path = new Path2D();
-  path.roundRect(-w, -h, w * 2, h * 2, R * 0.22 + grow);
+  const w = Math.max(0, R * POCKET_W + grow), h = Math.max(0, R * POCKET_H + grow), path = new Path2D();
+  path.roundRect(-w, -h, w * 2, h * 2, Math.max(0, R * 0.22 + grow));
   return path;
 }
 // 福 as a round paper cut, in a circle of radius 1: drawn, since not every

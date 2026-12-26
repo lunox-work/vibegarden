@@ -626,6 +626,7 @@ function drawSprouts(fs, now, a = 1) {
   const fr = front(now), px = 1 / cam.k, was = ctx.globalAlpha;
   // Give the short saplings time to emerge while the main tree is growing.
   const growth = GROW_MS ? clamp((now - growStart - SPROUT_DELAY_MS) / SPROUT_GROW_MS, 0, 1) : 1;
+  if (model.season) { ctx.globalAlpha = was * a; drawTurningPlots(fs, now, px); ctx.globalAlpha = was; return; }
   for (const f of fs) {
     ctx.globalAlpha = was * a * (f.fade ?? 1);
     // In season it is a present (festive.js), which stands on no mound
@@ -685,7 +686,15 @@ function drawTreeLayers(now, m, inGarden) {
     }
     try {
       if (inGarden && open) drawGardenBack(now, false);
-      if (L.main === m) drawTree(now, { ground: ground && !open, roots: ground });
+      // The tree it is turning from, under it (season-move.js)
+      const turning = () => {
+        for (const [t, growth] of [[m.twin, m.twin?.foliage], [m.leaving?.tree, m.leaving?.foliage]]) if (t) try { model = treeLayers(t).main; drawTree(now, { ...rest, growth }); } finally { model = m; }
+      };
+      if (L.main === m && m.foliage) {
+        drawTree(now, { ground, roots: ground, wood: false, marks: false });
+        turning();
+        drawTree(now, { ...rest, marks: true, growth: m.foliage });
+      } else if (L.main === m) drawTree(now, { ground: ground && !open, roots: ground });
       else {
         drawTree(now, { ground: ground && !open, roots: ground, omitPlot: open, wood: false, marks: false });
         drawSprouts(L.back, now);
@@ -695,8 +704,9 @@ function drawTreeLayers(now, m, inGarden) {
         // It shrinks into a small tree, then is pulled under
         const sh = open ? burrowShape(b.t) : { k: 1, g: 1, down: 0 }, mouth = hole * (0.45 + 0.55 * sh.k);
         if (open) drawBurrowHole(foot, mouth, sh.down, false, 1 / cam.k);
+        turning();
         model = L.main;
-        if (sh.down < 1) sunk(foot, sh.down * tall * sh.k * 1.06, () => drawTree(now, { ...rest, quiet: !!open, growth: sh.g < 1 ? grownTo(L.main, sh.g) : null }), open ? tremble(b.t, hole) : 0, sh.k);
+        if (sh.down < 1) sunk(foot, sh.down * tall * sh.k * 1.06, () => drawTree(now, { ...rest, quiet: !!open, growth: sh.g < 1 ? grownTo(L.main, sh.g) : m.foliage ?? null }), open ? tremble(b.t, hole) : 0, sh.k);
         model = m;
         if (open) {
           drawBurrowHole(foot, mouth, sh.down, true, 1 / cam.k);

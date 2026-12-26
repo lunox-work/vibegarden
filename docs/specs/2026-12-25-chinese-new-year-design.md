@@ -19,4 +19,4 @@ Both switches, a star and a red lantern, are in the footer from 1 December to th
 
 ## How
 
-`src/viewer/plum.js` is the tree, `src/viewer/new-year.js` what it wears and its dates, and `src/viewer/festive.js` the seasons and switches. How far a tree is a plum (`m.plum`) runs from 0 to 1 in a move, so each leaf opens into a flower in a moment of its own while the wood bends.
+`src/viewer/plum.js` is the tree, `src/viewer/new-year.js` what it wears and its dates, and `src/viewer/festive.js` the seasons and switches. How far a tree is a plum (`m.plum`) runs from 0 to 1 in a move, so each leaf opens into a flower in a moment of its own while the wood bends. `src/viewer/season-move.js` turns one season's tree into another: to or from the fir both trees are drawn, one opening from the foot up as the other folds away, and nodes, presents and ingots shrink away and grow in, so nothing swaps in one frame.

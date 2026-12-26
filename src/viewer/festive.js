@@ -65,10 +65,11 @@ function festiveTick(now) {
   if (!offered.length) return false;
   const dt = festiveT ? Math.min(now - festiveT, 100) : 16, was = [snowK, petalsK, lightsK];
   festiveT = now;
-  const ease = (v, on) => (reduceMotion ? +on : clamp(v + (on ? dt : -dt) / FESTIVE_MS, 0, 1));
-  snowK = ease(snowK, festive === "christmas");
-  petalsK = ease(petalsK, festive === "newYear");
-  lightsK = ease(lightsK, festive === "christmas" && !trafficOn);
+  const ease = (v, on, ms) => (reduceMotion ? +on : clamp(v + (on ? dt : -dt) / ms, 0, 1));
+  // Snow and petals pass into one another as the tree turns (season-move.js)
+  snowK = ease(snowK, festive === "christmas", SEASON_MS);
+  petalsK = ease(petalsK, festive === "newYear", SEASON_MS);
+  lightsK = ease(lightsK, festive === "christmas" && !trafficOn, FESTIVE_MS);
   return snowK !== was[0] || petalsK !== was[1] || lightsK !== was[2];
 }
 
@@ -127,7 +128,7 @@ function softDot(name) {
 // growth: a tree going under or coming up (nursery.js), whose leaves say how
 // much of them shows
 function drawFestive(now, growth) {
-  if (!lightsK && !model.fir) return;
+  if (!model.fir) return;
   // The open plot's young trees and what lies on the ground go undressed
   const standing = model.branches.filter((n) => n.segment && !groundRootOf(n));
   if (!standing.length) return;
@@ -148,7 +149,7 @@ function drawFestive(now, growth) {
       ctx.beginPath(); ctx.arc(x, y, core, 0, TAU); ctx.fill();
     }
   }
-  if (model.fir) drawStar(F, glow, growth);
+  drawStar(F, glow, growth);
   ctx.globalAlpha = 1;
 }
 
@@ -292,11 +293,11 @@ function drawHeadwear(w, coat, { h, hx, hy, hr, by, side, front, rear, t, seed }
 // the lid is tossed off and the box falls away, for the young trees to grow
 // out of where it stood
 const GIFT_WRAPS = [["gift0", "knit0"], ["gift1", "knit1"], ["gift2", "knit1"], ["gift3", "knit0"]];
-// The presents of tree m: { key, fs, lead, at, cols, rows, unit }, the
+// The presents of tree m, or its ingots, by what it is dressed for: { key, fs, lead, at, cols, rows, unit }, the
 // farthest first. lead: its seedling nearest the front, which says when it
 // is drawn
-function giftsOf(m) {
-  if (m.gifts) return m.gifts;
+function giftsOf(m, dress = festive) {
+  if (dress === festive && m.gifts) return m.gifts;
   const by = new Map(), tallOf = (k) => Math.hypot(k.pos.x - k.lie.foot.x, k.pos.y - k.lie.foot.y);
   for (const k of m.ground) {
     if (k.lie?.kind !== "sapling") continue;
@@ -305,12 +306,13 @@ function giftsOf(m) {
     by.get(key).push(k);
   }
   const unit = Math.max(0, ...[...by.values()].flat().map(tallOf)) * 0.78;
-  m.gifts = [...by].map(([key, fs]) => {
+  const gifts = [...by].map(([key, fs]) => {
     const n = fs.length, rows = n < 4 ? 1 : n < 9 ? 2 : 3;
-    return { key, fs, lead: fs.reduce((a, b) => (b.lie.foot.y < a.lie.foot.y ? b : a)), at: { x: fs.reduce((t, k) => t + k.lie.foot.x, 0) / n, y: fs.reduce((t, k) => t + k.lie.foot.y, 0) / n }, cols: Math.ceil(n / rows), rows, unit };
+    return { key, dress, fs, lead: fs.reduce((a, b) => (b.lie.foot.y < a.lie.foot.y ? b : a)), at: { x: fs.reduce((t, k) => t + k.lie.foot.x, 0) / n, y: fs.reduce((t, k) => t + k.lie.foot.y, 0) / n }, cols: Math.ceil(n / rows), rows, unit };
   }).sort((a, b) => b.at.y - a.at.y);
-  if (festive === "newYear") standIngots(m.gifts, m);
-  return m.gifts;
+  if (dress === "newYear") standIngots(gifts, m);
+  if (dress === festive) m.gifts = gifts;
+  return gifts;
 }
 // How a step along either side of a present's floor lies on the page
 const GIFT_CX = 0.8, GIFT_CY = 0.44;
@@ -324,11 +326,11 @@ function giftSteps(gift) {
   const t = giftTurn(gift), c = Math.cos(t), s = Math.sin(t);
   return { a: { x: GIFT_CX * (c - s), y: GIFT_CY * (c + s) }, b: { x: -GIFT_CX * (c + s), y: GIFT_CY * (c - s) } };
 }
-const giftTall = (gift) => festive === "newYear" ? ingotWide(gift) * INGOT_TALL : gift.unit * (0.92 + ((hash(`gift:${gift.key}`) >> 4) % 3) * 0.1);
+const giftTall = (gift) => gift.dress === "newYear" ? ingotWide(gift) * INGOT_TALL : gift.unit * (0.92 + ((hash(`gift:${gift.key}`) >> 4) % 3) * 0.1);
 // A present's outline on the lawn, in the tree's own measures: its two near
 // sides and its top. The pointer takes the present there, and it glows there
 function giftOutline(gift) {
-  if (festive === "newYear") return ingotOutline(gift);
+  if (gift.dress === "newYear") return ingotOutline(gift);
   const la = gift.unit * gift.cols, lb = gift.unit * gift.rows, h = giftTall(gift);
   const { a, b } = giftSteps(gift), ax = a.x * la, ay = a.y * la, bx = b.x * lb, by = b.y * lb, x = gift.at.x - (ax + bx) / 2, y = gift.at.y - (ay + by) / 2;
   return [[x, y], [x + ax, y + ay], [x + ax, y + ay + h], [x + ax + bx, y + ay + by + h], [x + bx, y + by + h], [x + bx, y + by]];
@@ -344,7 +346,7 @@ function giftAt(m, w) {
   return null;
 }
 function drawPresent(gift, g, px, now, open = 0) {
-  if (festive === "newYear") return drawIngotGift(gift, g, px, open);
+  if (gift.dress === "newYear") return drawIngotGift(gift, g, px, open);
   if (!g || !gift.unit) return;
   const up = smooth(0, 1, g), seed = hash(`gift:${gift.key}`), [wrap, band] = GIFT_WRAPS[seed % GIFT_WRAPS.length];
   // Its height and its lid's

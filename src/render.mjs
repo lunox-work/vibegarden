@@ -24,7 +24,7 @@ const PARTS = [
   "plum.js", // the tree as a plum in flower while Chinese New Year is on: its blossom and its wood
   "new-year.js", // Chinese New Year: its dates, red pockets, gold ingots and petals
   "festive.js", // the seasons and their switches; Christmas: a star, lights and snow, what the people wear, presents
-  "reshape.js", // moving one tree into another when a live garden changes
+  "reshape.js", "season-move.js", // moving one tree into another when a live garden changes
   "garden.js", // one tree with a person round it for each view: the ring, the lawn, the two views
   "people.js", // the people round the tree: drawn, walking, locked and unlocked, and their planks
   "app-tag.js", // the favicon on the trunk and the app information it opens

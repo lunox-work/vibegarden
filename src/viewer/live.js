@@ -118,7 +118,7 @@ function refreshTree({ from, camFrom, moved, growing, grew, rolesChanged }, runn
   // The same shape (a picture or a status changed): nothing moves, and a
   // move already under way carries on to the same place
   if (sameShape(old, model)) {
-    if (running) { reshapeFx = running; running.to = model; }
+    if (running) { reshapeFx = running; running[running.back ? "from" : "to"] = model; }
     positionPoints();
     treeNeedsPaint = true;
     return;

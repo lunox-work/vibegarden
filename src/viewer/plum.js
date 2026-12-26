@@ -11,7 +11,7 @@
 // in between only in a move (reshape.js)
 // Of a page's leaves, the share that turn into flowers and into buds; the
 // rest fall, since a plum in flower has no leaves and shows its branches
-const BLOOM_SHARE = 0.23, BUD_SHARE = 0.13;
+const BLOOM_SHARE = 0.23, BUD_SHARE = 0.13, BLOOM_TURN = 0.35;
 // How much more its wood bends than the ordinary tree's
 const PLUM_BEND = 2.3;
 const PLUM_WOOD = { twig: [98, 74, 70], bark: [70, 52, 50], old: [46, 36, 37] }, PLUM_WOOD_NIGHT = { twig: [158, 132, 128], bark: [126, 104, 102], old: [98, 82, 82] };
@@ -55,18 +55,22 @@ function layPlum(R, crown, k, place) {
   R.len = R.arc1 = curveLen({ from: R.from, c1: R.c1, c2: R.c2, to: R.pos });
 }
 
-// Turns a page's leaves into blossom, k of them, each in a moment of its own.
+// Turns a page's leaves into blossom, k of the way, each in a moment of its
+// own (a share BLOOM_TURN of it): it closes, and opens again as a flower.
 // A leaf's 11th place says its shape: "bloom" or "bud" here, true for a fir's
 // frond, none for a leaf
 function blossomed(leaves, path, k) {
   const out = [], seed = hash(`${path}:plum`) % 997;
   leaves.forEach((l, i) => {
     const roll = ((i + seed) * 0.7548777) % 1, turn = ((i + seed) * 0.5698403) % 1;
-    if (turn >= k) { out.push(l); return; }
+    const at = clamp((k * (1 + BLOOM_TURN) - turn) / BLOOM_TURN, 0, 1), size = at < 0.5 ? 1 - 2 * at : leafOpen(at * 2 - 1);
+    if (at <= 0) { out.push(l); return; }
+    if (size < 0.04) return;
+    if (at < 0.5) { out.push([...l.slice(0, 4), l[4] * size, ...l.slice(5)]); return; }
     // A pink or two off its neighbours', so each flower stands out from the next
     const tone = clamp(l[5] + ((i * 7 + seed) % 5) - 2, 0, LEAF_TONES - 1);
-    if (roll < BLOOM_SHARE) out.push([l[0], l[1], l[2], l[3], l[4] * (0.86 + 0.3 * turn), tone, ...l.slice(6, 10), "bloom"]);
-    else if (roll < BLOOM_SHARE + BUD_SHARE) out.push([l[0], l[1], l[2], l[3], l[4] * 0.42, ...l.slice(5, 10), "bud"]);
+    if (roll < BLOOM_SHARE) out.push([l[0], l[1], l[2], l[3], l[4] * (0.86 + 0.3 * turn) * size, tone, ...l.slice(6, 10), "bloom"]);
+    else if (roll < BLOOM_SHARE + BUD_SHARE) out.push([l[0], l[1], l[2], l[3], l[4] * 0.42 * size, ...l.slice(5, 10), "bud"]);
   });
   return out;
 }

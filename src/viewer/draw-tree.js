@@ -80,7 +80,11 @@ function draw(now) {
   // The sway moves on the tree as it is drawn (sway.js), a reshape's frame
   // too, so a move never stills the air at a stroke; labels ride with it
   model = drawn;
-  try { swayStep(now); } finally { model = shown; }
+  try {
+    swayStep(now);
+    // The tree under it (season-move.js) moves in the same air
+    if (drawn.twin) { model = drawn.twin; swayStep(now); }
+  } finally { model = shown; }
   if (drawn !== shown) followPoints(drawn);
   const t0 = performance.now();
   try { drawTreeLayers(now, drawn, inGarden); } finally { model = shown; }
@@ -124,7 +128,7 @@ function drawTree(now, { quiet = false, ground = true, roots = true, shadow = tr
     drawCollars(fr, px, growth);
     drawLeaves(fr, growth);
     drawFestive(now, growth);
-    if (!quiet) drawRoutes(vf, px);
+    if (!quiet) drawRoutes(vf, px, growth?.veil ?? 1);
     if (!growth) drawBehindVeins(now, fr, px);
   }
   if (!marks) return;
@@ -227,13 +231,14 @@ function drawWood(fr, px, growth) {
     ctx.globalAlpha = a;
     ctx.fillStyle = woodFill(s);
     swayed(n, () => ctx.fill(p));
-    if (a === 1 && s.r0 * cam.k > 2.2 && !s.absent) {
+    if ((a === 1 || growth?.veil) && s.r0 * cam.k > 2.2 && !s.absent) {
       if (!n?.sway) stemPath(lit, s, f, widen, 0.38, 0.42, true);
       else { const q = new Path2D(); stemPath(q, s, f, widen, 0.38, 0.42, true); swayAdd(lit, q, n); }
     }
   }
-  ctx.globalAlpha = 1;
+  ctx.globalAlpha = growth?.veil ?? 1;
   ctx.fillStyle = col("litLive"); ctx.fill(lit);
+  ctx.globalAlpha = 1;
 }
 
 function strokeSelection(g, now, width) {

@@ -167,3 +167,28 @@ test("the tree moves between all three with every page on it, and the people kee
   assert.ok(coats.length >= 2 && !coats.includes("#a92f3c"), JSON.stringify(coats));
   assert.deepEqual(errors, []);
 });
+
+test("one season's tree turns into another a little at a time, and back again from where it is", async (t) => {
+  const { page, errors, star, flower } = await gardenOn(t, "2026-12-25", { reducedMotion: "no-preference", file: "plots.html" });
+  // Between a plum and a fir: how much of each tree's leaves, wood and nodes shows
+  await flower.click();
+  await page.waitForFunction(() => !vibegardenTest.reshaping);
+  await star.click();
+  const seen = await page.evaluate(() => Array.from({ length: 49 }, (_, i) => {
+    const m = vibegardenTest.moveFrame((i + 1) / 50), open = (x) => x.branches.reduce((s, n) => s + x.foliage.get(n).leaves, 0) / x.branches.length;
+    return { fir: open(m), plum: open(m.twin), wood: Math.max(m.foliage.veil, m.twin.foliage.veil), apex: m.fir.apex, turned: m.branches.reduce((s, n) => s + n.turn.v, 0) / m.branches.length };
+  }));
+  for (let i = 1; i < seen.length; i++) for (const k of ["fir", "plum", "turned"]) assert.ok(Math.abs(seen[i][k] - seen[i - 1][k]) < 0.12, `${k} jumps at ${i}: ${seen[i - 1][k]} to ${seen[i][k]}`);
+  assert.ok(seen[0].plum > 0.95 && seen[0].fir < 0.05 && seen.at(-1).plum < 0.05 && seen.at(-1).fir > 0.95, JSON.stringify([seen[0], seen.at(-1)]));
+  assert.ok(seen.every((s) => s.fir + s.plum > 0.6 && s.wood === 1), "the tree never stands bare");
+  assert.ok(seen.at(-1).apex > seen[0].apex, "the fir rises");
+  await page.waitForFunction(() => !vibegardenTest.reshaping);
+  // Pressed again on the way: back where it came from; and on to the third
+  const press = (...ids) => page.evaluate(async (ids) => { for (const id of ids) { document.getElementById(id).click(); await new Promise((r) => setTimeout(r, 350)); } }, ids);
+  for (const [ids, tree] of [[["festiveNewYear", "festive"], "fir"], [["festiveNewYear", "festiveNewYear"], "leafy"], [["festiveNewYear", "festiveNewYear", "festiveNewYear"], "plum"], [["festive", "festiveNewYear", "festiveNewYear"], "leafy"]]) {
+    await press(...ids);
+    await page.waitForFunction(() => !vibegardenTest.reshaping);
+    assert.equal(await kind(page), tree, ids.join(", "));
+  }
+  assert.deepEqual(errors, []);
+});

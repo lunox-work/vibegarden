@@ -617,7 +617,7 @@ function drawBed(m, now, px, { only = null, omit = null } = {}) {
     // In season the presents, or ingots, stand on the grass (festive.js): no earth
     // until a plot opens, and the present glows under the pointer, not the ground
     const whole = ctx.globalAlpha;
-    ctx.globalAlpha = whole * (festive ? smooth(0, 0.45, grow) : 1);
+    ctx.globalAlpha = whole * lerp(seasonEarth(m), 1, smooth(0, 0.45, grow));
     const point = plot ? openedPlotPoints(st, ring, pad, grow, plot) : bedAt;
     const path = stonePath(st.a0, st.a1, ring.r0, ring.r1, pad, point, grow);
     if (only) bed.openPath = path;

@@ -96,7 +96,7 @@ function frondPath(P, x, y, ux, uy, L) {
 // also carries the fir's own skirts, tier over tier down the pole, behind
 // everyone's wood
 function firCrown(n, was) {
-  const plan = was ?? { fir: true, counts: [], tones: null, backs: null };
+  const plan = was ?? { fir: true, counts: [], tones: null, backs: null, skirts: null };
   const rnd = mulberry32(hash(`${n.page.path}:fir`)), F = crownScale(model), f = model.fir;
   const twigs = [], groups = [], sprigs = [], leaves = [];
   let counted = 0;
@@ -132,10 +132,13 @@ function firCrown(n, was) {
   if (n === model.root && f) {
     // Bigger sprays on a very tall fir, which is drawn small: fewer to draw,
     // and still needles to the eye
-    const H = f.apex - f.foot, K = F * clamp(H / (560 * F), 1, 1.9), tiers = clamp(Math.round(H / (50 * K)), 5, 12);
+    const H = f.apex - f.foot, K = F * clamp(H / (560 * F), 1, 1.9), tiers = was?.skirts?.tiers ?? clamp(Math.round(H / (50 * K)), 5, 12);
+      // A move's frames keep the tiers and fronds of the tree they are of, however tall it stands in them
+      const skirts = was?.skirts ?? (plan.skirts = { tiers, rows: [], fronds: [] });
+      let row = 0;
     for (let i = 0; i < tiers; i++) {
       const up = i / tiers, rim = f.foot - 8 * K + up * (H - 12 * K), top = Math.min(rim + (H / tiers) * 1.9, f.apex), half = Math.max(firHalf(f, rim + 8 * K) * 0.98, 13 * K);
-      const count = clamp(Math.round(half / (8 * K)), 2, 14) * 2 + 1;
+      const count = (skirts.rows[i] ??= clamp(Math.round(half / (8 * K)), 2, 14) * 2 + 1);
       if (i === tiers - 1) {
         // The point: fronds straight up the leader, under the star
         const si = sprigs.push({ from: { x: 0, y: rim }, c: { x: 0, y: (rim + f.apex) / 2 }, to: { x: 0, y: f.apex }, r: 0, len: f.apex - rim, at: n.arc1, g, order: 0.8, skirt: true }) - 1;
@@ -147,7 +150,7 @@ function firCrown(n, was) {
         const phi = ((j / (count - 1)) * 2 - 1) * 1.42, x = Math.sin(phi) * half * (0.95 + rnd() * 0.08), y = rim - Math.cos(phi) * half * 0.13 + (rnd() - 0.5) * 5 * K;
         const from = { x: 0, y: top }, to = { x, y }, len = Math.hypot(x, y - top) || 1;
         const si = sprigs.push({ from, c: { x: x * 0.42, y: lerp(top, y, 0.6) }, to, r: 0.5 * K, len, at: n.arc1, g, order: up * 0.8, skirt: true }) - 1;
-        const fronds = clamp(Math.round(len / (6.5 * K)), 5, 44);
+        const fronds = (skirts.fronds[row++] ??= clamp(Math.round(len / (6.5 * K)), 5, 44));
         for (let k = 0; k < fronds; k++) {
           const t0 = i === tiers - 1 ? 0 : 0.14, t = t0 + ((1 - t0) * (k + 1)) / fronds, end = k === fronds - 1;
           // Dark in under the tier above, light along the rim and to the sun
