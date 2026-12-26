@@ -127,6 +127,18 @@ test("pockets are red, ingots gold and leaves blossom, with nothing of them on t
   assert.deepEqual(errors, []);
 });
 
+test("every ingot stands clear of the others, in the same place each time", async (t) => {
+  const { page, errors } = await gardenOn(t, "2027-02-06", { file: "plots.html" });
+  const spots = async () => { await page.waitForFunction(() => vibegardenTest.model.gifts?.length); return page.evaluate(() => vibegardenTest.model.gifts.map((g) => ({ key: g.key, unit: g.unit, x: g.at.x, y: g.at.y }))); };
+  const at = await spots();
+  assert.ok(at.length > 1);
+  // In a present's own measures: as far apart as an ingot is long, or two thirds of that one behind the other
+  for (const [i, a] of at.entries()) for (const b of at.slice(i + 1)) assert.ok(Math.hypot((a.x - b.x) / 3.2, (a.y - b.y) / 2.3) > a.unit * 0.95, `${a.key} and ${b.key}`);
+  await page.reload();
+  assert.deepEqual(await spots(), at);
+  assert.deepEqual(errors, []);
+});
+
 test("a press on a gold ingot opens its plot", async (t) => {
   const { page, errors } = await gardenOn(t, "2027-02-06", { file: "plots.html" });
   await page.waitForFunction(() => vibegardenTest.model.gifts?.length);

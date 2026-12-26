@@ -108,31 +108,47 @@ function drawPocket(p, up, R, px, { colour, opened, solid, ring }) {
 // stands at Christmas (giftsOf, festive.js), all of one size however many
 // there are. As its plot opens it tumbles off to one side, for the young
 // trees to grow where it lay
-const INGOT_TALL = 0.62, INGOT_WIDE = 2.6;
+const INGOT_TALL = 0.62, INGOT_WIDE = 3.4;
 const ingotWide = (gift) => gift.unit * INGOT_WIDE;
-// Stands the ingots of tree m where each can be seen and pressed: one behind
-// the trunk out to its nearer side, since it is lower than a present
-function ingotClear(gift, m) {
-  const clear = m.rMax * 1.35 + ingotWide(gift) * 0.5;
-  if (gift.at.y > 0 && Math.abs(gift.at.x) < clear) gift.at.x = (gift.at.x < 0 ? -1 : 1) * clear;
+// Stands the ingots of tree m where each can be seen and pressed: clear of one
+// another, one behind the trunk out to its nearer side, since it is lower than
+// a present, and one before it a little to the front
+function standIngots(gifts, m) {
+  const w = gifts.length ? ingotWide(gifts[0]) : 0, wide = w * 0.98, deep = w * 0.7;
+  if (!w) return;
+  for (let round = 0; round < 40; round++) {
+    let moved = false;
+    gifts.forEach((g, i) => gifts.slice(i + 1).forEach((o) => {
+      const dx = (o.at.x - g.at.x) / wide || 1e-3, dy = (o.at.y - g.at.y) / deep, d = Math.hypot(dx, dy);
+      if (d >= 0.999) return;
+      const by = (1 - d) / d / 2;
+      g.at.x -= dx * by * wide; g.at.y -= dy * by * deep; o.at.x += dx * by * wide; o.at.y += dy * by * deep;
+      moved = true;
+    }));
+    const clear = m.rMax * 1.35 + w * 0.5;
+    for (const { at } of gifts) if (Math.abs(at.x) < clear) { if (at.y > 0) at.x = (at.x < 0 ? -1 : 1) * clear; else at.y = Math.min(at.y, -w * 0.24); }
+    if (!moved) break;
+  }
+  gifts.sort((a, b) => b.at.y - a.at.y);
 }
 // Its outline, for the pointer and the glow
-const ingotOutline = (gift) => { const w = ingotWide(gift); return ingotShape().outline.map(([x, y]) => [gift.at.x + x * w, gift.at.y + y * w]); };
+const ingotOutline = (gift) => { const w = ingotWide(gift); return ingotShape(ingotTurn(gift)).outline.map(([x, y]) => [gift.at.x + x * w, gift.at.y + y * w]); };
 // An ingot is a solid seen as a present is, from its corner and a little
 // above (GIFT_CX, GIFT_CY, festive.js), its length along a present's right
-// side but turned a little to the front (INGOT_TURN), so both ends show: a
-// deep boat of gold on a long flat foot, its broad ends swept up, a rolled
+// side but turned to the front, so both ends show, each plot's ingot its own
+// way of INGOT_TURNS (level across the page at 45 degrees): a deep boat of gold on a long flat foot, its broad ends swept up, a rolled
 // lip, and a low oval round of gold in the middle of its hollow. In shares
 // of its length: small flat faces, the farthest first, { p: corners on the
-// page, light, shine }, lit from above on the right. Worked out once
-const INGOT_TURN = (26 * Math.PI) / 180;
-let ingotSolid = null;
-function ingotShape() {
-  if (ingotSolid) return ingotSolid;
+// page, light, shine }, lit from above on the right. Worked out once a way
+const INGOT_TURNS = [14, 22, 30, 38, 52, 60, 68, 76], ingotSolids = new Map();
+const ingotTurn = (gift) => INGOT_TURNS[(hash(`turn:${gift.key}`) >>> 3) % INGOT_TURNS.length];
+function ingotShape(turn) {
+  if (ingotSolids.has(turn)) return ingotSolids.get(turn);
+  const way = (turn * Math.PI) / 180;
   const AROUND = 72, faces = [], mix = (u, v, t) => u.map((x, i) => lerp(x, v[i], t)), cross = (u, v) => [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]], dot = (u, v) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2], norm = (u) => { const l = Math.hypot(...u) || 1; return u.map((x) => x / l); };
-  const turned = ([a, b, z]) => [a * Math.cos(INGOT_TURN) + b * Math.sin(INGOT_TURN), b * Math.cos(INGOT_TURN) - a * Math.sin(INGOT_TURN), z];
+  const turned = ([a, b, z]) => [a * Math.cos(way) + b * Math.sin(way), b * Math.cos(way) - a * Math.sin(way), z];
   const page = ([a, b, z]) => [GIFT_CX * (a - b), GIFT_CY * (a + b) + z];
-  const eye = norm([-0.59, -0.59, 0.55]), sun = norm([-0.05, -0.62, 0.78]), half = norm(eye.map((x, i) => x + sun[i]));
+  const eye = norm([-0.59, -0.59, 0.55]), sun = norm([-0.22, -0.58, 0.78]), half = norm(eye.map((x, i) => x + sun[i]));
   // The rim at turn t, less k all round: a long oval, its broad ends swept up
   const rim = (t, k = 0) => { const c = Math.cos(t), s = Math.sin(t); return [(0.5 - k) * Math.sign(c) * Math.abs(c) ** 0.92, (0.215 - k) * Math.sign(s) * Math.abs(s) ** 0.92, 0.3 + 0.17 * Math.abs(c) ** 2.2]; };
   const foot = (t) => [0.29 * Math.cos(t), 0.125 * Math.sin(t), 0];
@@ -161,13 +177,15 @@ function ingotShape() {
     const i = Math.floor(((Math.atan2(y - mid[1], x - mid[0]) / (Math.PI * 2) + 1) % 1) * reach.length), d = Math.hypot(x - mid[0], y - mid[1]);
     if (!reach[i] || d > reach[i].d) reach[i] = { d, at: [x, y] };
   }
-  return (ingotSolid = { faces, outline: reach.filter(Boolean).map((r) => r.at) });
+  const solid = { faces, outline: reach.filter(Boolean).map((r) => r.at) };
+  ingotSolids.set(turn, solid);
+  return solid;
 }
-// The ingot painted, for a palette and a size on the screen: kept, since it
+// The ingot painted, turned one way, for a palette and a size on the screen: kept, since it
 // is hundreds of faces. INGOT_BOX: the page it covers, in lengths
 const INGOT_BOX = { x: -0.64, y: -0.22, wide: 1.28, tall: 0.92 }, ingotArts = new Map();
-function ingotArt(size) {
-  const px = 2 ** Math.ceil(Math.log2(clamp(size, 32, 1024))), had = ingotArts.get(px);
+function ingotArt(turn, size) {
+  const px = 2 ** Math.ceil(Math.log2(clamp(size, 32, 512))), key = `${turn} ${px}`, had = ingotArts.get(key);
   if (had?.v === paletteV) return had.art;
   const art = had?.art ?? document.createElement("canvas"), g = art.getContext("2d");
   art.width = Math.ceil(INGOT_BOX.wide * px); art.height = Math.ceil(INGOT_BOX.tall * px);
@@ -176,7 +194,7 @@ function ingotArt(size) {
   const [edge, deep, gold, lit, glint] = ["ingotEdge", "ingotShade", "ingot", "ingotLit", "ingotGlint"].map((k) => mixRgb(...PAL[k]));
   const blend = (a, b, t) => a.map((v, i) => lerp(v, b[i], clamp(t, 0, 1))), css = (c) => `rgb(${c.map(Math.round).join(",")})`;
   const trace = (f) => { g.beginPath(); f.p.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath(); };
-  const { faces } = ingotShape();
+  const { faces } = ingotShape(turn);
   // Its edge: every face with a line round it, under them all
   g.strokeStyle = css(edge); g.lineWidth = Math.max(0.026, 2.2 / px);
   for (const f of faces) { trace(f); g.stroke(); }
@@ -186,16 +204,16 @@ function ingotArt(size) {
     g.fillStyle = g.strokeStyle = css(blend(c, glint, f.shine * 0.9)); g.lineWidth = 0.7 / px;
     trace(f); g.fill(); g.stroke();
   }
-  ingotArts.set(px, { v: paletteV, art });
+  ingotArts.set(key, { v: paletteV, art });
   return art;
 }
 // One ingot, w long, the middle of its foot at the origin
-function drawIngot(w) {
+function drawIngot(turn, w) {
   const { x, y, wide, tall } = INGOT_BOX;
   ctx.save();
   // An image's own way up is the page's, which the tree's measures turn over
   ctx.scale(w, -w); ctx.imageSmoothingQuality = "high";
-  ctx.drawImage(ingotArt(w * cam.k * DPR), x, -(y + tall), wide, tall);
+  ctx.drawImage(ingotArt(turn, w * cam.k * DPR), x, -(y + tall), wide, tall);
   ctx.restore();
 }
 function drawIngotGift(gift, g, px, open = 0) {
@@ -207,7 +225,7 @@ function drawIngotGift(gift, g, px, open = 0) {
     ctx.globalAlpha = was * (1 - gone);
     // Off to its side, up a little and down again
     ctx.translate(gift.at.x + to * off * w * 0.6, gift.at.y + Math.sin(off * Math.PI) * w * 0.3); ctx.scale(up, up); ctx.rotate(-to * off * 0.8);
-    drawIngot(w);
+    drawIngot(ingotTurn(gift), w);
     ctx.restore();
   }
   if (!open && up >= 1 && gift.key === bedHotKey()) giftGlow(ingotOutline(gift), px);
