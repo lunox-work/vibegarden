@@ -9,6 +9,8 @@ import { scanRepository } from "../src/scan.mjs";
 import { blobHash, readBlob, stableJson } from "../src/archive.mjs";
 import { buildChanges, writeChanges, labelOf, changesForGraph, PROMPT_SHOWN, whatChanged } from "../src/changes.mjs";
 import { originOf, pageFiles } from "../src/last-change.mjs";
+import { codeReach } from "../src/code-reach.mjs";
+import { appContext } from "../src/routes/files.mjs";
 
 const exec = promisify(execFile);
 
@@ -180,6 +182,19 @@ test("a stylesheet a page imports is never read as code, and a statement cut sho
   await commit("Start");
   const { changes } = await buildChanges({ app, scan: await scanRepository(app), dir });
   assert.deepEqual(changes.map((c) => c.subject ?? c.label), ["Start"]);
+});
+
+test("only scripts, components and MDX are read as code: a catalogue of translations has no parts, a page in MDX has its imports", async () => {
+  const texts = {
+    "src/App.tsx": 'import { messages } from "../locales/en/messages.po";\nexport const App = () => messages;\n',
+    "locales/en/messages.po": Array.from({ length: 300 }, (_, i) => `#: src/App.tsx:${i}\nmsgid "word ${i}"\nmsgstr "word ${i}"\n`).join("\n"),
+    "src/guide.mdx": 'import { Plans } from "./Plans";\n\n# Guide\n\n<Plans />\n',
+    "src/Plans.tsx": 'export const Plans = () => fetch("/api/plans");\n',
+  };
+  const reach = codeReach(appContext("/app", Object.keys(texts), new Map(Object.entries(texts))));
+  assert.equal((await reach.at("locales/en/messages.po")).units.length, 0);
+  assert.ok((await reach.from([{ file: "src/App.tsx" }])).units.has("src/App.tsx"));
+  assert.ok((await reach.from([{ file: "src/guide.mdx" }])).paths.has("/api/plans"), "what a page in MDX imports is followed");
 });
 
 test("outside git: no changes, never an error", async (t) => {

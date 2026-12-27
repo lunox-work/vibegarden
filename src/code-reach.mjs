@@ -11,7 +11,7 @@
 // (app.get("/api/plans", …)).
 // Spec: docs/specs/2026-12-23-backend-changes-design.md
 import ts from "typescript";
-import { importsReader, scriptOf } from "./last-change.mjs";
+import { COMPONENT, importsReader, scriptOf } from "./last-change.mjs";
 import { hasJsx, parseCode } from "./parse-code.mjs";
 import { resolveImport } from "./routes/imports.mjs";
 import { SOURCE } from "./source-files.mjs";
@@ -243,9 +243,10 @@ function makeReach(ctx, names) {
   async function readFile(file) {
     const text = await Promise.resolve(ctx.read(file)).catch(() => null);
     if (text === null || text === undefined) return null;
-    // A stylesheet a file imports is never read as code: `var(--ink)` at the
-    // start of a line would be a statement of it
-    const plain = SOURCE.test(file), source = (plain ? await ctx.parse?.(file) : null) ?? parseCode(plain ? text : (NO_CODE.test(file) ? null : scriptOf(file, text)) ?? "", !plain || hasJsx(file));
+    // Only scripts, components and MDX are read as code: `var(--ink)` at the start of
+    // a stylesheet's line would be a statement, and each line of a catalogue of
+    // translations (messages.po) one more, thousands compared with each other
+    const plain = SOURCE.test(file), source = (plain ? await ctx.parse?.(file) : null) ?? parseCode(plain ? text : (COMPONENT.test(file) || file.endsWith(".mdx") ? scriptOf(file, text) : null) ?? "", !plain || hasJsx(file));
     const imports = new Map(), shown = new Map(), passed = [], sides = [], local = new Map(), lost = [], outside = new Set();
     // An import of the app's own that isn't there, and the names a package gives
     const own = (asked) => /^\.|^[@~]\/|^\$lib\b/.test(asked) && !NO_CODE.test(asked);
