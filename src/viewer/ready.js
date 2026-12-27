@@ -144,9 +144,10 @@ function storyState(c) {
   const state = comparedState(c, visitorFor(target.role, target.path), target.path);
   return state === "open" || state === "coming" ? state : null;
 }
-// One that looks alike and follows another rule: a button too, though today's
-// picture says nothing of the change
+// One that looks alike and follows another rule: a button too, which shows
+// what changed behind it and no pictures (behindAlone, visual.js)
 const ruledPage = (c, path) => { const n = changedNode(c, path); return !!n && compared?.pages[c.id]?.[n.role]?.[path] === "rule"; };
+const partlySeen = (c, path) => { const n = changedNode(c, path); return !!n && !!compared?.partly?.[c.id]?.[n.role]?.[path]; };
 // The rules a change made another, read from the code (src/change-rules.mjs)
 const changedRules = (c) => compared?.rules?.[c.id] ?? [];
 // Those of what the app does: all but what the agent's note says of a page's looks (src/change-notes.mjs)
@@ -179,7 +180,7 @@ const changeComing = (c) => c.id !== changeOpen && changeState(c) === "coming";
 const LEFT_OUT = [...ALIKE, "unseen"];
 const touchedPages = (c) => changedPages(c).filter((path) => !LEFT_OUT.includes(changedPageState(c, path)));
 const shownPages = (c) => touchedPages(c).filter((path) => changedPageState(c, path) !== "none");
-const unsurePages = (c) => changedPages(c).some((path) => changedPageState(c, path) === "unsure");
+const unsurePages = (c) => changedPages(c).some((path) => changedPageState(c, path) === "unsure" || partlySeen(c, path));
 // Its pages that lead somewhere, for the message and the picture
 const openPages = (c) => changedPages(c).filter((path) => changedPageState(c, path) === "open");
 

@@ -40,7 +40,7 @@ function openWhole(c, behind = false) {
 }
 // Its part of the page: a comparison for each page there is one of
 function fillWhole(change, frame, asking) {
-  Object.assign(change, { parts: [], queue: [], going: 0, asking, list: el("div", "changed-list"), note: el("p", "changed-message changed-note"), rules: null });
+  Object.assign(change, { parts: [], bare: new Set(), queue: [], going: 0, asking, list: el("div", "changed-list"), note: el("p", "changed-message changed-note"), rules: null });
   change.note.setAttribute("role", "status");
   frame.append(change.note, change.list);
   change.near = new IntersectionObserver((entries) => {
@@ -153,15 +153,28 @@ function wholeReopen(change, part) {
   change.queue.push(part);
   askWhole(change);
 }
+// A page that looks the same has no place among them, only its lines after
+// them all: known from the host, or once its own comparison is in
+const wholeKey = (n, path) => `${n.role} ${path}`;
+function sameInWhole(change, n, path) {
+  const state = compared?.pages[change.id]?.[n.role]?.[path];
+  return state ? state === "rule" && changedRules(change).some((rule) => rule.pages?.includes(path)) : change.bare.has(wholeKey(n, path));
+}
+function wholeBare(part) {
+  const change = wholeShown();
+  if (change?.id !== part.id) return;
+  change.bare.add(wholeKey(part, part.path));
+  wholeAgain();
+}
 // The pages it has now, as the host finds them: one comes in at its place, and
 // one found to have nothing to show goes
 function wholeAgain() {
   const change = wholeShown() ?? null, c = change?.list && changeById(change.id);
   if (!c) return;
-  const were = new Map(change.parts.map((part) => [`${part.role} ${part.path}`, part])), paths = chipOrder(c);
+  const were = new Map(change.parts.map((part) => [wholeKey(part, part.path), part])), paths = chipOrder(c);
   change.parts = openPages(c).length ? paths.filter((path) => changedPageState(c, path) === "open").map((path) => {
     const n = changedNode(c, path) ?? removedPage(c, path);
-    return n && (were.get(`${n.role} ${path}`) ?? wholePart(change, c, path, n));
+    return n && !sameInWhole(change, n, path) && (were.get(wholeKey(n, path)) ?? wholePart(change, c, path, n));
   }).filter(Boolean) : [];
   placeRows(change.list, change.parts.map((part) => part.frame));
   const known = new Set(were.values());
@@ -170,10 +183,12 @@ function wholeAgain() {
   if (!change.parts.length) change.settle?.();
   const some = change.parts.length > 0, coming = paths.some((path) => changedPageState(c, path) === "coming") || (!some && changeState(c) === "coming");
   change.note.textContent = coming ? (some ? WHOLE_WORDS.more : WHOLE_WORDS.wait) : some ? ""
-    : stopOf(c)?.why ?? (!changedPages(c).length ? WHOLE_WORDS.pages : !touchedPages(c).length ? WHOLE_WORDS.same : WHOLE_WORDS.none);
-  // What changed behind no page there is one of, here: after all of the pages
-  const rules = some ? pagelessRules(c) : changedRules(c), key = JSON.stringify(rules);
-  const alone = !!change.behind && some && rules.length > 0;
+    : stopOf(c)?.why ?? (!changedPages(c).length ? WHOLE_WORDS.pages : !touchedPages(c).length || openPages(c).length ? (unsurePages(c) ? UNSURE : WHOLE_WORDS.same) : WHOLE_WORDS.none);
+  // What changed behind no page there is one of here, after all of the pages:
+  // each line says the pages it is on. behind: only those on none
+  const drawn = new Set(change.parts.map((part) => part.path)), loose = change.behind ? pagelessRules(c) : [];
+  const rules = loose.length ? loose : changedRules(c).filter((rule) => !rule.pages?.some((path) => drawn.has(path))).map((rule) => ({ ...rule, on: rulePages(c, rule) })), key = JSON.stringify(rules);
+  const alone = loose.length > 0;
   change.list.hidden = change.note.hidden = alone;
   change.frame?.classList.toggle("behind-alone", alone);
   if (change.rules?.dataset.key === key || (!change.rules && !rules.length)) return;

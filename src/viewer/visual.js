@@ -16,8 +16,6 @@ const CHANGED_WORDS = {
   stepped: { new: "These steps work only after this change.", gone: "These steps worked only before this change." },
   steps: (unsaved) => `The steps are from your agent’s note, played in copies of both versions.${unsaved ? " What they would have saved was stopped, so what follows a save isn’t shown." : ""}`,
   said: (lines) => (!lines ? "Outlines show the visible changes." : matchMedia("(hover:hover)").matches ? "Hover over a change to see it alone." : "Tap a change to see it alone."),
-  rule: (alike) => (alike === "unsure" ? "No visible changes seen. The change is in a rule this page follows." : "This page looks the same. The change is in a rule it follows."),
-  behind: (alike) => (alike === "unsure" ? "No visible changes seen. The change is in the code behind this page." : "This page looks the same. The change is in the code behind it."),
   same: "No visible changes: this page looks the same before and after.",
   unsure: "No visible changes seen. Some of this page couldn’t be seen, so a change there may be missing here.",
   opening: "Opening both versions…",
@@ -139,12 +137,27 @@ function renderChangedPage() {
   // Moving quickly from change to change asks only where the person stops
   const quick = performance.now() - changedAsked < 700;
   changedAsked = performance.now();
+  // Known to look the same: nothing is opened
+  if (compared?.pages[change.id]?.[change.role]?.[change.path] === "rule") {
+    const rules = (compared.rules?.[change.id] ?? []).filter((rule) => rule.pages?.includes(change.path));
+    if (rules.length) { behindAlone(frame, rules, !!compared.partly?.[change.id]?.[change.role]?.[change.path]); settle(); return; }
+  }
   const compare = compareIn(change, frame, asking), ask = () => compare().then(change.settle);
   if (quick) setTimeout(ask, 260); else ask();
 }
 const CHANGED_HOLD_MS = 600;
 // Once every page put in box has loaded
 const pagesIn = (box) => Promise.all([...box.querySelectorAll(".changed-window.arriving iframe")].map((page) => new Promise((done) => page.addEventListener("load", done, { once: true }))));
+// A page that looks the same before and after, with something changed behind
+// it: what that is, and no pictures, since the two would be one. A rule's
+// place on them goes with them. unsure: not all of the page was seen
+function behindAlone(frame, rules, unsure) {
+  const box = el("div", "changed-said changed-last");
+  box.append(rulesPanel(rules.map(({ pins, ...rule }) => rule), null));
+  for (const child of [...frame.children]) if (!child.matches(".changed-by, .changed-views")) child.remove();
+  frame.append(...(unsure ? [el("p", "changed-message", CHANGED_WORDS.unsure)] : []), box);
+  frame.classList.add("behind-alone");
+}
 // One page before and after a change, drawn in frame: the two empty at once,
 // and what is returned asks for them. whole: one among the change's others,
 // whose head says the change for them all
@@ -211,6 +224,12 @@ function compareIn(change, frame, asking, { whole = false } = {}) {
         grid.classList.add("one");
         return;
       }
+      // The same, with something changed behind it. Among a change's others it
+      // goes, and its lines stand after them all
+      if (kind === "rule" && rules?.length) {
+        if (whole) wholeBare(change); else behindAlone(frame, rules, alike === "unsure");
+        return;
+      }
       // Its HTML came before, and stands
       const there = (side) => side.html || side.shown;
       // A side that didn't open says why once, here over both, and not under
@@ -218,7 +237,7 @@ function compareIn(change, frame, asking, { whole = false } = {}) {
       const failed = ["before", "after"].filter((name) => !there(sides[name]) && !sides[name].absent);
       const whys = failed.filter((name) => sides[name].reason).map((name) => [name === "before" ? "Before" : "After", sides[name].reason]);
       const whyNot = !whys.length ? CHANGED_WORDS.both(failed.length === 2) : whys.length === 2 && whys[0][1] === whys[1][1] ? whys[0][1] : whys.map(([side, why]) => `${side}: ${why}`).join(" ");
-      message.textContent = kinds[kind] ?? (kind === "rule" ? CHANGED_WORDS[rules?.length && rules.every(isBehindLine) ? "behind" : "rule"](alike) : there(before) && there(after)
+      message.textContent = kinds[kind] ?? (there(before) && there(after)
         ? boxes === null ? "The visible changes couldn’t be highlighted."
           : boxes.length ? CHANGED_WORDS.said(!!groups) : "No visible changes in this view."
         : whyNot);

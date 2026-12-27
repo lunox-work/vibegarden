@@ -2,9 +2,11 @@
 
 What changed in each release of the [`vibegarden`](https://www.npmjs.com/package/vibegarden) package, newest first. Dates are when the version reached npm. A release is a version bump merged to `main` ([how](docs/development.md#release)).
 
-## Unreleased
+## 0.6.16 (2026-12-27)
 
 - **Your coding agent writes down what it changes.** `vibegarden init` leaves a short note in `AGENTS.md` (and for Claude Code, Replit and Bolt where they look) that asks for a small file with each change, and **Changes** shows its lines under **From your agent’s note**, beside what the garden finds in the code by itself. A line whose code isn't in the change is left out. In a monorepo the note is in the app's folder, and a line at the repository's top leads to it. It holds for changes made from now on: run `vibegarden init` again in an app that has Vibegarden. `"changes": "deterministic"` in your settings goes by the code alone.
+- **A logic change says who it is for, and on what,** where the code says so: “Submit project, for signed-in people: now also saves “verified””, “Editor, on pressing “Save”: can now send to /api/notes”, “Max upload size, for people on Free: 100 MB → 20 MB”. Where the code doesn't settle it, the line is as it was.
+- **No two pictures of the same page.** Where a change is only in the code behind a page, Changes shows what changed in lines, each with the pages it is on, and no before and after that look alike.
 - **Before and after of what only a click shows:** where a change is in a dialog, an error or a second step, your coding agent may add the steps to its note. The garden plays them in its copies of both versions, never in your running app or with your sign-in, and shows the page after each step that differs.
 - **Chinese New Year has a tree of its own:** a plum in flower, its trunk winding and its crown swept to one side, with a red pocket marked 福 for each page and a gold ingot for each group of helper pages. It comes by itself two weeks before the day and stays until the Lantern Festival. Its lantern switch stands beside the Christmas star from December, so you can have either.
 - **The tree turns from one season's into another's** instead of swapping halfway: a fir rises out of the leaves from the foot up, leaves close and open again as blossom, and nodes, presents and ingots shrink away and grow in. Switch back on the way and it turns back from where it is.

@@ -10,6 +10,8 @@ Since then (24 December 2026): in the card a rule is a line opening on its code,
 
 Since then (25 December 2026): logic comes last. A page's rules stand under its two pictures, not over them, and what changed on none of a change's pages stands after all of them.
 
+Since then (27 December 2026): a page that looks the same has no pictures. Two that are one said nothing, and a pin on them is gone with them: pins are on pages that also look different. Its lines are all it shows; for a whole change they stand after the other pages, each with the pages it is on.
+
 A page that looks different opens as two pictures with what changed outlined. Logic that changed is only words: a rule from the code is one line ("Max upload size: 10 MB → 100 MB, from the code"), and a [behaviour example](2026-12-16-behavior-history-design.md) is two lists of values. This design shows a logic change as a Before and an After too, in whichever way suits it.
 
 ## What the person sees

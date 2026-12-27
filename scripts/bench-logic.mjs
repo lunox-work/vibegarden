@@ -77,7 +77,10 @@ async function work(repo, cases, dir) {
         let failed = null;
         const store = { key: (...p) => JSON.stringify(p), rules: () => undefined, setRules: async () => {} };
         const rules = createRules({ repo: tree, app, out: tree, store, scan: () => scan });
+        // Its scan beside it, which a garden has already
+        const from = performance.now();
         out.lines = await rules.between({ id: one.sha, files }, [{ rev: one.parent, key: one.parent }, { rev: one.sha, key: one.sha }]).catch((error) => { failed = error; return []; });
+        out.read = Math.round(performance.now() - from);
         if (failed) out.error = String(failed.stack ?? failed);
       } catch (error) { out.error = String(error.stack ?? error); }
       out.ms = Date.now() - t;

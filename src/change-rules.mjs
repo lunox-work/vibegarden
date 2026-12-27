@@ -13,6 +13,7 @@
 import ts from "typescript";
 import { hasJsx, parseCode } from "./parse-code.mjs";
 import { addressOf as routeOf } from "./behind.mjs";
+import { onRow, roundReader } from "./change-round.mjs";
 import { capital, squash } from "./util.mjs";
 
 const K = ts.SyntaxKind;
@@ -44,6 +45,8 @@ const INSTEAD = {
 };
 // What may ask who somebody is, in words
 const MAY_ASK = /\b(?:admins?|owners?|roles?|permi\w*|access|allow\w*|auth\w*|can|may|guard\w*|protect\w*|staff|editors?|managers?|moderators?|members?|mine|pro|paid|premium|plan|user|session|viewer|signed|logged)\b/;
+// Those whose name says who may, and those that say what sets them off
+const ASKS = / (?:sign-in|(?:role|permission) checked|lets in|shown to|needs a plan|works for|is off until|checked|asks? to sign in first|sends people to \S+)$|^App setting/, LED = / (?:leads to|asks|asks first|says|sends to|starts as)$|“/;
 // Calls that only tell of a thing, and decide nothing by it
 const TELLS = /^(?:console\.|log|track|toast|identify|analytics|posthog|gtag|set[A-Z]|use[A-Z]|String|JSON)/;
 // On a field somebody fills in, a duration is what they give
@@ -193,14 +196,16 @@ function codeOf({ text, resolve }) {
     if (ts.isConditionalExpression(node)) {
       const all = [];
       (function each(n) { n = bare(n); if (ts.isConditionalExpression(n)) { each(n.whenTrue); each(n.whenFalse); } else all.push(valueOf(here, n)?.value); })(node);
-      return all.length <= 6 && all.every((v) => typeof v === "number") ? { any: all, at } : null;
+      // plan === "free" ? 20 : 100, each side by who it is for
+      const parts = all.length === 2 ? [node.whenTrue, node.whenFalse].map((side, i) => ({ here, test: node.condition, yes: !i, node: side, value: all[i], at: valueOf(here, side)?.at })) : null;
+      return all.length <= 6 && all.every((v) => typeof v === "number") ? { any: all, at, ...(parts ? { parts } : {}) } : null;
     }
     if (ts.isBinaryExpression(node) && [K.QuestionQuestionToken, K.BarBarToken].includes(node.operatorToken.kind)) { const picked = choicesOf(here, node.left, depth + 1); if (picked?.each) return picked; const of = valueOf(here, node.right)?.value; return (typeof of === "number" || (typeof of === "string" && /^\d+$/.test(of))) && Number(of) !== 0 ? { unless: Number(of), at } : null; }
     // LIMITS[user.plan], PLANS[plan].projects
     return ts.isPropertyAccessExpression(node) ? eachIn(pickedFrom(here, node.expression, depth + 1), node.name.text) : eachIn(pickedFrom(here, node, depth + 1), null);
   }
   function eachIn(members, key) {
-    const each = (members ?? []).map((p) => { const one = key === null ? p : memberOf(objectOf(p.here, p.node), key), of = one && valueOf(one.here, one.node); return typeof of?.value === "number" ? { of: p.name, value: of.value, at: of.at } : null; }).filter(Boolean);
+    const each = (members ?? []).map((p) => { const one = key === null ? p : memberOf(objectOf(p.here, p.node), key), of = one && valueOf(one.here, one.node); return typeof of?.value === "number" ? { of: p.name, value: of.value, at: of.at, by: members.by } : null; }).filter(Boolean);
     return each.length && each.length <= 8 ? { each, ...(key === null ? {} : { name: key }) } : null;
   }
   // The members one is picked from as the app runs: PLANS[plan], under a name
@@ -208,7 +213,7 @@ function codeOf({ text, resolve }) {
   function pickedFrom(here, given, depth) {
     const node = bare(given);
     if (!node || depth > 6) return null;
-    if (ts.isElementAccessExpression(node)) return ts.isNumericLiteral(node.argumentExpression) ? null : membersOf(objectOf(here, node.expression));
+    if (ts.isElementAccessExpression(node)) return ts.isNumericLiteral(node.argumentExpression) ? null : Object.assign(membersOf(objectOf(here, node.expression)), { by: node.argumentExpression.getText(here.source) });
     if (ts.isIdentifier(node)) { const found = meant(here, node.text, depth); return found && pickedFrom(found.here, found.node, depth + 1); }
     if (ts.isBinaryExpression(node) && [K.QuestionQuestionToken, K.BarBarToken].includes(node.operatorToken.kind)) return pickedFrom(here, node.left, depth + 1);
     if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression) || node.expression.name.text !== "find") return null;
@@ -384,7 +389,7 @@ function rulesIn(code, file) {
   if (!here) return rules;
   const unread = rules.unread = new Set();
   // cut: what two values are the same by, where how they read isn't it
-  const add = (node, what, name, given, said, { at = null, match = null, plain = true, ...more } = {}) => { const scope = around(node).join(" > "); rules.push({ key: `${scope}|${what}`, scope, what, name: capital(name), value: given, said, place: at ?? { here, node }, match, plain, within: unitOf(node), cut: given, ...more }); };
+  const add = (node, what, name, given, said, { at = null, match = null, plain = true, ...more } = {}) => { const scope = around(node).join(" > "); rules.push({ key: `${scope}|${what}`, scope, what, name: capital(name), value: given, said, place: at ?? { here, node }, match, plain, within: unitOf(node), cut: given, node, ...more }); };
 
   // Fields asked for with nothing said, and checks a query makes itself
   const softly = rules.softly = new Set(), shows = new Set();
@@ -444,8 +449,8 @@ function rulesIn(code, file) {
     const cutOf = (value, by) => { const whole = by === "MB" ? value * MB : by === "KB" ? value * 1024 : value; return Number.isInteger(whole) ? whole + (over ? 0.5 : -0.5) : `${whole}${over ? "+" : "-"}`; };
     if (some) {
       unread.add(`${around(node).join(" > ")}|${of}`);
-      if (limit.each) for (const one of limit.each) { const said = measured(`${wordsOf(one.of)} ${name}`, one.value, unit, about); add(node, `${of} @${one.of}`, said.name, said.text, "limit", { at: one.at, ...more, cut: cutOf(one.value, unit), base: `${around(node).join(" > ")}|${of}` }); }
-      else { const said = (limit.any ?? [limit.unless]).map((value) => measured(name, value, unit, about)), each = said.map((x) => x.text), text = limit.any ? [each.slice(0, -1).join(", "), each.at(-1)].join(" or ") : `${each[0]} unless set`; add(node, of, said[0].name, text, "limit", { at: limit.at, ...more, cut: `${[...each].sort().join("\n")}${over ? "+" : "-"}`, sided: false }); }
+      if (limit.each) for (const one of limit.each) { const said = measured(`${wordsOf(one.of)} ${name}`, one.value, unit, about), whose = one.by ? onRow(one.by, one.of) : null; add(node, `${of} @${one.of}`, said.name, said.text, "limit", { at: one.at, ...(whose ? { row: whose, thing: capital(measured(name, one.value, unit, about).name) } : {}), ...more, cut: cutOf(one.value, unit), base: `${around(node).join(" > ")}|${of}` }); }
+      else { const said = (limit.any ?? [limit.unless]).map((value) => measured(name, value, unit, about)), each = said.map((x) => x.text), text = limit.any ? [each.slice(0, -1).join(", "), each.at(-1)].join(" or ") : `${each[0]} unless set`; add(node, of, said[0].name, text, "limit", { at: limit.at, ...more, cut: `${[...each].sort().join("\n")}${over ? "+" : "-"}`, sided: false, parts: limit.parts?.map((part, i) => ({ ...part, said: each[i] })) }); }
       return;
     }
     const { name: thing, text } = measured(name, limit.value, unit, about, limit.sum);
@@ -1256,6 +1261,11 @@ function rulesIn(code, file) {
     else if (ts.isPropertyAccessExpression(node)) { flag(node); flagged(node); paid(node); }
     ts.forEachChild(node, walk);
   })(here.source);
+  // For whom a rule holds and what sets it off, told only of one that is said
+  let round = null;
+  const reader = () => (round ??= roundReader(here.source, { text: (node) => { const all = textsIn(node); return all.length ? all.join(", ") : null; }, route: routeOf(file) }));
+  rules.roundOf = (rule) => (rule.around ??= reader().of(rule.node));
+  rules.partOf = (rule, i) => { const part = rule.parts[i]; return part.here === here ? reader().part(part.test, part.yes, rule.node) : null; };
   Object.defineProperty(rules, "maybe", { get: () => (rules.doubts ??= doubted()) });
   return rules;
 }
@@ -1416,8 +1426,22 @@ export function rulesReader(before, after) {
     // Every rule only one side has, for what moved to or from another file
     lone.went.push(...left.map((rule) => ({ file, name: nameOf(rule), rule }))); lone.came.push(...right.map((rule) => ({ file, name: nameOf(rule), rule })));
 
-    const changed = [], seen = new Set();
+    const changed = [], seen = new Map();
+    // For whom and when, the same in both versions, or of the one that has it.
+    // What says itself who may or what sets it off says it once
+    const settled = (old, rule) => {
+      const [x, y] = [old && !ASKS.test(old.name) ? A.roundOf(old) : null, rule && !ASKS.test(rule.name) ? B.roundOf(rule) : null], same = (key) => { const [a, b] = [[old, x], [rule, y]].map(([one, round]) => (one?.row && key === "who" ? (one.of || round?.free ? one.row : null) : round?.[key])); return old && rule ? (a === b ? a : null) : a ?? b; };
+      return { who: same("who") ?? null, when: LED.test((rule ?? old).name) ? null : same("when") ?? null };
+    };
+    // plan === "free" ? 20 : 100 in both: each side is a limit of its own
+    const sides = (old, rule) => {
+      if (!old?.parts || !rule?.parts) return null;
+      const [was, is] = [[A, old], [B, rule]].map(([of, one]) => one.parts.map((part, i) => ({ ...part, who: of.partOf(one, i) })));
+      return [...was, ...is].every((part) => part.who) && was.every((part, i) => part.who === is[i].who) && was[0].who !== was[1].who ? was.map((part, i) => [part, is[i]]).filter(([a, b]) => a.said !== b.said) : null;
+    };
     const tell = (old, rule) => {
+      const each = sides(old, rule);
+      if (each?.length && old.over === rule.over && !old.worded && !rule.worded) { for (const [a, b] of each) tell({ ...old, parts: null, of: true, row: a.who, value: a.said, place: a.at }, { ...rule, parts: null, of: true, row: b.who, value: b.said, place: b.at }); return; }
       const { said, name, plain, within } = rule ?? old;
       // Where only the boundary moved, or it too, in words
       const worded = old?.op && rule?.op && old.over !== rule.over, text = (x) => (!x ? (rule ?? old).none ?? "none" : !worded && !x.worded ? x.value : { ">": `more than ${x.value}`, ">=": `${x.value} or more`, "<": `less than ${x.value}`, "<=": `${x.value} or less` }[x.op]);
@@ -1431,9 +1455,15 @@ export function rulesReader(before, after) {
       if (one.before === one.after && rule?.other) one.after = rule.other;
       if (one.before === one.after && rule?.full && old?.full) { one.before = old.full; one.after = rule.full; }
       if (one.before === one.after) return;
-      const key = JSON.stringify(one);
-      if (seen.has(key)) return;
-      seen.add(key);
+      const { who, when } = settled(old, rule), thing = who && (rule ?? old).thing, key = JSON.stringify([one, old?.row ?? rule?.row]);
+      // Said once, and for nobody in particular where it is so of others too
+      if (seen.has(key)) { const had = seen.get(key); if (had.who !== who) delete had.who; if (had.when !== when) delete had.when; return; }
+      seen.set(key, one);
+      if (who) one.who = who;
+      if (when) one.when = when;
+      if (thing) one.thing = thing;
+      const top = (rule ?? old).node && joined((rule ?? old).node), is = (rule ?? old).all ? "asks" : who ? "holds" : null;
+      if (is) Object.defineProperty(one, "chain", { value: { top, is }, enumerable: false });
       one.code = { ...(old ? { before: snippetOf(old.place) } : {}), ...(rule ? { after: snippetOf(rule.place) } : {}) };
       if (old?.match || rule?.match) one.match = { before: old?.match ?? null, after: rule?.match ?? null };
       if (plain === false || old?.plain === false) one.plain = false;
@@ -1447,6 +1477,9 @@ export function rulesReader(before, after) {
     const last = (rules) => rules.sort((a, b) => !!a.named - !!b.named);
     for (const rule of last(once(B))) if (rule.named && pairs.has(rule) && changed.some((one) => one.name === rule.name || (one.before === pairs.get(rule).value && one.after === rule.value))) continue; else if (pairs.has(rule)) tell(pairs.get(rule), rule); else if (news.has(rule)) tell(null, rule);
     for (const { file: of, rule } of went) if (of === file) tell(rule, null);
+    // plan === "free" && notes.length >= 5: who the limit is for, and no
+    // check of its own
+    for (const one of [...changed]) if (one.chain?.is === "asks" && changed.some((x) => x.chain?.is === "holds" && x.chain.top === one.chain.top)) changed.splice(changed.indexOf(one), 1);
     // Settings that came or went together
     const kept = grouped(changed.filter((one) => /^App setting [A-Z]/.test(one.name)), (one) => `${one.before}\n${one.after}`);
     for (const [first, ...more] of kept.values()) if (more.length) { const all = [first, ...more].map((one) => one.name.slice(12)); first.name = `App settings ${all.length > 3 ? `${all.slice(0, 2).join(", ")} and ${all.length - 2} more` : `${all.slice(0, -1).join(", ")} and ${all.at(-1)}`}`; for (const one of more) changed.splice(changed.indexOf(one), 1); }
@@ -1454,7 +1487,7 @@ export function rulesReader(before, after) {
     // links that all lead somewhere else
     for (const [ends, least] of [[/ shown to$/, 2], [/ role checked$/, 3], [/ leads to$/, 3]]) {
       const by = grouped(changed.filter((one) => ends.test(one.name)), (one) => `${one.before}\n${one.after}`);
-      for (const [first, ...more] of by.values()) if (more.length + 1 >= least) { first.name = `${first.name.replace(ends, "")} and ${more.length} more${ends.source.replace("$", "")}`; for (const one of more) changed.splice(changed.indexOf(one), 1); }
+      for (const [first, ...more] of by.values()) if (more.length + 1 >= least) { first.name = `${first.name.replace(ends, "")} and ${more.length} more${ends.source.replace("$", "")}`; for (const key of ["who", "when"]) if (more.some((one) => one[key] !== first[key])) delete first[key]; for (const one of more) changed.splice(changed.indexOf(one), 1); }
     }
     return changed;
   }
