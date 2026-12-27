@@ -16,6 +16,8 @@ import { databaseOf, databaseWords, makeDatabase, membershipsOf, migrationsOf, s
 import { readShapes } from "../src/demo/shapes.mjs";
 import { appContext, walk } from "../src/routes/files.mjs";
 
+// Node 20 has none, and a copy that needs one says so (makeDatabase)
+const NO_SQLITE = await import("node:sqlite").then(() => false, () => "this Node.js has no SQLite of its own");
 const base = await realpath(await mkdtemp(join(tmpdir(), "vibegarden-copy-db-")));
 test.after(() => rm(base, { recursive: true, force: true }));
 let n = 0;
@@ -140,7 +142,7 @@ test("a copy's Postgres has that version's tables, a made-up person for each jou
   assert.equal(made.cookie({ journey: "guest" }), null, "a visitor has none");
 });
 
-test("a copy's SQLite is a new file in its private folder, filled the same way, with Better Auth's signed session", async (t) => {
+test("a copy's SQLite is a new file in its private folder, filled the same way, with Better Auth's signed session", { skip: NO_SQLITE }, async (t) => {
   const { dir, ctx } = await appOf({
     "package.json": pkg({ "better-auth": "1", "drizzle-orm": "0.45", "better-sqlite3": "11" }),
     "drizzle.config.ts": 'export default { dialect: "sqlite", schema: "./src/schema.ts" };',
@@ -271,7 +273,7 @@ INSERT INTO "Workspace" ("name", "ownerId") VALUES ('Already here', 1);`;
   assert.equal((await client.query('select count(*)::int as n from "Workspace"')).rows[0].n, 1);
 });
 
-test("a copy's SQLite joins its people to a group the same way, by the foreign keys SQLite keeps", async (t) => {
+test("a copy's SQLite joins its people to a group the same way, by the foreign keys SQLite keeps", { skip: NO_SQLITE }, async (t) => {
   const { dir, ctx } = await appOf({
     "package.json": pkg({ "better-sqlite3": "11" }),
     "db/schema.sql": "CREATE TABLE users (id text PRIMARY KEY, email text NOT NULL UNIQUE, name text);\nCREATE TABLE teams (id text PRIMARY KEY, name text NOT NULL);\nCREATE TABLE team_members (id integer PRIMARY KEY AUTOINCREMENT, team_id text NOT NULL REFERENCES teams, user_id text NOT NULL REFERENCES users(id), role text NOT NULL);\nCREATE TABLE projects (id text PRIMARY KEY, name text NOT NULL);\nCREATE TABLE project_stars (user_id text NOT NULL REFERENCES users(id), project_id text NOT NULL REFERENCES projects(id));",
@@ -286,7 +288,7 @@ test("a copy's SQLite joins its people to a group the same way, by the foreign k
   assert.equal(db.prepare("select count(*) as n from project_stars").get().n, 0, "a star isn't a membership: a project is a group only where the table says member");
 });
 
-test("tables named with a prefix they all share (Drizzle's pgTableCreator) are read by the names after it: the session and the membership go in", async (t) => {
+test("tables named with a prefix they all share (Drizzle's pgTableCreator) are read by the names after it: the session and the membership go in", { skip: NO_SQLITE }, async (t) => {
   const { dir, ctx } = await appOf({
     "package.json": pkg({ "better-auth": "1", "drizzle-orm": "0.45", "better-sqlite3": "11" }),
     "drizzle.config.ts": 'export default { dialect: "sqlite", schema: "./src/schema.ts" };',

@@ -46,6 +46,21 @@ jobs:
       # npm test's own command with its part: an option after the files is not read
       - run: node --import ./test/fixtures/own-sessions.mjs --test --test-concurrency=3 --test-timeout=360000 --test-shard=${{ matrix.part }}/8 test/*.test.mjs
 
+  # The oldest Node package.json allows, which an app builder may still run:
+  # the quick tests alone (npm run test:unit)
+  oldest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:unit
+
   # Historical handler replay needs Node's network permission support.
   logic:
     runs-on: ubuntu-latest
@@ -64,13 +79,13 @@ jobs:
   # all of them passed: a check that is skipped counts as passed on GitHub
   test:
     if: always()
-    needs: [suite, logic]
+    needs: [suite, oldest, logic]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
-        run: echo "suite and logic - $RESULTS" && test "$RESULTS" = "success success"
+        run: echo "suite, oldest and logic - $RESULTS" && test "$RESULTS" = "success success success"
 
   # On main only. Five apps, simplest first: the rules each must pass, and what each
   # journey ends up as (opened, pending, fallen, in a pot), in the job's
