@@ -1,8 +1,6 @@
-# A pull request waits only for the fast checks: npm run test:unit and the
-# logic tests, about a minute. The whole suite, the end-to-end run in it
-# (test/e2e.test.mjs), and the whole run on six apps (test/apps) run on
-# every push to main, where release.yml calls this before it publishes: a
-# red main gets a pull request that fixes it.
+# The whole suite runs before a merge, in five parts at once, with the logic
+# tests beside it: a few minutes. The whole run on six apps (test/apps) runs
+# on every push to main, where release.yml calls this before it publishes.
 # Specs: docs/specs/2026-12-13-e2e-ci-design.md,
 # docs/specs/2026-12-13-apps-ci-design.md
 name: CI
@@ -19,9 +17,15 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  # npm test, a fifth of its files on each machine. Every part runs to its
+  # end, so one push tells of every failure
+  suite:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -38,9 +42,8 @@ jobs:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
       - run: npx playwright install --with-deps chromium
-      # The fast checks on a pull request; everything on main. Named test
-      # either way: it is the check main's protection asks for
-      - run: ${{ github.event_name == 'pull_request' && 'npm run test:unit' || 'npm test' }}
+      # npm test's own command with its part: an option after the files is not read
+      - run: node --import ./test/fixtures/own-sessions.mjs --test --test-concurrency=3 --test-timeout=360000 --test-shard=${{ matrix.part }}/5 test/*.test.mjs
 
   # Historical handler replay needs Node's network permission support.
   logic:
@@ -55,6 +58,18 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: node --test --test-timeout=180000 test/logic.test.mjs test/logic-view.test.mjs
+
+  # The one check main's protection asks for. It always runs and fails unless
+  # all of them passed: a check that is skipped counts as passed on GitHub
+  test:
+    if: always()
+    needs: [suite, logic]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: echo "suite and logic - $RESULTS" && test "$RESULTS" = "success success"
 
   # On main only. Five apps, simplest first: the rules each must pass, and what each
   # journey ends up as (opened, pending, fallen, in a pot), in the job's

@@ -1,6 +1,6 @@
 // npm run test:unit: every test file but the slow ones named here. A new file
 // is in it without being listed; name it here only when it takes more than a few
-// seconds. CI on main and npm test run them all.
+// seconds. npm test and CI run them all.
 import { spawnSync } from "node:child_process";
 import { readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
