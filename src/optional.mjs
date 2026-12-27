@@ -22,8 +22,8 @@ export const OPTIONAL = {
   "@modelcontextprotocol/sdk": { range: "^1.32.2", label: "the MCP client", why: "to reach Lovable and Replit" },
   "libpg-query": { range: "^18.3.0", label: "the SQL reader", why: "to read database migrations" },
   // Pinned: the socket server asks for this very PGlite, and is loaded first
-  "@electric-sql/pglite-socket": { range: "0.3.4", label: "PGlite", why: "for a copy of the app’s database" },
-  "@electric-sql/pglite": { range: "0.6.3", label: "PGlite", why: "for a copy of the app’s database" },
+  "@electric-sql/pglite-socket": { range: "0.3.5", label: "PGlite", why: "for a copy of the app’s database" },
+  "@electric-sql/pglite": { range: "0.6.4", label: "PGlite", why: "for a copy of the app’s database" },
 };
 
 // The dot keeps it apart from output folders, which are ~/.vibegarden/<repo>
