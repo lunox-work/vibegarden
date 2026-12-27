@@ -161,6 +161,25 @@ test("the sign-in window saves a sign-in kept only in sessionStorage", { timeout
   assert.match(state.origins.find((o) => o.origin === app)?.sessionStorage?.find((e) => e.name === "auth")?.value ?? "", /eyJ/);
 });
 
+test("a sign-in made while a slow window is first read is still seen as new", { timeout: 60000 }, async (t) => {
+  const app = await appServer(t), { repo } = await sessions(t), { chromium } = await import("playwright");
+  // The first read of the app's cookies takes as long as a whole sign-in
+  let slow = true;
+  const held = { launch: (options) => chromium.launch(options), launchPersistentContext: async (...given) => {
+    const context = await chromium.launchPersistentContext(...given), cookies = context.cookies.bind(context);
+    context.cookies = async (...of) => { if (of.length && slow) { slow = false; await new Promise((r) => setTimeout(r, 2500)); } return cookies(...of); };
+    return context;
+  } };
+  const result = await openSignin({ repo, app, who: "member", headless: true, waitMs: 10000, settings: {}, chromium: held, onPage: async (page) => {
+    await page.goto(`${app}/login`);
+    await page.fill("#who", "u9");
+    await page.fill("#pw", "secret");
+    await page.click("button");
+  } });
+  assert.equal(slow, false, "the read was held up");
+  assert.match(await readFile(result.file, "utf8"), /eyJ/);
+});
+
 test("in a live frame a sign-in kept in sessionStorage is put in place before the app's scripts run, and a new copy again", { timeout: 60000 }, async (t) => {
   const app = await appServer(t);
   const { repo, dir } = await sessions(t);
