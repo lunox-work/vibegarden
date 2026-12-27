@@ -140,7 +140,9 @@ With the steps in the block, four more on the same day, told nothing of steps: a
 
 On 27 December, 42 sessions of Claude Code in 13 public apps, judged by readers who weren't told whose the lines were ([run](../runs/2026-12-27-change-notes-on-real-apps.md)): 34 of 36 changes got a note and none of 6 refactors did. Of the notes' 90 lines 96% were right and 4% wrong. A right line stood for 70% of the logic that matters, against 6% by the rules alone on the same changes.
 
-Not tried: Lovable, Bolt, Replit, Cursor, Codex; a long session, where an instruction read at its start may be forgotten; an app builder's preview.
+In conversations of twelve requests, the same day ([run](../runs/2026-12-27-change-notes-in-long-sessions.md)): 52 of 52 changes had a note, the last ones as the first, and none of 9 refactors and comments did. Of 101 lines 87% were right and 5% wrong, no worse late than early.
+
+Not tried: Lovable, Bolt, Replit, Cursor, Codex; a session long enough for its start to be summarized; an app builder's preview.
 
 ## Left out
 

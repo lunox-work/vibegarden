@@ -67,7 +67,7 @@ Three of 36 notes had them. At least five more changes needed a click or a key t
 ## What this doesn't tell
 
 - **Only Claude Code.** Lovable, Bolt, Replit, Cursor and Codex were not tried.
-- **One prompt a session.** In a long one an instruction read at the start may be forgotten.
+- **One prompt a session.** In a long one an instruction read at the start may be forgotten. (Tried since: [it isn't](2026-12-27-change-notes-in-long-sessions.md).)
 - **The agents could read and write files and nothing else.** They could not run the app, its types or its tests, so faults like the missing import are likelier here than in real work.
 - **The person's own instructions were loaded too,** as they are for any Claude Code user.
 - **One reader a change,** and a model of the same family as the agents'.

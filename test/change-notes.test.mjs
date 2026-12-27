@@ -25,6 +25,14 @@ test("a note is read line by line: what isn't whole is left out, and a file that
   assert.equal(readNote(noteOf(line({ says: "a\u202eb\nc" })))[0].says, "a b c", "nothing that turns the text round");
 });
 
+test("a sentence that is too long ends at a word, and shows that there was more", () => {
+  const says = (text) => readNote(JSON.stringify({ version: 1, lines: [{ kind: "logic", says: text, file: "a.ts", code: "x" }] }))[0].says;
+  const long = says("Signing in says what went wrong. ".repeat(12));
+  assert.ok(long.length <= 240);
+  assert.match(long, /(?:Signing|in|says|what|went|wrong\.)…$/);
+  assert.equal(says("a".repeat(240)), "a".repeat(240), "what fits is left as it is");
+});
+
 test("a line counts only where the change holds its code, in what it added or took out", () => {
   const before = "a\nconst most = 20;\nb\nkeep(me)\n", after = "a\nconst most = 50;\nb\nkeep(me)\n", at = (code) => placeOf({ file: "x.js", code }, before, after);
   assert.equal(at("most = 50").code.after.text.includes("const most = 50"), true);
