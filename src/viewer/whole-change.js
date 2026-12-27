@@ -182,6 +182,18 @@ function wholeAsked(change, c) {
   change.asked.append(...named.map(([edit, words]) => askedItem(edit, words)));
   change.list.after(change.asked);
 }
+// What its agent took the person to ask for, of the pages that aren't here and of none
+function wholeUnderstood(change, items) {
+  const key = JSON.stringify(items);
+  if ((change.understood?.dataset.key ?? "[]") === key) return;
+  change.understood?.remove();
+  change.understood = null;
+  if (!items.length) return;
+  change.understood = understoodAlone(items);
+  change.understood.classList.add("changed-last");
+  change.understood.dataset.key = key;
+  (change.asked ?? change.list).after(change.understood);
+}
 // The pages it has now, as the host finds them: one comes in at its place, and
 // one found to have nothing to show goes
 function wholeAgain() {
@@ -204,10 +216,11 @@ function wholeAgain() {
   // What changed behind no page there is one of here, after all of the pages:
   // each line says the pages it is on. behind: only those on none
   const drawn = new Set(change.parts.map((part) => part.path)), loose = change.behind ? pagelessRules(c) : [];
-  const rules = loose.length ? loose : changedRules(c).filter((rule) => !rule.pages?.some((path) => drawn.has(path))).map((rule) => ({ ...rule, on: rulePages(c, rule) })), key = JSON.stringify(rules);
-  const alone = loose.length > 0;
+  const wanted = understoodOf(c).filter((item) => !drawn.has(item.page)).map(understoodThere), alone = loose.length > 0;
+  wholeUnderstood(change, wanted);
+  const rules = alone ? loose : rulesBeside(changedRules(c).filter((rule) => !rule.pages?.some((path) => drawn.has(path))), wanted).map((rule) => ({ ...rule, on: rulePages(c, rule) })), key = JSON.stringify(rules);
   change.list.hidden = change.note.hidden = alone;
-  if (change.asked) change.asked.hidden = alone;
+  for (const part of [change.asked, change.understood]) if (part) part.hidden = alone;
   change.frame?.classList.toggle("behind-alone", alone);
   if (change.rules?.dataset.key === key || (!change.rules && !rules.length)) return;
   change.rules?.remove();
@@ -216,5 +229,5 @@ function wholeAgain() {
   change.rules = el("div", "changed-said changed-last");
   change.rules.dataset.key = key;
   change.rules.append(rulesPanel(rules, null));
-  (change.asked ?? change.list).after(change.rules);
+  (change.understood ?? change.asked ?? change.list).after(change.rules);
 }

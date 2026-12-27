@@ -49,7 +49,21 @@ The code alone doesn't always say what a change means. So `vibegarden init` leav
 - **It may leave steps for what only a click shows,** such as a dialog. The garden plays them in its copies of the two versions, never in your running app or with your sign-in, and shows the page after each step where the two differ. Requests that may save are stopped. An app that saves on a plain page load (a GET) could still do so, as it could when its pages are opened.
 - **Your git has to keep the files.** Where it ignores `.vibegarden/`, `init` says so, and Changes can’t show them.
 
-`"changes": "deterministic"` in your [settings](settings.md#the-settings-file) turns it off: the garden leaves the notes aside, and the next `vibegarden init` takes its own out of your agent's files. Vibegarden calls no model either way: the notes are your own agent's.
+### What you asked for
+
+The same note asks your agent to write down, before it starts, what it understood you to ask for. Open the change, and each of those lines stands under **As your agent understood it**, below your own words, with what the garden found for it:
+
+- **Seen on the page**: the browser saw that difference on that part. The line it saw is under it.
+- **In the code**: the value or the words you asked for are in the code your agent added for it, and were not in what they replaced. That line of code is under it.
+- **Now 24 px, not 28 px**, or **Asked to stay. Now 25 MB**: what was found is something else.
+- **Your agent says so**: the garden has only your agent's own line for it. This is the most common one.
+- **This page looks the same**, or **Couldn’t be checked**. Neither means that it wasn’t done: a change may show only after a click, on a phone, or in code the garden can’t read.
+
+A number or a quoted text that isn’t in your prompt is left off these lines, since it is your agent’s own choice. Everything else that changed stands under **Also changed**.
+
+These lines are close to your prompt, so they are not committed: they stay in `.vibegarden/asked/`, which `vibegarden init` has git ignore. In another copy of the repository, and in most app builders, a change has none.
+
+`"changes": "deterministic"` in your [settings](settings.md#the-settings-file) turns both off: the garden leaves the notes aside, and the next `vibegarden init` takes its own out of your agent's files. Vibegarden calls no model either way: the notes are your own agent's.
 
 ### Pages that came or went
 

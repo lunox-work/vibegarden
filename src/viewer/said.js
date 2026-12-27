@@ -125,8 +125,85 @@ function askedItem({ text, part }, say = null) {
   if (say) box.append(el("p", "changed-message", say));
   return box;
 }
+// ---- What was asked, as the agent understood it ----
+// Its own lines of the request, each with what the garden found for it itself
+// (src/change-understood.mjs): never in place of the person's words, and never
+// "not done"
+const UNDERSTOOD_WORDS = {
+  title: "As your agent understood it", stays: "stays",
+  seen: "Seen on the page", code: "In the code", agent: "Your agent says so", same: "This page looks the same",
+  unknown: "Couldn’t be checked", closed: "Couldn’t be checked: its page didn’t open", phone: "Couldn’t be checked: only on a phone",
+  other: ({ is, not }) => `Now ${is}, not ${not}`, moved: ({ is }) => `Asked to stay. Now ${is}`,
+};
+function understoodSaid(item) {
+  if (item.state === "unknown") return item.coming ? null : UNDERSTOOD_WORDS[item.closed ? "closed" : item.phone ? "phone" : "unknown"];
+  const words = UNDERSTOOD_WORDS[item.state];
+  return typeof words === "function" ? words(item) : words;
+}
+// lineOf(item): the line it found on the pages, as a button. brief: without
+// what was found, as the card has it
+function understoodItem(item, { lineOf = null, brief = false } = {}) {
+  const box = el("div", "understood-item"), words = el("p", "understood-words", item.name), said = understoodSaid(item);
+  if (item.stays || item.want) words.append(": ", el("b", null, item.stays ? UNDERSTOOD_WORDS.stays : item.want));
+  box.append(words);
+  if (said) box.append(el("p", `understood-said ${item.state}`, said));
+  if (brief) return box;
+  const line = lineOf?.(item);
+  if (line) { const list = el("ul"); list.append(line); box.append(list); }
+  else if (item.line) box.append(el("p", item.state === "code" ? "rule-line understood-code" : "rule-line", item.line));
+  for (const rule of item.found ?? []) {
+    // One that looks the same, with what the agent says of it all the same
+    if (rule.kind === "agent" && !["agent", "unknown"].includes(item.state)) box.append(el("p", "understood-said agent", UNDERSTOOD_WORDS.agent));
+    const its = el("div", "rule-item");
+    its.append(sqlLineOf(rule));
+    if (rule.code) its.append(ruleCode(rule, false));
+    box.append(its);
+  }
+  return box;
+}
+// One the browser saw needs no word of the agent's beside it
+const understoodFound = (items) => items.map((item) => (["seen", "other"].includes(item.state) && item.line ? { ...item, found: [] } : item));
+function understoodBox(items, given) {
+  const box = el("section", "changed-group understood");
+  box.append(el("h3", null, UNDERSTOOD_WORDS.title), ...understoodFound(items).map((item) => understoodItem(item, given)));
+  return box;
+}
+// The same with nothing found on the pages to point at, where it stands alone
+function understoodAlone(items) {
+  const box = el("div", "changed-said changed-understood");
+  box.append(understoodBox(items));
+  return box;
+}
+// The rules with those that stand under what was asked left out. One with its
+// tag on the pages stays, for its tag
+function rulesBeside(rules, items) {
+  const drawn = new Set(items.filter((item) => item.found?.length && !(["seen", "other"].includes(item.state) && item.line)).map((item) => item.k));
+  return rules.filter((rule) => rule.pins || !rule.asked?.some((k) => drawn.has(k)));
+}
+// All of a change's, each as it came out in the journey its page is shown in
+function understoodOf(c) {
+  const held = compared?.held?.[c.id] ?? {};
+  return (compared?.understood?.[c.id] ?? []).map((given, k) => {
+    const item = { ...given, k };
+    if (item.kind !== "visual" || !item.page) return item;
+    const role = (changedNode(c, item.page) ?? removedPage(c, item.page))?.role, all = Object.values(held[role] ?? {}).map((at) => at[k]).filter(Boolean);
+    const best = ["seen", "other", "same"].map((state) => all.find((one) => one.state === state)).find(Boolean), state = changedPageState(c, item.page);
+    return best ? { ...item, ...best } : { ...item, ...(state === "none" ? { closed: true } : state === "coming" ? { coming: true } : {}) };
+  });
+}
+// Away from its page, a request says which one it is of
+function understoodThere(item) { return item.page ? { ...item, name: `${pageForChange(item.page)?.label ?? item.page} · ${item.name}` } : item; }
+// On the card: each with how it came out, what was found being over its pages. null: none
+function understoodCard(c) {
+  const items = understoodOf(c);
+  if (!items.length) return null;
+  const box = el("div", "change-understood");
+  box.append(el("p", "eyebrow change-eyebrow", UNDERSTOOD_WORDS.title));
+  return withMore(box, items.map((item) => understoodItem(understoodThere(item), { brief: true })), "more");
+}
 // asked: the edits pinned on this page, each with its lines (found: [group, line])
-function saidPanel(groups, frame, asked = []) {
+// understood: what its agent took the person to ask for there, each with the line at
+function saidPanel(groups, frame, asked = [], understood = []) {
   const panel = el("div", "changed-said");
   const marksOf = (key) => frame.querySelectorAll(`.changed-mark[data-said="${key}"]`);
   const placesOf = (key) => frame.querySelectorAll(`.changed-marks [data-said="${key}"]`);
@@ -181,10 +258,14 @@ function saidPanel(groups, frame, asked = []) {
     }
     panel.append(box);
   }
+  // One whose line stands under the person's own words is said there
+  const items = understood.filter(({ at }) => !at || !under.has(at.join("."))), given = new Set();
+  if (items.length) panel.append(understoodBox(items, { lineOf: ({ at }) => { const key = at?.join("."); if (!at || given.has(key)) return null; given.add(key); return lineButton(groups[at[0]].lines[at[1]], key); } }));
+  for (const key of given) under.add(key);
   // The two pages come first: a few lines over them, in the host's order,
   // and the rest when asked for. Never "1 more" where it would have fitted
   const total = groups.reduce((n, group) => n + group.lines.length, 0) - under.size;
-  if (asked.length && total > 0) panel.append(el("h3", "asked-rest", ASKED_WORDS.rest));
+  if (asked.length + items.length && total > 0) panel.append(el("h3", "asked-rest", ASKED_WORDS.rest));
   let room = total > SAID_FIRST + 1 ? SAID_FIRST : total;
   const later = [];
   for (const [g, group] of groups.entries()) {

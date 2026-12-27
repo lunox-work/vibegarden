@@ -1596,7 +1596,7 @@ const installedAt = (version) => ({ "node_modules/vibegarden/package.json": { na
 const INSTALLED = installedAt(OWN_VERSION);
 const without = (files, ...names) => Object.fromEntries(Object.entries(files).filter(([name]) => !names.includes(name)));
 // What init writes for the coding agent in an app with neither
-const NOTED = ["AGENTS.md", "CLAUDE.md"];
+const NOTED = ["AGENTS.md", "CLAUDE.md", join(".vibegarden", ".gitignore")];
 test("init adds the plugin to a plain vite.config and the devDependency; a second run changes nothing", async (t) => {
   const config = 'import { defineConfig } from "vite";\nimport react from "@vitejs/plugin-react";\n\nexport default defineConfig({\n  server: { port: 5190 },\n  plugins: [react()],\n});\n';
   const root = await folder(t, { ...APP, ...INSTALLED, "vite.config.ts": config, "package.json": { name: "a", devDependencies: { vite: "6" } } });
@@ -1963,7 +1963,7 @@ test("init changes the config only once the app can load vibegarden, and a linke
   await assert.rejects(init([], { cwd: missing, say: (l) => said.push(l), run: fakeInstall([], { code: 1 }), browser: async () => {} }), /exited with 1\. Changed nothing else\.$/);
   assert.equal(await readFile(join(missing, "vite.config.ts"), "utf8"), config);
   assert.deepEqual(said.slice(0, 2), [
-    `To put /vibegarden in ., init will run npm install --save-dev vibegarden@^${version}, then change vite.config.ts, AGENTS.md, CLAUDE.md and ${join(".claude", "settings.json")}.`,
+    `To put /vibegarden in ., init will run npm install --save-dev vibegarden@^${version}, then change vite.config.ts, AGENTS.md, CLAUDE.md, ${join(".vibegarden", ".gitignore")} and ${join(".claude", "settings.json")}.`,
     "Installing vibegarden with npm…",
   ]);
 
@@ -2138,7 +2138,7 @@ test("init updates an older vibegarden in the app before it writes anything; nev
   const calls = [];
   const result = await init([], { cwd: app, say: (l) => said.push(l), run: fakeInstall(calls) });
   assert.deepEqual(calls, [["npm", "install", "--save-dev", `vibegarden@^${OWN_VERSION}`, app]]);
-  assert.equal(said[0], `. has vibegarden 0.0.9. To update it, init will run npm install --save-dev vibegarden@^${OWN_VERSION}, then change AGENTS.md, CLAUDE.md and ${join(".claude", "settings.json")}.`);
+  assert.equal(said[0], `. has vibegarden 0.0.9. To update it, init will run npm install --save-dev vibegarden@^${OWN_VERSION}, then change AGENTS.md, CLAUDE.md, ${join(".vibegarden", ".gitignore")} and ${join(".claude", "settings.json")}.`);
   assert.deepEqual(said.slice(1, 3), ["Updating vibegarden with npm…", `Updated vibegarden in . to ${OWN_VERSION}`]);
   assert.deepEqual(result.changed, ["package.json", ...NOTED].map((name) => join(app, name)));
   assert.equal(JSON.parse(await readFile(join(app, "package.json"), "utf8")).devDependencies.vibegarden, `^${OWN_VERSION}`);

@@ -45,6 +45,7 @@ import { createRules } from "./change-code.mjs";
 import { isFrame } from "./change-replay.mjs";
 import { drawnBy, formattingOnly } from "./change-formatting.mjs";
 import { editsShown, foundOn } from "./change-asked.mjs";
+import { heldOnPage, understoodShown } from "./change-understood.mjs";
 import { pinsOf } from "./change-pins.mjs";
 import { drawnFrom, undrawn } from "./change-stops.mjs";
 import { NOT_WARM, clearPrepared, comparisonVersions, createWarmCopies, packagesChanged, setupPrint, sweepCopies, withChangeCopy } from "./change-copy.mjs";
@@ -278,7 +279,10 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   // rules: change → its rules, each with the pages it is on.
   // later: change → journey → the pages not compared beforehand, another of
   // its pages having shown something: compared when they are opened
-  let settled = {}, why = {}, whole = {}, ahead = {}, words = {}, rules = {}, later = {}, frames = {}, partly = {}, saidText = "";
+  let settled = {}, why = {}, whole = {}, ahead = {}, words = {}, rules = {}, later = {}, frames = {}, partly = {}, understood = {}, held = {}, saidText = "";
+  // understood: change → what the person asked for, as the agent put it, each
+  // with what the code says of it; held: change → journey → path → how those
+  // of a page's looks came out there (src/change-understood.mjs)
   // frames: the pages the steps of an agent's note lead to that show
   // something, change → path → { page, said }; each stands among the change's
   // pages above, by a path of its own (isFrame)
@@ -338,6 +342,8 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
     job.kind = between?.get(shapeOf(page))?.kind ?? null;
     job.rules = frame ? [] : ruled.filter((rule) => rule.pages.includes(path));
     if (frame) Object.assign(job, { page, steps: frame.steps, said: frame.said });
+    // What was asked of this page, as the agent understood it: k is its place among the change's
+    job.asked = rulesOf.asked(ruled).map((a, k) => ({ ...a, k })).filter((a) => a.page === page);
     job.key = digest([job.id, entry.recipe, address, who, job.at, job.kind, ...(entry.notes ? [entry.notes] : []), ...(frame ? [frame.steps] : [])]);
     job.lost = /[:*[\]\\]/.test(address) || address.startsWith("//");
     if (job.lost) {
@@ -648,7 +654,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   }
   // What the viewer is given of a rule: what it says, where it is written,
   // and on a page, its pins (change-pins.mjs) where its part is certain
-  const saidRule = ({ kind, about, also, file, name, before, after, code, plain, means, places }) => ({ kind, ...(kind === "agent" ? { about, ...(also ? { also } : {}) } : {}), file, name, before, after, ...(code ? { code } : {}), ...(plain === false ? { plain } : {}), ...(means ? { means } : {}), ...(places ? { places } : {}) });
+  const saidRule = ({ kind, about, also, file, name, before, after, code, plain, means, places, asked }) => ({ kind, ...(asked ? { asked } : {}), ...(kind === "agent" ? { about, ...(also ? { also } : {}) } : {}), file, name, before, after, ...(code ? { code } : {}), ...(plain === false ? { plain } : {}), ...(means ? { means } : {}), ...(places ? { places } : {}) });
   async function pinnedRules(rules, sides) {
     const kept = sides.every((s) => s.html) && rules.some((rule) => rule.match) ? await Promise.all(sides.map((s) => store.parts(s.html))) : null;
     return rules.map((rule) => {
@@ -656,6 +662,9 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
       return { ...saidRule(rule), ...(pins ? { pins } : {}) };
     });
   }
+  // What was asked of a page held against what the browser saw there, by place among the change's
+  const pageHeld = async (job, sides, groups) => (opened(sides) < 2 ? job.asked : heldOnPage(job.asked, await Promise.all(sides.map(({ html }) => store.parts(html))), groups, job.steps ? null : alike(sides)));
+  const wantedShown = (all) => all.map((a) => ({ ...understoodShown(a, saidRule), ...(a.k === undefined ? {} : { k: a.k }) }));
   // onPart({ viewport, before }) as a side comes in, and after both the pair
   // whole: a side the page already holds says so (shown) in place of its HTML.
   // What it found is said to every open page as well (note)
@@ -703,8 +712,9 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
       // What the person asked for on this page, each with the lines on its part
       const lined = boxes?.length && groups?.length ? groups : null, on = job.pinned && opened(sides) === 2 ? foundOn(job.pinned, await Promise.all(sides.map(({ html }) => store.parts(html))), lined) : null;
       const asked = on && editsShown(job.pinned).map((edit, i) => ({ ...edit, found: on[i] }));
-      if (!gone?.()) { note(job, sides); say(); }
-      return { viewport, before, after, boxes, ...(lined ? { groups } : {}), ...(asked ? { asked } : {}), ...(rules ? { rules } : {}), ...(kind ? { kind } : {}), ...(alike ? { alike } : {}) };
+      const wants = job.asked.length ? wantedShown(await pageHeld(job, sides, lined)) : null;
+      if (!gone?.()) { note(job, sides); await noteHeld(job, sides); say(); }
+      return { viewport, before, after, boxes, ...(lined ? { groups } : {}), ...(asked ? { asked } : {}), ...(wants ? { understood: wants } : {}), ...(rules ? { rules } : {}), ...(kind ? { kind } : {}), ...(alike ? { alike } : {}) };
     }
   }
 
@@ -787,11 +797,22 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
     const lines = state === "ready" ? linesFor(words, job, sides) : [];
     if (lines.length) (words[job.id].at[job.role] ??= {})[job.path] = lines;
   }
-  const noteRules = (id, ruled) => { if (ruled.length) rules[id] = ruled.map((rule) => ({ ...saidRule(rule), pages: rule.pages })); else delete rules[id]; };
+  const noteRules = (id, ruled) => {
+    if (ruled.length) rules[id] = ruled.map((rule) => ({ ...saidRule(rule), pages: rule.pages })); else delete rules[id];
+    const wants = rulesOf.asked(ruled);
+    if (wants.length) understood[id] = wantedShown(wants); else delete understood[id];
+  };
+  // Of what was asked, how a page's looks came out: journey → path → its place among them → { state, … }
+  async function noteHeld(job, sides) {
+    delete held[job.id]?.[job.role]?.[job.path];
+    if (!job.asked.some((a) => a.kind === "visual")) return;
+    const found = (await pageHeld(job, sides, opened(sides) === 2 ? store.groups(sides[0].html, sides[1].html) : null)).filter((a) => ["seen", "other", "same"].includes(a.state) && a.kind === "visual");
+    if (found.length) ((held[job.id] ??= {})[job.role] ??= {})[job.path] = Object.fromEntries(found.map(({ k, state, is, not, line }) => [k, { state, ...(is ? { is, not } : {}), ...(line ? { line } : {}) }]));
+  }
   // Every open page hears of it, once
   let going = false;
   function say() {
-    const text = JSON.stringify([going, [...planned], elsewhere || byHand || !!slow, settled, why, whole, ahead, words, rules, later, asVisitor, frames, partly]);
+    const text = JSON.stringify([going, [...planned], elsewhere || byHand || !!slow, settled, why, whole, ahead, words, rules, later, asVisitor, frames, partly, understood, held]);
     if (text === saidText) return;
     saidText = text;
     push();
@@ -938,6 +959,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
       if (signal.aborted || item.ended) return;
       remember(job, sides);
       note(job, sides);
+      await noteHeld(job, sides);
       say();
     })().catch((error) => { if (!signal.aborted) log.say(`A page couldn’t be outlined: ${firstLine(error)}`); })
       .finally(() => { run.outlining.delete(work); item.settling.delete(job); item.open.delete(job); afterNote(item, run); });
@@ -1286,7 +1308,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
       if (was === undefined || was === now) continue;
       finished.delete(entry.id);
       for (const keys of [done, unopened]) for (const key of keys) if (key.startsWith(`${entry.id} `)) keys.delete(key);
-      for (const said of [settled, why, whole, ahead, words, rules, later, frames, partly]) delete said[entry.id];
+      for (const said of [settled, why, whole, ahead, words, rules, later, frames, partly, understood, held]) delete said[entry.id];
     }
   }
   // The changes asked for (ids), a block at a time: each block's changes planned in every journey, then walked by version
@@ -1483,7 +1505,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
       pending.delete(key);
       all.set(key, job);
       const [found] = await open([job]).catch(() => []);
-      if (found && !signal.aborted) note(job, found.sides);
+      if (found && !signal.aborted) { note(job, found.sides); await noteHeld(job, found.sides); }
       done.push(job);
       say();
     }
@@ -1523,7 +1545,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
       for (const kept of [failed, unlike, tried, ruleRead, installed, installFailed]) kept.clear();
       pagesOf.clear();
       outside = createOutside();
-      [settled, why, whole, ahead, words, rules, later, frames, partly] = [{}, {}, {}, {}, {}, {}, {}, {}, {}];
+      [settled, why, whole, ahead, words, rules, later, frames, partly, understood, held] = [{}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}];
       for (const kept of [done, seen, finished, planned, unopened]) kept.clear();
       await store.load({ again: true });
       if (!closed) ({ signal } = controller = new AbortController());
@@ -1559,7 +1581,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
     // which the list shows as on their way. asOpened: nothing is compared
     // beforehand here (another process holds this app's comparisons, or the
     // machine couldn't keep up): a page is compared as it is opened
-    get comparisons() { return { going, pages: settled, why, ...(planned.size ? { planned: [...planned] } : {}), ...(elsewhere || byHand || slow ? { asOpened: true } : {}), ...(Object.keys(whole).length ? { whole } : {}), ...(Object.keys(ahead).length ? { prefetch: ahead } : {}), ...(asVisitor.length ? { asVisitor } : {}), ...(Object.keys(later).length ? { later } : {}), ...(Object.keys(frames).length ? { frames } : {}), ...(Object.keys(partly).length ? { partly } : {}), words, rules }; },
+    get comparisons() { return { going, pages: settled, why, ...(planned.size ? { planned: [...planned] } : {}), ...(elsewhere || byHand || slow ? { asOpened: true } : {}), ...(Object.keys(whole).length ? { whole } : {}), ...(Object.keys(ahead).length ? { prefetch: ahead } : {}), ...(asVisitor.length ? { asVisitor } : {}), ...(Object.keys(later).length ? { later } : {}), ...(Object.keys(frames).length ? { frames } : {}), ...(Object.keys(partly).length ? { partly } : {}), ...(Object.keys(understood).length ? { understood, held } : {}), words, rules }; },
     // Settles once all that was under way has ended, its versions with it
     close() {
       closing ??= (async () => {

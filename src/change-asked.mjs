@@ -65,9 +65,11 @@ const on = (box, part) => !!part && (same(box, part) || shared(box, part) >= 0.8
 // that differ (change-match.mjs). Returns, for each edit, its lines as
 // [group, line]: a line stands under the first edit whose part it is on, the
 // smallest part first
-export function foundOn(edits, [before, after], groups) {
-  const places = edits.map(({ at }) => [partAt(at, before), partAt(at, after)]), out = edits.map(() => []);
-  const order = edits.map((_, i) => i).sort((a, b) => Math.min(...places[a].map((p) => (p ? area(p) : Infinity))) - Math.min(...places[b].map((p) => (p ? area(p) : Infinity))));
+export const foundOn = (edits, [before, after], groups) => foundAt(edits.map(({ at }) => [partAt(at, before), partAt(at, after)]), groups);
+// The same for parts already found: [its box before, its box after] of each, null where it isn't there
+export function foundAt(places, groups) {
+  const out = places.map(() => []);
+  const order = places.map((_, i) => i).sort((a, b) => Math.min(...places[a].map((p) => (p ? area(p) : Infinity))) - Math.min(...places[b].map((p) => (p ? area(p) : Infinity))));
   for (const [g, group] of (groups ?? []).entries()) for (const [l, line] of group.lines.entries()) {
     const i = order.find((n) => {
       const [was, now] = places[n];

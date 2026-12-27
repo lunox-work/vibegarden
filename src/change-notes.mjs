@@ -20,11 +20,11 @@ export const isNote = (path) => /(?:^|\/)\.vibegarden\/changes\/[^/]+\.json$/.te
 // brings every one of its branch)
 const MAX_BYTES = 64 * 1024, MAX_LINES = 30, MAX_NOTES = 60, SAYS = 240, CODE = 2000;
 // eslint-disable-next-line no-control-regex
-const plain = (value, most) => (typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]+/g, " ").trim().slice(0, most) : "");
+export const plain = (value, most) => (typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]+/g, " ").trim().slice(0, most) : "");
 
 // A note's text as its lines, [{ kind, says, file, code, page }]: what isn't
 // whole is left out, and a file that is no note has none
-const parsed = (text) => { if (typeof text !== "string" || text.length > MAX_BYTES) return null; try { return JSON.parse(text); } catch { return null; } };
+export const parsed = (text) => { if (typeof text !== "string" || text.length > MAX_BYTES) return null; try { return JSON.parse(text); } catch { return null; } };
 export function readNote(text) {
   const data = parsed(text);
   if (!isObj(data) || !Array.isArray(data.lines)) return [];
@@ -32,8 +32,13 @@ export function readNote(text) {
     if (!isObj(line) || !["logic", "visual"].includes(line.kind)) return [];
     const says = plain(line.says, SAYS), file = plain(line.file, 400).replace(/^\.?\//, "");
     if (!says || !file) return [];
-    return [{ kind: line.kind, says, file, code: typeof line.code === "string" ? line.code.slice(0, CODE) : "", page: plain(line.page, 400) || null }];
+    return [{ kind: line.kind, says, file, code: typeof line.code === "string" ? line.code.slice(0, CODE) : "", page: plain(line.page, 400) || null, ...asksOf(line.for) }];
   });
+}
+// The lines of what was asked that one is of, by their ids (src/change-understood.mjs)
+function asksOf(value) {
+  const ids = [value].flat().filter((id) => typeof id === "number" || (typeof id === "string" && id)).slice(0, 10).map(String);
+  return ids.length ? { asks: ids } : {};
 }
 
 // ---- Whether the change holds the code ----
@@ -50,12 +55,13 @@ function squeezed(text) {
   }
   return { text: out, lines };
 }
-// The run of changed lines (hunksOf) that some code of one side is in, or null
+// The run of changed lines (hunksOf) that some code of one side is in, with the
+// lines that code is on itself, or null
 function hunkOf(code, side, hunks, key) {
   for (let at = side.text.indexOf(code); at >= 0; at = side.text.indexOf(code, at + 1)) {
     const from = side.lines[at], to = side.lines[at + code.length - 1];
     const hunk = hunks.find((h) => h[key][0] <= to && h[key][1] > from);
-    if (hunk) return hunk;
+    if (hunk) return { ...hunk, on: { side: key === "a" ? "before" : "after", lines: [from, to] } };
   }
   return null;
 }
@@ -76,7 +82,7 @@ export function placeOf({ file, code }, before, after) {
       const hunk = hunkOf(wanted, side, hunks, key);
       if (!hunk) continue;
       const [a, b] = [[before, hunk.a], [after, hunk.b]].map(([text, [from, to]]) => (text === null || to === from ? null : snippet(file, hidden(text), [from, to])));
-      return { at: { before: hunk.a, after: hunk.b }, code: { ...(a ? { before: a } : {}), ...(b ? { after: b } : {}) } };
+      return { at: { before: hunk.a, after: hunk.b }, on: hunk.on, gone: before === null ? "" : before.split("\n").slice(...hunk.a).join("\n"), code: { ...(a ? { before: a } : {}), ...(b ? { after: b } : {}) } };
     }
   }
   return null;
@@ -100,7 +106,7 @@ export function routeOf(page, routes) {
 // ---- Beside the lines the code gave ----
 // One that names no more than the part that changed
 const isVague = (rule) => rule.kind === "backend" && !rule.means && rule.before === null && rule.after === null;
-const sameFile = (a, b) => a === b || a.endsWith(`/${b}`) || b.endsWith(`/${a}`);
+export const sameFile = (a, b) => a === b || a.endsWith(`/${b}`) || b.endsWith(`/${a}`);
 const has = (says, value) => typeof value === "string" && value.trim() !== "" && says.toLowerCase().includes(value.toLowerCase());
 // The change's lines with its note's. One that the code already gave with both
 // its values isn't said twice, and one that says what a part now does stands
@@ -112,7 +118,7 @@ export function withNotes(rules, lines) {
   // also: the code has a line of its own on that very place, so it is no other
   // change to count
   const also = (line) => line.about === "logic" && kept.some((rule) => rule.kind !== "agent" && rule.code && line.at && sameFile(rule.file ?? "", line.file) && within(line, rule));
-  return [...kept, ...lines.filter((line) => !said(line)).map((line) => { const { at, ...rest } = line; return also(line) ? { ...rest, also: true } : rest; })];
+  return [...kept, ...lines.filter((line) => !said(line)).map((line) => { const { at, on, copied, gone, ...rest } = line; return also(line) ? { ...rest, also: true } : rest; })];
 }
 // Whether the line's code is in what the part's line shows, where it shows any
 function within(line, rule) {
@@ -135,7 +141,7 @@ export function createNotes({ repo, out, objects, left = () => {} }) {
     return (await objects(repo, [name])).get(name) ?? null;
   }
   async function read(entry, versions) {
-    const files = (entry.files ?? []).map((f) => f.path), texts = new Map(), out = [], seen = new Set();
+    const files = (entry.files ?? []).map((f) => f.path), texts = new Map(), out = [], seen = new Map();
     let lost = 0;
     const pair = (path) => { if (!texts.has(path)) texts.set(path, Promise.all(versions.map((v) => textOf(v, path)))); return texts.get(path); };
     for (const note of entry.notes.slice(0, MAX_NOTES)) {
@@ -145,10 +151,10 @@ export function createNotes({ repo, out, objects, left = () => {} }) {
         const path = [posix.normalize(app + line.file), line.file].find((p) => files.includes(p));
         const place = path ? placeOf({ file: path, code: line.code }, ...await pair(path)) : null;
         if (!place) { lost++; continue; }
-        const key = JSON.stringify([line.kind, line.says]);
-        if (seen.has(key)) continue;
-        seen.add(key);
-        out.push({ kind: "agent", about: line.kind, file: path, name: hidden(line.says), before: null, after: null, page: line.page, ...(place.at ? { at: place.at } : {}), ...(place.code && Object.keys(place.code).length ? { code: place.code } : {}) });
+        const key = JSON.stringify([line.kind, line.says]), asks = line.asks?.map((id) => [note.path, id]) ?? [];
+        if (seen.has(key)) { if (asks.length) seen.get(key).asks = [...seen.get(key).asks ?? [], ...asks]; continue; }
+        seen.set(key, { kind: "agent", about: line.kind, file: path, name: hidden(line.says), before: null, after: null, page: line.page, ...(place.at ? { at: place.at, on: place.on, copied: line.code, gone: place.gone } : {}), ...(asks.length ? { asks } : {}), ...(place.code && Object.keys(place.code).length ? { code: place.code } : {}) });
+        out.push(seen.get(key));
       }
     }
     if (lost) left(lost);

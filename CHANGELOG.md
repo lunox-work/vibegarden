@@ -5,6 +5,7 @@ What changed in each release of the [`vibegarden`](https://www.npmjs.com/package
 ## Unreleased
 
 - **What you asked for, beside what changed.** Pin an edit on a part of a page with **Edit page** and send it to the Claude Code session you have open: the change it led to shows your own words, with what was seen to change on that part under them, and the rest under **Also changed**. Where nothing was seen there, it shows your words alone.
+- **What your agent understood, held against what it did.** Your coding agent writes down what you asked for before it starts, and Changes shows each line under **As your agent understood it** with what the garden found for it: **Seen on the page**, **In the code**, “Now 24 px, not 28 px”, **Your agent says so**, or that it couldn’t be checked. What you asked for stays on your computer: `vibegarden init` adds a `.vibegarden/.gitignore` that keeps those files out of git. Run it once more in an app that has Vibegarden already.
 
 ## 0.6.16 (2026-12-27)
 

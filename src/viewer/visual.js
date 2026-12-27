@@ -140,7 +140,7 @@ function renderChangedPage() {
   // Known to look the same: nothing is opened
   if (compared?.pages[change.id]?.[change.role]?.[change.path] === "rule") {
     const rules = (compared.rules?.[change.id] ?? []).filter((rule) => rule.pages?.includes(change.path));
-    if (rules.length) { behindAlone(frame, rules, !!compared.partly?.[change.id]?.[change.role]?.[change.path], pinnedOn(changeById(change.id), change.path)); settle(); return; }
+    if (rules.length) { behindAlone(frame, rules, !!compared.partly?.[change.id]?.[change.role]?.[change.path], pinnedOn(changeById(change.id), change.path), understoodOf(changeById(change.id)).filter((item) => item.page === change.path)); settle(); return; }
   }
   const compare = compareIn(change, frame, asking), ask = () => compare().then(change.settle);
   if (quick) setTimeout(ask, 260); else ask();
@@ -159,10 +159,13 @@ function askedSame(asked, unsure) {
 // A page that looks the same before and after, with something changed behind
 // it: what that is, and no pictures, since the two would be one. A rule's
 // place on them goes with them. unsure: not all of the page was seen
-// asked: the edits the person pinned on it
-function behindAlone(frame, rules, unsure, asked) {
+// asked: the edits the person pinned on it; understood: what its agent took
+// them to ask for there
+function behindAlone(frame, rules, unsure, asked, understood = []) {
   const box = el("div", "changed-said changed-last");
-  box.append(rulesPanel(rules.map(({ pins, ...rule }) => rule), null));
+  const beside = rulesBeside(rules.map(({ pins, ...rule }) => rule), understood);
+  if (understood.length) box.append(understoodBox(understood));
+  box.append(rulesPanel(beside, null));
   for (const child of [...frame.children]) if (!child.matches(".changed-by, .changed-views")) child.remove();
   frame.append(...(asked.length ? [askedSame(asked, unsure)] : unsure ? [el("p", "changed-message", CHANGED_WORDS.unsure)] : []), box);
   frame.classList.add("behind-alone");
@@ -213,7 +216,7 @@ function compareIn(change, frame, asking, { whole = false } = {}) {
     message.textContent = part.installing ? CHANGED_WORDS.installing : step ?? kinds[cameOrWent] ?? (grid.querySelector(".waiting") ? CHANGED_WORDS.other : CHANGED_WORDS.looking);
   }, asking.signal, LIVE.waits?.compare ?? 100000).then(({ ok, body }) => {
       if (!ok) throw new Error();
-      const { before, after, viewport, boxes, groups, rules, alike, kind, asked } = body, sides = { before, after };
+      const { before, after, viewport, boxes, groups, rules, alike, kind, asked, understood = [] } = body, sides = { before, after };
       if (!frame.isConnected) return;
       // A side shown with packages that may not be the ones it ran with: said
       // once, under the two pages, with which side where it is only one
@@ -227,6 +230,7 @@ function compareIn(change, frame, asking, { whole = false } = {}) {
       // after, only the page
       if (alike && kind !== "rule") {
         message.textContent = CHANGED_WORDS[alike];
+        if (understood.length) grid.before(understoodAlone(understood));
         if (!after.shown) put("after", after, viewport);
         figures.before.remove();
         figures.after.querySelector("figcaption").replaceChildren(el("span", "changed-which", "The page"));
@@ -236,7 +240,7 @@ function compareIn(change, frame, asking, { whole = false } = {}) {
       // The same, with something changed behind it. Among a change's others it
       // goes, and its lines stand after them all
       if (kind === "rule" && rules?.length) {
-        if (whole) wholeBare(change); else behindAlone(frame, rules, alike === "unsure", asked ?? []);
+        if (whole) wholeBare(change); else behindAlone(frame, rules, alike === "unsure", asked ?? [], understood);
         return;
       }
       // Its HTML came before, and stands
@@ -252,6 +256,7 @@ function compareIn(change, frame, asking, { whole = false } = {}) {
         : whyNot);
       // Lines that look like what they are, buttons, need no words over them: for a screen reader alone
       if (message.textContent === CHANGED_WORDS.said(true)) message.classList.add("sr");
+      if (!groups && understood.length) grid.before(understoodAlone(understood));
       const actions = changedActions(change, [before, after]);
       if (actions) grid.before(actions);
       changedSay();
@@ -279,14 +284,14 @@ function compareIn(change, frame, asking, { whole = false } = {}) {
       if (groups) {
         // What the person has scrolled to stays where it is
         const high = frame.scrollHeight;
-        grid.before(saidPanel(groups, frame, asked));
+        grid.before(saidPanel(groups, frame, asked, understood));
         if (frame.scrollTop > 0) frame.scrollTop += frame.scrollHeight - high;
       }
       // What is seen first, and what is behind it last: under the two pages
       if (rules) {
         const behind = el("div", "changed-said changed-last");
-        behind.append(rulesPanel(rules, frame));
-        (grid.parentElement.querySelector(":scope > .changed-loose") ?? grid).after(behind);
+        behind.append(rulesPanel(rulesBeside(rules, understood), frame));
+        if (behind.childElementCount) (grid.parentElement.querySelector(":scope > .changed-loose") ?? grid).after(behind);
       }
       if (both || lone) cmpReady(grid, both ? query : null);
       // The lines say where to go; with none, to the first place
