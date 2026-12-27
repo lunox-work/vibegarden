@@ -399,12 +399,14 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
       need.push({ key, version, job, held, way, page: keysOf(job, version, how).page });
       return null;
     });
-    let sides = null;
+    // rows: the best so far was opened with sample rows, which may be all that
+    // was wrong with it: what is said is what the next way found
+    let sides = null, rows = false;
     for (const how of attempts(job, held)) {
       // Both sides in it, so what differs is the change, not who looks.
       // Asked for as soon as one stopped, while its version still runs
       const now = pair(how);
-      if (!sides || (!need.length && (how.held ? opened(now) >= opened(sides) : opened(now) > opened(sides)))) sides = now;
+      if (!sides || (!need.length && (how.held || (rows && !wayNamed(how.way)?.rows) ? opened(now) >= opened(sides) : opened(now) > opened(sides)))) { sides = now; rows = !!wayNamed(how.way)?.rows; }
       if (!now.some((s) => s?.signin)) break;
     }
     return { sides, need };
@@ -466,7 +468,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
       const row = under.row(`version ${versionName(start.version)}`, { detail: start.job.title });
       let next = start, came = 0, missed = 0, database = null;
       try {
-        const at = await appAt(), cold = (run) => withChangeCopy({ repo, app, out, appAt: at, signal: stop, version: start.version, packages, lane: `opened${place}`, furnish: copied(start) ? furnishWith(start.job.journeys) : null, row, first: start.job.address }, run);
+        const at = await appAt(), cold = (run) => withChangeCopy({ repo, app, out, appAt: at, signal: stop, version: start.version, packages, lane: `opened${place}`, furnish: copied(start) ? furnishWith(start.job.journeys, { samples: !!wayNamed(start.way).rows }) : null, row, first: start.job.address }, run);
         const inWarm = (run) => (copied(start) ? cold(run) : warm.with({ version: start.version, signal: stop, row, first: start.job.address }, run)
           .catch((error) => { if (error !== NOT_WARM) throw error; return cold(run); }));
         await inWarm(async (url, folder, framework, furnished, { loose = false, doubt = () => false } = {}) => {
@@ -527,8 +529,9 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
     }
     await Promise.all(others);
   }
-  // A version run with made-up settings is a start of its own
-  const copied = ({ way }) => !!wayNamed(way)?.copy, startOf = (want) => `${want.version.key}${copied(want) ? " copy" : ""}`;
+  // A version run with made-up settings is a start of its own, and one with
+  // sample rows another
+  const copied = ({ way }) => !!wayNamed(way)?.copy, startOf = (want) => `${want.version.key}${copied(want) ? ` copy${wayNamed(want.way).rows ? " rows" : ""}` : ""}`;
   const byVersion = (wanted) => {
     const groups = new Map();
     for (const want of wanted) (groups.get(startOf(want)) ?? groups.set(startOf(want), new Map()).get(startOf(want))).set(want.key, want);

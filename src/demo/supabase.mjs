@@ -57,7 +57,7 @@ function demoFilled(name, who, shapes) {
 // (roles, permissions, bans): one row there would open or close pages this
 // person has no say in; none of one the code never declares; and none past
 // the first page, or a list that loads more would never end
-const WHO = /role|permission|admin|privilege|access|grant|polic(?:y|ies)|invit|(?:^|_)(?:bans?|banned|blocked|user_blocks?|block_?lists?|black_?lists?|suspen\w*|restrict\w*|deleted|revoked)(?:_|$)/, SAMPLES = 3;
+export const WHO = /role|permission|admin|privilege|access|grant|polic(?:y|ies)|invit|(?:^|_)(?:bans?|banned|blocked|user_blocks?|block_?lists?|black_?lists?|suspen\w*|restrict\w*|deleted|revoked)(?:_|$)/, SAMPLES = 3;
 const passes = { neq: (a, b) => String(a) !== b, gt: (a, b) => a > b, gte: (a, b) => a >= b, lt: (a, b) => a < b, lte: (a, b) => a <= b };
 function samples(table, params, who, shapes, { parts = null, depth = 0 } = {}) {
   const columns = columnsOf(table, shapes), key = snake(table);

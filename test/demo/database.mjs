@@ -7,7 +7,8 @@
 // which the copy answers for. Each is started as the garden
 // starts a copy, and must send a visitor to sign in, open the dashboard for
 // Member with the cookie the copy makes, as the person its database holds,
-// and never be given the app's own .env.
+// and never be given the app's own .env. The first two also have a page that
+// lists the person's invoices, which must draw the copy's three sample rows.
 //
 // Not in npm test: Next.js, Prisma, Drizzle and the sign-in libraries come
 // from the registry, once, into out/demo/database-packages (with their
@@ -38,6 +39,8 @@ const NEXT = {
   ".env": ENV,
 };
 const dashboard = (who) => `import { redirect } from "next/navigation";\n${who.imports}\nexport default async function Dashboard() {\n  ${who.read}\n  if (!user) redirect("/login");\n  return <main><h1>Dashboard</h1><p>Signed in as {user.email}, {user.role}</p></main>;\n}\n`;
+// A person's own records, drawn by the server: a word, an amount and a day each
+const list = (who) => `import { redirect } from "next/navigation";\n${who.imports}\nexport default async function Invoices() {\n  ${who.read}\n  if (!user) redirect("/login");\n  const rows = ${who.rows};\n  return <main><h1>Invoices</h1>{rows.length ? <ul>{rows.map((r) => <li key={r.id}>{r.title} is {r.status.toLowerCase()}, {Number(r.amount).toFixed(2)} by {r.dueDate.toLocaleDateString("en-GB")}</li>)}</ul> : <p>No invoices yet</p>}</main>;\n}\n`;
 
 export const APPS = [
   {
@@ -61,6 +64,22 @@ model User {
   role          String    @default("member")
   accounts      Account[]
   sessions      Session[]
+  invoices      Invoice[]
+}
+enum InvoiceStatus {
+  DRAFT
+  SENT
+  PAID
+}
+model Invoice {
+  id        String        @id @default(cuid())
+  title     String
+  status    InvoiceStatus @default(DRAFT)
+  amount    Decimal
+  dueDate   DateTime
+  createdAt DateTime      @default(now())
+  userId    String
+  user      User          @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 model Account {
   userId            String
@@ -90,9 +109,11 @@ model VerificationToken {
   @@id([identifier, token])
 }
 `,
-      "auth.ts": 'import NextAuth from "next-auth";\nimport GitHub from "next-auth/providers/github";\nimport { PrismaAdapter } from "@auth/prisma-adapter";\nimport { PrismaClient } from "@prisma/client";\nconst prisma = new PrismaClient();\nexport const { auth, handlers } = NextAuth({ adapter: PrismaAdapter(prisma), providers: [GitHub], callbacks: { session: ({ session, user }) => ({ ...session, user: { ...session.user, role: (user as { role?: string }).role } }) } });\n',
+      "auth.ts": 'import NextAuth from "next-auth";\nimport GitHub from "next-auth/providers/github";\nimport { PrismaAdapter } from "@auth/prisma-adapter";\nimport { PrismaClient } from "@prisma/client";\nconst prisma = new PrismaClient();\nexport const { auth, handlers } = NextAuth({ adapter: PrismaAdapter(prisma), providers: [GitHub], callbacks: { session: ({ session, user }) => ({ ...session, user: { ...session.user, id: user.id, role: (user as { role?: string }).role } }) } });\n',
+      "app/invoices/page.tsx": list({ imports: 'import { auth } from "@/auth";\nimport { PrismaClient } from "@prisma/client";\nconst prisma = new PrismaClient();', read: "const user = (await auth())?.user as { id: string } | undefined;", rows: 'await prisma.invoice.findMany({ where: { userId: user.id }, orderBy: { title: "asc" } })' }),
       "app/dashboard/page.tsx": dashboard({ imports: 'import { auth } from "@/auth";', read: "const user = (await auth())?.user as { email: string; role: string } | undefined;" }),
     },
+    lists: "/invoices",
     prepare: [["prisma", "generate"]],
   },
   {
@@ -101,15 +122,19 @@ model VerificationToken {
       ...NEXT,
       "package.json": { name: "app", private: true, scripts: { dev: "next dev" }, dependencies: { next: "15", react: "19", "react-dom": "19", "better-auth": "1", "drizzle-orm": "0.45", pg: "8" }, devDependencies: { "drizzle-kit": "0.31" } },
       "drizzle.config.ts": 'import { defineConfig } from "drizzle-kit";\nexport default defineConfig({ dialect: "postgresql", schema: "./db/schema.ts", dbCredentials: { url: process.env.DATABASE_URL! } });\n',
-      "db/schema.ts": `import { boolean, pgTable, text, timestamp } from "drizzle-orm/pg-core";
+      "db/schema.ts": `import { boolean, integer, pgEnum, pgTable, text, timestamp } from "drizzle-orm/pg-core";
 export const user = pgTable("user", { id: text("id").primaryKey(), name: text("name").notNull(), email: text("email").notNull().unique(), emailVerified: boolean("email_verified").notNull(), image: text("image"), role: text("role").default("member"), createdAt: timestamp("created_at").notNull(), updatedAt: timestamp("updated_at").notNull() });
 export const session = pgTable("session", { id: text("id").primaryKey(), expiresAt: timestamp("expires_at").notNull(), token: text("token").notNull().unique(), createdAt: timestamp("created_at").notNull(), updatedAt: timestamp("updated_at").notNull(), ipAddress: text("ip_address"), userAgent: text("user_agent"), userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }) });
 export const account = pgTable("account", { id: text("id").primaryKey(), accountId: text("account_id").notNull(), providerId: text("provider_id").notNull(), userId: text("user_id").notNull().references(() => user.id), accessToken: text("access_token"), refreshToken: text("refresh_token"), idToken: text("id_token"), accessTokenExpiresAt: timestamp("access_token_expires_at"), refreshTokenExpiresAt: timestamp("refresh_token_expires_at"), scope: text("scope"), password: text("password"), createdAt: timestamp("created_at").notNull(), updatedAt: timestamp("updated_at").notNull() });
+export const status = pgEnum("invoice_status", ["draft", "sent", "paid"]);
+export const invoices = pgTable("invoices", { id: text("id").primaryKey(), title: text("title").notNull(), status: status("status").notNull(), amount: integer("amount").notNull(), dueDate: timestamp("due_date").notNull(), userId: text("user_id").notNull().references(() => user.id) });
 export const verification = pgTable("verification", { id: text("id").primaryKey(), identifier: text("identifier").notNull(), value: text("value").notNull(), expiresAt: timestamp("expires_at").notNull(), createdAt: timestamp("created_at"), updatedAt: timestamp("updated_at") });
 `,
-      "lib/auth.ts": 'import { betterAuth } from "better-auth";\nimport { drizzleAdapter } from "better-auth/adapters/drizzle";\nimport { drizzle } from "drizzle-orm/node-postgres";\nimport { Pool } from "pg";\nimport * as schema from "../db/schema";\nconst db = drizzle(new Pool({ connectionString: process.env.DATABASE_URL }), { schema });\nexport const auth = betterAuth({ database: drizzleAdapter(db, { provider: "pg", schema }), emailAndPassword: { enabled: true }, user: { additionalFields: { role: { type: "string" } } } });\n',
+      "lib/auth.ts": 'import { betterAuth } from "better-auth";\nimport { drizzleAdapter } from "better-auth/adapters/drizzle";\nimport { drizzle } from "drizzle-orm/node-postgres";\nimport { Pool } from "pg";\nimport * as schema from "../db/schema";\nexport const db = drizzle(new Pool({ connectionString: process.env.DATABASE_URL }), { schema });\nexport const auth = betterAuth({ database: drizzleAdapter(db, { provider: "pg", schema }), emailAndPassword: { enabled: true }, user: { additionalFields: { role: { type: "string" } } } });\n',
+      "app/invoices/page.tsx": list({ imports: 'import { headers } from "next/headers";\nimport { asc, eq } from "drizzle-orm";\nimport { auth, db } from "@/lib/auth";\nimport { invoices } from "@/db/schema";', read: "const user = (await auth.api.getSession({ headers: await headers() }))?.user;", rows: "await db.select().from(invoices).where(eq(invoices.userId, user.id)).orderBy(asc(invoices.title))" }),
       "app/dashboard/page.tsx": dashboard({ imports: 'import { headers } from "next/headers";\nimport { auth } from "@/lib/auth";', read: "const user = (await auth.api.getSession({ headers: await headers() }))?.user as { email: string; role: string } | undefined;" }),
     },
+    lists: "/invoices",
   },
   // F4: Neon's driver loaded by the app itself, over HTTP and over a
   // WebSocket, as the corpus's apps on it do
@@ -195,7 +220,7 @@ export async function tryCopy(app, { modules }) {
     }
     const files = await walk(repo), ctx = appContext(repo, files), sources = files.filter(isSource), journeys = ["guest", "member"];
     const demo = await readDemo(ctx, sources);
-    copy = await startCopy({ repo, out: join(base, "out"), ctx, sources, demo, journeys });
+    copy = await startCopy({ repo, out: join(base, "out"), ctx, sources, demo, journeys, samples: true });
     if (!copy.database && app.database !== false) wrong.push(`no database of its own: ${copy.noDatabase ?? "none was made"}`);
     const visitor = await fetch(`${copy.url}/dashboard`, { redirect: "manual" });
     const sent = app.visitor?.(visitor) || (visitor.status >= 300 && visitor.status < 400 && /\/login/.test(visitor.headers.get("location") ?? "")) || (await visitor.text()).includes("NEXT_REDIRECT");
@@ -204,8 +229,15 @@ export async function tryCopy(app, { modules }) {
     // React keeps the words it was given apart with comments
     const member = await fetch(`${copy.url}/dashboard`, { redirect: "manual", headers: { cookie } }), page = (await member.text()).replaceAll("<!-- -->", "");
     if (member.status !== 200 || !page.includes(`Signed in as ${DEMO_EMAIL}`)) wrong.push(`Member didn't get in: HTTP ${member.status} ${member.headers.get("location") ?? ""} ${(/"message":"([^"]{0,300})/.exec(page)?.[1] ?? page.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").slice(0, 200))}`);
+    // Its sample rows, as the app's own server draws them
+    let rows = null;
+    if (app.lists) {
+      const answer = await fetch(`${copy.url}${app.lists}`, { redirect: "manual", headers: { cookie } }), html = (await answer.text()).replaceAll("<!-- -->", "");
+      rows = [...html.matchAll(/<li>(.*?)<\/li>/g)].map((m) => m[1]);
+      if (rows.length !== 3) wrong.push(`${app.lists} drew ${rows.length} sample rows, not 3: HTTP ${answer.status}`);
+    }
     if (/not-for-the-copy/.test(page)) wrong.push("the app's own .env reached the copy");
-    return { wrong, said: copy.database ?? copy.noDatabase };
+    return { wrong, rows, said: copy.database ?? copy.noDatabase };
   } finally {
     await copy?.close();
     await rm(base, { recursive: true, force: true });
@@ -220,6 +252,7 @@ if (process.argv[1] && await realpath(process.argv[1]) === fileURLToPath(import.
     const t = Date.now(), got = await tryCopy(app, { modules }).catch((error) => ({ wrong: [error.message.split("\n").slice(0, 3).join(" ")] }));
     if (got.wrong.length) failed++;
     console.log(`${got.wrong.length ? "✖" : "✔"} ${app.name} (${((Date.now() - t) / 1000).toFixed(0)} s${got.said ? `; ${got.said}` : ""})`);
+    for (const row of got.rows ?? []) console.log(`    ${row}`);
     for (const w of got.wrong) console.log(`    ${w}`);
   }
   console.log(`\n${apps.length - failed} of ${apps.length} apps as expected`);

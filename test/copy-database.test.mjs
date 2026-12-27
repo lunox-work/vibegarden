@@ -353,3 +353,67 @@ test("an app's own seed runs in the copy against the copy's database, and its pe
   const prisma = await appOf({ "package.json": { prisma: { seed: "tsx prisma/seed.ts" } } });
   assert.deepEqual(await seedOf(prisma.ctx, []), { command: "tsx prisma/seed.ts", from: "Prisma’s seed" });
 });
+
+// Lists: what belongs to a person or their team, what that must refer to,
+// and what is never made up. The user's plan leads to no row
+const LISTS = {
+  "package.json": pkg({ "next-auth": "5", "@auth/prisma-adapter": "2", pg: "8" }),
+  "db/migrations/001_init.sql": `create table users (id uuid primary key default gen_random_uuid(), email text not null unique, name text, plan_id uuid);
+create table plans (id uuid primary key, name text not null);
+alter table users add constraint users_plan foreign key (plan_id) references plans(id);
+create table organizations (id uuid primary key, name text not null);
+create table organization_members (id uuid primary key, user_id uuid not null references users(id), organization_id uuid not null references organizations(id), role text not null);
+create table categories (id serial primary key, name varchar(12) not null unique);
+create table products (id uuid primary key, organization_id uuid not null references organizations(id), category_id integer not null references categories(id), title text not null, slug text not null unique, price integer not null, image text not null, shout text generated always as (upper(title)) stored);
+create table orders (id serial primary key, user_id uuid not null references users(id), deleted_by uuid references users(id), status text not null default 'open' check (status in ('open', 'paid', 'late')), reference varchar(8) not null, total numeric not null, opens time not null, created_at timestamptz not null default now(), deleted_at timestamptz, unique (user_id, reference));
+create table order_items (order_id integer not null references orders(id), product_id uuid not null references products(id), quantity integer not null, primary key (order_id, product_id));
+create table projects (id uuid primary key, organization_id uuid not null references organizations(id), created_by uuid not null references users(id), name text not null unique, contact_email text not null unique, upload_id text not null unique);
+create table follows (follower_id uuid not null references users(id), followed_id uuid not null references users(id));
+create table invitations (id uuid primary key, user_id uuid not null references users(id));
+create table bank_links (id uuid primary key, user_id uuid not null references users(id), access_token text not null);
+create table bank_payments (id uuid primary key, user_id uuid not null references users(id), bank_link_id uuid not null references bank_links(id));
+create table news (id uuid primary key, title text not null);`,
+};
+async function listsOf(t, samples, files = LISTS) {
+  const { dir, ctx } = await appOf(files);
+  const made = await makeDatabase({ dir, home: join(dir, ".."), ctx, sources: [], shapes: await readShapes(ctx, []), journeys: ["guest", "member", "admin"], env: {}, secret: DEMO_SECRET, samples });
+  const client = new pg.Client({ connectionString: made.url });
+  await client.connect();
+  t.after(async () => { await client.end(); await made.close(); });
+  return { made, rows: async (table) => (await client.query(`select * from ${table} order by 1, 2`)).rows };
+}
+
+test("with sample rows a copy's lists hold a few for each person and their team, with what those must refer to, and none of what lets someone in", async (t) => {
+  const { made, rows } = await listsOf(t, true), me = made.people.get("member").id;
+  assert.deepEqual(made.said, []);
+  assert.equal((await rows("users")).length, 2, "a plan no table holds keeps nobody out");
+  const orders = (await rows("orders")).filter((o) => o.user_id === me);
+  assert.deepEqual(orders.map((o) => [o.status, Number(o.total), o.opens, o.deleted_by, o.deleted_at]), [["paid", 10, "09:00:00", null, null], ["open", 20, "09:00:00", null, null], ["late", 30, "09:00:00", null, null]]);
+  assert.equal(new Set(orders.map((o) => o.reference)).size, 3, "no two alike where the table forbids it");
+  assert.deepEqual(orders.map((o) => o.created_at.toISOString().slice(0, 10)), ["2026-01-01", "2025-12-31", "2025-12-30"], "never the hour it was made");
+  const products = await rows("products");
+  assert.deepEqual(products.map((p) => p.title).sort(), ["Sample product 1", "Sample product 2", "Sample product 3"], "a team's are everyone's");
+  assert.ok(products.every((p) => p.image.startsWith("data:") && p.shout === p.title.toUpperCase()));
+  assert.equal((await rows("categories")).length, 3, "what a product must have");
+  assert.equal((await rows("order_items")).length, 6);
+  for (const table of ["follows", "invitations", "bank_links", "bank_payments", "news", "plans"]) assert.equal((await rows(table)).length, 0, table);
+  const projects = await rows("projects"), named = (list) => list.map((p) => p.name).sort();
+  assert.deepEqual(named(projects), ["Sample project 1", "Sample project 2", "Sample project 3", "Sample project 4"], "a team's list says no name twice");
+  assert.deepEqual(named(projects.filter((p) => p.created_by !== me)), ["Sample project 4"], "and each of them has one of their own");
+  assert.deepEqual([new Set(projects.map((p) => p.contact_email)).size, new Set(projects.map((p) => p.upload_id)).size, projects.every((p) => /@example\.test$/.test(p.contact_email))], [4, 4, true], "each its own where the table asks for it");
+  assert.equal(made.sampled, 3 + 3 + 6 + 6 + 4);
+  assert.match(databaseWords(made), /, 22 sample rows/);
+});
+
+test("sample rows are the same each time, and in a version with a column or a table more", async (t) => {
+  const more = { ...LISTS, "db/migrations/002_more.sql": "alter table orders add column note text; create table alerts (id uuid primary key, user_id uuid not null references users(id));" };
+  const [a, b, c] = await Promise.all([listsOf(t, true), listsOf(t, true), listsOf(t, true, more)]);
+  for (const table of ["orders", "products", "order_items", "projects"]) {
+    const had = await a.rows(table);
+    assert.deepEqual(await b.rows(table), had, table);
+    assert.deepEqual((await c.rows(table)).map(({ note, ...row }) => row), had, table);
+  }
+  const { made, rows } = await listsOf(t, false);
+  assert.equal(made.sampled, 0);
+  assert.equal((await rows("orders")).length, 0, "none unless asked for");
+});
