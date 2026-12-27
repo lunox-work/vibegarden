@@ -37,7 +37,7 @@ async function viewer(t, answers, comparisons, changes) {
 
 // One page of a change before and after, on its own: past the list, whose card opens them all
 const openChanged = (page, id) => page.evaluate((id) => vibegardenTest.openChanged(id), id);
-test("a change's migrations are said from the migrations, in its card and over the pages that use what they changed", async (t) => {
+test("a change's migrations are said from the migrations, in its card and for the pages that use what they changed", async (t) => {
   const { changes, roles } = withChanges(sampleGraph()), [a, b, c] = changes.filter((x) => x.pages?.length);
   const bare = (x, id) => ({ ...x, id, kind: "commit", label: `Change ${id}`, by: "Sam", pages: [], pagesBehind: [], logic: undefined, byPage: {} });
   const lines = [POLICY, REQUIRED, NEW_POLICY, REMOVED, TABLE, FUNCTION, ...UNREAD];
@@ -72,12 +72,12 @@ test("a change's migrations are said from the migrations, in its card and over t
   await unread.locator("summary").click();
   assert.deepEqual(await unread.locator(".rule-code-at").allInnerTexts(), [`${FILE}, line 10`, `${FILE}, line 11`]);
 
-  // Over the page: its own group, nothing outlined, no tags
+  // For the page, which looks the same: its own group and no pictures
   await openChanged(page, "one");
   const frame = page.locator(".changed-page");
-  await frame.getByText("This page looks the same. The change is in a rule it follows.").waitFor();
   const group = frame.locator(".changed-rules");
+  await group.waitFor();
   assert.deepEqual(await group.locator("h3").allInnerTexts(), ["From the migrations"]);
   assert.deepEqual(await group.locator(".rule-value").allInnerTexts(), ["signed-in people: their own", "signed-in people: their own and admins"]);
-  assert.equal(await frame.locator(".rule-pin, .changed-mark, .changed-around").count(), 0);
+  assert.equal(await frame.locator("iframe, .rule-pin").count(), 0);
 });

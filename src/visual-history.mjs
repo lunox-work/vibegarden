@@ -277,7 +277,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   // rules: change → its rules, each with the pages it is on.
   // later: change → journey → the pages not compared beforehand, another of
   // its pages having shown something: compared when they are opened
-  let settled = {}, why = {}, whole = {}, ahead = {}, words = {}, rules = {}, later = {}, frames = {}, saidText = "";
+  let settled = {}, why = {}, whole = {}, ahead = {}, words = {}, rules = {}, later = {}, frames = {}, partly = {}, saidText = "";
   // frames: the pages the steps of an agent's note lead to that show
   // something, change → path → { page, said }; each stands among the change's
   // pages above, by a path of its own (isFrame)
@@ -767,6 +767,9 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
     const state = standing(job, sides), at = (all) => ((all[job.id] ??= {})[job.role] ??= {});
     at(settled)[job.path] = state;
     delete why[job.id]?.[job.role]?.[job.path];
+    // "rule" says that it looks the same: where it wasn't seen whole, that too
+    delete partly[job.id]?.[job.role]?.[job.path];
+    if (state === "rule" && alike(sides) === "unsure") at(partly)[job.path] = true;
     // Left or late beforehand, and now looked at: that no longer says how it stands
     if (ahead[job.id] && ahead[job.id].state !== "done") delete ahead[job.id];
     delete words[job.id]?.at[job.role]?.[job.path];
@@ -782,7 +785,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   // Every open page hears of it, once
   let going = false;
   function say() {
-    const text = JSON.stringify([going, [...planned], elsewhere || byHand || !!slow, settled, why, whole, ahead, words, rules, later, asVisitor, frames]);
+    const text = JSON.stringify([going, [...planned], elsewhere || byHand || !!slow, settled, why, whole, ahead, words, rules, later, asVisitor, frames, partly]);
     if (text === saidText) return;
     saidText = text;
     push();
@@ -1277,7 +1280,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
       if (was === undefined || was === now) continue;
       finished.delete(entry.id);
       for (const keys of [done, unopened]) for (const key of keys) if (key.startsWith(`${entry.id} `)) keys.delete(key);
-      for (const said of [settled, why, whole, ahead, words, rules, later, frames]) delete said[entry.id];
+      for (const said of [settled, why, whole, ahead, words, rules, later, frames, partly]) delete said[entry.id];
     }
   }
   // The changes asked for (ids), a block at a time: each block's changes planned in every journey, then walked by version
@@ -1514,7 +1517,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
       for (const kept of [failed, unlike, tried, ruleRead, installed, installFailed]) kept.clear();
       pagesOf.clear();
       outside = createOutside();
-      [settled, why, whole, ahead, words, rules, later, frames] = [{}, {}, {}, {}, {}, {}, {}, {}];
+      [settled, why, whole, ahead, words, rules, later, frames, partly] = [{}, {}, {}, {}, {}, {}, {}, {}, {}];
       for (const kept of [done, seen, finished, planned, unopened]) kept.clear();
       await store.load({ again: true });
       if (!closed) ({ signal } = controller = new AbortController());
@@ -1550,7 +1553,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
     // which the list shows as on their way. asOpened: nothing is compared
     // beforehand here (another process holds this app's comparisons, or the
     // machine couldn't keep up): a page is compared as it is opened
-    get comparisons() { return { going, pages: settled, why, ...(planned.size ? { planned: [...planned] } : {}), ...(elsewhere || byHand || slow ? { asOpened: true } : {}), ...(Object.keys(whole).length ? { whole } : {}), ...(Object.keys(ahead).length ? { prefetch: ahead } : {}), ...(asVisitor.length ? { asVisitor } : {}), ...(Object.keys(later).length ? { later } : {}), ...(Object.keys(frames).length ? { frames } : {}), words, rules }; },
+    get comparisons() { return { going, pages: settled, why, ...(planned.size ? { planned: [...planned] } : {}), ...(elsewhere || byHand || slow ? { asOpened: true } : {}), ...(Object.keys(whole).length ? { whole } : {}), ...(Object.keys(ahead).length ? { prefetch: ahead } : {}), ...(asVisitor.length ? { asVisitor } : {}), ...(Object.keys(later).length ? { later } : {}), ...(Object.keys(frames).length ? { frames } : {}), ...(Object.keys(partly).length ? { partly } : {}), words, rules }; },
     // Settles once all that was under way has ended, its versions with it
     close() {
       closing ??= (async () => {

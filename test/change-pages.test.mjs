@@ -108,6 +108,22 @@ test("a limit changed in a helper is on the page that reaches it, which opens wi
   assert.deepEqual(await open("/", "guest"), {});
 });
 
+test("a page with a rule changed that looks the same, but wasn't seen whole, is said to be both", async (t) => {
+  // Its list is read through a POST, which is stopped
+  const app = {
+    ...ROUTER, "src/main.js": 'fetch("/rpc/list", { method: "POST" }).catch(() => null).then(() => { document.body.innerHTML = "<h1>Upload</h1>"; });', "src/limits.ts": "export const MAX_UPLOAD_SIZE = 10 * 1024 * 1024;\n",
+    "src/App.tsx": `import { Route } from "react-router-dom";\nimport Upload from "./Upload";\nexport default () => <Route path="/upload" element={<Upload />} />;`,
+    "src/Upload.tsx": 'import { MAX_UPLOAD_SIZE } from "./limits";\nexport default () => <input type="file" onChange={(e) => { if (e.target.files[0].size > MAX_UPLOAD_SIZE) throw new Error("Too large"); }} />;',
+  };
+  let scan = null;
+  const made = await site(t, app, { "src/limits.ts": "export const MAX_UPLOAD_SIZE = 100 * 1024 * 1024;\n" }, () => ({ scan: () => scan }));
+  scan = await scanRepository(made.repo);
+  Object.assign(made.entry, { byPage: {}, files: [{ path: "src/limits.ts" }] });
+  const { kind, alike } = await made.open("/upload", "guest"), { pages, partly } = made.api.comparisons;
+  assert.deepEqual([kind, alike], ["rule", "unsure"]);
+  assert.deepEqual([pages.c.guest, partly], [{ "/upload": "rule" }, { c: { guest: { "/upload": true } } }]);
+});
+
 test("a field's rule is pinned on the field in both pages, where its label is the rule's", async (t) => {
   const form = (n) => `export default () => <form><label htmlFor="name">Full name</label><input id="name" maxLength={${n}} /><button type="submit">Send</button></form>;`;
   const shown = 'if (location.pathname === "/signup") document.body.innerHTML = \'<form><h1>Sign up</h1><label for="name">Full name</label><input id="name"><button>Send</button></form>\'; else document.body.innerHTML = "<h1>Home</h1>";';

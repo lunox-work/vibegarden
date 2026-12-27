@@ -30,9 +30,10 @@ const NOTE_FROM = "From your agent’s note";
 const isNoteLine = (rule) => rule.kind === "agent";
 const isSqlLine = (rule) => String(rule.kind).startsWith("sql");
 
-function ruleLine({ name, before, after }) {
+// on: the pages it is on, where nothing else says it
+function ruleLine({ name, before, after, on = "" }) {
   const line = el("p", "rule-line", `${name}: `), was = el("span", "rule-was", before), now = el("b", null, after);
-  line.append(was, " → ", now);
+  line.append(was, " → ", now, on);
   return line;
 }
 
@@ -142,6 +143,7 @@ function sqlLineOf(rule) {
   const line = el("p", "rule-line", after !== null ? `${name}: ` : before !== null ? `${name}: removed` : name.slice(0, name.length - means.length));
   if (means) line.append(el("b", null, means));
   if (after !== null) line.append(el("b", null, after));
+  if (rule.on) line.append(rule.on);
   return line;
 }
 function sqlCards(rule) {
@@ -288,17 +290,17 @@ function codeRulesPanel(rules, frame) {
 // Its list of logic changes (changes.js): a line each, with the pages it is on
 // where the change is on several, under where they were read. A line with code
 // opens on it. null: none
+// ", on Upload", ", on 12 pages"
+function rulePages(c, rule) {
+  const on = (rule.pages ?? []).filter((path) => touchedPages(c).includes(path));
+  return on.length ? `, on ${on.length > 2 ? `${on.length} pages` : on.map((path) => pageForChange(path)?.label ?? path).join(" and ")}` : "";
+}
 function logicList(c) {
   const { rules, lines, behind, noted } = ruleKinds(changedRules(c)), several = touchedPages(c).length > 1;
   if (!rules.length && !lines.length && !behind.length && !noted.length) return null;
-  // ", on Upload", ", on 12 pages"
-  const onPages = (rule) => {
-    const on = several ? (rule.pages ?? []).filter((path) => touchedPages(c).includes(path)) : [];
-    return on.length ? `, on ${on.length > 2 ? `${on.length} pages` : on.map((path) => pageForChange(path)?.label ?? path).join(" and ")}` : "";
-  };
   const row = (line, rule) => {
     const item = el(rule.code ? "details" : "div", "rule-item logic-row");
-    line.append(onPages(rule));
+    if (several) line.append(rulePages(c, rule));
     if (!rule.code) { item.append(line); return item; }
     const head = el("summary");
     head.append(line);

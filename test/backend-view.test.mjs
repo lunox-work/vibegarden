@@ -1,5 +1,6 @@
 // What changed of the code behind the pages, as the viewer shows it: in the
-// change's card, and over a page that uses it and looks the same.
+// change's card, and for a page that uses it and looks the same, in place of
+// two pictures that would be one.
 // docs/specs/2026-12-23-backend-changes-design.md
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -15,7 +16,7 @@ const SETTING = { kind: "backend", file: ".env.example", name: "New setting STRI
 
 // One page of a change before and after, on its own: past the list, whose card opens them all
 const openChanged = (page, id, path = null) => page.evaluate(([id, path]) => vibegardenTest.openChanged(id, path ?? undefined), [id, path]);
-test("a change behind the pages is listed, says which part, and shows its code over a page that looks the same", async (t) => {
+test("a change behind the pages is listed, says which part, and shows its code, with no pictures, for a page that looks the same", async (t) => {
   const { changes, roles } = withChanges(sampleGraph()), [a, b, c] = changes.filter((x) => x.pages?.length);
   const bare = (x, id) => ({ ...x, id, kind: "commit", label: `Change ${id}`, by: "Sam", pages: [], pagesBehind: [], logic: undefined, byPage: {} });
   const comparisons = { going: true, planned: ["three"], words: {}, pages: { one: Object.fromEntries(roles.map((r) => [r.name, { "/pricing": "rule" }])) }, rules: { one: [ROUTE, JOB, SETTING].map((l) => ({ ...l, pages: l === ROUTE ? ["/pricing"] : [] })), two: [{ ...SETTING, pages: [] }], three: [{ ...REFUSES, pages: ["/pricing"] }] } };
@@ -73,14 +74,14 @@ test("a change behind the pages is listed, says which part, and shows its code o
   assert.equal(await items.nth(2).evaluate((x) => x.tagName), "DIV", "a setting is its name alone");
   await openChanged(page, "one");
   const frame = page.locator(".changed-page");
-  await frame.getByText("This page looks the same. The change is in the code behind it.").waitFor();
   // The page left stays a moment under the one opened (showFrame, page.js)
   await page.waitForFunction(() => !document.querySelector("#view > .leaving"));
+  await frame.locator(".changed-rules").waitFor();
   assert.deepEqual(await frame.locator(".changed-rules h3").allInnerTexts(), ["Logic change"]);
   assert.equal(await frame.locator(".changed-rules h3 svg").innerHTML(), await card("one").locator(".change-count.logic svg").innerHTML(), "one icon for logic everywhere");
   // The code before and after stand side by side, as the pages under them do
   const sides = await frame.locator(".rule-code-side").evaluateAll((all) => all.map((x) => x.getBoundingClientRect()).map(({ top, left }) => [Math.round(top), Math.round(left)]));
   assert.equal(sides[0][0], sides[1][0]);
   assert.ok(sides[1][1] > sides[0][1]);
-  assert.equal(await frame.locator(".rule-pin, .changed-mark, .changed-around").count(), 0, "nothing drawn on the page as seen");
+  assert.equal(await frame.locator("iframe, .changed-side, .changed-message").count(), 0, "no two pictures of one page, and nothing said of them");
 });
