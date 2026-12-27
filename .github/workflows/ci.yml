@@ -1,4 +1,4 @@
-# The whole suite runs before a merge, in five parts at once, with the logic
+# The whole suite runs before a merge, in eight parts at once, with the logic
 # tests beside it: a few minutes. The whole run on six apps (test/apps) runs
 # on every push to main, where release.yml calls this before it publishes.
 # Specs: docs/specs/2026-12-13-e2e-ci-design.md,
@@ -17,15 +17,16 @@ permissions:
   contents: read
 
 jobs:
-  # npm test, a fifth of its files on each machine. Every part runs to its
-  # end, so one push tells of every failure
+  # npm test, an eighth of its files on each machine: with five, one had most
+  # of the longest files. Every part runs to its end, so one push tells of
+  # every failure
   suite:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4, 5]
+        part: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -43,7 +44,7 @@ jobs:
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
       - run: npx playwright install --with-deps chromium
       # npm test's own command with its part: an option after the files is not read
-      - run: node --import ./test/fixtures/own-sessions.mjs --test --test-concurrency=3 --test-timeout=360000 --test-shard=${{ matrix.part }}/5 test/*.test.mjs
+      - run: node --import ./test/fixtures/own-sessions.mjs --test --test-concurrency=3 --test-timeout=360000 --test-shard=${{ matrix.part }}/8 test/*.test.mjs
 
   # Historical handler replay needs Node's network permission support.
   logic:
