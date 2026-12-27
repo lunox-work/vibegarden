@@ -21,6 +21,16 @@ export function partsIn({ width, tallest }) {
   const SKIP = new Set(["SCRIPT", "STYLE", "LINK", "META", "BASE", "OBJECT", "EMBED", "TEMPLATE", "NOSCRIPT", "HEAD", "BR", "WBR", "OPTION", "OPTGROUP", "SOURCE", "TRACK"]);
   // Words set inside a line of others are part of that line
   const INLINE = new Set(["SPAN", "B", "STRONG", "EM", "I", "SMALL", "SUP", "SUB", "MARK", "CODE", "U", "S", "ABBR", "TIME", "KBD", "Q", "CITE", "DEL", "INS", "VAR", "FONT"]);
+  // What a web component shows is in a tree of its own, and what the page gave
+  // it is drawn in the slot that shows it (window.__vibegardenShadow:
+  // change-capture.mjs). kids: what stands in an element as it is drawn. A
+  // slot with no box of its own is as if it weren't there
+  const shadowOf = window.__vibegardenShadow ?? ((el) => el.shadowRoot), pierced = (window.__vibegardenAll?.(document) ?? [...document.querySelectorAll("*")]).some(shadowOf);
+  const slotted = (node) => (node.localName === "slot" && node.assignedNodes().length ? node.assignedNodes() : [...node.childNodes]);
+  const kids = (el) => (!pierced ? [...el.childNodes] : (shadowOf(el) ? [...shadowOf(el).childNodes] : slotted(el)).flatMap(function own(node) { return node.localName === "slot" && getComputedStyle(node).display === "contents" ? slotted(node).flatMap(own) : [node]; }));
+  // Words as they are drawn, those a component shows among them
+  const drawn = (node) => (node.nodeType === 3 ? node.textContent : node.nodeType !== 1 || SKIP.has(node.tagName.toUpperCase()) || getComputedStyle(node).display === "none" ? "" : kids(node).map(drawn).join(getComputedStyle(node).display.startsWith("inline") ? "" : " "));
+  const holds = (el) => pierced && (!!shadowOf(el) || el.localName === "slot" || [...el.querySelectorAll("*")].some((one) => one.localName === "slot" || shadowOf(one)));
   const squash = (text) => String(text ?? "").replace(/\s+/g, " ").trim().slice(0, 400);
   // One colour however it is written: oklch(…), color-mix(…), rgb(…)
   const tints = new Map(), brush = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
@@ -98,13 +108,13 @@ export function partsIn({ width, tallest }) {
   function wordsOf(el) {
     let own = false, text = "";
     if (icons.has(el)) return "";
-    for (const node of el.childNodes) {
+    for (const node of kids(el)) {
       if (icons.has(node)) continue;
       if (node.nodeType === 3) { text += node.textContent; if (node.textContent.trim()) own = true; }
       else if (node.tagName === "BR") text += " ";
-      else if (node.nodeType === 1 && inLine(node) && !node.querySelector("*:not(span,b,strong,em,i,small,sup,sub,mark,code,u,s)")) text += node.textContent;
+      else if (node.nodeType === 1 && inLine(node) && !node.querySelector("*:not(span,b,strong,em,i,small,sup,sub,mark,code,u,s)")) text += holds(node) ? drawn(node) : node.textContent;
       // A link in the line is a part of its own
-      else if (node.nodeType === 1 && node.innerText?.trim() && /^inline/.test(getComputedStyle(node).display)) text += "…";
+      else if (node.nodeType === 1 && (holds(node) ? drawn(node) : node.innerText)?.trim() && /^inline/.test(getComputedStyle(node).display)) text += "…";
     }
     return own ? squash(text) : "";
   }
@@ -140,15 +150,15 @@ export function partsIn({ width, tallest }) {
   const spoken = (el) => [...el.querySelectorAll("*")].filter((one) => { if (!one.textContent.trim() || one.closest("svg")) return false; const { width, height } = one.getBoundingClientRect(); return width <= 1 && height <= 1 && getComputedStyle(one).position === "absolute"; });
   function shownIn(el, aside) {
     aside = [...aside, ...iconsIn(el)];
-    if (!aside.length) return squash(el.innerText);
-    const read = (node) => (node.nodeType === 3 ? node.textContent : node.nodeType !== 1 || aside.includes(node) || getComputedStyle(node).display === "none" ? "" : [...node.childNodes].map(read).join(getComputedStyle(node).display === "inline" ? "" : " "));
+    if (!aside.length) return squash(holds(el) ? drawn(el) : el.innerText);
+    const read = (node) => (node.nodeType === 3 ? node.textContent : node.nodeType !== 1 || aside.includes(node) || getComputedStyle(node).display === "none" ? "" : kids(node).map(read).join(getComputedStyle(node).display === "inline" ? "" : " "));
     return squash(read(el));
   }
   // A name nobody wrote: the key of a translation that isn't there ("$t:close", "form.fields.name")
   const KEY = /^\$\S+$|^[\w-]+:[\w.-]+$|^[a-z][\w-]*(?:\.[a-z][\w-]*){2,}$/;
   const labelOf = (el) => { const label = icons.has(el) && !el.getAttribute("aria-label") ? "" : givenTo(el); return KEY.test(label) ? "" : label; };
   const givenTo = (el) => squash(el.getAttribute("aria-label") || el.getAttribute("alt") || el.getAttribute("title")
-    || (el.getAttribute("aria-labelledby") ?? "").split(/\s+/).map((id) => (id && document.getElementById(id)?.textContent) || "").join(" ")).slice(0, 80);
+    || (el.getAttribute("aria-labelledby") ?? "").split(/\s+/).map((id) => (id && el.getRootNode().getElementById(id)?.textContent) || "").join(" ")).slice(0, 80);
 
   // The words a switch with none of its own stands beside
   function besideIt(el) {
@@ -167,6 +177,8 @@ export function partsIn({ width, tallest }) {
   };
   function covered(el, x0, y0, x1, y1) {
     let hidden = 0;
+    // The page's own tree has a component as one element, whatever is in it
+    while (pierced && el.getRootNode().host) el = el.getRootNode().host;
     for (const i of [0.1, 0.5, 0.9]) for (const j of [0.1, 0.5, 0.9]) {
       const stack = document.elementsFromPoint(x0 + (x1 - x0) * i - scrollX, y0 + (y1 - y0) * j - scrollY), at = stack.findIndex((one) => el.contains(one));
       if (at < 0) continue;
@@ -286,8 +298,7 @@ export function partsIn({ width, tallest }) {
     // Of an element that is no part, it is drawn in the part round it
     const shapes = shapesOf(el), into = parts[at];
     if (shapes.length && (into.e?.length ?? 0) < 40) (into.e ??= []).push(...shapes);
-    const root = el.shadowRoot ?? el;
-    for (const child of root.children) take(child, at, within, line || held || (!!text && inLine(child)));
+    for (const child of kids(el)) if (child.nodeType === 1) take(child, at, within, line || held || (!!text && inLine(child)));
     veil = round;
     // A box with nothing left in it that shows, under another
     if (at !== parent && !parts[at].v && kind !== "field" && parts.slice(at + 1).every((part) => part.v) && covered(el, x0, y0, x1, y1)) parts[at].v = 1;
