@@ -681,7 +681,8 @@ test("a page is found by its node: hovered, clicked and focused there, never on 
   // takes it, nor zooms by the little up and down along its way. After a
   // rest, an up and down scroll zooms
   await page.evaluate(() => { window.taken = []; addEventListener("wheel", (e) => taken.push(e.defaultPrevented)); });
-  for (const [x, y] of [[-40, 4], [-90, -12], [-6, -14], [60, 0]]) await page.evaluate(([deltaX, deltaY]) => document.getElementById("tree").dispatchEvent(new WheelEvent("wheel", { deltaX, deltaY, bubbles: true, cancelable: true })), [x, y]);
+  // In one go: a pause of 150 ms between two of them ends the swipe (SWIPE_REST_MS, input.js)
+  await page.evaluate(() => { for (const [deltaX, deltaY] of [[-40, 4], [-90, -12], [-6, -14], [60, 0]]) document.getElementById("tree").dispatchEvent(new WheelEvent("wheel", { deltaX, deltaY, bubbles: true, cancelable: true })); });
   assert.deepEqual(await page.evaluate(() => ({ role: vibegardenTest.role, ...vibegardenTest.cam })), fitted);
   assert.deepEqual(await page.evaluate(() => taken), [false, false, false, false]);
   assert.deepEqual(await page.evaluate(() => [document.documentElement, document.body].map((el) => getComputedStyle(el).overscrollBehaviorX)), ["auto", "auto"]);
