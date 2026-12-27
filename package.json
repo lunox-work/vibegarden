@@ -72,8 +72,8 @@
   ],
   "devDependencies": {
     "@auth/core": "^0.41.3",
-    "@electric-sql/pglite": "0.6.3",
-    "@electric-sql/pglite-socket": "0.3.4",
+    "@electric-sql/pglite": "0.6.4",
+    "@electric-sql/pglite-socket": "0.3.5",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "iron-session": "^9.1.1",
     "libpg-query": "^18.3.0",
