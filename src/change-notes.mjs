@@ -22,6 +22,9 @@ const MAX_BYTES = 64 * 1024, MAX_LINES = 30, MAX_NOTES = 60, SAYS = 240, CODE = 
 // eslint-disable-next-line no-control-regex
 export const plain = (value, most) => (typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]+/g, " ").trim().slice(0, most) : "");
 
+// A sentence that is too long ends at a word, and shows that there was more
+const sentence = (value) => { const all = plain(value, CODE); return all.length <= SAYS ? all : `${all.slice(0, SAYS - 1).replace(/\s+\S*$/, "")}…`; };
+
 // A note's text as its lines, [{ kind, says, file, code, page }]: what isn't
 // whole is left out, and a file that is no note has none
 export const parsed = (text) => { if (typeof text !== "string" || text.length > MAX_BYTES) return null; try { return JSON.parse(text); } catch { return null; } };
@@ -30,7 +33,7 @@ export function readNote(text) {
   if (!isObj(data) || !Array.isArray(data.lines)) return [];
   return data.lines.slice(0, MAX_LINES).flatMap((line) => {
     if (!isObj(line) || !["logic", "visual"].includes(line.kind)) return [];
-    const says = plain(line.says, SAYS), file = plain(line.file, 400).replace(/^\.?\//, "");
+    const says = sentence(line.says), file = plain(line.file, 400).replace(/^\.?\//, "");
     if (!says || !file) return [];
     return [{ kind: line.kind, says, file, code: typeof line.code === "string" ? line.code.slice(0, CODE) : "", page: plain(line.page, 400) || null, ...asksOf(line.for) }];
   });
