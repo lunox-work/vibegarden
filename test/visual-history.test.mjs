@@ -64,6 +64,47 @@ test("an app whose own server checks the sign-in opens before and after a change
   assert.deepEqual(await left(), []);
 });
 
+// A server with a database of its own: whoever a session row names has their
+// orders as cards, and a report that can't be drawn once there is an order
+const WITH_ORDERS = `#!/usr/bin/env node
+const { createServer } = require("node:http"), { readFileSync } = require("node:fs"), { DatabaseSync } = require("node:sqlite");
+const port = Number(process.argv[process.argv.indexOf("--port") + 1]);
+createServer((req, res) => {
+  const path = new URL(req.url, "http://x").pathname, held = /auth_session=([^;]*)/.exec(req.headers.cookie || "");
+  const db = new DatabaseSync(process.env.DATABASE_URL.replace(/^file:/, "")), page = (status, html) => { res.writeHead(status, { "content-type": "text/html" }); res.end(html); };
+  const session = held && db.prepare("select * from session where id = ?").get(held[1]);
+  if (path === "/login") return page(200, "<form>Sign in<input type=password></form>");
+  if (!session) { res.writeHead(302, { location: "/login" }); return res.end(); }
+  const orders = db.prepare("select * from orders where user_id = ? order by title").all(session.user_id), card = readFileSync("card.txt", "utf8");
+  if (path === "/orders") return page(200, "<main><h1>Orders</h1>" + (orders.map((o) => "<section><h2>" + o.title + "</h2>" + card + "</section>").join("") || "<p>No orders yet</p>") + "</main>");
+  if (orders.length) return page(500, "<h1>Internal Server Error</h1>");
+  page(200, "<main><h1>Report</h1><p>" + card + "</p></main>");
+}).listen(port, "127.0.0.1");
+`;
+const NO_SQLITE = await import("node:sqlite").then(() => false, () => "this Node.js has no SQLite of its own");
+
+test("a change to a card in a list shows in an app with a database of its own, over sample rows, and a page that breaks on one opens with its lists empty", { skip: NO_SQLITE }, async (t) => {
+  const app = { "package.json": { scripts: { dev: "vite" }, dependencies: { lucia: "3", "better-sqlite3": "11" }, devDependencies: { vite: "5" } }, "node_modules/.bin/vite": WITH_ORDERS, "src/server.js": "export const url = process.env.DATABASE_URL;", "card.txt": "<p>Open</p>",
+    "db/migrations/001.sql": "create table user (id text primary key, email text not null unique);\ncreate table session (id text primary key, user_id text not null references user(id), expires_at integer not null);\ncreate table orders (id text primary key, user_id text not null references user(id), title text not null);" };
+  let ways = ["copy", "copy inside"];
+  const { open, left } = await site(t, app, { "card.txt": "<p>Open</p><button>Track this order</button>" }, () => ({ ways: () => ways }));
+  const bare = await open("/orders", "member");
+  assert.match(bare.after.html ?? bare.after.reason, /No orders yet/);
+  assert.equal(bare.alike, "same", "nothing to see in an empty list");
+  ways = ["copy rows", "copy rows inside", "copy", "copy inside"];
+  const { before, after, boxes } = await open("/orders", "member");
+  assert.match(before.html ?? before.reason, /Sample order 1.*Sample order 2.*Sample order 3/s);
+  assert.doesNotMatch(before.html, /Track this order/);
+  assert.equal(after.html.match(/Track this order/g).length, 3);
+  assert.deepEqual([before.samples, after.samples], [true, true]);
+  assert.ok(boxes.length);
+  const report = await open("/", "member");
+  assert.match(report.before.html ?? report.before.reason, /Report/);
+  assert.match(report.after.html ?? report.after.reason, /Track this order/);
+  assert.equal(report.after.samples, undefined);
+  assert.deepEqual(await left(), []);
+});
+
 test("a version that stops on an error says it showed a blank page, never that nothing changed", async (t) => {
   const { open } = await site(t, { "src/main.js": 'throw new Error("No key");' }, { "src/main.js": 'throw new Error("Still no key");' });
   const { before, after, boxes } = await open("/", "guest");

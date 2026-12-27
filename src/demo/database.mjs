@@ -19,16 +19,21 @@
 //   so the app's own driver connects (pg, postgres, Prisma, Drizzle); SQLite
 //   is a new file in the copy's private folder. Either is gone with the copy
 //
-// Lists stay empty, as they are in the browser's demo login.
+// samples: a few rows more in each table that belongs to a person or to what
+// they are a member of (sampleRows), so a list has something in it. The app's
+// own server reads them, so what a page is given has the shape it expects.
+// Without it lists stay empty, as for a page that breaks on one.
 // Spec: docs/specs/2026-12-18-sign-in-that-holds-design.md (D2, F4)
+// and docs/specs/2026-12-28-copy-rows-design.md
 import { createHmac } from "node:crypto";
 import { mkdir, readFile } from "node:fs/promises";
 import { join, posix } from "node:path";
 import { optionalImport, runQuietly, whyStopped } from "../optional.mjs";
 import { freePort } from "../util.mjs";
-import { DEMO_EMAIL, DEMO_ID, demoId, demoPerson, demoValue, demoWho } from "./account.mjs";
+import { DEMO_EMAIL, DEMO_ID, demoId, demoPerson, demoValue, demoWho, varied } from "./account.mjs";
 import { NEON, serveNeon, standInNeon } from "./neon.mjs";
 import { camel, snake } from "./shapes.mjs";
+import { WHO } from "./supabase.mjs";
 
 const PAST = "2026-01-01T00:00:00.000Z", FUTURE = "2099-01-01T00:00:00.000Z";
 // How long the app's own push may take
@@ -140,29 +145,37 @@ function postgresDriver(db) {
   return {
     exec: (sql) => db.exec(sql),
     async tables() {
-      const [cols, enums, unique, keys] = await Promise.all([
-        db.query("select table_name, column_name, data_type, udt_name, is_nullable, column_default, is_identity from information_schema.columns where table_schema = 'public' order by table_name, ordinal_position"),
+      const [cols, enums, unique, keys, checks] = await Promise.all([
+        db.query("select table_name, column_name, data_type, udt_name, is_nullable, column_default, is_identity, character_maximum_length as longest from information_schema.columns where table_schema = 'public' and is_generated = 'NEVER' order by table_name, ordinal_position"),
         db.query("select t.typname, e.enumlabel from pg_type t join pg_enum e on e.enumtypid = t.oid order by t.typname, e.enumsortorder"),
         db.query("select t.relname as table_name, a.attname as column_name, i.indisprimary as primary, array_length(i.indkey, 1) as parts from pg_index i join pg_class t on t.oid = i.indrelid join pg_namespace n on n.oid = t.relnamespace join pg_attribute a on a.attrelid = t.oid and a.attnum = any(i.indkey) where n.nspname = 'public' and i.indisunique"),
         // Foreign keys of one column: what each refers to
         db.query("select t.relname as table_name, a.attname as column_name, r.relname as ref_table, ra.attname as ref_column from pg_constraint c join pg_class t on t.oid = c.conrelid join pg_namespace n on n.oid = t.relnamespace join pg_class r on r.oid = c.confrelid join pg_attribute a on a.attrelid = c.conrelid and a.attnum = c.conkey[1] join pg_attribute ra on ra.attrelid = c.confrelid and ra.attnum = c.confkey[1] where c.contype = 'f' and n.nspname = 'public' and array_length(c.conkey, 1) = 1"),
+        // A text column held to a few values by a check, not an enum
+        db.query("select t.relname as table_name, a.attname as column_name, pg_get_constraintdef(c.oid) as said from pg_constraint c join pg_class t on t.oid = c.conrelid join pg_namespace n on n.oid = t.relnamespace join pg_attribute a on a.attrelid = c.conrelid and a.attnum = c.conkey[1] where c.contype = 'c' and n.nspname = 'public' and array_length(c.conkey, 1) = 1"),
       ]);
       const labels = new Map();
       for (const { typname, enumlabel } of enums.rows) (labels.get(typname) ?? labels.set(typname, []).get(typname)).push(enumlabel);
       const tables = new Map();
       for (const c of cols.rows) {
         const table = tables.get(c.table_name) ?? tables.set(c.table_name, { name: c.table_name, columns: [] }).get(c.table_name);
-        const of = (udt, type) => (labels.has(udt) ? { t: "string", values: labels.get(udt), db: "enum" } : /^(?:integer|bigint|smallint|numeric|real|double precision|int[248]|float[48])$/.test(type) ? { t: "number", db: "number" } : /^bool/.test(type) ? { t: "boolean", db: "boolean" } : /^(?:timestamp|date|time)/.test(type) ? { t: "date", db: "date" } : /^jsonb?$/.test(type) ? { t: "json", db: "json" } : type === "uuid" ? { t: "string", db: "uuid" } : type === "bytea" ? { t: "unknown", db: "bytes" } : { t: "string", db: "text" });
+        const of = (udt, type) => (labels.has(udt) ? { t: "string", values: labels.get(udt), db: "enum" } : /^(?:integer|bigint|smallint|numeric|real|double precision|int[248]|float[48])$/.test(type) ? { t: "number", db: "number" } : /^bool/.test(type) ? { t: "boolean", db: "boolean" } : /^time (?!stamp)|^timetz$|^time$/.test(type) ? { t: "date", db: "time" } : /^(?:timestamp|date|time)/.test(type) ? { t: "date", db: "date" } : /^jsonb?$/.test(type) ? { t: "json", db: "json" } : type === "uuid" ? { t: "string", db: "uuid" } : type === "bytea" ? { t: "unknown", db: "bytes" } : { t: "string", db: "text" });
         const type = c.data_type === "ARRAY" ? { t: "array", of: of(c.udt_name.replace(/^_/, ""), c.udt_name.replace(/^_/, "")), db: "array" } : of(c.udt_name, c.data_type === "USER-DEFINED" ? c.udt_name : c.data_type);
-        table.columns.push({ name: c.column_name, type, nullable: c.is_nullable === "YES", defaulted: c.column_default !== null || c.is_identity === "YES" });
+        table.columns.push({ name: c.column_name, type, nullable: c.is_nullable === "YES", defaulted: c.column_default !== null || c.is_identity === "YES", ...(c.longest ? { longest: c.longest } : {}) });
       }
       for (const u of unique.rows) {
         const column = tables.get(u.table_name)?.columns.find((c) => c.name === u.column_name);
         if (column && u.parts === 1) Object.assign(column, { unique: true, ...(u.primary ? { primary: true } : {}) });
+        // One of several that no two rows may share all of
+        else if (column && !u.primary) column.shared = true;
       }
       for (const k of keys.rows) {
         const column = tables.get(k.table_name)?.columns.find((c) => c.name === k.column_name);
         if (column) column.ref = { table: k.ref_table, column: k.ref_column };
+      }
+      for (const c of checks.rows) {
+        const column = tables.get(c.table_name)?.columns.find((x) => x.name === c.column_name), values = /= ANY|\bIN\b/i.test(c.said) ? [...c.said.matchAll(/'((?:[^']|'')*)'/g)].map((m) => m[1].replaceAll("''", "'")) : [];
+        if (column?.type.t === "string" && !column.type.values && values.length) column.allowed = values;
       }
       return [...tables.values()];
     },
@@ -174,6 +187,7 @@ function postgresDriver(db) {
       return (await db.query(`insert into ${q(table.name)} ${into} returning *`, values)).rows[0] ?? null;
     },
     first: async (table) => (await db.query(`select * from ${q(table.name)} limit 1`)).rows[0] ?? null,
+    some: async (table, n) => (await db.query(`select * from ${q(table.name)} limit ${n}`)).rows,
     most: async (table, column) => (await db.query(`select max(${q(column)}) as n from ${q(table.name)}`)).rows[0]?.n ?? null,
     async update(table, set, where) {
       const names = Object.keys(set), column = (n) => table.columns.find((c) => c.name === n), keys = Object.keys(where);
@@ -198,18 +212,21 @@ function sqliteDriver(db) {
     exec: async (sql) => db.exec(sql),
     async tables() {
       const out = [];
-      for (const { name } of db.prepare("select name from sqlite_master where type = 'table' and name not like 'sqlite_%' and name not like '\\_%' escape '\\' order by name").all()) {
-        const unique = new Set();
+      for (const { name, sql } of db.prepare("select name, sql from sqlite_master where type = 'table' and name not like 'sqlite_%' and name not like '\\_%' escape '\\' order by name").all()) {
+        const unique = new Set(), shared = new Set();
         for (const index of db.prepare(`pragma index_list(${q(name)})`).all()) {
           if (!index.unique) continue;
           const parts = db.prepare(`pragma index_info(${q(index.name)})`).all();
           if (parts.length === 1) unique.add(parts[0].name);
+          else if (index.origin !== "pk") for (const part of parts) shared.add(part.name);
         }
         const columns = db.prepare(`pragma table_info(${q(name)})`).all().map((c) => {
           const raw = String(c.type ?? "").toUpperCase(), key = snake(c.name);
           const type = /BOOL/.test(raw) ? { t: "boolean", db: "flag" } : /DATE|TIME/.test(raw) ? { t: "date", db: "ms" } : /INT/.test(raw) && /(?:_at|_on|^expires|^date)$|^expires/.test(key) ? { t: "date", db: "seconds" } : /INT/.test(raw) && /^(?:is|has|can)_|(?:verified|enabled|active|completed|onboarded|banned|admin)$/.test(key) ? { t: "boolean", db: "flag" } : /INT|REAL|NUM|DEC|FLOA|DOUB/.test(raw) ? { t: "number", db: "number" } : /BLOB/.test(raw) ? { t: "unknown", db: "bytes" } : /JSON/.test(raw) ? { t: "json", db: "json" } : { t: "string", db: "text" };
-          return { name: c.name, type, nullable: !c.notnull && !c.pk, defaulted: c.dflt_value !== null, ...(c.pk || unique.has(c.name) ? { unique: true } : {}), ...(c.pk ? { primary: true } : {}) };
+          return { name: c.name, type, nullable: !c.notnull && !c.pk, defaulted: c.dflt_value !== null, ...(c.pk || unique.has(c.name) ? { unique: true } : shared.has(c.name) ? { shared: true } : {}), ...(c.pk ? { primary: true } : {}) };
         });
+        // A text column held to a few values: check (status in ('open', 'done'))
+        for (const m of String(sql ?? "").matchAll(/\bcheck\s*\(\s*["`[]?(\w+)["`\]]?\s+in\s*\(([^)]*)\)/gi)) { const column = columns.find((c) => c.name.toLowerCase() === m[1].toLowerCase()), values = [...m[2].matchAll(/'((?:[^']|'')*)'/g)].map((v) => v[1].replaceAll("''", "'")); if (column?.type.t === "string" && values.length) column.allowed = values; }
         out.push({ name, columns });
         // Foreign keys of one column; one that names no column refers to the primary key
         const keys = db.prepare(`pragma foreign_key_list(${q(name)})`).all(), parts = new Map();
@@ -226,6 +243,7 @@ function sqliteDriver(db) {
       return made ? { ...made } : null;
     },
     first: async (table) => { const row = db.prepare(`select * from ${q(table.name)} limit 1`).get(); return row ? { ...row } : null; },
+    some: async (table, n) => db.prepare(`select * from ${q(table.name)} limit ${n}`).all().map((row) => ({ ...row })),
     most: async (table, column) => db.prepare(`select max(${q(column)}) as n from ${q(table.name)}`).get()?.n ?? null,
     async update(table, set, where) {
       const names = Object.keys(set), column = (n) => table.columns.find((c) => c.name === n), keys = Object.keys(where);
@@ -281,13 +299,19 @@ function valueOf(column, { who, me, person, shapes, table, first, users }) {
   if (column.primary && (users || (column.name === "id" && PEOPLE.test(nameOf(table)) && !refOf(table)))) return me.id;
   if (USER_REF.test(column.name) && (!users || /^user_?id$/i.test(column.name))) return me.id;
   if (EMAIL.test(column.name)) return me.email;
+  // One that may lead nowhere does: a made-up id of a plan or a team no
+  // table holds is refused, and the whole person with it
+  if (column.ref && column.nullable) return null;
   const told = [column.name, camel(column.name), key].map((n) => person[n]).find((v) => v !== undefined && v !== null);
   let value = told !== undefined && (column.type.t !== "string" || typeof told !== "object") ? told : demoValue(column.name, column.type, who, shapes);
   if (column.type.values?.length && !column.type.values.includes(value)) value = demoValue(column.name, column.type, who, shapes);
+  // An hour of the day alone
+  if (column.type.db === "time") return column.nullable ? null : /(?:^|_)(?:end|until|clos\w*|to)(?:_|$)/.test(key) ? "17:00:00" : "09:00:00";
   if (column.type.t === "date" && typeof value !== "string") value = value === null ? null : /expir|until|ends?$/.test(key) ? FUTURE : PAST;
   if (column.type.t === "string" && typeof value !== "string" && value !== null && value !== undefined) value = column.type.db === "uuid" ? null : typeof value === "object" ? null : String(value);
   if (column.type.db === "uuid" && typeof value === "string" && !/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(value)) value = demoId(`${table.name}.${column.name}`);
   if ((value === null || value === undefined) && !column.nullable && !column.defaulted) value = column.type.t === "number" ? 0 : column.type.t === "boolean" ? false : column.type.t === "date" ? PAST : column.type.t === "json" ? {} : column.type.t === "array" ? [] : column.type.db === "uuid" ? demoId(`${table.name}.${column.name}`) : "Example";
+  if (typeof value === "string" && column.longest && value.length > column.longest) value = value.slice(0, column.longest);
   // A second person's may not be the first's where only one may have it
   if (!first && column.unique && typeof value === "string" && !column.primary) value = `${value}-${who.journey}`;
   return value;
@@ -420,14 +444,139 @@ export function sessionCookie(style, token, secret) {
   return null;
 }
 
+// ---- Sample rows ----
+// How many of each thing a list shows
+const SAMPLES = 3;
+// Tables never given any, beside those of who may do what (WHO): what signs
+// a person in, what they pay by, their settings, what reaches another
+// service, and the database's own
+const NEVER_SAMPLED = /token|verif|password|credential|passkey|authenticator|two_?factor|totp|otp|secret|api_?key|oauth|subscription|billing|payment_method|setting|preference|config|feature_flag|quota|usage|rate_limit|migration|cache|queue|cron|webhook|integration|connect(?:ion|or)|push_|^(?:plans?|prices?|locks?)$/;
+// A column no made-up value belongs in: a table that must have one is left out
+const SEALED = /secret|password|(?:access|refresh|api|private)_?(?:token|key)|encrypted|hash$|^provider_?account_?id$/;
+// A person named for something done to the row: nobody, where that may be
+const UNDONE = /delet|archiv|bann|block|reject|cancel|revok|approv|review|assign/;
+const PICTURE = /avatar|image|photo|picture|logo|banner|cover|thumbnail/, ADDRESS = /(?:^|_)(?:url|website|link|href)$/, SLUG = /^(?:slug|handle|key|code|user_?name)$/;
+const DRAWN = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E";
+const needed = (column) => !column.nullable && !column.defaulted;
+
+// What each column of a table leads to: a foreign key, or a column named for
+// a table (project_id) where the app declares no keys. [{ column, to, at }]
+function linksOf(table, tables, users) {
+  return table.columns.flatMap((column) => {
+    if (column.ref) { const to = tables.find((t) => t.name === column.ref.table); return to ? [{ column, to, at: column.ref.column }] : []; }
+    if (column.primary) return [];
+    const of = /^(\w+)_id$/.exec(snake(column.name))?.[1];
+    const to = !of ? null : users && USER_REF.test(column.name) ? users : tables.find((t) => t !== table && singular(nameOf(t)) === of) ?? null, key = keyOf(to);
+    return key && key.type.t === column.type.t ? [{ column, to, at: key.name }] : [];
+  });
+}
+
+// A few rows in each table that belongs to a person or to a group they are
+// in, and in those that belong to such a table, so an app's lists have
+// something in them. What a row must refer to is given rows too. By each
+// table's own name and columns alone, never the hour or chance: a version
+// before a change and the one after have the same rows, and differ only in
+// what the change did. people: each person's rows by table; groups: groupsOf's;
+// skip: tables filled already. Gives how many rows went in
+async function sampleRows(driver, tables, { whos, people, users, inserted, groups, skip, shapes, said }) {
+  const links = new Map(tables.map((t) => [t, linksOf(t, tables, users)])), person = (l) => l.to === users || inserted.has(l.to), group = (l) => !person(l) && isGroup(l.to) || groups.made.has(l.to.name);
+  const out = new Set(skip), leave = (t) => { chosen.delete(t); out.add(t); };
+  const barred = (t) => out.has(t) || t === users || SESSIONS.test(nameOf(t)) || isGroup(t) || groups.made.has(t.name) || WHO.test(snake(nameOf(t))) || NEVER_SAMPLED.test(snake(nameOf(t)))
+    || t.columns.some((c) => needed(c) && (c.type.db === "bytes" || SEALED.test(snake(c.name))))
+    // One person and another (a follow, a message): never someone with themselves
+    || links.get(t).filter((l) => person(l) && needed(l.column)).length > 1;
+  const chosen = new Set();
+  for (let more = true; more;) {
+    more = false;
+    for (const t of tables) if (!chosen.has(t) && !barred(t) && links.get(t).some((l) => person(l) || group(l) || (chosen.has(l.to) && l.to !== t))) { chosen.add(t); more = true; }
+  }
+  // What they must refer to, or else they can't be
+  for (let again = true; again;) {
+    again = false;
+    for (const t of [...chosen]) for (const l of links.get(t)) {
+      if (!needed(l.column) || person(l) || group(l) || chosen.has(l.to)) continue;
+      if (l.to === t || barred(l.to)) leave(t); else chosen.add(l.to);
+      again = true;
+      break;
+    }
+  }
+  // table → who (null: everyone's) → its rows
+  const made = new Map(), first = whos[0], of = (table, who) => made.get(table)?.get(who) ?? made.get(table)?.get(null) ?? [];
+  // The tables a whole group sees at once: three for the first of them and one
+  // for each other, numbered on, so its list says no name twice
+  const common = new Set();
+  let count = 0;
+  async function fill(table) {
+    const theirs = links.get(table), own = theirs.some((l) => person(l) || (made.get(l.to) && !made.get(l.to).has(null))), rows = new Map();
+    made.set(table, rows);
+    if (theirs.some((l) => group(l) || (common.has(l.to) && !made.get(l.to).has(null)))) common.add(table);
+    // The app's seed or migrations filled it, and it is nobody's: those are its rows
+    const had = own ? [] : await driver.some(table, SAMPLES).catch(() => []);
+    if (had.length) { rows.set(null, had); return; }
+    const what = singular(nameOf(table)).replace(/_/g, " "), key = keyOf(table);
+    const from = key?.type.t === "number" && !key.defaulted ? Number(await driver.most(table, key.name).catch(() => 0) ?? 0) || 0 : 0;
+    for (const [w, who] of (own ? whos : [first]).entries()) {
+      const mine = [], me = people.get(who.journey);
+      rows.set(own ? who : null, mine);
+      const all = common.has(table);
+      for (let n = 0; n < (all && w ? 1 : SAMPLES); n++) {
+        const row = {}, nth = all && w ? SAMPLES + w - 1 : w * SAMPLES + n, number = all ? nth : n, fit = (text, column) => (column.longest ? text.slice(-column.longest) : text);
+        let whole = true;
+        for (const column of table.columns) {
+          const link = theirs.find((l) => l.column === column), name = snake(column.name);
+          let value;
+          if (link) {
+            if (link.to === table || (column.nullable && UNDONE.test(name))) value = null;
+            else if (person(link)) value = inserted.get(link.to)?.get(who.journey)?.[link.at] ?? (link.to === users ? me.id : null);
+            else if (group(link)) value = await groups.make(link.to);
+            else { const held = of(link.to, who); value = held.length ? held[n % held.length][link.at] ?? null : null; }
+            if (value === null && needed(column)) whole = false;
+            if (value === null && !column.nullable) continue;
+          } else if (column.primary) {
+            if (column.type.t === "number") { if (column.defaulted) continue; value = from + nth + 1; }
+            else value = fit(demoId(`${nameOf(table)} ${who.journey} ${n + 1}`), column);
+          } else if (column.type.db === "bytes" || (column.defaulted && ["json", "array", "boolean"].includes(column.type.t))) continue;
+          else {
+            const type = column.allowed ? { ...column.type, values: column.allowed } : column.type;
+            value = valueOf({ ...column, type, unique: false }, { who, me, person: {}, shapes, table, first: true, users: false });
+            if (value === null || value === undefined) { if (column.defaulted && column.type.t !== "date") continue; if (column.nullable) continue; }
+            if (type.t === "string" && !type.values && type.db !== "uuid" && value === "Example" && PICTURE.test(name)) value = DRAWN;
+            else if (type.t === "string" && !type.values && value === "Example" && ADDRESS.test(name)) value = "https://example.com";
+            else if (type.t === "string" && !type.values && type.db !== "uuid" && SLUG.test(name) && !shapes?.compared?.has(name)) value = `sample-${what.replace(/ /g, "-")}-${number + 1}`;
+            else value = varied(column.name, type, value, number, what, shapes);
+            // One each, where no two rows may have the same
+            if ((column.unique || column.shared) && nth && type.t !== "date") value = type.t === "number" ? Number(value) + nth : type.db === "uuid" ? demoId(`${nameOf(table)}.${column.name} ${nth}`) : type.t === "string" && !type.values && !new RegExp(`[ -]${nth + 1}$|\\D${nth + 1}@`).test(value) ? `${value}-${nth + 1}` : value;
+            if (typeof value === "string" && column.longest && value.length > column.longest) value = column.unique || column.shared ? fit(value, column) : value.slice(0, column.longest);
+          }
+          if (value === undefined) continue;
+          row[column.name] = value;
+        }
+        if (!whole) break;
+        try { mine.push((await driver.insert(table, row)) ?? row); count++; } catch (error) { said.push(`${table.name}: ${String(error.message).split("\n")[0]}`); break; }
+      }
+    }
+  }
+  // What a row refers to first; where two refer to each other, what it must
+  const waiting = [...chosen].sort((a, b) => (a.name < b.name ? -1 : 1)), ready = (t, all) => links.get(t).every((l) => l.to === t || !chosen.has(l.to) || made.has(l.to) || (!all && !needed(l.column)));
+  while (waiting.length) {
+    const next = waiting.find((t) => ready(t, true)) ?? waiting.find((t) => ready(t, false));
+    if (!next) break;
+    waiting.splice(waiting.indexOf(next), 1);
+    await fill(next);
+  }
+  return count;
+}
+
 // Fills the database: { people, rows, sessions, groups, said } where said
 // lists what didn't go in and groups names those the people were made
-// members of
-export async function furnishRows(driver, { whos, shapes, style }) {
+// members of. samples: with sample rows, sampled how many
+export async function furnishRows(driver, { whos, shapes, style, samples = false }) {
   const tables = unprefixed(await driver.tables()), said = [], users = peopleTable(tables), id = keyOf(users);
   // After the people it has already, where it counts them (an app's seed)
   const start = id?.type.t === "number" ? Number(await driver.most?.(users, id.name).catch(() => 0) ?? 0) || 0 : 0;
   const people = peopleOf(whos, tables, start);
+  // table → journey → the row made for that person
+  const inserted = new Map(), keep = (table, who, row) => (inserted.get(table) ?? inserted.set(table, new Map()).get(table)).set(who.journey, row);
   let rows = 0, sessions = 0;
   const first = whos.find((w) => people.get(w.journey).id === DEMO_ID || people.get(w.journey).id === start + 1)?.journey;
   const memberships = membershipsOf(tables, users), joining = new Set(memberships.map((m) => m.table));
@@ -452,7 +601,7 @@ export async function furnishRows(driver, { whos, shapes, style }) {
     for (const { table, who } of left) {
       const me = people.get(who.journey), person = { ...demoPerson(who, shapes), id: me.id, email: me.email };
       const users = table === order[0] && /^(?:users?|app_?users?)$/i.test(nameOf(table));
-      try { await driver.insert(table, await theirGroups(table, personRow(table, { who, me, person, shapes, table, first: who.journey === first, users }))); rows++; } catch (error) { again.push({ table, who, error }); }
+      try { keep(table, who, await driver.insert(table, await theirGroups(table, personRow(table, { who, me, person, shapes, table, first: who.journey === first, users })))); rows++; } catch (error) { again.push({ table, who, error }); }
     }
     if (again.length === left.length) { for (const { table, error } of again) said.push(`${table.name}: ${String(error.message).split("\n")[0]}`); break; }
     left = again;
@@ -487,7 +636,9 @@ export async function furnishRows(driver, { whos, shapes, style }) {
   if (session) for (const who of whos) {
     try { await driver.insert(session, sessionRow(session, { me: people.get(who.journey), style, joined })); sessions++; } catch (error) { said.push(`${session.name}: ${String(error.message).split("\n")[0]}`); }
   }
-  return { people, rows, sessions: sessions ? style : null, groups: [...joined.keys()].map(nameOf), said: [...new Set(said)] };
+  // Everyone's own rows last, once there are people and groups for them
+  const sampled = samples ? await sampleRows(driver, tables, { whos: [plain, ...whos.filter((w) => w !== plain)], people, users, inserted, groups, skip: new Set([...theirs, ...joining]), shapes, said }) : 0;
+  return { people, rows, sampled, sessions: sessions ? style : null, groups: [...joined.keys()].map(nameOf), said: [...new Set(said)] };
 }
 
 // Runs the migrations, each whole and else statement by statement: what
@@ -562,9 +713,10 @@ async function push(found, { dir, env, url }) {
 // where it can't be made at all, with why. dir: where the copy runs, its
 // packages in place; home: its private folder; env: what it runs with, which
 // the push runs with too; whos: each journey's made-up person (demoWho)
+// samples: with sample rows in its lists.
 // copy: a private copy's own folder, where Neon's stand-in may be put and
 // the app's seed run (never so for the app's own folder)
-export async function makeDatabase({ dir, home, ctx, sources, shapes, journeys, env, secret, found = null, copy = false, seedMs = SEED_MS }) {
+export async function makeDatabase({ dir, home, ctx, sources, shapes, journeys, env, secret, found = null, copy = false, samples = false, seedMs = SEED_MS }) {
   found ??= await databaseOf(ctx);
   if (!found) return null;
   const whos = journeys.filter((j) => j !== "guest").map((j) => demoWho(j, journeys, shapes));
@@ -613,12 +765,12 @@ export async function makeDatabase({ dir, home, ctx, sources, shapes, journeys, 
     const seeding = copy ? await seedOf(ctx, sources) : { none: null };
     const seeded = seeding.command ? await seed(seeding, { dir, env: all, ms: seedMs }) : null;
     if (seeded) said.push(seeded);
-    const made = await furnishRows(driver, { whos, shapes, style });
+    const made = await furnishRows(driver, { whos, shapes, style, samples });
     said.push(...made.said);
     const cookie = (who) => { const me = made.people.get(who.journey); return me && made.sessions ? { style: made.sessions, token: me.token, ...(sessionCookie(made.sessions, me.token, secret) ?? {}) } : null; };
-    return { kind: found.kind, orm: found.orm, tables: migrations.length ? "migrations" : "push", seed: seeding.command && !seeded ? seeding.from : null, url, neon: neon?.url ?? null, env: Object.fromEntries(Object.entries(all).filter(([name, value]) => value === url || name in extra)), people: made.people, rows: made.rows, groups: made.groups, sessions: made.sessions, cookie, said, close };
+    return { kind: found.kind, orm: found.orm, tables: migrations.length ? "migrations" : "push", seed: seeding.command && !seeded ? seeding.from : null, url, neon: neon?.url ?? null, env: Object.fromEntries(Object.entries(all).filter(([name, value]) => value === url || name in extra)), people: made.people, rows: made.rows, sampled: made.sampled, groups: made.groups, sessions: made.sessions, cookie, said, close };
   } catch (error) { await close(); throw error; }
 }
 
 // Where the copy's database is said to be in the Dev panel and the log
-export const databaseWords = (made) => (made ? `its own ${made.kind === "postgres" ? "Postgres" : "SQLite"} database${made.neon ? ", reached through a stand-in for Neon’s driver" : ""}, tables from its ${made.tables}${made.seed ? `, rows from ${made.seed}` : ""}, ${made.rows} row${made.rows === 1 ? "" : "s"}${made.groups?.length ? ` with the made-up people members of one ${made.groups.join(" and one ")}` : ""}${made.sessions ? `, sessions for ${made.sessions}` : ""}${made.said.length ? ` (${made.said.join("; ")})` : ""}` : null);
+export const databaseWords = (made) => (made ? `its own ${made.kind === "postgres" ? "Postgres" : "SQLite"} database${made.neon ? ", reached through a stand-in for Neon’s driver" : ""}, tables from its ${made.tables}${made.seed ? `, rows from ${made.seed}` : ""}, ${made.rows} row${made.rows === 1 ? "" : "s"}${made.groups?.length ? ` with the made-up people members of one ${made.groups.join(" and one ")}` : ""}${made.sampled ? `, ${made.sampled} sample row${made.sampled === 1 ? "" : "s"}` : ""}${made.sessions ? `, sessions for ${made.sessions}` : ""}${made.said.length ? ` (${made.said.join("; ")})` : ""}` : null);

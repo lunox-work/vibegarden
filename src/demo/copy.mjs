@@ -265,9 +265,10 @@ async function linkPackages(from, to, folders) {
 // private copy below and, once the person has asked for one, for a version
 // of the app from before or after a change (src/change-copy.mjs). Its
 // database, where it has one of its own (src/demo/database.mjs), is said in
-// database (the Dev panel's words), and why it couldn't be made in
+// database (the Dev panel's words), whether its lists were given sample rows
+// (samples) in sampled, and why it couldn't be made in
 // noDatabase; the sessions it makes for each person in sessions (words too)
-export async function furnish({ dir, home, url, framework, ctx, sources, demo, journeys, clear = async () => {} }) {
+export async function furnish({ dir, home, url, framework, ctx, sources, demo, journeys, samples = false, clear = async () => {} }) {
   const whos = journeys.filter((j) => j !== "guest").map((j) => demoWho(j, journeys, demo.shapes));
   const keys = demo.uses.clerk ? generateKeyPairSync("rsa", { modulusLength: 2048, publicKeyEncoding: { type: "spki", format: "pem" }, privateKeyEncoding: { type: "pkcs8", format: "pem" } }) : null;
   const stood = {}, answers = await answering(whos, demo.shapes, keys?.publicKey, stood);
@@ -301,7 +302,7 @@ export async function furnish({ dir, home, url, framework, ctx, sources, demo, j
     // can't be made leaves the address nowhere, as before
     let noDatabase = null;
     try {
-      database = await makeDatabase({ dir, home, ctx, sources, shapes: demo.shapes, journeys, env: own, secret: DEMO_SECRET, found: await databaseOf(ctx), copy: true });
+      database = await makeDatabase({ dir, home, ctx, sources, shapes: demo.shapes, journeys, env: own, secret: DEMO_SECRET, found: await databaseOf(ctx), copy: true, samples });
       if (database) Object.assign(own, database.env);
     } catch (error) { noDatabase = firstLine(error); }
     const cookiesFor = (who) => {
@@ -346,7 +347,7 @@ export async function furnish({ dir, home, url, framework, ctx, sources, demo, j
     ].filter(Boolean);
     return {
       env: own, args: await linkedArgs(dir, framework), cookiesFor,
-      database: databaseWords(database), ...(noDatabase ? { noDatabase } : {}), sessions: made.length ? made.join("; ") : null,
+      database: databaseWords(database), sampled: !!database?.sampled, ...(noDatabase ? { noDatabase } : {}), sessions: made.length ? made.join("; ") : null,
       close: () => { answers.close(); held?.close().catch(() => {}); },
     };
   } catch (error) { answers.close(); await database?.close().catch(() => {}); throw error; }
@@ -389,11 +390,11 @@ async function styledByWebpack(dir) {
   if (type !== "module") await rename(at, join(dir, "postcss.config.mjs")).catch(() => {});
 }
 // What its demo login opens the pages of an app run so with
-export const inCopy = (demo, furnished) => ({ ...demo, supabaseRefs: [], cookiesFor: furnished.cookiesFor, inCopy: true });
+export const inCopy = (demo, furnished) => ({ ...demo, supabaseRefs: [], cookiesFor: furnished.cookiesFor, inCopy: true, sampled: !!furnished.sampled });
 
 // The app run once more from a private copy of its code: { url, cookiesFor,
 // database, noDatabase, sessions, close }, the last three as furnish says them
-export async function startCopy({ repo, app = null, out, ctx, sources, demo, journeys, signal }) {
+export async function startCopy({ repo, app = null, out, ctx, sources, demo, journeys, samples = false, signal }) {
   const dir = app ? join(repo, app) : repo, pkg = JSON.parse(await readFile(join(dir, "package.json"), "utf8")), serve = serverOf(pkg);
   if (!serve) throw new Error("This app’s server can’t be run as a copy");
   await mkdir(join(out, "demo"), { recursive: true, mode: 0o700 });
@@ -410,7 +411,7 @@ export async function startCopy({ repo, app = null, out, ctx, sources, demo, jou
     await linkPackages(repo, root, new Set(["", app ?? ""]));
     signal?.throwIfAborted();
     const port = await freePort(), url = `http://${serve.host}:${port}`;
-    furnished = await furnish({ dir: home, home: scratch, url, framework: serve.framework, ctx, sources, demo, journeys });
+    furnished = await furnish({ dir: home, home: scratch, url, framework: serve.framework, ctx, sources, demo, journeys, samples });
     const bin = join(home, "node_modules", ".bin", serve.bin);
     server = keptProcess(process.platform === "win32" ? `${bin}.cmd` : bin, [...serve.args(port), ...furnished.args], { cwd: home, quiet: true, env: { ...furnished.env, PORT: String(port) } });
     for (const end = Date.now() + OPEN_MS; ;) {
@@ -423,7 +424,7 @@ export async function startCopy({ repo, app = null, out, ctx, sources, demo, jou
     }
     // Its first page compiled before its pictures wait on it
     if (serve.framework === "next") await warmUp(url, { ms: OPEN_MS, signal });
-    return { url, cookiesFor: furnished.cookiesFor, database: furnished.database, noDatabase: furnished.noDatabase ?? null, sessions: furnished.sessions, close };
+    return { url, cookiesFor: furnished.cookiesFor, sampled: furnished.sampled, database: furnished.database, noDatabase: furnished.noDatabase ?? null, sessions: furnished.sessions, close };
   } catch (error) { await close(); throw error; }
 }
 // A Clerk key for an app's pages that names a host no request reaches

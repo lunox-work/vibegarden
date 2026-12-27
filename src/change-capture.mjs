@@ -844,12 +844,16 @@ export async function capture(browser, { url, dir, demo }, { address, at, role, 
       if (!await outside(route)) return route.fallback();
     });
     if (how) answering = await openDemo(context, made, role, how, { baseUrl: url.href, journeys, apart, onSample: () => { opened.samples = true; } });
+    if (made?.sampled) opened.samples = true;
     const act = steps && ((tools) => { acting = true; left = null; return play(tab, steps, { ...tools, stop }); });
     const side = await freeze(tab, new URL(address, url).href, at, { as, act, dir, away: () => left, row, answerMs, asking: () => [...unanswered].some((request) => new URL(request.url()).origin === url.origin), frozen: () => { if (unanswered.size) partial = true; }, ...(how ? { inside: !!how.inside, no: refusalsTo(role, journeys, made) } : {}) });
-    if (failed) return { ...opened, reason: NO_DATA, retry: true };
+    if (failed) return how?.rows ? { ...opened, reason: NO_DATA, signin: true } : { ...opened, reason: NO_DATA, retry: true };
     return { ...side, ...(partial ? { partial } : {}), ...(unsaved ? { unsaved } : {}), ...opened };
   } catch (error) {
-    return { ...opened, ...whyNot(error) };
+    const why = whyNot(error);
+    // A server that broke may have broken on a sample row: the next way has none
+    if (how?.rows && why.reason.startsWith(BROKE)) { delete why.retry; delete why.broke; why.signin = true; }
+    return { ...opened, ...why };
   } finally { answering?.close(); await context?.close().catch(() => {}); tape?.close({ partial: partial || failed }); }
 }
 // Why a page, or a whole version, didn't open

@@ -15,7 +15,7 @@ import { answerSupabase } from "../src/demo/supabase.mjs";
 import { refusalOf, refusalsTo, waysOf, withServer, orderOf, rememberedOf } from "../src/demo/open.mjs";
 import { COPY, COPY_INSIDE, PERSON_ALONE } from "../src/change-demo.mjs";
 import { createGarden } from "../src/garden.mjs";
-import { applyPictures, borrowAim, bossWanted, keptFrom, pictureKey, sketchKey, wantedCopies, wantedSketches } from "../src/pictures.mjs";
+import { brokeOnRows, applyPictures, borrowAim, bossWanted, keptFrom, pictureKey, sketchKey, wantedCopies, wantedSketches } from "../src/pictures.mjs";
 import { demoRoles, demoStopped, setDemo, stopDemo } from "../src/signin.mjs";
 import { appContext, walk } from "../src/routes/files.mjs";
 import { isSource } from "../src/source-files.mjs";
@@ -289,6 +289,12 @@ test("where the browser's answers open some pages, a copy of the app is offered 
   assert.deepEqual([member(g).demo.state, member(g).demo.more, member(g).demo.copy], ["ready", undefined, undefined]);
   assert.deepEqual(wantedCopies(g, pictures, new Set(["member"]), { more }), []);
   assert.ok(!pages(wantedSketches(g, pictures)).includes("/projects"), "not taken again without the copy");
+  // The copy has sample rows since: once more, whichever way it opens then
+  assert.deepEqual(pages(wantedCopies(g, pictures, new Set(["member"]), { more, rows: true })), ["/projects"]);
+  for (const mark of ["samples", "bare"]) {
+    pictures.set(...shown("/projects", { copy: true, [mark]: true }));
+    assert.deepEqual(wantedCopies(grown({ more }), pictures, new Set(["member"]), { more, rows: true }), [], mark);
+  }
   // Its code changed: the copy's page is the copy's again
   pageNodes(g).find((n) => n.path === "/projects").lastChange = { at: "2026-02-01T00:00:00.000Z" };
   assert.deepEqual(pages(wantedCopies(g, pictures, new Set(["member"]), { more })), ["/projects"]);
@@ -507,7 +513,14 @@ test("a page the dev server let the demo login into has its versions run with ma
   assert.ok(!again.demoWaysFor("member", "/dashboard").includes(PERSON_ALONE), "nobody's saved: a demo login is all there is");
   assert.ok(!again.demoWaysFor("member", "/login", { held: true }).includes(PERSON_ALONE), "a page a visitor opens needs nobody's data");
   assert.equal(await garden.useDemo("member", true), true);
-  assert.deepEqual(garden.demoWaysFor("member", "/dashboard"), [COPY, COPY_INSIDE]);
+  assert.deepEqual(garden.demoWaysFor("member", "/dashboard"), [COPY, COPY_INSIDE], "no database of its own: nothing to put sample rows in");
+});
+
+test("a page that broke in a copy with sample rows is opened again in one without, and no other is", () => {
+  const p = { role: "member", path: "/a", status: "sketch", copy: true };
+  for (const reason of ["Answered HTTP 500", "Showed an error of its own", "Showed a blank page"]) assert.equal(brokeOnRows({ ...p, reason }), true, reason);
+  for (const other of [{ reason: "Went to /b instead" }, { reason: "Sign-in gate" }, { reason: "Answered HTTP 500", bare: true }, { reason: "Answered HTTP 500", copy: false }, { screenshot: "a.jpg" }]) assert.equal(brokeOnRows({ ...p, ...other }), false);
+  assert.equal(brokeOnRows(undefined), false);
 });
 
 test("a version is opened with sample rows first where they worked, and with its lists empty next, in case it breaks on one", async (t) => {

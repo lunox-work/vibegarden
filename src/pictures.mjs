@@ -262,13 +262,16 @@ export function wantedSketches(graph, pictures, { max = MAX_PICTURES, by = null 
 // The same, of the journeys the person asked a demo login for (demos) where
 // only a copy of the app opens them (src/demo/copy.mjs): every page, each
 // again once its code changes. more: those asked for where the browser's
-// answers open some pages and only the copy the rest: the rest alone
-export function wantedCopies(graph, pictures, demos, { more = new Set(), max = MAX_PICTURES } = {}) {
-  const stale = (page, sketch) => !!sketch?.copy && !!sketch.screenshot && timeOf(sketch.at) < changedAt(page);
+// answers open some pages and only the copy the rest: the rest alone. rows:
+// the copy has sample rows now, so one pictured before it had (neither samples
+// nor bare) is taken again, once
+export function wantedCopies(graph, pictures, demos, { more = new Set(), max = MAX_PICTURES, rows = false } = {}) {
+  const older = (sketch) => rows && !!sketch?.screenshot && !sketch.samples && !sketch.bare;
+  const stale = (page, sketch) => !!sketch?.copy && !!sketch.screenshot && (timeOf(sketch.at) < changedAt(page) || older(sketch));
   return (graph?.roles ?? []).filter((r) => demos.has(r.name)).flatMap((role) => {
     const whole = role.demo?.state === "making" || (role.demo?.copy && role.demo.state === "ready");
     if (!whole && !(role.demo?.state === "ready" && more.has(role.name))) return [];
-    return sketchTargets(graph, pictures, role, (page, sketch) => whole ? !sketch?.copy || timeOf(sketch.at) < changedAt(page) : stale(page, sketch) || (!!sketch && serverKept(sketch))).slice(0, max);
+    return sketchTargets(graph, pictures, role, (page, sketch) => whole ? !sketch?.copy || timeOf(sketch.at) < changedAt(page) || older(sketch) : stale(page, sketch) || (!!sketch && serverKept(sketch))).slice(0, max);
   });
 }
 function sketchTargets(graph, pictures, role, wants) {
@@ -347,6 +350,11 @@ const shownAs = (graph, pictures, page) => {
   const demo = graph.roles?.find((r) => r.name === page.role)?.signin === "demo";
   return pictures?.get((demo ? sketchKey : pictureKey)(page.role, page.path)) ?? null;
 };
+
+// A page that came up broken or empty in a copy of the app with sample rows
+// (src/demo/database.mjs): one of them may be why, so it is opened again in
+// a copy with its lists empty
+export const brokeOnRows = (p) => !!p?.copy && !p.bare && !p.screenshot && (p.reason === DEV_ERROR || /^(?:Answered HTTP 5|Showed an error of its own|Showed a blank page)/.test(p.reason ?? ""));
 
 // How each signed-in user's demo login is doing, as role.demo, while the
 // journey has no sign-in of its own that gets in: { state, opened, of, why }.
@@ -1137,7 +1145,7 @@ export async function takePictures({ baseUrl, base = "", targets, out, root = nu
           sampled.delete(t.page);
           const from = watch.blocked.length, r = await live(sketch(role, target, t, way, c.notFound, found, row)), dropped = r.entry.screenshot ? droppedOf(t.page, from) : [];
           if (dropped.length) r.entry.dropped = dropped;
-          if (sampled.has(t.page)) r.entry.samples = true;
+          if (sampled.has(t.page) || (demo.sampled && r.entry.screenshot)) r.entry.samples = true;
           row.done(r.entry.reason ?? undefined, r.score ? null : "warn");
           return r;
         } finally { if (t) c.idle.push(t); row.done(); freeSlot(); }

@@ -58,7 +58,7 @@ import { addressesInCode } from "./code-addresses.mjs";
 import { localesInCode } from "./locale.mjs";
 import { readAppName } from "./app-name.mjs";
 import { readIcon } from "./icon.mjs";
-import { COPY, COPY_INSIDE, PERSON_ALONE } from "./change-demo.mjs";
+import { COPY, COPY_INSIDE, COPY_ROWS, COPY_ROWS_INSIDE, PERSON_ALONE } from "./change-demo.mjs";
 import { DEMO_WAYS } from "./visual-history.mjs";
 import { devMade, devPrint, devRefused, dropDev, refuseDev, saveDev, tryDevSignin } from "./dev-signin.mjs";
 import { OPENS_LATE, borrowOff, browserIs, demoRoles, demoStopped, dropBorrowed, judgeBorrowed, savedRoles, savedState, sessionsDir, setDemo, stopDemo, withAccount } from "./signin.mjs";
@@ -66,13 +66,14 @@ import { accountIn, copyEnds, ranOutAt } from "./no-refresh.mjs";
 import { NO_SIGNIN_LOG } from "./signin-report.mjs";
 import { LAST_WAYS, NO_LAST_WAYS, lastWays } from "./signin-ways.mjs";
 import { canCopy, inCopy, startCopy, sweepDemoCopies } from "./demo/copy.mjs";
+import { databaseOf } from "./demo/database.mjs";
 import { bossOf, demoWho } from "./demo/account.mjs";
 import { withServer, withoutSamples } from "./demo/open.mjs";
 import { readDemo } from "./demo/read.mjs";
 import { readSupabaseHosts, readMatcher } from "./guard.mjs";
 import { planStandIn, previewTakes } from "./stand-in-plan.mjs";
 import { standInServer } from "./stand-in-server.mjs";
-import { PICTURES_STAGE, applyPictures, borrowAim, bossWanted, doors, dropShots, dropStrayShots, isSketch, keptFrom, keyOf, keyless, needsSignin, noAnswer, noneAsked, notInWith, pictureKey, readPictures, retryable, sentHome, shownNotFound, sketchKey, stoppedAtSignin, takePictures as takePicturesInBrowser, visitorAsked, wantedCopies, wantedPictures, wantedSketches, writePictures } from "./pictures.mjs";
+import { PICTURES_STAGE, applyPictures, borrowAim, bossWanted, doors, dropShots, dropStrayShots, isSketch, keptFrom, keyOf, keyless, needsSignin, noAnswer, noneAsked, notInWith, pictureKey, readPictures, retryable, sentHome, shownNotFound, sketchKey, stoppedAtSignin, brokeOnRows, takePictures as takePicturesInBrowser, visitorAsked, wantedCopies, wantedPictures, wantedSketches, writePictures } from "./pictures.mjs";
 import { firstLine, isLocalUrl, listed, writeWhole } from "./util.mjs";
 import { syncArchive } from "./archive.mjs";
 import { inboxIn } from "./inbox.mjs";
@@ -294,7 +295,8 @@ export function createGarden({
   // Whether a copy of the app may be run for one its own server keeps out
   // (src/demo/copy.mjs), and whether it could at all (runsAsCopy); how many
   // failed, when the last one ended, and what stops the one running now
-  let copyable = false, runsAsCopy = false, copyFailed = 0, copyEnded = 0, copying = null;
+  // copyRows: whether it has a database of its own, so sample rows in it
+  let copyable = false, runsAsCopy = false, copyRows = false, copyFailed = 0, copyEnded = 0, copying = null;
   const demoOf = () => (demoRead ??= !sketching || !scan?.ctx ? Promise.resolve(null) : (async () => {
     const read = withServer(await readDemoLogin(scan.ctx, scan.sources), await planned());
     demoBoss = bossOf(read.shapes);
@@ -714,6 +716,7 @@ export function createGarden({
     demosApart = sketches === "browser" || previewTakes(pkg);
     runsAsCopy = sketches !== "browser" && canCopy(pkg);
     copyable = sketching && runsAsCopy;
+    copyRows = runsAsCopy && !!(await databaseOf(read.ctx).catch(() => null));
     copyFailed = 0;
     signsIn = sketching && ((read.routes ?? []).some((r) => /(?:^|\/)(?:log-?in|sign-?in)(?:\/|$)/i.test(r.path)) || Object.keys({ ...pkg?.dependencies }).some((d) => /^(?:@clerk\/|@auth0\/|@supabase\/|firebase$|better-auth$|next-auth$|@convex-dev\/auth$|appwrite$|pocketbase$|@base44\/|@descope\/|@kinde|@stackframe\/|@workos)/.test(d)));
     return true;
@@ -1430,7 +1433,8 @@ export function createGarden({
       if (appDown && !(await appAnswers())) return;
       if (gone() || !graph) return;
       // Where the pages being taken are served: the app, then its copy
-      let servedAt = null;
+      // bareCopy: that copy has no sample rows in its lists
+      let servedAt = null, bareCopy = false;
       // The addresses guessed from the code this pass, by pictureKey
       const guessing = new Map();
       let writing = Promise.resolve(), writeWaiting = false;
@@ -1669,7 +1673,7 @@ export function createGarden({
           },
         };
         function keep(entry) {
-          if (servedAt) entry = { ...entry, copy: true, ...(entry.url ? { url: entry.url.replace(servedAt, new URL(baseUrl).origin) } : {}) };
+          if (servedAt) entry = { ...entry, copy: true, ...(bareCopy ? { bare: true } : {}), ...(entry.url ? { url: entry.url.replace(servedAt, new URL(baseUrl).origin) } : {}) };
           // Taken with a sign-in that has since been replaced: its files go
           if (outdated()) { if (out) writing = writing.then(() => dropShots(out, entry, null)).catch(() => {}); return; }
           if (lap !== null) { const now = performance.now(); laps.push({ path: entry.path, ms: now - lap }); lap = now; }
@@ -1889,7 +1893,7 @@ export function createGarden({
       // Pages only a copy of the app opens, for the journeys asked for,
       // after every lane: a changed one waits a minute from the last copy,
       // so an agent at work doesn't start one after another
-      let copies = sketching && !signingOut ? capped(wantedCopies(graph, pictures, demosOn, { more: demosMore }), true).filter((t) => !stoppedLane(t.role)) : [];
+      let copies = sketching && !signingOut ? capped(wantedCopies(graph, pictures, demosOn, { more: demosMore, rows: copyRows }), true).filter((t) => !stoppedLane(t.role)) : [];
       const resting = copyEnded + COPY_REST_MS - Date.now();
       if (copies.some((t) => t.url) && resting > 0 && !graph.roles.some((r) => r.demo?.state === "making" || r.demo?.opening)) { copies = []; schedulePictures(resting); }
       if (!ran.length && !copies.some((t) => t.url)) { leafed = true; asking?.step.done("nothing left to picture"); asking = null; step(tl, "pictures-none", "Pictures: every page has a current one", { mark: true }); return; }
@@ -1906,22 +1910,32 @@ export function createGarden({
         try {
           const read = await demoOf();
           if (!read) throw new Error("the code couldn’t be read");
-          copy = await startCopy({ repo, app: scan?.app ?? null, out, ctx: scan.ctx, sources: scan.sources, demo: read, journeys: graph.roles.map((r) => r.name), signal: stop.signal });
-          // On a database of its own (src/demo/database.mjs), or why not
-          // and the sessions it made for its made-up people
-          const where = copy.database ? `on ${copy.database}` : copy.noDatabase ? `with no database of its own: ${copy.noDatabase}` : null;
-          starting.done([where, copy.sessions ? `sessions made up: ${copy.sessions}` : null].filter(Boolean).join("; ") || undefined);
-          copyFailed = 0;
-          servedAt = copy.url;
-          // A lane for each journey here too, one at a time
-          for (const who of [...new Set(copies.map((t) => t.role))]) {
-            if (gone() || stop.signal.aborted) break;
-            const targets = copies.filter((t) => t.role === who);
-            if (!targets.some((t) => t.url)) continue;
-            await warmCopy(copy, read, who, targets, stop.signal);
-            const end = await runLane(who, { targets, sessions: {}, demo: inCopy(read, copy) }, { at: copy.url, ways: new Map(), cancel: stop.signal });
-            if (end === "gone") break;
-            if (end === "down") throw new Error("the copy of the app stopped answering");
+          // With sample rows where it has a database of its own, then once
+          // more with its lists empty, for the pages that broke on one alone
+          for (const samples of copyRows ? [true, false] : [false]) {
+            const left = copies.filter((t) => t.url && (samples || !copyRows || (!t.path.includes(":") && brokeOnRows(pictures.get(sketchKey(t.role, t.path))))));
+            if (gone() || stop.signal.aborted || !left.length) break;
+            const row = copy ? step(tl, "copy", "Starting a copy of the app with its lists empty") : starting;
+            if (row !== starting) open.push(row);
+            await copy?.close();
+            copy = await startCopy({ repo, app: scan?.app ?? null, out, ctx: scan.ctx, sources: scan.sources, demo: read, journeys: graph.roles.map((r) => r.name), samples, signal: stop.signal });
+            // On a database of its own (src/demo/database.mjs), or why not
+            // and the sessions it made for its made-up people
+            const where = copy.database ? `on ${copy.database}` : copy.noDatabase ? `with no database of its own: ${copy.noDatabase}` : null;
+            row.done([where, copy.sessions ? `sessions made up: ${copy.sessions}` : null].filter(Boolean).join("; ") || undefined);
+            copyFailed = 0;
+            servedAt = copy.url;
+            bareCopy = !copy.sampled;
+            // A lane for each journey here too, one at a time
+            for (const who of [...new Set(left.map((t) => t.role))]) {
+              if (gone() || stop.signal.aborted) break;
+              const targets = (samples || !copyRows ? copies : left).filter((t) => t.role === who);
+              if (!targets.some((t) => t.url)) continue;
+              await warmCopy(copy, read, who, targets, stop.signal);
+              const end = await runLane(who, { targets, sessions: {}, demo: inCopy(read, copy) }, { at: copy.url, ways: new Map(), cancel: stop.signal });
+              if (end === "gone") break;
+              if (end === "down") throw new Error("the copy of the app stopped answering");
+            }
           }
         } catch (error) {
           if (NO_BROWSER.test(String(error.message))) throw error;
@@ -2333,9 +2347,11 @@ export function createGarden({
   function demoWaysFor(who, path, { held = false } = {}) {
     if (!sketching) return [];
     const mine = [...pictures.values()].filter((p) => isSketch(p) && p.role === who), kept = pictures.get(sketchKey(who, path));
-    if (demosOn.has(who) && runsAsCopy && kept?.screenshot && kept.way === "server") return [COPY, COPY_INSIDE];
+    // With sample rows first, then its lists empty, unless they broke it here
+    const inCopies = copyRows && !kept?.bare ? [COPY_ROWS, COPY_ROWS_INSIDE, COPY, COPY_INSIDE] : [COPY, COPY_INSIDE];
+    if (demosOn.has(who) && runsAsCopy && kept?.screenshot && kept.way === "server") return inCopies;
     const copied = demosOn.has(who) && mine.some((p) => p.copy && p.screenshot);
-    if (copied && (kept ? kept.copy : !mine.some((p) => p.screenshot && !p.copy))) return kept && !kept.screenshot ? [COPY] : [COPY, COPY_INSIDE];
+    if (copied && (kept ? kept.copy : !mine.some((p) => p.screenshot && !p.copy))) return kept && !kept.screenshot ? [COPY] : inCopies;
     const worked = new Map();
     for (const p of mine) if (p.screenshot && p.way && p.way !== "server" && !p.copy) worked.set(p.way, (worked.get(p.way) ?? 0) + 1);
     const first = kept?.screenshot && !kept.copy && kept.way !== "server" ? [kept.way] : [], most = [...worked].sort(([a, n], [b, m]) => m - n || (a < b ? -1 : 1)).map(([way]) => way);

@@ -14,9 +14,12 @@ import { isSource } from "./source-files.mjs";
 // Not a demo login's way: none can get in there, so only the person's own
 // sign-in is tried (demoWaysFor in src/garden.mjs)
 export const PERSON_ALONE = "signin";
-// Those of a version run with made-up settings, beside the ones in the browser
-export const COPY = "copy", COPY_INSIDE = "copy inside";
-const WAYS = new Map([...waysOf({ standIn: true, samples: true }), { name: COPY, copy: true }, { name: COPY_INSIDE, copy: true, inside: true }].map((way) => [way.name, way]));
+// Those of a version run with made-up settings, beside the ones in the
+// browser: with sample rows in a database of its own (src/demo/database.mjs),
+// and with its lists empty, for a page that breaks on one. Each of the two is
+// a start of its own, so nothing a page reads changes under it
+export const COPY = "copy", COPY_INSIDE = "copy inside", COPY_ROWS = "copy rows", COPY_ROWS_INSIDE = "copy rows inside";
+const WAYS = new Map([...waysOf({ standIn: true, samples: true }), { name: COPY, copy: true }, { name: COPY_INSIDE, copy: true, inside: true }, { name: COPY_ROWS, copy: true, rows: true }, { name: COPY_ROWS_INSIDE, copy: true, rows: true, inside: true }].map((way) => [way.name, way]));
 export const wayNamed = (name) => WAYS.get(name) ?? null;
 
 // Read once a start, and only for a signed-in user's page. Its .env files
@@ -35,13 +38,13 @@ export function readVersion(dir) {
 // before anything of its own runs (its database's push, src/demo/database.mjs)
 // and its server starts with made-up settings. Its database is made from
 // that version's own declarations, so an old version never meets today's
-export const furnishWith = (journeys) => async ({ dir, copy, home, url, framework }) => {
+export const furnishWith = (journeys, { samples = false } = {}) => async ({ dir, copy, home, url, framework }) => {
   const read = await readVersion(dir)();
   if (!read) throw new Error("This version’s code couldn’t be read for a demo login.");
   const clear = async () => {
     for (const folder of new Set([copy, dir])) for (const name of await readdir(folder)) if (isHeld(name)) await rm(join(folder, name), { recursive: true, force: true });
     for (const file of await walk(copy)) if (isHeld(file.split("/").at(-1))) await rm(join(copy, file), { force: true });
   };
-  const furnished = await furnish({ dir, home, url, framework, ctx: read.ctx, sources: read.sources, demo: read.demo, journeys, clear });
+  const furnished = await furnish({ dir, home, url, framework, ctx: read.ctx, sources: read.sources, demo: read.demo, journeys, samples, clear });
   return { ...furnished, demo: inCopy(read.demo, furnished) };
 };
