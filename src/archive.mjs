@@ -23,6 +23,9 @@ import { claudeHomes, readPrompts } from "./transcripts.mjs";
 import { byText, writeWhole } from "./util.mjs";
 
 const ARCHIVE_VERSION = 1;
+// How the transcripts are read: raised, those Claude Code still has are read
+// again, and what it no longer has stays as it was copied
+const READ_VERSION = 2;
 
 // A content's name as git names a blob
 export function blobHash(bytes) {
@@ -64,7 +67,7 @@ async function readSessionFile(dir, session) {
 // into is still there
 async function lastRead(dir) {
   const data = await readFile(join(dir, "read.json"), "utf8").then(JSON.parse).catch(() => null);
-  if (data?.version !== ARCHIVE_VERSION) return {};
+  if (data?.version !== READ_VERSION) return {};
   const held = new Set(await readdir(join(dir, "sessions")).catch(() => []));
   return data.sessions.every((s) => held.has(`${s}.json`)) ? data.files : {};
 }
@@ -106,7 +109,7 @@ export async function syncArchive(app, dir, { home = claudeHomes(), inbox = null
     // How the transcripts stood, once all of them read is copied
     const remember = async () => {
       const names = (await readdir(join(dir, "sessions")).catch(() => null))?.filter((n) => n.endsWith(".json"));
-      if (names) await writeIfChanged(join(dir, "read.json"), stableJson({ version: ARCHIVE_VERSION, sessions: names.map((n) => n.slice(0, -5)).sort(byText), files: read }));
+      if (names) await writeIfChanged(join(dir, "read.json"), stableJson({ version: READ_VERSION, sessions: names.map((n) => n.slice(0, -5)).sort(byText), files: read }));
     };
     if (!prompts.length) {
       await remember();
@@ -151,6 +154,10 @@ export async function syncArchive(app, dir, { home = claudeHomes(), inbox = null
     for (const [session, list] of [...bySession].sort(([a], [b]) => byText(a, b))) {
       const old = await readSessionFile(dir, session).catch(() => null);
       const kept = new Map((old?.version === ARCHIVE_VERSION ? old.prompts : []).map((p) => [p.id, p]));
+      const touched = new Map();
+      for (const p of list) touched.set(p.id, await files(session, p.deltas));
+      // Copied to one prompt before, and another's as it is read now
+      const elsewhere = (id, path, hash) => !(path in touched.get(id)) && [...touched].some(([other, of]) => other !== id && of[path] === hash);
       for (const p of list) {
         const changes = [];
         for (const c of p.changes) {
@@ -159,7 +166,7 @@ export async function syncArchive(app, dir, { home = claudeHomes(), inbox = null
         }
         const before = kept.get(p.id);
         const snapshot = { ...(before?.snapshot ?? {}), ...(await files(session, p.snapshot)) };
-        const deltas = { ...(before?.deltas ?? {}), ...(await files(session, p.deltas)) };
+        const deltas = { ...Object.fromEntries(Object.entries(before?.deltas ?? {}).filter(([path, hash]) => !elsewhere(p.id, path, hash))), ...touched.get(p.id) };
         const pinned = before?.pinned ?? pinnedFor(p, session, sent);
         kept.set(p.id, {
           id: p.id, at: p.at, branch: p.branch, cwd: p.cwd, text: p.text, images: p.images, shell: p.shell,

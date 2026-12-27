@@ -106,3 +106,24 @@ test("a session copied once is read again when it grows, or when the copy is gon
   assert.equal((await readArchive(dir))[0].prompts.length, 3);
   assert.notEqual(await readFile(file, "utf8"), before);
 });
+
+test("a session copied by an older Vibegarden is read again: a checkpoint goes to the turn it is of, and nothing else is lost", async (t) => {
+  const { app, home, dir, project } = await setup(t);
+  await writeFile(join(home, "file-history", "s1", "home@v1"), "<Home />\n");
+  const line = (o) => `${JSON.stringify({ sessionId: "s1", cwd: app, ...o })}\n`;
+  await appendFile(join(project, "s1.jsonl"), line({ type: "user", uuid: "p3", timestamp: "2026-12-01T10:09:00.000Z", origin: { kind: "human" }, message: { content: "Sent from the garden" } })
+    + line({ type: "file-history-delta", snapshotMessageId: "p2", timestamp: "2026-12-01T10:09:05.000Z", trackingPath: "src/Home.tsx", backup: { backupFileName: "home@v1" } }));
+  await syncArchive(app, dir, { home });
+  const file = join(dir, "sessions", "s1.json"), right = await readFile(file, "utf8"), old = JSON.parse(right), home1 = { "src/Home.tsx": blobHash("<Home />\n") };
+  assert.deepEqual(old.prompts.map((p) => p.deltas), [{ "src/About.tsx": blobHash("<About />\n") }, {}, home1]);
+  // As 0.6.16 left it
+  old.prompts[1].deltas = home1;
+  old.prompts[2].deltas = {};
+  old.prompts.unshift({ ...old.prompts[0], id: "p0", at: "2026-12-01T09:00:00.000Z", text: "One Claude Code no longer has" });
+  await writeFile(file, stableJson(old));
+  const read = JSON.parse(await readFile(join(dir, "read.json"), "utf8"));
+  await writeFile(join(dir, "read.json"), stableJson({ ...read, version: 1 }));
+  await syncArchive(app, dir, { home });
+  const [{ prompts }] = await readArchive(dir);
+  assert.deepEqual(prompts.map((p) => [p.id, Object.keys(p.deltas)]), [["p0", ["src/About.tsx"]], ["p1", ["src/About.tsx"]], ["p2", []], ["p3", ["src/Home.tsx"]]]);
+});

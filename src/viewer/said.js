@@ -188,7 +188,7 @@ function understoodOf(c) {
     if (item.kind !== "visual" || !item.page) return item;
     const role = (changedNode(c, item.page) ?? removedPage(c, item.page))?.role, all = Object.values(held[role] ?? {}).map((at) => at[k]).filter(Boolean);
     const best = ["seen", "other", "same"].map((state) => all.find((one) => one.state === state)).find(Boolean), state = changedPageState(c, item.page);
-    return best ? { ...item, ...best } : { ...item, ...(state === "none" ? { closed: true } : state === "coming" ? { coming: true } : {}) };
+    return best ? { ...item, ...best } : { ...item, ...(state === "none" && !wholeWhy(c) ? { closed: true } : state === "coming" ? { coming: true } : {}) };
   });
 }
 // Away from its page, a request says which one it is of

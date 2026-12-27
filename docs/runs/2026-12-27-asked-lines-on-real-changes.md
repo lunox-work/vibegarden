@@ -58,8 +58,26 @@ Both readers found the same ones each time. The limit was 1 in 10.
 
 The one that was wrong (2.3%, where the limit is 2%) took a request for one part to be met by a like-named one. It is mended, and the half it came from is no longer unseen. About 3 in 10 of the requests that were met are seen. The rest couldn't be checked.
 
+## One whole run
+
+Two edits pinned on the home page of one of the apps (SvelteKit) and a line typed under them, sent from the garden to an open Claude Code session: a heading to 28 px, a button's words, and a slider's highest value in cm, “and leave the inch one as it is”. The session was driven by a script, so the hook was told that a person was there. Everything else ran as it does for a person.
+
+| Asked | Said |
+|---|---|
+| The heading, 28 px | **Seen on the page**: Title larger, 24 → 28 px |
+| The button, “Read size” | **Seen on the page**: “Parse” → “Read size” |
+| The slider in cm, up to 10 | **In the code**: `max: 10,` |
+| The slider in inches, stays | **Couldn't be checked** |
+
+Both pinned edits stood over the page with the same lines under them. That took two mends, of faults older than these steps:
+
+- **A turn the garden starts has no checkpoint of its own in Claude Code.** What it changed went to the last prompt typed, and the one that was sent said that no copy was kept.
+- **Claude Code writes an edit's lines with spaces for tabs,** so in an app indented with tabs they fit no file.
+
+Until then all four said **Couldn't be checked**, two of them “its page didn't open”, which wasn't so. A change that can't be opened at all no longer says that.
+
 ## What this doesn't show
 
-- **No whole run:** a prompt sent, the change made, its pages opened before and after, and the lines read. The two halves were measured apart.
+- **How often each is said with the pages opened.** The two halves were measured apart, and [one whole run](#one-whole-run) is no measure.
 - **Asked to stay** was never said in the sessions. Only the tests cover it.
 - Agents other than Claude Code weren't tried.

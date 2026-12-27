@@ -119,7 +119,7 @@ On the last set of new apps 62% of the logic lines were right, 15% were wrong, a
 - A line stands under the edit whose part it is on or in, never under one it only surrounds, and under one edit alone: the one on the smallest part.
 - Over the page: the words, **Seen on the page** with those lines, then **Also changed** with the rest. Nothing on that part: the words alone. A page that looks the same has no pictures, so its edits stand over the lines of what changed behind it.
 - Left out: a rule from the code under the words. It stands with the page's other logic, and no browser saw it on that part.
-- Not measured yet: edits really sent to an agent, judged by readers.
+- [Two edits really sent](../runs/2026-12-27-asked-lines-on-real-changes.md#one-whole-run) to an agent came out right. Not measured yet: many of them, judged by readers.
 
 **B. From the agent, in its change note.** The person types as they do now. The agent puts the request in lines. It writes them in a file git ignores ([Decided](#decided)), beside the note it writes of what it changed. What the two hold, shown as one:
 
@@ -209,7 +209,7 @@ These limits were a first proposal. [Held against real changes](../runs/2026-12-
 - **In the code:** 10 of 10 right, too few to show 1 in 50. **Seen on the page:** 1 wrong of 43 on pages it hadn't met, just over the limit, and mended since.
 - **Now …, not …:** none of 15 wrong. **Asked to stay** never came up.
 - **The agent's lines** leave out or change something in 1 of 34 prompts.
-- **Couldn't be checked** is 7% by the code alone, but **Your agent says so** is 88%. With the pages opened it will be less, by how much isn't known: a real change from prompt to pages hasn't been measured.
+- **Couldn't be checked** is 7% by the code alone, but **Your agent says so** is 88%. With the pages opened it will be less, by how much isn't known: only [one change](../runs/2026-12-27-asked-lines-on-real-changes.md#one-whole-run) was followed from prompt to pages.
 
 ## Order of work
 
