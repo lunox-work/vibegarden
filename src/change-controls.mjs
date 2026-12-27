@@ -111,20 +111,29 @@ function firstOf(node, out) {
 }
 // The same of a Vue, Svelte or Astro file's markup, which is no code: what
 // is written out in it, a tag at a time
+// {busy ? "Working…" : "Roll back"}, {{ saving ? "Saving" : "Save" }}: what
+// it says while nothing is going on
+const EITHER = /\{\{?([^{}?]+)\?\s*(["'`])([^"'`{}]*)\2\s*:\s*(["'`])([^"'`{}]*)\4\s*\}?\}/g;
+export const idleWords = (inside) => inside.replace(EITHER, (all, when, _a, yes, _b, no) => {
+  const of = [yes, no].filter((words) => words.trim() && !/(?:…|\.\.\.)$/.test(words.trim()));
+  return of.length === 1 ? of[0] : of.length && BUSY.test(when) ? (/^\s*!/.test(when) ? yes : no) : all;
+});
 const ATTRS = String.raw`((?:[^>"'{]|"[^"]*"|'[^']*'|\{(?:[^{}]|\{[^{}]*\})*\})*)`;
 const TAGS = new RegExp(String.raw`<([A-Za-z][\w.-]*)\b${ATTRS}>`, "g");
 export function controlsInMarkup(text, out = new Set()) {
   const page = text.replace(/<script\b[\s\S]*?<\/script>|<style\b[\s\S]*?<\/style>|<!--[\s\S]*?-->|^---[\s\S]*?^---/gm, "");
   for (const m of page.matchAll(TAGS)) {
     const [all, name, attrs] = m, attr = (test) => { const of = new RegExp(String.raw`(?:^|\s)(?:${test})=(?:"([^"]*)"|'([^']*)'|\{((?:[^{}]|\{[^{}]*\})*)\})`).exec(attrs); return of ? of[1] ?? of[2] ?? of[3] : null; };
-    const to = attr("to|href"), own = attr("aria-label|label|title");
+    const to = attr("to|href"), named = /(?:^|\s)(?:aria-label|label|title)=(?:"([^"]*)"|'([^']*)'|\{\s*(["'`]?)([^{}]*?)\3\s*\})/.exec(attrs);
+    // aria-label={resetLabel}: a name for its words, and not its words
+    const own = named ? named[1] ?? named[2] ?? (named[3] ? named[4] : null) : null;
     if (to && /^\/(?!\/)[\w\-/]{2,}$/.test(to) && !/\.\w{2,4}$/.test(to) && !/^link$/.test(name)) out.add(`link ${to}`);
     if (/^(?:button|[\w-]*(?:Button|Btn|-button|-btn|MenuItem|-menu-item))$/.test(name)) {
       const does = attr(String.raw`(?:@|v-on:|on:|on)(?:click|press|select)(?:\.\w+)*`) ?? (attr("type") === "submit" ? "submit" : null);
-      const from = m.index + all.length, inside = all.endsWith("/>") ? "" : page.slice(from, page.indexOf(`</${name}`, from)), words = tidy(squash(inside.replace(/<[^>]*>/g, " ")));
+      const from = m.index + all.length, inside = all.endsWith("/>") ? "" : idleWords(page.slice(from, page.indexOf(`</${name}`, from))), words = tidy(squash(inside.replace(/<[^>]*>/g, " ")));
       // There already, and doing nothing
       if (does === null) { if (words ?? own) out.add(`unsaid pressed ${(words ?? own).toLowerCase()}`); continue; }
-      const said = /\{/.test(inside) ? null : words ?? tidy(own), of = squash(does).replace(/\(.*$/, "").slice(0, 160);
+      const said = /\{/.test(inside) ? null : words ?? tidy(own), of = squash(does).replace(/^(?:async )?(?:\([^()]*\)|[\w$]+) ?=> ?\{? ?/, "").replace(/^(?:await|void) /, "").replace(/\(.*$/, "").slice(0, 160);
       if (LEAVES.test(of)) out.add("does sign people out");
       if (said && !PLAIN.test(said)) out.add(`press ${said}\t${of}`); else if (!said) out.add(`unsaid press ${of}`);
     } else if (/^(?:input|textarea|select|[\w-]*(?:Input|TextField|Textarea|Select|Switch|Checkbox|Slider|Toggle|DatePicker|-input|-select|-switch|-text-field|-checkbox))$/.test(name)) {

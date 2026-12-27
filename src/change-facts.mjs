@@ -30,7 +30,7 @@ const REPLY = /^(?:json|text|html|body|Response|NextResponse)$/, FAILS = /^(?:er
 
 // What some packages' calls do, by how they are written
 const DOES = [[/\b(?:emails|sgMail|mailer|mail|resend|postmark)\.(?:send|sendEmail)$|\.sendMail$/i, "send an email"], [/\bmessages\.create$/, "send a message", /twilio/i], [/\bcheckout\.sessions\.create$/, "start a payment"], [/\brefunds\.create$/, "refund a payment"], [/\bsubscriptions\.(?:cancel|del)$/, "cancel a subscription"], [/\bbillingPortal\.sessions\.create$/, "open the billing page"],
-  [/^emailjs\.send(?:Form)?$/, "send an email"], [/^(?:generateText|streamText|generateObject|streamObject)$|\bchat\.completions\.(?:create|parse|stream)$|\bresponses\.create$|\bmessages\.stream$|\breplicate\.run$|\bgenerateContent(?:Stream)?$/, "ask an AI model", /from\s+["'](?:ai|openai|@anthropic-ai\/|@google\/|@ai-sdk\/|replicate|groq-sdk)|require\(["'](?:openai|replicate)/], [/\bimages\.generate$/, "make an image with AI", /openai/],
+  [/^emailjs\.send(?:Form)?$/, "send an email"], [/^(?:generateText|streamText|generateObject|streamObject)$|\bchat\.completions\.(?:create|parse|stream)$|\bresponses\.create$|\bmessages\.stream$|\breplicate\.run$|\bgenerateContent(?:Stream)?$/, "ask an AI model", /from\s+["'](?:ai|openai|@anthropic-ai\/|@google\/|@ai-sdk\/|replicate|groq-sdk)|require\(["'](?:openai|replicate)/], [/\bmessages\.(?:create|parse)$/, "ask an AI model", /@anthropic-ai\//], [/\bimages\.generate$/, "make an image with AI", /openai/],
   [/\bsendNotification$/, "send a notification", /web-push/], [/\b(?:updateUserMetadata|updateUser)$/, "change a person’s account", /@clerk\//], [/\bdeleteUser$/, "delete a person’s account", /@clerk\/|supabase|firebase/],
   [/\bgetUserMedia$|\bdecodeFrom(?:Constraints|VideoDevice)$/, "use the microphone", /\baudio\s*:\s*(?:true|\{)/], [/\bgetUserMedia$|\bdecodeFrom(?:Constraints|VideoDevice)$/, "use the camera", /\bvideo\s*:\s*(?:true|\{)|decodeFrom/], [/^navigator\.geolocation\.(?:getCurrentPosition|watchPosition)$/, "ask where somebody is"], [/^Notification\.requestPermission$/, "ask to send notifications"], [/^navigator\.clipboard\.write(?:Text)?$|^Clipboard\.setString(?:Async)?$/, "copy to the clipboard"], [/^Sentry\.capture(?:Exception|Message|RequestError)$/, "report errors to Sentry"], [/^ai\.(?:generate|generateStream|definePrompt)$/, "ask an AI model", /genkit/], [/^navigator\.share$/, "share through the device"], [/^window\.print$/, "print"]];
 
@@ -63,6 +63,8 @@ function clientDoes(node, chain, out) {
   // useChat({ api: "/api/chat" }), useCompletion(…): what is written is sent there
   const chats = /^use(?:Chat|Completion|Object)$/.test(name) ? option(first, "api") : null, at2 = chats && spelled(bare(chats));
   if (at2?.startsWith("/")) out.add(`call send to ${at2}`);
+  // One asked for with GET there: sent another way later, it is no news (sureOf)
+  if (!answers && ASKS.test(name) && (!sends || /^get$/i.test(sends)) && !option(last.args[1], "method") && to && to.length > 1) out.add(`unsaid asks ${to}`);
   if (sends && !/^get$/i.test(sends) && to && to.length > 1) out.add(`call ${/^delete$/i.test(sends) ? "delete through" : "send to"} ${to}`);
 }
 // if (!user.firstName) throw …: what has to be there for it to go on
@@ -309,8 +311,23 @@ export function factsIn(root, skip = null, out = new Set()) {
   for (const [code, words] of Object.entries(SAME)) if (out.has(`answer ${code}`)) for (const f of [...out]) if (f.startsWith("stop ") && words.test(f.slice(5))) out.delete(f);
   return out;
 }
+// try { throw new Error("patch failed") } catch { toast("…") }: words nobody
+// meets, where the catch does nothing with what it caught but log it
+function caughtHere(node) {
+  for (let at = node, up = node.parent; up && !ts.isFunctionLike(up); at = up, up = up.parent) {
+    if (!ts.isTryStatement(up) || up.tryBlock !== at || !up.catchClause) continue;
+    const { variableDeclaration: caught, block } = up.catchClause, name = caught?.name;
+    let kept = Boolean(name && !ts.isIdentifier(name));
+    (function walk(n) {
+      if (kept || (ts.isCallExpression(n) && /^(?:console|log|logger|Sentry)\b/.test(n.expression.getText()))) return;
+      if (ts.isThrowStatement(n) || (name && ts.isIdentifier(n) && n.text === name.text && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n))) kept = true; else ts.forEachChild(n, walk);
+    })(block);
+    return !kept;
+  }
+  return false;
+}
 function allIn(root, skip, out) {
-  const said = (node) => { const words = textOf(node)?.trim(); if (words && REFUSES.test(words)) out.add(`stop ${words.replace(/[.!]$/, "")}`); else if (words && words.length <= 80 && / /.test(words)) out.add(`stop ${words}`); else if (node && !words) out.add("unsaid stop"); };
+  const said = (node) => { const words = textOf(node)?.trim(); if (words && node && caughtHere(node)) out.add(`unsaid stop ${words}`); else if (words && REFUSES.test(words)) out.add(`stop ${words.replace(/[.!]$/, "")}`); else if (words && words.length <= 80 && / /.test(words)) out.add(`stop ${words}`); else if (node && !words) out.add("unsaid stop"); };
   (function walk(node) {
     if (skip?.has(node)) return;
     if (ts.isTaggedTemplateExpression(node)) { const text = sqlIn(node); if (text) out.add(`${text.verb} ${tableSaid(text.table)}`).add(`unsaid more ${tableSaid(text.table)}`).add(`unsaid query ${text.verb}|${tableSaid(text.table)}`); }
@@ -364,7 +381,7 @@ function allIn(root, skip, out) {
     // new ChatOpenAI({ modelName: "gpt-4o" }): which model answers
     if (ts.isPropertyAssignment(node) && /^(?:model|modelName|modelId|model_name)$/.test(keyOf(node) ?? "") && AI_FROM.test(node.getSourceFile().text)) { const of = textOf(node.initializer); if (of && /^[\w./:@-]{3,60}$/.test(of)) out.add(`model ${of}`); else if (!of) out.add("unsaid model"); }
     // formData.get("priceId"), const { name } = await req.json()
-    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "get" && /^(?:formData|searchParams|data|form|url\.searchParams|req(?:uest)?\.nextUrl\.searchParams)$/.test(node.expression.expression.getText()) && textOf(node.arguments[0]) && /formdata|searchparams/i.test(node.getSourceFile().text)) out.add(`takes ${tableSaid(textOf(node.arguments[0]))}`);
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "get" && /^(?:formData|data|form)$|(?:^|\.)searchParams$/.test(node.expression.expression.getText()) && textOf(node.arguments[0]) && /formdata|searchparams/i.test(node.getSourceFile().text)) out.add(`takes ${tableSaid(textOf(node.arguments[0]))}`);
     if (ts.isVariableDeclaration(node) && node.initializer && /^(?:await\s+)?\w*req(?:uest)?\.(?:json\(\)|body)$|^JSON\.parse\(\w*(?:req|event)\w*\.body\)$/.test(node.initializer.getText())) {
       if (ts.isObjectBindingPattern(node.name)) { let within = node.parent; while (within.parent && !ts.isFunctionLike(within)) within = within.parent; const text = within.getText(); for (const e of node.name.elements) { const name = ts.isIdentifier(e.name) ? e.name.text : null; if (e.dotDotDotToken) out.add("unsaid takes"); else if (name && text.split(new RegExp(`(?<![\\w$])${name.replace(/\$/g, "\\$")}(?![\\w$])`)).length > 2) out.add(`takes ${tableSaid(e.propertyName?.getText() ?? name)}`); } }
       else out.add("unsaid takes");

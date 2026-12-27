@@ -470,6 +470,9 @@ export const sureOf = (fact, without, having) => {
   if (fact.startsWith("checks ")) return ![...without].some((f) => f.startsWith("checks ") || f === "unsaid checks");
   // Narrowed or searched here, or by what is asked for it now
   if (/^(?:filter|search) /.test(fact) && [...without].some((f) => /^(?:fill|paged) |^press [^\t]*(?:search|filter)/i.test(f) && !having.has(f))) return false;
+  // Asked for with GET before and sent now, or the other way about: how it
+  // asks is another, what it asks isn't
+  if (fact.startsWith("call send to ")) { const asks = `unsaid asks ${fact.slice(13)}`; return !(without.has(asks) && !having.has(asks)); }
   if (!fact.startsWith("stop ")) return true;
   const words = plainly(fact.slice(5));
   if (without.has("unsaid stop") && !having.has("unsaid stop")) return false;
@@ -505,6 +508,35 @@ function baseOf(node) {
   let root = node.initializer;
   while (ts.isCallExpression(root) || ts.isPropertyAccessExpression(root)) root = root.expression;
   return ts.isIdentifier(root) ? /^(\w+)Procedure$/.exec(root.text)?.[1].toLowerCase() ?? null : null;
+}
+// Whether it asks who is there in its own code, or hands on what would tell:
+// a publicProcedure may still turn away all but admins. Code written
+// elsewhere can't be told
+const WHO = /\b(?:session|currentUser|viewer|auth)\b|\b(?:get|require|assert|ensure|check|verify)\w*(?:User|Session|Auth|Admin|Role|Permission|Access)\w*\(|\bctx\.user\b/;
+function asksWho(node) {
+  let body = null;
+  (function walk(n) { if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && /^(?:query|mutation|subscription)$/.test(n.expression.name.text)) { const [fn] = n.arguments; body = fn && ts.isFunctionLike(fn) ? fn.body : false; return; } ts.forEachChild(n, walk); })(node.initializer);
+  if (!body) return true;
+  const facts = factsIn(body);
+  return facts.has("answer 401") || facts.has("answer 403") || WHO.test(body.getText()) || /[(,{]\s*ctx\s*[,)}](?!\s*(?:=|\)\s*=>))/.test(body.getText());
+}
+// today → byDate, with the code it had: the one of those that went that a new
+// one is most like, where most of both is the same and it saves the same: one
+// that deleted and now marks as revoked is another
+function formerly(now, gone) {
+  const saves = (node) => [...new Set([...[...factsIn(node.initializer)].filter((f) => /^(?:add|change|save|delete|call|send) /.test(f)), ...[...node.initializer.getText().matchAll(/\.(query|mutation|subscription|\w*(?:delete|remove|update|insert|create|upsert|save)\w*)\(/gi)].map((m) => m[1])])].sort().join("\n"), does = saves(now.node);
+  const pieces = (node) => piecesOf(node.initializer).join("").split(/(?<=[^\w$])|(?=[^\w$])/).filter((p) => p.trim()), mine = pieces(now.node);
+  let best = null, share = 0.75;
+  for (const was of gone) {
+    if (was.base !== now.base || saves(was.node) !== does) continue;
+    const left = new Map(), its = pieces(was.node);
+    for (const p of its) left.set(p, (left.get(p) ?? 0) + 1);
+    let same = 0;
+    for (const p of mine) if (left.get(p)) { left.set(p, left.get(p) - 1); same++; }
+    const of = same / Math.max(its.length, mine.length, 1);
+    if (Math.min(its.length, mine.length) >= 20 && of > share) { share = of; best = was; }
+  }
+  return best;
 }
 // What of a unit is one procedure's: its own code where the unit holds it,
 // nothing where it holds only others, else the whole unit
@@ -732,10 +764,12 @@ export function backendLines({ files, rules = [], migrated = false, called = nul
     if (state === "changed") {
       let fresh = 0;
       const its = new Set(), already = out.length, [x, y] = [askedOf(before), askedOf(after)], role = (base) => (["public", "protected", "private", "authed", "auth", "authenticated"].includes(base) ? "none" : wordsOf(base)), own = (from, to) => { const h = hunks.find((one) => within(one, [{ side: "a", from: from[0], to: from[1] }, { side: "b", from: to[0], to: to[1] }])); if (h) for (const [side, name] of [["a", "before"], ["b", "after"]]) { const lines = said[name].get(file) ?? said[name].set(file, new Set()).get(file); for (let i = h[side][0]; i < h[side][1]; i++) lines.add(i); } return h ?? hunks[0]; };
+      const went = new Set([...x.procedures].filter(([name]) => !y.procedures.has(name)).map(([, one]) => one));
       for (const [name, now] of y.procedures) {
-        const was = x.procedures.get(name);
+        const old = x.procedures.has(name) ? null : formerly(now, went), was = x.procedures.get(name) ?? old;
+        if (old) went.delete(old);
         // One it hadn't: who may call it
-        if (!was && x.procedures.size && !(called && [...called].some(([, to]) => to === name))) { const h = own(now.at, now.at), of = wordsOf(name).replace(/^./, (c) => c.toUpperCase()); fresh++; line("server", `${of}: new, ${HOW.test(now.base) ? "callable by the app’s pages" : now.base === "public" ? "anyone can call it" : role(now.base) !== "none" ? `only for ${role(now.base)}` : "asks people to sign in first"}`, { plain: true, in: [], ...code(h) }); continue; }
+        if (!was && x.procedures.size && !(called && [...called].some(([, to]) => to === name))) { const h = own(now.at, now.at), of = wordsOf(name).replace(/^./, (c) => c.toUpperCase()); fresh++; const who = HOW.test(now.base) ? "callable by the app’s pages" : now.base === "public" ? (asksWho(now.node) ? null : "anyone can call it") : role(now.base) !== "none" ? `only for ${role(now.base)}` : "asks people to sign in first"; line("server", `${of}: new${who ? `, ${who}` : ""}`, { plain: true, in: [], ...code(h) }); continue; }
         if (was && was.base === now.base && !was.twice && !now.twice && shapeOf(was.node) !== shapeOf(now.node)) {
           // What one of them does, by its name: another's check is none of it
           const [had, has] = [was, now].map((of) => factsIn(of.node)), gains = [...has].filter((f) => !had.has(f) && !aside(f) && sureOf(f, had, has)), losses = [...had].filter((f) => !has.has(f) && !aside(f) && sureOf(f, has, had) && !handedOn(f, before, after));
