@@ -53,6 +53,7 @@ import { createVersionFiles } from "./change-files.mjs";
 import { createFit } from "./change-fit.mjs";
 import { createOutside } from "./change-outside.mjs";
 import { createRoutes, shapeOf } from "./change-routes.mjs";
+import { isTaken } from "./routes/packages.mjs";
 import { createKept } from "./change-shot.mjs";
 import { createGate, installOrder, mayInstall, nextVisit, visitsOf, walkOrder } from "./change-walk.mjs";
 import { createStore, digest } from "./change-store.mjs";
@@ -218,6 +219,9 @@ export const addressesIn = (graph) => [...new Set(everyView(graph).filter((n) =>
 // garden's comparedAhead), or null for any; a copy for each side of each
 // change is the cost, so never unasked. apart(): whether a version's own
 // server is told nothing made up (src/demo/apart.mjs). One opened by the person may always
+// In the key of a version of an app in a folder: until 0.6.17 both sides ran
+// on today's packages of the repository, so what was kept of them is taken anew
+const OWN_PACKAGES = "its own packages";
 export function createVisualHistory({ copiesAhead = () => null, history, soFar = () => null, find = async () => null, repo, app, out, appAt = async () => null, compareMs = COMPARE_MS, signin = async () => null, ways = () => DEMO_WAYS, apart = () => false, reads = () => [], notes = () => false, push = () => {}, ready = () => true, busy = () => false, away = () => false, lanesMs = LANES_MS, lanes = LANES, scan = () => null, log = NO_LOG, launch = () => launchBrowser({ installs: false }), packages = process.env.VIBEGARDEN_OLD_PACKAGES === "0" ? null : createPackages(out, { installed: () => nearestModules(join(repo, app ?? "")) }) }) {
   // compare/: the folder's name since 0.6.1, with every page taken so far
   const token = randomUUID(), dir = join(out, "compare"), store = createStore(dir), versionFiles = createVersionFiles(repo, app);
@@ -237,7 +241,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   const places = new Set();
   // Copies of the app kept running and switched from version to version: a
   // version starts in one where it can, else in a folder of its own
-  let warm = createWarmCopies({ repo, app, out, packages, appAt, lanes });
+  let warm = createWarmCopies({ repo, app, out, taken: (path) => isTaken(scan(), path), packages, appAt, lanes });
   const placeOf = () => { let n = 0; while (places.has(n)) n++; places.add(n); return n; };
   // Comparisons the person opened that stopped at a sign-in
   const asked = new Map();
@@ -318,7 +322,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
     if (!versionOf.has(key)) {
       const { before, after } = await comparisonVersions(repo, recipe);
       const near = !before.reason && !after.reason && !await packagesChanged(repo, before, after);
-      versionOf.set(key, [before, after].map((v) => (v.reason ? v : { ...v, ...(near ? { near } : {}), key: digest([v.rev, Object.entries(v.files ?? {}).sort(([a], [b]) => (a < b ? -1 : 1))]) })));
+      versionOf.set(key, [before, after].map((v) => (v.reason ? v : { ...v, ...(near ? { near } : {}), key: digest([v.rev, Object.entries(v.files ?? {}).sort(([a], [b]) => (a < b ? -1 : 1)), ...(app ? [OWN_PACKAGES] : [])]) })));
     }
     return versionOf.get(key);
   }
@@ -1536,7 +1540,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
       wanted = null;
       await Promise.all([installing, ruling]);
       await warm.close();
-      warm = createWarmCopies({ repo, app, out, packages, appAt, lanes });
+      warm = createWarmCopies({ repo, app, out, taken: (path) => isTaken(scan(), path), packages, appAt, lanes });
       warming = null;
       return await clear();
     } finally {

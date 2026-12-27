@@ -5,7 +5,7 @@
 // dependency is installed
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmod, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, readdir, writeFile, symlink } from "node:fs/promises";
 import { createServer } from "node:http";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -287,6 +287,40 @@ test("a warm copy shows one version after another from one start, each as its ow
   // Gone with the garden
   await warm.close();
   assert.deepEqual(await readdir(join(out, "worktrees")), []);
+});
+
+// A monorepo: the page of apps/web is a file of packages/ui, reached as an
+// import reaches it, through the installed link
+async function workspaceApp(t, vite) {
+  const repo = await tempFolder(t, "warm-own", { "package.json": { workspaces: ["apps/*", "packages/*"] }, ".gitignore": "node_modules\n", "apps/web/package.json": { name: "web", scripts: { dev: "vite" } }, "apps/web/page.txt": "app",
+    "packages/ui/package.json": { name: "@acme/ui" }, "packages/ui/button.js": "one", "node_modules/@acme/icons/package.json": "{}", "node_modules/.bin/vite": vite });
+  await chmod(join(repo, "node_modules/.bin/vite"), 0o755);
+  await symlink("../../packages/ui", join(repo, "node_modules/@acme/ui"));
+  const git = (...args) => execFileSync("git", ["-C", repo, "-c", "user.name=T", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8" }).trim();
+  git("init", "-q"); git("add", "."); git("commit", "-qm", "One");
+  const first = { rev: git("rev-parse", "HEAD") };
+  await writeFile(join(repo, "packages/ui/button.js"), "two");
+  git("commit", "-qam", "Two");
+  const second = { rev: git("rev-parse", "HEAD") }, out = await tempFolder(t, "warm-own-out", {}), starts = join(out, "starts.txt");
+  // Neither version is what the package holds now
+  await writeFile(join(repo, "packages/ui/button.js"), "now");
+  const warm = createWarmCopies({ repo, app: "apps/web", out, lanes: 1, seenMs: 200, taken: (path) => path.startsWith("packages/ui/") });
+  t.after(() => warm.close());
+  const open = (version) => withEnv({ STARTS: starts }, () => warm.with({ version, signal: new AbortController().signal }, async (url) => (await fetch(url)).text()));
+  return { first, second, open, started: async () => (await readFile(starts, "utf8")).split("\n").filter(Boolean).length };
+}
+const OWN_VITE = (vite) => vite.replace('req.url === "/" ? "page.txt" : "." + req.url.split("?")[0]', 'req.url === "/" ? "../../node_modules/@acme/ui/button.js" : req.url.startsWith("/@fs/") ? decodeURI(req.url.slice(4).split("?")[0]) : "." + req.url.split("?")[0]');
+
+test("each version of an app in a monorepo runs on its own packages of the repository, from one start", async (t) => {
+  const { first, second, open, started } = await workspaceApp(t, OWN_VITE(VITE));
+  assert.deepEqual([await open(first), await open(second), await open(first)], ["one", "two", "one"]);
+  assert.equal(await started(), 1);
+});
+
+test("a dev server that doesn't see a package's files it was switched to is started again as well", async (t) => {
+  const { first, second, open, started } = await workspaceApp(t, OWN_VITE(DEAF_VITE));
+  assert.deepEqual([await open(first), await open(second)], ["one", "two"]);
+  assert.equal(await started(), 2);
 });
 
 test("a warm copy whose dev server doesn't see the files it was switched to is started again, never shown as the version before", async (t) => {

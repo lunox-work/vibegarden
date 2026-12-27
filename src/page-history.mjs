@@ -6,8 +6,10 @@
 // Spec: docs/specs/2026-12-16-page-history-design.md
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { changesForGraph, commitEntry, rulesOf, whatChanged } from "./changes.mjs";
+import { inRepo } from "./app-paths.mjs";
+import { changesForGraph, commitEntry, meaningIn, rulesOf } from "./changes.mjs";
 import { originOf, whoMade } from "./last-change.mjs";
+import { beforeMove, isTaken } from "./routes/packages.mjs";
 
 const exec = promisify(execFile);
 const GIT = ["-c", "core.quotePath=false", "--no-optional-locks"];
@@ -51,9 +53,8 @@ async function walk(repo) {
 // and whether the first is the one that created it
 export async function buildPageHistories({ repo, scan, history, walked = () => walk(repo) }) {
   const none = { entries: new Map(), pages: new Map() };
-  const rules = await rulesOf(scan), prefix = scan?.app ? `${scan.app}/` : "";
+  const rules = await rulesOf(scan);
   if (!rules) return none;
-  const inApp = (path) => (path.startsWith(prefix) ? path.slice(prefix.length) : path);
   const listed = new Map((history?.changes ?? []).map((c) => [c.id, c]));
   // Outside git there are no changes, and nothing to read
   if (!listed.size) return none;
@@ -85,8 +86,8 @@ export async function buildPageHistories({ repo, scan, history, walked = () => w
     const files = known ? commit.files.filter((f) => known.files.some((k) => k.path === f.path || k.path === f.was))
       : commit.files.filter((f) => !(byPrompt?.get(f.path) <= at + 1000));
     if (!files.length) return;
-    const shown = files.map(({ path, added: plus, removed }) => ({ path: now(path), added: plus, removed }));
-    const meaning = whatChanged(shown.map((f) => inApp(f.path)), rules);
+    const shown = files.map(({ path, added: plus, removed }) => ({ path: now(path), added: plus, removed })).filter((f) => isTaken(scan, f.path) || beforeMove(scan, f.path));
+    const meaning = meaningIn(scan, shown.map((f) => f.path), rules);
     const paths = Object.keys(meaning.byPage);
     if (!paths.length) return;
     touched.set(id, new Set(paths));
@@ -104,7 +105,7 @@ export async function buildPageHistories({ repo, scan, history, walked = () => w
     const on = sorted.filter((c) => Object.hasOwn(c.byPage ?? {}, path)
       // A merge says no more than the commits in it
       && !c.commits?.some((sha) => touched.get(`commit:${sha}`)?.has(path)));
-    const file = own[0], made = file && added.get(prefix + file);
+    const file = own[0], made = file && added.get(inRepo(scan.app, file));
     // The change that made the page's own file: its commit, or the first
     // prompt that wrote it, landed there or not committed yet
     const makes = (c) => c.byPage[path].files?.includes(file);

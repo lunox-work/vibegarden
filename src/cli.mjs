@@ -7,7 +7,9 @@ import { basename, resolve, join, relative, isAbsolute, sep } from "node:path";
 import { spawn } from "node:child_process";
 import { createGarden, STAGES } from "./garden.mjs";
 import { pickStops } from "./change-stops.mjs";
-import { outFor } from "./suite-paths.mjs";
+import { findApp } from "./routes/detect.mjs";
+import { isTracked } from "./routes/packages.mjs";
+import { appLocation, outFor } from "./suite-paths.mjs";
 import { renderHtml } from "./render.mjs";
 import { withParts } from "./pictures.mjs";
 import { firstLine, physicalPath, writeWhole } from "./util.mjs";
@@ -78,6 +80,15 @@ const progressLine = (stream = process.stderr) => ({ say(text) { stream.write(te
 // server took over its tree
 export { outFor };
 
+// The repository a folder is in and the app's place in it. A folder that is
+// the repository's top, or that no repository holds, is read as it is
+async function placeOf(folder, app) {
+  const top = (await appLocation(folder)).repo;
+  if (top === folder || !(await isTracked(top, relative(top, folder)))) return { repo: folder, app };
+  const { dir } = await findApp(folder, app);
+  return { repo: top, app: relative(top, dir).split(sep).join("/") };
+}
+
 // What a run needs before anything is read: the folder and the output
 // folder checked, the role config's journeys, and the garden that will read
 // the app, not yet started. keep: the garden is the live one; its pictures
@@ -97,7 +108,11 @@ async function prepare(opt, { progress = progressLine(), keep = false, appUrl = 
   // a live garden already took of them. This run opens no browser; a kept
   // garden is the live one, so the code is read once and --config holds
   const live = keep ? { appUrl, timings: (await import("./host/dev.mjs")).devToolsOn() } : {};
-  const garden = createGarden({ repo, app: opt.app, out, name, configRoles: configured, ...live,
+  // Started in an app's own folder (apps/web), the repository it is in is
+  // read, as a garden in the app's dev server reads it: the packages beside
+  // the app are there. Its name and its sign-ins stay the folder's
+  const at = await placeOf(repo, opt.app);
+  const garden = createGarden({ repo: at.repo, app: at.app, signinsOf: repo, out, name, configRoles: configured, ...live,
     onStage: (text) => { if (Object.values(STAGES).includes(text)) progress.say(text); } });
   return { out, garden };
 }

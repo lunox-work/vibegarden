@@ -79,8 +79,8 @@ test("the folders an app names in its Vite config alone are followed, however th
   assert.equal(await to('{ lib: path.resolve(__dirname, "lib") }', "lib"), "lib/index.js", "the name by itself too");
   assert.equal(await to('[{ find: /^src(.+)/, replacement: path.resolve(process.cwd(), "src/$1") }]', "src/ui/Card"), "src/ui/Card.jsx");
   assert.equal(await to('[{ find: /^@\\//, replacement: "/src/" }]', "@/ui/Card"), "src/ui/Card.jsx");
-  // A package under another's name, a folder outside the app, one worked out as it runs
-  assert.deepEqual(await of('{ react: "preact/compat", shared: path.resolve(__dirname, "../shared"), "@": folder("src") }'), []);
+  // A package under another's name leads to no file, a folder beside the app out of it; one worked out as it runs isn't told
+  assert.deepEqual((await of('{ shared: path.resolve(__dirname, "../shared"), "@": folder("src") }')).map((a) => [a.prefix, a.targets]), [["shared", ["../shared"]], ["shared/", ["../shared/"]]]);
   assert.deepEqual(await viteAliases(async () => null), []);
 });
 

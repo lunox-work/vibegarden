@@ -299,7 +299,7 @@ function makeReach(ctx, names) {
   function tables() {
     return (schemas ??= (async () => {
       const out = new Map();
-      for (const file of ctx.files) {
+      for (const file of ctx.joined?.length ? [...ctx.files, ...ctx.joined] : ctx.files) {
         if (file.endsWith(".prisma")) for (const [name, table] of prismaModels((await ctx.read(file)) ?? "")) out.set(`prisma:${name}`, table);
         else if (SOURCE.test(file) && DRIZZLE.test((await ctx.read(file)) ?? "")) for (const unit of (await at(file))?.units ?? []) if (unit.table) out.set(`drizzle:${unit.names[0]}`, unit.table);
       }

@@ -12,17 +12,26 @@ function candidates(base) {
   return [base, ...(MADE[made] ?? []).map((e) => base.slice(0, -made.length) + e), ...EXTENSIONS.map((e) => base + e), ...EXTENSIONS.map((e) => `${base}/index${e}`)];
 }
 
-// aliases: [{ prefix: "@/", targets: ["src/"] }], from tsconfigAliases
+// aliases: [{ prefix: "@/", targets: ["src/"] }], from tsconfigAliases; one
+// with `under` is for the files of that folder alone (a package's own)
 export function resolveImport(from, asked, has, aliases = []) {
   // "./page.html?raw", as Vite imports a file's own text or address: the file
   const specifier = asked.replace(/\?[^/]*$/, "");
   let bases = [];
   if (specifier.startsWith(".")) bases = [posix.normalize(posix.join(posix.dirname(from), specifier))];
-  else for (const { prefix, exact, targets } of aliases) {
+  else for (const { prefix, exact, targets, under } of aliases) {
+    if (under && !from.startsWith(under)) continue;
     if (exact ? specifier === prefix : specifier.startsWith(prefix)) bases.push(...targets.map((t) => posix.normalize(exact ? t : t + specifier.slice(prefix.length))));
   }
-  for (const base of bases) for (const file of candidates(base.replace(/^\.\//, ""))) if (has(file)) return file;
+  for (const base of bases) for (const file of candidates(base.replace(/^\.\//, "").replace(/(.)\/$/, "$1"))) if (has(file)) return file;
   return null;
+}
+
+// The stylesheet another takes in by a name beside it: @import "theme.css",
+// @use "tokens" (_tokens.scss)
+export function resolveStyle(from, name, has) {
+  const at = posix.join(posix.dirname(from), name), under = posix.join(posix.dirname(at), `_${posix.basename(at)}`);
+  return ["", ".css", ".scss", ".sass", ".less"].flatMap((end) => [`${at}${end}`, `${under}${end}`]).find(has) ?? null;
 }
 
 // JSON with comments and trailing commas, as TypeScript reads its config.
@@ -92,7 +101,7 @@ export async function viteAliases(read) {
     const source = ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true), out = [];
     const add = (find, to) => {
       const at = to && folderAt(to, source)?.replace(/^(?:\.\/)+/, "").replace(/\/?\$1$/, "").replace(/\/$/, "");
-      if (typeof at !== "string" || at.startsWith("..") || !find) return;
+      if (typeof at !== "string" || !find) return;
       const folder = at === "." || !at ? "" : `${at}/`, bare = find.replace(/\/$/, "");
       // A name and all under it, as Vite takes a string
       if (bare === find && at) out.push({ prefix: bare, exact: true, targets: [at] });

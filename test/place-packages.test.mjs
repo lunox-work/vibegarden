@@ -1,7 +1,8 @@
 // An app's packages in a copy of it (src/place-packages.mjs): a link for each,
 // or, for an app whose dev server needs them inside the copy, hard links
 import assert from "node:assert/strict";
-import { lstat, mkdir, readFile, readlink, realpath, stat, symlink, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { lstat, mkdir, readFile, readlink, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { needsInside, placeAll, placePackages } from "../src/place-packages.mjs";
@@ -65,4 +66,66 @@ test("an app in a workspace that shares the root's packages shares the copy's, s
   await placeAll([[target, modules], [join(web, "node_modules"), modules]]);
   assert.equal(await realpath(join(web, "node_modules/react")), join(target, "react"));
   assert.equal(await realpath(join(target, "react")), join(target, "react"));
+});
+
+// An app in apps/web and a package beside it, linked as npm does; an older
+// version of both in a copy. dist and generated are ignored by git
+async function workspace(t, more = {}) {
+  const root = await realpath(await tempFolder(t, "place-own", {
+    "repo/.gitignore": "node_modules\ndist/\ngenerated\n.env\n*.db\n", "repo/apps/web/package.json": "{}",
+    "repo/apps/web/dist/index.js": "the app's",
+    "repo/node_modules/react/package.json": { name: "react", version: "19.0.0" }, "repo/node_modules/@acme/icons/package.json": { name: "@acme/icons" },
+    "repo/packages/ui/package.json": { name: "@acme/ui" }, "repo/packages/ui/button.js": "today", "repo/packages/ui/dist/index.js": "built",
+    "repo/packages/ui/src/generated/client.js": "made", "repo/packages/ui/.env": "KEY=1", "repo/packages/ui/dev.db": "rows",
+    "repo/packages/ui/node_modules/clsx/package.json": { name: "clsx" },
+    "copy/apps/web/package.json": "{}", "copy/packages/ui/package.json": { name: "@acme/ui" }, "copy/packages/ui/button.js": "then", ...more,
+  }));
+  const repo = join(root, "repo"), copy = join(root, "copy"), modules = join(repo, "node_modules");
+  execFileSync("git", ["init", "-q", repo]);
+  await symlink("../../packages/ui", join(modules, "@acme/ui"));
+  await symlink("../apps/web", join(modules, "web"));
+  return { repo, copy, modules, own: await placeAll([[join(copy, "node_modules"), modules], [join(copy, "apps/web/node_modules"), modules]], { repo, copy }) };
+}
+
+test("the app's own packages in a copy are the ones that version had, and what others installed stays a link to it", async (t) => {
+  const { repo, copy, modules } = await workspace(t);
+  assert.equal(await readFile(join(copy, "node_modules/@acme/ui/button.js"), "utf8"), "then");
+  assert.equal(await realpath(join(copy, "node_modules/@acme/icons")), join(modules, "@acme/icons"));
+  assert.equal(await realpath(join(copy, "node_modules/react")), join(modules, "react"));
+  assert.equal(await realpath(join(copy, "packages/ui/node_modules/clsx")), join(repo, "packages/ui/node_modules/clsx"), "a package's own packages come with it");
+  assert.equal(await realpath(join(modules, "@acme/ui")), join(repo, "packages/ui"), "the app's own links are left as they were");
+});
+
+test("built and generated code git ignores is today's, and a package's keys and rows are not lent", async (t) => {
+  const { copy } = await workspace(t), ui = join(copy, "packages/ui");
+  assert.equal(await readFile(join(ui, "dist/index.js"), "utf8"), "built");
+  assert.equal(await readFile(join(ui, "src/generated/client.js"), "utf8"), "made");
+  await assert.rejects(lstat(join(ui, ".env")));
+  await assert.rejects(lstat(join(ui, "dev.db")));
+  await assert.rejects(lstat(join(copy, "apps/web/dist")), "nor is anything to the app itself, which runs there and may write it");
+});
+
+test("a copy switched to another version leads to that one's packages, and nothing goes through a link into the repository", async (t) => {
+  const { repo, copy, own } = await workspace(t), ui = join(copy, "packages/ui"), link = join(copy, "node_modules/@acme/ui");
+  await own.lift();
+  await assert.rejects(lstat(join(ui, "dist")), "a version that has a dist of its own writes it in the copy");
+  // A version from before the package was there
+  await rm(join(ui, "package.json"));
+  await own.settle();
+  assert.equal(await realpath(link), join(repo, "packages/ui"));
+  await own.lift();
+  await writeFile(join(ui, "package.json"), "{}");
+  await mkdir(join(ui, "dist"));
+  await writeFile(join(ui, "dist/index.js"), "its own");
+  await own.settle();
+  assert.equal(await realpath(link), ui);
+  assert.equal(await readFile(join(link, "dist/index.js"), "utf8"), "its own");
+  assert.equal(await readFile(join(repo, "packages/ui/dist/index.js"), "utf8"), "built");
+});
+
+test("packages that have to lie inside the copy lead to that version's own packages too", async (t) => {
+  const { repo, copy, modules } = await workspace(t, { "repo/node_modules/@tanstack/react-start/package.json": { name: "@tanstack/react-start", version: "1.166.0" } });
+  assert.equal(await realpath(join(copy, "node_modules/react")), join(copy, "node_modules/react"));
+  assert.equal(await readFile(join(copy, "node_modules/@acme/ui/button.js"), "utf8"), "then");
+  assert.equal(await realpath(join(modules, "@acme/ui")), join(repo, "packages/ui"));
 });

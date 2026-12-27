@@ -1,5 +1,6 @@
 // No background pictures here: pictures.test.mjs covers them
 process.env.VIBEGARDEN_PICTURES ??= "0";
+import { execFileSync } from "node:child_process";
 import { instruction } from "../src/agent-instruction.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -125,6 +126,26 @@ test("the host hears the app's files by where they are in the app, whatever its 
   assert.deepEqual(await heard("app/new/page.tsx"), ["/", "/new"]);
   // A page under a folder named like build output, inside the pages folder
   assert.deepEqual(await heard("app/build/page.tsx"), ["/", "/build", "/new"]);
+});
+
+test("the host hears the folder of a package the app takes in, though it watches the app's own folder alone", async (t) => {
+  const root = await folder(t, {}), button = (word) => `export const Button = () => <button>${word}</button>;\n`;
+  await putFiles(root, {
+    "package.json": { private: true, workspaces: ["apps/*", "packages/*"] }, "apps/web/package.json": { name: "web", dependencies: { next: "15" } },
+    "apps/web/app/page.tsx": 'import { Button } from "@acme/ui";\nexport default function P() { return <Button />; }\n',
+    "packages/ui/package.json": { name: "@acme/ui", main: "./button.tsx" }, "packages/ui/button.tsx": button("Go"),
+  });
+  const git = (...args) => execFileSync("git", ["-C", root, "-c", "user.name=T", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false", ...args]);
+  git("init", "-q"); git("add", "."); git("commit", "-qm", "One");
+  const host = createHost({ repo: root, app: "apps/web", out: join(await folder(t, {}), "out"), batchMs: 10 });
+  t.after(() => host.close());
+  await host.garden.start();
+  await host.garden.historyDone();
+  const dated = () => host.garden.graph.nodes.find((n) => n.path === "/")?.lastChange;
+  // The system may take a moment to begin watching: written until it is heard
+  for (let i = 0; i < 40 && !dated()?.uncommitted; i++) { await putFiles(root, { "packages/ui/button.tsx": button(`Stop ${i}`) }); await new Promise((r) => setTimeout(r, 250)); }
+  assert.equal(dated().uncommitted, true);
+  assert.equal(dated().file, "packages/ui/button.tsx");
 });
 
 test("a garden that couldn't read the app says why, and the next page asked for tries again", async (t) => {

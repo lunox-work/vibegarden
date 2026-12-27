@@ -127,8 +127,9 @@ async function migrations(ctx, files) {
 // Every part there is, one for each place that makes it: { kind, name, own,
 // unit?: the one route of its file that it is, mounted?, rpc? }
 export async function everyPart(ctx) {
-  const files = ctx.files, parts = [];
-  const nuxt = !!files.has?.("nuxt.config.ts");
+  const parts = [], nuxt = !!ctx.files.has?.("nuxt.config.ts");
+  // A server a package gives, mounted in a route of the app's, too
+  const files = ctx.joined?.length ? [...ctx.files, ...ctx.joined] : ctx.files;
   for (const file of files) { const name = addressOf(file, nuxt); if (name) parts.push({ kind: "api", name, own: [file] }); }
   for (const r of await serverRoutes(ctx, files)) parts.push({ kind: "api", name: r.path, own: [r.file], unit: r.unit, path: r.own, mounted: true });
   for (const [name, own] of edgeFunctions(files)) parts.push({ kind: "function", name, own });

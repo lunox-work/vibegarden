@@ -3,6 +3,7 @@
 // routes; the routes are merged by path in a fixed order. Same commit, same
 // routes. An app no adapter recognises gets no routes here, and the scan
 // falls back to guessing from paths in the code
+import { isOutside } from "../app-paths.mjs";
 import { appContext, byCodeUnit, ignoredIn, walk } from "./files.mjs";
 import { findApp } from "./detect.mjs";
 import { tsconfigAliases, viteAliases } from "./imports.mjs";
@@ -38,7 +39,7 @@ export async function readRoutes(repo, { app = null, readdir, limit = 20000, lai
   const found = await findApp(repo, app, fs ?? undefined);
   let fileLimit = null;
   let files = await walk(found.dir, { readdir: fs?.readdir ?? readdir, limit, skip: fs ? new Set() : await ignoredIn(found.dir), onLimit: () => { fileLimit = limit; } });
-  if (laid) files = [...new Set([...files.filter((f) => laid.get(f) !== null), ...[...laid].filter(([, text]) => text !== null).map(([f]) => f)])].sort(byCodeUnit);
+  if (laid) files = [...new Set([...files.filter((f) => laid.get(f) !== null), ...[...laid].filter(([f, text]) => text !== null && !isOutside(f)).map(([f]) => f)])].sort(byCodeUnit);
   const ctx = appContext(found.dir, files, laid ?? undefined, fs?.readFile);
   ctx.aliases = await tsconfigAliases(ctx.read);
   // Those its Vite config gives, and those a framework sets in a config it generates, which the app's

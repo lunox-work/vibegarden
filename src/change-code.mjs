@@ -13,7 +13,8 @@ import { execFile, spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import ts from "typescript";
-import { besideContext } from "./beside-app.mjs";
+import { inApp, inRepo, isOutside, shownAs } from "./app-paths.mjs";
+import { besideContext, besideOwner } from "./beside-app.mjs";
 import { addressOf, backendParts, everyPart, partsCalled } from "./behind.mjs";
 import { backendLines, calledOtherwise, codeAt, ENV, envNames, functionOf, guardFile, matched, mayBeBehind, named, procedureIn, setsUpSignIn, sureOf, toldBy, unplaced, wordsOf } from "./change-backend.mjs";
 import { clicksReader, newEnds, sameSites } from "./change-clicks.mjs";
@@ -30,6 +31,7 @@ import { codeReach } from "./code-reach.mjs";
 import { COMPONENT, importsReader, pageFiles, scriptAt, sharedFiles } from "./last-change.mjs";
 import { draws, parseCode, servesActions } from "./parse-code.mjs";
 import { resolveImport } from "./routes/imports.mjs";
+import { isTaken } from "./routes/packages.mjs";
 import { isSource } from "./source-files.mjs";
 import { sqlReader } from "./sql-read.mjs";
 import { byText, squash } from "./util.mjs";
@@ -117,6 +119,8 @@ const listed = (names) => (names.length > 2 ? `${names[0]} and ${names.length - 
 const fileSaid = (file) => file.split("/").slice(/(?:^|\/)(?:index|route|page|\+server|main|mod|__init__)\.\w+$/.test(file) ? -2 : -1).join("/");
 // Code behind more parts than this is named by its file
 const MANY = 4;
+// The app's files, and those of the packages it takes in
+const everyFile = (ctx) => [...ctx.files, ...(ctx.joined ?? [])];
 // Tools and scripts beside the app: their data code is no page's
 const ASIDE = /(?:^|\/)(?:__tests__|__mocks__|tests?|e2e|cypress|build|dist|public|vendor|node_modules)\/|\.(?:test|spec|stories|config|min|d)\.[cm]?[jt]sx?$/;
 const TOOLS = /^(?:scripts?|tools?|bin|bots?|docs?|examples?)\//;
@@ -170,7 +174,7 @@ function createCode({ repo, app, out, store, scan = () => null, sql = sqlReader(
   async function beside(entry, versions) {
     const files = await touched(versions), now = scan();
     if (!files.length || files.length > MAX_FILES || !now?.ctx) return null;
-    if (of.ctx !== now.ctx) of = { ctx: now.ctx, made: besideContext(repo, inside.slice(0, -1)).catch(() => null) };
+    if (of.ctx !== now.ctx) of = { ctx: now.ctx, made: besideContext(repo, inside.slice(0, -1), (file) => now.ctx.joined?.length > 0 && now.ctx.has(inApp(app, file))).catch(() => null) };
     there = await of.made;
     const its = there ? files.filter(({ path }) => there.owns(path)) : [];
     return its.length ? { ...entry, files: its } : null;
@@ -203,8 +207,8 @@ function createReader({ repo, app, out, store, scan, sql }) {
     const starts = new Map();
     const start = (key, at) => (starts.get(key) ?? starts.set(key, []).get(key)).push(at);
     for (const part of every) for (const file of part.own) if (isSource(file)) start(`${part.kind}:${part.name}`, { file, ...(part.unit ? { unit: part.unit } : {}) });
-    for (const file of ctx.files) {
-      if (guardFile(file)) start("guard:", { file });
+    for (const file of everyFile(ctx)) {
+      if (guardFile(file) && !isOutside(file)) start("guard:", { file });
       else if (isSource(file) && servesActions((await ctx.read(file)) ?? "")) for (const unit of (await reach.at(file))?.units ?? []) if (!unit.member) for (const name of unit.names) start(`action:${wordsOf(name)}`, { file, unit: name });
     }
     for (const [key, at] of starts) reached.set(key, await reach.from(at));
@@ -218,7 +222,7 @@ function createReader({ repo, app, out, store, scan, sql }) {
     };
     for (const [key, of] of reached) { for (const unit of unitsOf(of)) into(behind, unit, key); for (const [unit, keys] of of.unitKeys) unitKeys.set(unit, keys); }
     for (const [path, { seen }] of owned.reach) for (const file of seen) into(pages, file, path);
-    const routes = new Map((now.routes ?? []).map((route) => [route.path, route])), strip = (f) => (now.app && f.startsWith(`${now.app}/`) ? f.slice(now.app.length + 1) : f);
+    const routes = new Map((now.routes ?? []).map((route) => [route.path, route])), strip = (f) => inApp(now.app, f);
     for (const [path] of owned.reach) {
       const route = routes.get(path), of = await reach.from([...(route?.files ?? []), ...(route?.layouts ?? [])].map((file) => ({ file: strip(file) })));
       take(path, of);
@@ -232,7 +236,7 @@ function createReader({ repo, app, out, store, scan, sql }) {
       }
     }
     const importers = new Map(), { importsOf } = importsReader(ctx);
-    for (const file of [...ctx.files].filter((f) => isSource(f) || COMPONENT.test(f))) for (const to of await importsOf(file)) (importers.get(to) ?? importers.set(to, []).get(to)).push(file);
+    for (const file of everyFile(ctx).filter((f) => isSource(f) || COMPONENT.test(f))) for (const to of await importsOf(file)) (importers.get(to) ?? importers.set(to, []).get(to)).push(file);
     const mine = new Set([...pages.keys(), ...parts.flatMap((p) => p.files ?? []), ...[...round.values()].flat(), ...[...reached.values()].flatMap((of) => [...of.units.keys()])]);
     // Where most pages are known by their address alone there is no file to go
     // from: all the app's own code counts then, on the pages that are known
@@ -316,12 +320,12 @@ function createReader({ repo, app, out, store, scan, sql }) {
     }
     return out;
   }
-  const changedIn = (entry) => new Set((entry.files ?? []).map((f) => f.path).filter((path) => path.startsWith(prefix)).map(rel));
+  const changedIn = (entry) => new Set(mineOf(entry));
   // The code of each of the two versions, to be followed by name
   function sidesOf(entry, versions, texts) {
     const today = scan().ctx, changed = changedIn(entry);
     return texts.map((of, i) => {
-      const files = new Set([...today.files].filter((f) => !changed.has(f) || of.get(f) !== null));
+      const files = new Set(everyFile(today).filter((f) => !changed.has(f) || of.get(f) !== null));
       for (const f of changed) if (of.get(f) !== undefined && of.get(f) !== null) files.add(f);
       const ctx = { files, has: (f) => files.has(f), aliases: today.aliases, read: async (f) => { if (!of.has(f)) for (const [path, text] of await textsOf(versions[i], [f])) of.set(path, text); return of.get(f); } };
       return { ctx, reach: codeReach(ctx, { names: false }) };
@@ -547,15 +551,25 @@ function createReader({ repo, app, out, store, scan, sql }) {
     }
     return done;
   }
-  const rel = (path) => path.slice(prefix.length);
+  const rel = (path) => inApp(app, path), full = (file) => inRepo(app, file);
+  // Of a change's files, the app's and those of the packages it takes in, by
+  // the app's names for them. What a server beside it holds and no page's
+  // code brings in is told by itself (beside-app.mjs)
+  let ownerOf = { ctx: null, owns: null };
+  function mineOf(entry) {
+    const now = app ? scan() : null, paths = (entry.files ?? []).map((f) => f.path);
+    if (!now?.ctx?.joined?.length) return paths.filter((path) => path.startsWith(prefix)).map(rel);
+    if (ownerOf.ctx !== now.ctx) ownerOf = { ctx: now.ctx, owns: besideOwner(now.ctx.beside, app) };
+    return paths.filter((path) => path.startsWith(prefix) || now.ctx.has(rel(path)) || (isTaken(now, path) && !ownerOf.owns(path))).map(rel);
+  }
   // Some files of a version, as text: from git, or from the blobs kept
   // beside the changes for those laid over it. App-relative path → text or null
   async function textsOf(version, paths) {
     if (!paths.length) return new Map();
-    const laid = version.files ?? {}, at = await textsAt(repo, version.rev, paths.map((path) => prefix + path).filter((path) => !Object.hasOwn(laid, path)));
+    const laid = version.files ?? {}, at = await textsAt(repo, version.rev, paths.map(full).filter((path) => !Object.hasOwn(laid, path)));
     return new Map(await Promise.all(paths.map(async (path) => {
-      const blob = Object.hasOwn(laid, prefix + path) ? laid[prefix + path] : undefined;
-      return [path, blob === undefined ? at.get(prefix + path) ?? null : blob === null ? null : await readFile(join(out, "changes", "blobs", blob), "utf8").catch(() => null)];
+      const blob = Object.hasOwn(laid, full(path)) ? laid[full(path)] : undefined;
+      return [path, blob === undefined ? at.get(full(path)) ?? null : blob === null ? null : await readFile(join(out, "changes", "blobs", blob), "utf8").catch(() => null)];
     })));
   }
   // new file → the one it was: most of its lines are that one's. A short
@@ -582,7 +596,7 @@ function createReader({ repo, app, out, store, scan, sql }) {
     return new Set([...found.matchAll(/([A-Za-z_]\w*)\s*$/gm)].map((m) => m[1]));
   }
   async function readBehind(entry, versions, rules, lines, { texts: [before, after], load }) {
-    const paths = (entry.files ?? []).map((f) => f.path).filter((path) => path.startsWith(prefix)).map(rel).filter(mayBeBehind).sort(byText);
+    const paths = mineOf(entry).filter(mayBeBehind).sort(byText);
     if (!paths.length || paths.length > MAX_FILES) return [];
     await load(paths);
     const found = [], migrated = lines.length > 0;
@@ -641,7 +655,7 @@ function createReader({ repo, app, out, store, scan, sql }) {
     return out.filter((l) => l && !dropped.has(l));
   }
   async function readRules(entry, versions, { importers, mine, aliases }, { texts, load }) {
-    const files = (entry.files ?? []).map((f) => f.path).filter((path) => path.startsWith(prefix)).map((path) => path.slice(prefix.length)).filter((path) => (isSource(path) || COMPONENT.test(path)) && mine.has(path)).sort(byText);
+    const files = mineOf(entry).filter((path) => (isSource(path) || COMPONENT.test(path)) && mine.has(path)).sort(byText);
     if (!files.length || files.length > MAX_FILES) return [];
     const { importsOf, has } = importsReader(scan().ctx);
     const resolve = (from, name) => resolveImport(from, name, has, aliases);
@@ -649,7 +663,7 @@ function createReader({ repo, app, out, store, scan, sql }) {
     const around = async (paths) => [...new Set([...paths, ...(await Promise.all(paths.map(importsOf))).flat()])];
     await load(await around(files));
     // A file moved or renamed in the change is held against what it was
-    const was = new Map(), gone = (entry.files ?? []).map((f) => f.path).filter((path) => path.startsWith(prefix)).map(rel).filter((path) => isSource(path) && !mine.has(path));
+    const was = new Map(), gone = mineOf(entry).filter((path) => isSource(path) && !mine.has(path));
     const fresh = files.filter((file) => texts[0].get(file) === null && texts[1].get(file) !== null);
     if (fresh.length && gone.length && fresh.length * gone.length <= 2500) {
       await load(gone);
@@ -695,7 +709,7 @@ function createReader({ repo, app, out, store, scan, sql }) {
   async function keyOf(entry, versions) {
     const now = versions.some((v) => v.reason) ? null : await reach();
     if (!now) return {};
-    const key = store.key(READ, versions.map((v) => v.key), (entry.files ?? []).map(({ path }) => [path, now.importers.get(path.slice(prefix.length)) ?? []]));
+    const key = store.key(READ, versions.map((v) => v.key), (entry.files ?? []).map(({ path }) => [path, now.importers.get(rel(path)) ?? []]));
     asked.add(key);
     return { now, key };
   }
@@ -800,12 +814,14 @@ function createReader({ repo, app, out, store, scan, sql }) {
     const left = behind.length - MAX_BEHIND;
     return [...[...same.values()].map(forWhom), ...(left > 1 ? [...behind.slice(0, MAX_BEHIND).map(forWhom), { kind: "backend", file: behind[MAX_BEHIND].file, name: `${left} more parts of the code behind the pages: changed`, before: null, after: null, pages: [] }] : behind.map(forWhom))];
   }
+  // A package's file by its place in the repository, as a person sees it
+  const shown = (lines) => lines.map((line) => (line.file && isOutside(line.file) ? { ...line, file: shownAs(app, line.file), ...(line.code ? { code: Object.fromEntries(Object.entries(line.code).map(([side, of]) => [side, of?.file ? { ...of, file: shownAs(app, of.file) } : of])) } : {}) } : line));
   // A missing SQL reader's answer is never kept: read again once it is there
   const keeps = (rules) => !rules.some((rule) => rule.kind === "sql-missing");
   // Without reading any: undefined where they are still to be read
   async function known(entry, versions) {
     const { now, key } = await keyOf(entry, versions), rules = key && store.rules(key);
-    return !now ? [] : rules && placed(rules, now);
+    return !now ? [] : rules && shown(placed(rules, now));
   }
   async function between(entry, versions) {
     const { now, key } = await keyOf(entry, versions);
@@ -815,7 +831,7 @@ function createReader({ repo, app, out, store, scan, sql }) {
       if (!reading.has(key)) reading.set(key, read(entry, versions, now).then(async (found) => { if (keeps(found)) await store.setRules(key, found); return found; }).finally(() => reading.delete(key)));
       rules = await reading.get(key).catch(() => []);
     }
-    return placed(rules, now);
+    return shown(placed(rules, now));
   }
   // kept: the keys of those in use, for the store to keep
   return { between, known, kept: () => asked };
