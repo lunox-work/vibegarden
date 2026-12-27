@@ -23,7 +23,7 @@
 // the registry npx and init's npm install read from differs. The app's own
 // dev server runs against the lab's stand-in backend, never its hosted one.
 import { spawn, spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -204,15 +204,25 @@ run("git", ["checkout", "--quiet", "--detach", labConfig.pin], { quiet: true });
     if (ci.status !== 0) stop(`npm ci exited with ${ci.status}.`);
   }
 }
-// npx keeps what it fetched and may run that instead of the version tried
+// npx keeps a copy of each version it ran, by its exact version. A one-off
+// version's is of no use after init. Only this try's own goes, and those left
+// for a day: another try may be running from its copy right now
 const npxCache = join(run("npm", ["config", "get", "cache"], { cwd: root, quiet: true }), "_npx");
-for (const dir of existsSync(npxCache) ? readdirSync(npxCache) : []) {
-  try { if (JSON.parse(readFileSync(join(npxCache, dir, "package.json"), "utf8")).dependencies?.vibegarden) rmSync(join(npxCache, dir), { recursive: true, force: true }); } catch {}
+function dropNpxCopies() {
+  for (const dir of existsSync(npxCache) ? readdirSync(npxCache) : []) {
+    const file = join(npxCache, dir, "package.json");
+    try {
+      const version = JSON.parse(readFileSync(file, "utf8")).dependencies?.vibegarden;
+      if (!version?.includes("-try.")) continue;
+      if (version.endsWith(source.version) || Date.now() - statSync(file).mtimeMs > 864e5) rmSync(join(npxCache, dir), { recursive: true, force: true });
+    } catch {}
+  }
 }
 
 step("npx vibegarden init --yes");
 // By its version: a bare name runs the copy installed globally, where there is one
 run("npx", ["--yes", `vibegarden@${source.version}`, "init", "--yes", "--no-open"], { env: source.env });
+dropNpxCopies();
 
 step("Checking what init did");
 const installed = (() => { try { return JSON.parse(readText("node_modules/vibegarden/package.json")).version; } catch { return null; } })();
