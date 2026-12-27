@@ -1,6 +1,6 @@
 {
   "name": "vibegarden",
-  "version": "0.6.17",
+  "version": "0.6.18",
   "description": "See what your coding agent changed in your web app: every page on a tree, with its before and after",
   "type": "module",
   "bin": {
