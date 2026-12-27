@@ -6,7 +6,8 @@ import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { test } from "node:test";
 import { launchBrowser } from "../src/browser.mjs";
-import { capture, drawnAlike, versionAt, waits } from "../src/change-capture.mjs";
+import { capture, drawnAlike, shotOf, versionAt, waits } from "../src/change-capture.mjs";
+import { changesBetween } from "../src/change-match.mjs";
 import { createStore } from "../src/change-store.mjs";
 import { tempFolder } from "./fixtures/folder.mjs";
 
@@ -451,4 +452,53 @@ test("words no picture has are told apart, a chart that grows is drawn to its en
   const drawn = /data-vg-drawn="\d+"\]\{background-image:url\("(data:image\/png[^"]+)"/.exec(all["/chart"].html)?.[1], page = await browser.newPage();
   const filled = await page.evaluate(async (url) => { const image = new Image(); image.src = url; await image.decode(); const c = document.createElement("canvas"); c.width = 200; c.height = 100; const x = c.getContext("2d"); x.drawImage(image, 0, 0); return x.getImageData(50, 88, 1, 1).data[3]; }, drawn);
   assert.equal(filled, 255);
+});
+
+// Web components, as libraries and apps make them: a button with its label in
+// a slot, one closed to the page, a card with slots in slots, a whole app in one
+const COMPONENTS = `const make = (name, mode, html, css) => customElements.define(name, class extends HTMLElement { constructor() { super(); const root = this.attachShadow({ mode }); root.innerHTML = html; if (css) { const sheet = new CSSStyleSheet(); sheet.replaceSync(css); root.adoptedStyleSheets = [sheet]; } } });
+make("x-button", "open", "<style>:host{display:inline-block}button{background:var(--back,teal);color:#fff;border:0;padding:10px 20px;font:inherit}button::before{content:'+ '}</style><button><slot></slot></button>");
+make("x-closed", "closed", "<p class=a>Closed words</p>", ".a{color:purple;font-size:20px;margin:10px 0}");
+make("x-card", "open", "<style>:host{display:block;border:1px solid #999;padding:16px;margin:12px 0}</style><header><slot name=title>No title</slot></header><p><slot></slot></p><x-button><slot name=action>Go</slot></x-button>");
+make("x-draw", "open", "<canvas width=120 height=40></canvas>");
+make("x-shell", "open", "<style>:host{display:flex;height:100vh}nav{width:140px}main{flex:1;overflow:auto}</style><nav>Menu</nav><main><slot></slot></main>");
+make("nextjs-portal", "open", "<b>1 issue</b>");
+for (const one of document.querySelectorAll("x-draw")) { const c = one.shadowRoot.querySelector("canvas").getContext("2d"); c.fillStyle = "orange"; c.fillRect(0, 0, 100, 30); }`;
+const SHOP = (label) => `<h1>Shop</h1><p>In a line <x-button>${label}</x-button> and <a href="/z">a <x-button style="--back:crimson">Link</x-button></a></p>
+<x-card><b slot="title">Plan</b>Some <em>words</em><div>and a block</div><span slot="action">Choose</span><i slot="nowhere">In no slot</i></x-card><x-card>Plain</x-card>
+<ul><li>One <x-closed></x-closed></li><li>Two</li></ul><x-draw></x-draw><nextjs-portal></nextjs-portal>`;
+
+test("what a web component shows is in the frozen page as it is drawn, and its words in the parts", async (t) => {
+  const pages = { "/shop": SHOP("Buy"), "/shop-2": SHOP("Pay now"), "/only": "<x-closed></x-closed>", "/app": `<x-shell>${"<p>A row</p>".repeat(40)}</x-shell>` };
+  const server = createServer((req, res) => { res.writeHead(200, { "content-type": "text/html" }); res.end(`<!doctype html><meta charset="utf-8"><body style="font:16px sans-serif">${pages[req.url] ?? ""}<script>${COMPONENTS}</script></body>`); }).listen(0, "127.0.0.1");
+  await new Promise((done) => server.once("listening", done));
+  const browser = await launchBrowser({ installs: false }), base = new URL(`http://127.0.0.1:${server.address().port}/`);
+  t.after(async () => { await browser.close(); server.close(); });
+  const store = createStore(await tempFolder(t, "capture-components"));
+  await store.load();
+  const all = Object.fromEntries(await Promise.all(Object.keys(pages).map(async (address) => {
+    const side = await capture(browser, versionAt(base, "/nowhere"), { address, at: "2026-01-01T00:00:00Z", role: "guest", journeys: [] });
+    assert.equal(side.reason, undefined, address);
+    return [address, { ...side, html: await store.html((await store.set(address, side)).html) }];
+  })));
+  // Pixel for pixel, but for the dev tool's own badge, which is left out
+  const live = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  await live.goto(new URL("/shop", base).href);
+  await live.evaluate(() => document.querySelector("nextjs-portal").remove());
+  const shot = (await live.screenshot({ fullPage: true })).toString("base64"), frozen = (await shotOf(browser, all["/shop"].html)).toString("base64");
+  const differ = await live.evaluate(async (both) => {
+    const [a, b] = await Promise.all(both.map(async (url) => { const image = new Image(); image.src = `data:image/png;base64,${url}`; await image.decode(); const c = document.createElement("canvas"); [c.width, c.height] = [image.width, image.height]; const x = c.getContext("2d"); x.drawImage(image, 0, 0); return { size: `${image.width} ${image.height}`, data: x.getImageData(0, 0, image.width, image.height).data }; }));
+    let n = a.size === b.size ? 0 : 1e9;
+    for (let i = 0; i < a.data.length; i += 4) if ([0, 1, 2].some((k) => Math.abs(a.data[i + k] - b.data[i + k]) > 24)) n++;
+    return n;
+  }, [shot, frozen]);
+  // A few pixels of an edge, on another machine
+  assert.ok(differ < 50, `${differ} pixels differ`);
+  assert.doesNotMatch(all["/shop"].html, /1 issue|In no slot/);
+  assert.match(all["/only"].html, /Closed words/, "a page of nothing else is no blank page");
+  assert.ok(all["/app"].height > 1200 && !all["/app"].cut, "an app that scrolls inside one is let out to its full height");
+  // The label a page gives a button is the button's
+  const [a, b] = ["/shop", "/shop-2"].map((address) => JSON.parse(all[address].parts));
+  assert.deepEqual(a.parts.filter((part) => part.k === "button").map((part) => part.x), ["Buy", "Choose", "Go"]);
+  assert.deepEqual(changesBetween(a, b).flatMap((group) => group.lines.map((line) => line.text)), ["“Buy” → “Pay now”"]);
 });

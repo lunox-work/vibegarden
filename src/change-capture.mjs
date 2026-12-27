@@ -76,8 +76,17 @@ const fromHtml = (text) => text.replaceAll("&quot;", '"').replaceAll("&lt;", "<"
 const ENDLESS = 1500, DRAWING = 600;
 function watched(ENDLESS) {
   const moving = new Map(), endless = (window.__vibegardenEndless = new Map()), seen = (window.__vibegardenSeen = { changed: performance.now(), frame: -Infinity });
+  // What a web component shows is in a tree of its own, closed to the page's
+  // where it says so: each is remembered as it is made. Not a dev tool's (Next's
+  // badge, Vite's error, the garden's bubble), which is none of the page
+  const shadows = new WeakMap(), { attachShadow } = Element.prototype;
+  const shadowOf = (window.__vibegardenShadow = (e) => (/^(?:nextjs-portal|vite-error-overlay|vibegarden-bubble)$/.test(e.localName) ? null : e.shadowRoot ?? shadows.get(e) ?? null));
+  // Every element under one, those of the components among them, and the one
+  // each stands in as it is drawn
+  window.__vibegardenAll = (from) => { const out = []; (function under(root) { for (const e of root.querySelectorAll("*")) { out.push(e); const its = shadowOf(e); if (its) under(its); } })(from); return out; };
+  window.__vibegardenUp = (e) => e.assignedSlot ?? e.parentElement ?? e.getRootNode().host ?? null;
   const read = (text) => new Map((text ?? "").split(";").map((d) => [d.slice(0, d.indexOf(":")).trim(), d.slice(d.indexOf(":") + 1).trim()]).filter(([k]) => k));
-  new MutationObserver((records) => {
+  const observer = new MutationObserver((records) => {
     const now = performance.now();
     for (const { type, attributeName, target, oldValue } of records) {
       if (type !== "attributes" || attributeName !== "style") { seen.changed = now; continue; }
@@ -89,7 +98,14 @@ function watched(ENDLESS) {
       if (endless.has(target) || now - m.first >= ENDLESS) endless.set(target, new Set([...(endless.get(target) ?? []), ...m.keys]));
       else seen.changed = now;
     }
-  }).observe(document, { subtree: true, childList: true, attributes: true, attributeOldValue: true, characterData: true });
+  }), watch = (root) => observer.observe(root, { subtree: true, childList: true, attributes: true, attributeOldValue: true, characterData: true });
+  watch(document);
+  Element.prototype.attachShadow = function (options) {
+    const root = attachShadow.call(this, options);
+    shadows.set(this, root);
+    if (shadowOf(this)) watch(root);
+    return root;
+  };
   const { requestAnimationFrame: next } = window;
   window.requestAnimationFrame = (fn) => { seen.frame = performance.now(); return next.call(window, fn); };
 }
@@ -182,7 +198,7 @@ async function reveal(page, row) {
 // empty. One still being drawn (snow, a turning globe) differs every time, so
 // it is left empty, as one a page may not read is
 const drawnOf = (page) => page.evaluate(async () => {
-  const all = [...document.querySelectorAll("canvas")].slice(0, 40);
+  const all = window.__vibegardenAll(document).filter((e) => e.localName === "canvas").slice(0, 40);
   if (!all.length) return;
   const take = () => all.map((canvas) => { try { const url = canvas.width * canvas.height <= 8_000_000 ? canvas.toDataURL() : ""; return url.length <= 2_000_000 ? url : ""; } catch { return ""; } });
   const first = take();
@@ -211,10 +227,47 @@ function copyOf(partsOf) {
     else try { animation.finish(); } catch {}
   }
   const parts = partsOf();
-  const originals = [...document.querySelectorAll("*")];
-  if (originals.length > 5000) throw new Error("This page is too large to compare.");
-  const root = document.documentElement.cloneNode(true);
-  const copies = [root, ...root.querySelectorAll("*")];
+  let originals = [...document.querySelectorAll("*")];
+  const TOO_LARGE = "This page is too large to compare.";
+  if (originals.length > 5000) throw new Error(TOO_LARGE);
+  // Copied into a document where nothing runs: a web component's copy would
+  // begin anew in the page's
+  const still = document.implementation.createHTMLDocument("");
+  const root = still.importNode(document.documentElement, true);
+  let copies = [root, ...root.querySelectorAll("*")];
+  // A web component's own tree is no part of a copy, and the frozen page runs
+  // nothing that would make it. It is set in the component as plain elements,
+  // as it is drawn: what the page gave the component stands in the slot that
+  // shows it, and what no slot shows is left out (unslotted). Every element says all
+  // of its style, so no rule has to reach into it
+  const opened = [], unslotted = [];
+  for (let i = 0; i < originals.length; i++) {
+    const host = originals[i], shadow = window.__vibegardenShadow?.(host);
+    if (!shadow) continue;
+    const copy = copies[i], given = new Map([...host.childNodes].map((node, n) => [node, copy.childNodes[n]])), inside = still.createDocumentFragment(), left = new Set();
+    for (const node of shadow.childNodes) inside.append(still.importNode(node, true));
+    const own = [...shadow.querySelectorAll("*")], ownCopies = [...inside.querySelectorAll("*")], shown = new Set();
+    own.forEach((slot, n) => {
+      if (slot.localName !== "slot") return;
+      const nodes = slot.assignedNodes();
+      if (!nodes.length) return;
+      for (const e of slot.querySelectorAll("*")) left.add(e);
+      for (const node of nodes) shown.add(node);
+      ownCopies[n].replaceChildren(...nodes.map((node) => given.get(node)));
+      opened.push(ownCopies[n]);
+    });
+    for (const child of host.children) if (!shown.has(child)) for (const e of [child, ...child.querySelectorAll("*")]) { left.add(e); unslotted.push(e); }
+    copy.replaceChildren(inside);
+    opened.push(copy);
+    originals.splice(i + 1, 0, ...own);
+    copies.splice(i + 1, 0, ...ownCopies);
+    if (left.size) { copies = copies.filter((_, n) => !left.has(originals[n])); originals = originals.filter((e) => !left.has(e)); }
+    if (originals.length > 5000) throw new Error(TOO_LARGE);
+  }
+  // The nearest such element round one, out through the components it is in
+  const near = !opened.length ? (e, which) => e.closest(which) : (e, which) => { for (let at = e; at; at = at.getRootNode().host) { const found = at.closest(which); if (found) return found; } return null; };
+  const lastOf = !opened.length ? (e) => e.lastElementChild : (e) => (e.localName === "slot" ? e.assignedElements().at(-1) : window.__vibegardenShadow(e)?.lastElementChild) ?? e.lastElementChild;
+  const parentOf = !opened.length ? (e) => e.parentElement : (e) => { let at = window.__vibegardenUp(e); while (at?.localName === "slot" && getComputedStyle(at).display === "contents") at = window.__vibegardenUp(at); return at; };
   const rules = [], styles = new Map(), drawnBy = new Map();
   // React numbers the ids it makes (useId) in the order things happened to
   // render, so they are numbered again in the order they stand in the page
@@ -254,31 +307,29 @@ function copyOf(partsOf) {
   }
   // What is on the page and in no picture of it: what is further on in a box
   // that scrolls or cuts it off, what is hidden or folded away (a closed menu,
-  // a question's answer, a list's choices), and what a frame, a video or an
-  // element's own shadow shows
+  // a question's answer, a list's choices), and what a frame or a video shows
   const past = [], silent = "script,style,template,noscript,link,meta,title,next-route-announcer,nextjs-portal,vite-error-overlay,[aria-live]";
   const ownWords = (e) => (e.tagName === "IMG" ? e.currentSrc : [...e.childNodes].map((n) => (n.nodeType === 3 ? n.data.trim() : "")).filter(Boolean).join(" "));
-  const inShadow = (root) => { const inside = [...root.querySelectorAll("*")].filter((e) => !e.closest(silent)).map(ownWords); return [ownWords(root), ...inside].filter(Boolean).join(" "); };
+  for (const e of unslotted) if (!near(e, silent) && ownWords(e)) past.push(`hidden ${ownWords(e).slice(0, 500)}`);
   const painted = (copy, i, url, size) => { copy.setAttribute("data-vg-drawn", String(i)); rules.push(`[data-vg-drawn="${i}"]{background-image:url("${url}")!important;background-size:${size}!important;background-position:center!important;background-repeat:no-repeat!important;background-origin:content-box!important}`); };
   for (let i = 0; i < originals.length; i++) {
     const source = originals[i], copy = copies[i];
     if (source.tagName === "IFRAME") past.push(`frame ${/^(?:blob|data):/.test(source.src) ? "" : source.src} ${source.srcdoc}`);
-    if (source.shadowRoot) past.push(`shadow ${inShadow(source.shadowRoot).replace(/\s+/g, " ")}`);
     if (source instanceof HTMLVideoElement) {
       if (!/^blob:/.test(source.currentSrc)) past.push(`video ${source.currentSrc}`);
       if (source.poster) painted(copy, i, source.poster.replace(/["\\\n]/g, encodeURIComponent), "contain");
     }
     if (source instanceof HTMLCanvasElement && window.__vibegardenDrawn?.get(source)) painted(copy, i, window.__vibegardenDrawn.get(source), "100% 100%");
-    if (source.closest("body") && (source.scrollHeight > source.clientHeight + 8 || source.scrollWidth > source.clientWidth + 8) && source.clientHeight && /auto|scroll|hidden|clip/.test(`${getComputedStyle(source).overflowY} ${getComputedStyle(source).overflowX}`)) {
+    if (near(source, "body") && (source.scrollHeight > source.clientHeight + 8 || source.scrollWidth > source.clientWidth + 8) && source.clientHeight && /auto|scroll|hidden|clip/.test(`${getComputedStyle(source).overflowY} ${getComputedStyle(source).overflowX}`)) {
       const box = source.getBoundingClientRect();
-      for (const e of source.querySelectorAll("*")) {
-        const words = e.closest(silent) ? "" : ownWords(e);
+      for (const e of opened.length ? window.__vibegardenAll(source) : source.querySelectorAll("*")) {
+        const words = near(e, silent) ? "" : ownWords(e);
         if (!words) continue;
         const r = e.getBoundingClientRect();
         if (r.width && r.height && (r.top >= box.bottom || r.left >= box.right || r.bottom <= box.top || r.right <= box.left)) past.push(words.slice(0, 500));
       }
     }
-    if (source.closest("body") && !source.closest(silent) && !source.closest(skip)) {
+    if (near(source, "body") && !near(source, silent) && !near(source, skip)) {
       const words = ownWords(source);
       if (words && (!source.getClientRects().length || source.matches("details:not([open]) > :not(summary), details:not([open]) > :not(summary) *"))) past.push(`hidden ${words.slice(0, 500)}`);
     }
@@ -286,7 +337,7 @@ function copyOf(partsOf) {
     const said = [...copy.attributes].sort((a, b) => (a.name < b.name ? -1 : 1));
     for (const attribute of said) copy.removeAttributeNode(attribute);
     for (const attribute of said) copy.setAttributeNode(attribute);
-    if (source.tagName === "IFRAME" && source.closest("body") && !source.parentElement.closest(skip)) {
+    if (source.tagName === "IFRAME" && near(source, "body") && !(parentOf(source) && near(parentOf(source), skip))) {
       // What it shows isn't the page's own: its place is kept, in a grey
       const place = document.createElement("div"), values = styleOf(source), at = names.indexOf("display");
       if (values[at] === "inline") values[at] = "inline-block";
@@ -295,7 +346,7 @@ function copyOf(partsOf) {
       rules.push(`[data-vg-frame="${i}"]{${names.map((key, n) => (values[n] ? `${key}:${values[n]};` : "")).join("")}background-color:rgba(127,127,127,.14)}`);
       continue;
     }
-    if (source.closest(skip)) { copy.remove(); continue; }
+    if (near(source, skip)) { copy.remove(); continue; }
     if (source.closest("head")) {
       if (source.tagName !== "HEAD") copy.remove();
       continue;
@@ -312,7 +363,7 @@ function copyOf(partsOf) {
     // A share of a column's height, where that is as tall as what is in it, is
     // no share of anything: the copy says how tall it came out, and each would
     // take all of it. Its own height is said too
-    const basis = names.indexOf("flex-basis"), column = source.parentElement && getComputedStyle(source.parentElement);
+    const basis = names.indexOf("flex-basis"), round = parentOf(source), column = round && getComputedStyle(round);
     if (basis >= 0 && /%/.test(values[basis]) && /flex/.test(column?.display) && /^column/.test(column.flexDirection)) values[basis] = "auto";
     // The margin under the last thing in it reaches out under it, where nothing
     // says how tall it is. In the copy its height is said and keeps that margin
@@ -321,9 +372,9 @@ function copyOf(partsOf) {
     while (next && /none|absolute|fixed/.test(`${getComputedStyle(next).display} ${getComputedStyle(next).position}`)) next = next.nextElementSibling;
     // Not in a row or a column of a layout: the room there is its gap
     const own = parseFloat(values[names.indexOf("margin-bottom")]) || 0;
-    if (next && source.lastElementChild && !/flex|grid/.test(column?.display) && /^(?:block|list-item)$/.test(values[names.indexOf("display")])) {
+    if (next && lastOf(source) && !/flex|grid/.test(column?.display) && /^(?:block|list-item)$/.test(values[names.indexOf("display")])) {
       let reaches = own;
-      for (let at = source.lastElementChild; at; at = at.lastElementChild) { const css = getComputedStyle(at); if (!/^(?:block|list-item|flex|grid|table|flow-root)$/.test(css.display) || /absolute|fixed/.test(css.position) || css.float !== "none") break; reaches = Math.max(reaches, parseFloat(css.marginBottom) || 0); if (!/^(?:block|list-item)$/.test(css.display)) break; }
+      for (let at = lastOf(source); at; at = lastOf(at)) { const css = getComputedStyle(at); if (opened.length && /^(?:inline|contents)$/.test(css.display) && (at.localName === "slot" || window.__vibegardenShadow(at))) continue; if (!/^(?:block|list-item|flex|grid|table|flow-root)$/.test(css.display) || /absolute|fixed/.test(css.position) || css.float !== "none") break; reaches = Math.max(reaches, parseFloat(css.marginBottom) || 0); if (!/^(?:block|list-item)$/.test(css.display)) break; }
       const room = reaches > own ? next.getBoundingClientRect().top - source.getBoundingClientRect().bottom : 0;
       if (Math.abs(room - reaches) < 0.6) values[names.indexOf("margin-bottom")] = values[names.indexOf("margin-block-end")] = `${reaches}px`;
     }
@@ -349,6 +400,17 @@ function copyOf(partsOf) {
     }
   }
   shared();
+  // Read again from its text, a paragraph ends where a block begins, and a
+  // link where another does: round what a component holds they are elements
+  // of no such kind, which look the same
+  for (const inner of opened) for (let at = inner; at; at = at.parentElement) {
+    if (!/^(?:p|a|form|li|dt|dd|h[1-6])$/.test(at.localName)) continue;
+    const plain = still.createElement(`vg-${at.localName}`);
+    for (const attribute of [...at.attributes]) { at.removeAttributeNode(attribute); plain.setAttributeNode(attribute); }
+    plain.append(...at.childNodes);
+    at.replaceWith(plain);
+    at = plain;
+  }
   function fonts(sheet) {
     try {
       for (const rule of sheet.cssRules) {
@@ -608,7 +670,9 @@ async function freeze(page, address, at, { as = null, act = null, dir = null, aw
   // A version that stopped on an error is no picture of the page: two of
   // them would compare as no change
   const shown = await page.evaluate(() => (document.querySelector("vite-error-overlay") ? "error"
-    : document.body?.innerText.trim() || [...document.querySelectorAll("img,svg,canvas,video,input,button")].some((e) => e.getBoundingClientRect().width > 0) ? "page" : "blank"));
+    : document.body?.innerText.trim() || window.__vibegardenAll(document).some((e) => (e.matches("img,svg,canvas,video,input,button") && e.getBoundingClientRect().width > 0)
+      // Words in a web component are none of the page's innerText
+      || (e.getRootNode() !== document && !e.matches("style,script,template") && e.getClientRects().length && [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim()))) ? "page" : "blank"));
   if (shown === "error") {
     // What it says is wrong, for the work log: a file it couldn't build or find
     const said = await page.evaluate(() => { const at = (part) => document.querySelector("vite-error-overlay")?.shadowRoot?.querySelector(part)?.textContent.trim().split("\n")[0] ?? ""; return [at(".message"), at(".file")].filter(Boolean).join(" · ").slice(0, 300); }).catch(() => "");
@@ -622,9 +686,9 @@ async function freeze(page, address, at, { as = null, act = null, dir = null, aw
   // around it, so all of it is in the picture as a page that scrolls itself
   // is. Both sides alike: what differs is still the change
   await page.evaluate(() => {
-    const shells = [...document.querySelectorAll("body *")].filter((e) => e.scrollHeight > e.clientHeight + 8 && e.clientHeight > innerHeight / 2 && e.clientWidth > innerWidth / 3 && /auto|scroll/.test(getComputedStyle(e).overflowY));
+    const shells = window.__vibegardenAll(document.body).filter((e) => e.scrollHeight > e.clientHeight + 8 && e.clientHeight > innerHeight / 2 && e.clientWidth > innerWidth / 3 && /auto|scroll/.test(getComputedStyle(e).overflowY));
     for (const shell of shells) {
-      for (let at = shell; at && at !== document.documentElement; at = at.parentElement) {
+      for (let at = shell; at && at !== document.documentElement; at = window.__vibegardenUp(at)) {
         for (const [name, value] of [["height", "auto"], ["max-height", "none"], ["overflow-y", "visible"]]) at.style.setProperty(name, value, "important");
       }
     }
@@ -636,7 +700,7 @@ async function freeze(page, address, at, { as = null, act = null, dir = null, aw
   await page.evaluate((tallest) => {
     const more = Math.min(document.documentElement.scrollHeight, tallest) - innerHeight;
     if (more <= 1) return;
-    for (const e of document.querySelectorAll("body *")) {
+    for (const e of window.__vibegardenAll(document.body)) {
       const css = getComputedStyle(e), { position } = css;
       if (position !== "fixed" && position !== "sticky") continue;
       // Measured as it is come to: one inside another has gone with it already
@@ -650,7 +714,7 @@ async function freeze(page, address, at, { as = null, act = null, dir = null, aw
   // TALLEST, or scrolled inside a shell that wouldn't let out
   const { tall, inner } = await page.evaluate(() => ({
     tall: document.documentElement.scrollHeight,
-    inner: [...document.querySelectorAll("body, body *")].some((e) => e.scrollHeight > e.clientHeight + 8 && e.clientHeight > innerHeight / 2 && e.clientWidth > innerWidth / 3 && /auto|scroll/.test(getComputedStyle(e).overflowY) && e !== document.scrollingElement),
+    inner: [document.body, ...window.__vibegardenAll(document.body)].some((e) => e.scrollHeight > e.clientHeight + 8 && e.clientHeight > innerHeight / 2 && e.clientWidth > innerWidth / 3 && /auto|scroll/.test(getComputedStyle(e).overflowY) && e !== document.scrollingElement),
   }));
   frozen();
   if (waits.bars) await page.evaluate(() => { for (const e of document.querySelectorAll("body *")) { const s = getComputedStyle(e), r = e.getBoundingClientRect(); if (s.position === "fixed" && r.top <= 1 && r.height > 0 && r.height <= 6 && r.width > 0) e.remove(); } });
