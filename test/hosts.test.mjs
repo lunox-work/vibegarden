@@ -1682,6 +1682,10 @@ test("init in an app of a monorepo writes the hook to the repository's settings,
   for (const name of ["web", "admin", "web"]) await init([], { cwd: join(root, "apps", name), say: () => {} });
   const { hooks } = JSON.parse(await readFile(join(root, ".claude/settings.json"), "utf8")), of = (name) => claudeHooks("node_modules/vibegarden/bin/hook.mjs", `apps/${name}`);
   assert.deepEqual(hooks.Stop.map((g) => g.hooks), [of("web").Stop, of("admin").Stop]);
+  // The coding agent's lines: each app's own, and at the top the way to both
+  assert.equal(await readFile(join(root, "apps/web/AGENTS.md"), "utf8"), `${instruction("apps/web")}\n`);
+  assert.deepEqual((await readFile(join(root, "AGENTS.md"), "utf8")).match(/first read `[^`]+`/g), ["first read `apps/admin/AGENTS.md`", "first read `apps/web/AGENTS.md`"]);
+  assert.equal(await readFile(join(root, "CLAUDE.md"), "utf8"), "@AGENTS.md\n");
   await init(["--no-hook"], { cwd: join(root, "apps/web"), say: () => {} });
   assert.deepEqual(JSON.parse(await readFile(join(root, ".claude/settings.json"), "utf8")).hooks.Stop.map((g) => g.hooks), [of("admin").Stop]);
 });

@@ -6,10 +6,11 @@
 // word, never something a browser saw.
 // Spec: docs/specs/2026-12-26-change-notes-design.md
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import { hunksOf, snippet } from "./change-backend.mjs";
 import { framesOf, readReplay } from "./change-replay.mjs";
 import { hidden } from "./change-secrets.mjs";
+import { LOCALE_PARAM, isLocale } from "./locale.mjs";
 import { byText, isObj } from "./util.mjs";
 
 export const NOTES_FOLDER = ".vibegarden/changes";
@@ -84,12 +85,15 @@ export function placeOf({ file, code }, before, after) {
 // ---- Which of the app's pages it names ----
 const partsOf = (path) => path.replace(/[?#].*$/, "").split("/").filter(Boolean);
 const isAny = (part) => /^(?::|\[|\$|\*)/.test(part);
-// The route an address is of: itself, else the one with a part that is any
+// The route an address is of: itself, else the one with a part that is any,
+// else the one with a language in front that was left out
 export function routeOf(page, routes) {
   if (!page) return null;
   if (routes.includes(page)) return page;
   const asked = partsOf(page);
-  const fits = routes.filter((route) => { const own = partsOf(route); return own.length === asked.length && own.every((part, i) => part === asked[i] || isAny(part)); });
+  const isOf = (own) => own.length === asked.length && own.every((part, i) => part === asked[i] || (LOCALE_PARAM.test(part) ? isAny(asked[i]) || isLocale(asked[i]) : isAny(part)));
+  const whole = routes.filter((route) => isOf(partsOf(route)));
+  const fits = whole.length ? whole : routes.filter((route) => { const [first, ...rest] = partsOf(route); return LOCALE_PARAM.test(first ?? "") && isOf(rest); });
   return fits.sort((a, b) => partsOf(a).filter(isAny).length - partsOf(b).filter(isAny).length || byText(a, b))[0] ?? null;
 }
 
@@ -137,8 +141,8 @@ export function createNotes({ repo, out, objects, left = () => {} }) {
     for (const note of entry.notes.slice(0, MAX_NOTES)) {
       const app = note.path.slice(0, -note.path.split("/").slice(-3).join("/").length);
       for (const line of readNote(await blob(note.blob))) {
-        // From the app's folder, or from the repository's
-        const path = [app + line.file, line.file].find((p) => files.includes(p));
+        // From the app's folder (../../packages/api too), or from the repository's
+        const path = [posix.normalize(app + line.file), line.file].find((p) => files.includes(p));
         const place = path ? placeOf({ file: path, code: line.code }, ...await pair(path)) : null;
         if (!place) { lost++; continue; }
         const key = JSON.stringify([line.kind, line.says]);

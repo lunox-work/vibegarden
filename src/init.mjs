@@ -146,7 +146,7 @@ async function agentWrites(dir, shown, say, { preview }) {
   const { repo, app } = await appLocation(dir), at = app ? app.split(sep).join("/") : "";
   const { settings } = await suitePaths(repo, join(dir, ".vibegarden"), null, app || null).then(loadSettings);
   const on = settings.changes !== "deterministic", folder = join(dir, NOTES_FOLDER);
-  const writes = await instructionWrites({ dir, at, shown, on, preview });
+  const writes = await instructionWrites({ dir, at, repo, shown, on, preview });
   if (on && writes.length && await runQuietly("git", ["check-ignore", "-q", join(folder, "a.json")], { cwd: repo, timeoutMs: 5000 }).then((r) => r.code === 0, () => false)) say(`git ignores ${shown(folder)}, where your coding agent writes down its changes, so Changes can’t show them.`);
   return writes;
 }
