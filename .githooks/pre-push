@@ -1,8 +1,8 @@
 #!/bin/sh
 # A push to main needs the whole suite to pass first: npm test, a few
 # minutes, what CI runs on main. Any other push runs nothing here: a branch
-# for a pull request, where CI runs the fast checks and a merge waits for
-# them, or a delete.
+# for a pull request, where CI runs the whole suite and a merge waits for
+# it, or a delete.
 # A push to main is skipped too when its every commit has a tree that
 # already passed here (vibegarden-green-trees, written only after a run
 # from a clean worktree).
@@ -17,7 +17,7 @@ while read -r _ local_sha remote_ref _; do
   grep -qx "$tree" "$green" 2>/dev/null || todo="$todo $tree"
 done
 if [ -z "$todo" ]; then
-  echo "Checking before the push: nothing to test here (not a push to main, a delete, or a tree that already passed npm test here); CI runs the fast checks on the pull request, and npm test on main after the merge"
+  echo "Checking before the push: nothing to test here (not a push to main, a delete, or a tree that already passed npm test here); CI runs npm test on the pull request"
   exit 0
 fi
 # Git hands a hook its own repository, index and author; the tests make

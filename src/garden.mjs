@@ -2091,7 +2091,8 @@ export function createGarden({
   function retryFailed() {
     for (const key of staleTries.keys()) if (pictures.get(key)?.status !== "failed") staleTries.delete(key);
     for (const [key, p] of pictures) {
-      if (p.status !== "failed") continue;
+      // One that waits for its retake already: this change is seen by the same one
+      if (p.status !== "failed" || stale.has(key)) continue;
       const page = pageIn(graph, p.role, p.path);
       const why = JSON.stringify([p.reason, page?.lastChange?.at, page?.behind?.at]);
       const tries = staleTries.get(key);

@@ -657,9 +657,11 @@ export async function openSignin({ repo, app, base = "", who = "member", path = 
     await page.goto(href).catch((error) => { throw gone() ? new Error(SIGNIN_CLOSED) : error; });
     await page.bringToFront().catch(() => {});
     await page.waitForLoadState("networkidle", { timeout: 3000 }).catch(() => {});
+    // What the browser holds before anyone signs in, so read before the window
+    // is handed over: a sign-in made meanwhile would look like nothing new
+    const first = await windowState(page, context, origin);
     onWaiting();
     onPage?.(page);
-    const first = await windowState(page, context, origin);
     const deadline = Date.now() + waitMs;
     // A sign-in seen and saved, though path didn't open with it: kept, and
     // said, when the wait ends

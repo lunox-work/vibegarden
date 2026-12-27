@@ -817,7 +817,7 @@ test("an app with more pages than one pass takes is pictured whole, pass after p
 // An app that writes a file in its own folder each time a page is asked for
 // (a SQLite database, a log), with one page that fails: each retake writes
 // the file, and the write must not retake the page again
-async function writingApp(t, { ignored, expected }) {
+async function writingApp(t, { ignored, expected, lateMs = 0 }) {
   const { repo, out } = await fixture(t);
   if (ignored) {
     await writeFile(join(repo, ".gitignore"), "data/\n");
@@ -835,6 +835,7 @@ async function writingApp(t, { ignored, expected }) {
       opts.onPicture({ role: t.role, path: t.path, status: "failed", reason: "Showed the app's not-found page", at: new Date().toISOString() });
     }
     await capture({ ...opts, targets: opts.targets.filter((t) => !failing.includes(t)) });
+    if (failing.length) await new Promise((r) => setTimeout(r, lateMs));
   };
   g = createGarden({ repo, out, appUrl: url, pictures: true, takePictures, throttleMs: 0, pictureDelayMs: 0 });
   t.after(() => g.close());
@@ -861,6 +862,11 @@ test("a file git ignores that the app writes as it serves is no change: a failin
 
 test("a failing page is retaken for a change elsewhere at most three times while it fails the same way", async (t) => {
   assert.equal(await writingApp(t, { ignored: false, expected: 3 }), 3);
+});
+
+test("two changes seen by one retake count as one", async (t) => {
+  // The write is heard while its pass still runs, so the edit comes before the retake
+  assert.equal(await writingApp(t, { ignored: false, expected: 3, lateMs: 300 }), 3);
 });
 
 test("in a real browser: a copy that is due waits a moment for the person's page to hand over a renewed one, and one never renewed ran out", { timeout: 90000 }, async (t) => {
