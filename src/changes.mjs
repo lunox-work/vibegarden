@@ -19,7 +19,10 @@ import { backendParts, pageParts } from "./behind.mjs";
 import { archiveBlob, readArchive, readBlob, readBlobBytes, stableJson } from "./archive.mjs";
 import { resolveImport } from "./routes/imports.mjs";
 import { editsShown } from "./change-asked.mjs";
+import { inApp, isOutside, shownAs } from "./app-paths.mjs";
+import { besideOwner } from "./beside-app.mjs";
 import { isNote } from "./change-notes.mjs";
+import { beforeMove, isTaken } from "./routes/packages.mjs";
 import { byText, listed, writeWhole } from "./util.mjs";
 import { readWorking } from "./working-tree.mjs";
 
@@ -82,6 +85,14 @@ export function whatChanged(files, { owned, parts, calls, round = new Set(), ove
   return { pages, shared, parts: partsChanged, pagesBehind, byPage, ...(gone.length ? { gone } : {}) };
 }
 
+// The same of paths from the repository's top, for a scan of the app at its
+// place in it: a file outside the app is named by its place there too
+export function meaningIn(scan, paths, rules) {
+  const { app } = scan, said = whatChanged([...paths].map((path) => (beforeMove(scan, path) ? path : inApp(app, path))), rules), shown = (files) => files.map((file) => shownAs(app, file));
+  for (const share of Object.values(said.byPage)) if (share.files) share.files = shown(share.files);
+  return { ...said, shared: shown(said.shared) };
+}
+
 // What whatChanged goes by, from a scan: each page's files, the backend parts
 // and which of them each page calls. Null without one; read once for each
 const rulesKept = new WeakMap(), partsKept = new WeakMap();
@@ -104,7 +115,7 @@ async function readRules(scan) {
 async function readParts(scan) {
   const owned = await pageFiles(scan.ctx, scan.routes, scan.app ? `${scan.app}/` : "");
   const parts = await backendParts(scan.ctx, owned.reached), files = new Set(scan.ctx.files);
-  return { owned, parts, calls: new Map(), ...(await roundPages(scan.ctx, owned, parts)), over: await layoutsOver(scan.ctx, owned), has: (file) => files.has(file) };
+  return { owned, parts, calls: new Map(), ...(await roundPages(scan.ctx, owned, parts)), over: await layoutsOver(scan.ctx, owned), has: (file) => isOutside(file) || files.has(file) };
 }
 // What the layouts round each page draw, found by their names (Next.js's
 // app/layout.tsx, SvelteKit's +layout.svelte): their files, and the
@@ -550,9 +561,13 @@ export async function buildChanges({ app, scan, dir, limit = MAX_STEPS }) {
 
   // Pages and parts, with today's scan: told by paths from the app's own
   // folder, which in a monorepo is below the one git is read in
-  const rules = await rulesOf(scan), folder = scan?.app ? `${scan.app}/` : "";
-  const inApp = (path) => (path.startsWith(folder) ? path.slice(folder.length) : path);
-  const meaning = (paths) => (rules ? whatChanged([...paths].map(inApp), rules) : { pages: [], shared: [], parts: [], pagesBehind: [], byPage: {} });
+  const rules = await rulesOf(scan);
+  const meaning = (paths) => (rules ? meaningIn(scan, paths, rules) : { pages: [], shared: [], parts: [], pagesBehind: [], byPage: {} });
+  // Of a change's files, those listed: the app's, those of the packages it
+  // takes in, and the server's beside it (beside-app.mjs). What the versions
+  // are made from (the recipes) stays whole
+  const owns = scan?.app ? besideOwner(scan.ctx?.beside ?? [], scan.app) : null;
+  const taken = (files) => (owns ? files.filter((f) => isTaken(scan, f.path) || beforeMove(scan, f.path) || owns(f.path)) : files);
 
   // A turn's recipe: a base step holding what it started from, directly or
   // through an earlier turn of its session, and the overlays on each side.
@@ -607,8 +622,7 @@ export async function buildChanges({ app, scan, dir, limit = MAX_STEPS }) {
   // Every prompt, whether it changed the code or not
   const prompted = turns.map((t) => {
     const shell = byShell.get(t.id);
-    const files = shell ? shell.files.map(({ path, added, removed }) => ({ path, added, removed }))
-      : t.files.map(({ path, added, removed }) => ({ path, added, removed }));
+    const files = taken(shell ? shell.files : t.files).map(({ path, added, removed }) => ({ path, added, removed }));
     const lands = shell ? [] : landing.get(t.id) ?? [];
     const into = shell ? [shell.step] : [...new Set(lands.map((l) => l.step))].sort((a, b) => a.at - b.at);
     const entry = {
@@ -629,12 +643,12 @@ export async function buildChanges({ app, scan, dir, limit = MAX_STEPS }) {
   // A commit, for what in it no prompt made: an app built in Lovable, a
   // hand commit, a commit with no transcripts on this machine
   const committed = steps.flatMap((s) => {
-    const files = s.files.filter((f) => !landed.get(s.sha).has(f.path));
+    const files = taken(s.files.filter((f) => !landed.get(s.sha).has(f.path)));
     if (!files.length) return [];
     return [{ ...commitEntry({ ...s, files, meaning: meaning(files.map((f) => f.path)), remote }), ...notesOn(s.sha) }];
   });
   const unbuilt = new Set(prompted.filter((e) => e.recipe?.cannot).map((e) => e.id.slice("prompt:".length)));
-  const changes = [...prompted, ...committed, ...workingRow({ working, head, headAt, editing: editing.filter((t) => !unbuilt.has(t.id)), landing, person, meaning })];
+  const changes = [...prompted, ...committed, ...workingRow({ working, head, headAt, editing: editing.filter((t) => !unbuilt.has(t.id)), landing, person, meaning, taken })];
   // Newest first; commits made in the same second in git's order
   const order = new Map(steps.map((s, i) => [`commit:${s.sha}`, i]));
   changes.sort((a, b) => byText(b.at, a.at) || (order.get(b.id) ?? -1) - (order.get(a.id) ?? -1) || byText(a.id, b.id));
@@ -656,7 +670,7 @@ async function personOf(dir) {
 // the row's, each before as that turn left it, else as HEAD has it; the
 // others are on both sides, as a prompt's are. Nothing where the save is of
 // another HEAD (a commit came in since) or every file is a prompt's
-function workingRow({ working, head, headAt, editing, landing, person, meaning }) {
+function workingRow({ working, head, headAt, editing, landing, person, meaning, taken }) {
   if (!working || !head || working.head !== head) return [];
   if (working.cannot) {
     return [{ id: `working:${head}`, kind: "working", at: workingAt(working, headAt), label: NOT_COMMITTED, labelFrom: "files", by: person,
@@ -673,9 +687,9 @@ function workingRow({ working, head, headAt, editing, landing, person, meaning }
     own.push(path);
     if (end !== undefined) before[path] = end;
   }
-  if (!own.length) return [];
-  const files = own.map((path) => ({ path, added: working.lines?.[path]?.added ?? 0, removed: working.lines?.[path]?.removed ?? 0 }));
-  const said = meaning(own), sum = (k) => files.reduce((n, f) => n + f[k], 0);
+  const files = taken(own.map((path) => ({ path, added: working.lines?.[path]?.added ?? 0, removed: working.lines?.[path]?.removed ?? 0 })));
+  if (!files.length) return [];
+  const said = meaning(files.map((f) => f.path)), sum = (k) => files.reduce((n, f) => n + f[k], 0);
   return [{
     id: `working:${head}`, kind: "working", at: workingAt(working, headAt),
     label: NOT_COMMITTED, labelFrom: "files", by: person,

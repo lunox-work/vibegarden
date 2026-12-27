@@ -9,6 +9,7 @@
 import ts from "typescript";
 import { readRoutes } from "./routes/index.mjs";
 import { byCodeUnit, lineOf } from "./routes/files.mjs";
+import { joinPackages } from "./routes/packages.mjs";
 import { fileRoutesIn } from "./routes/code-routers.mjs";
 import { notAPage } from "./routes/paths.mjs";
 import { readAppBase } from "./app-base.mjs";
@@ -158,6 +159,9 @@ export async function scanRepository(repo, { app = null, readdir, limit, laid } 
   Object.defineProperty(scan, "people", { value: people, enumerable: false });
   // Whom each page's code lets in (src/people.mjs), for whose page it is
   Object.defineProperty(scan, "guards", { value: await guardsOf(found.ctx, routes, prefix), enumerable: false });
+  // The packages beside it that it takes in: read after the pages and the
+  // people, which come from the app's folder alone
+  await joinPackages(found.ctx, { repo, app: found.app, laid });
   // The app's files and parse cache, for reading its tests next; never saved
   Object.defineProperty(scan, "ctx", { value: found.ctx, enumerable: false });
   // Its own source files, for a demo login (src/demo/read.mjs)

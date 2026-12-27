@@ -810,6 +810,20 @@ export function createHost({
     } catch {}
   }
 
+  // The folders of the packages the app takes in (src/routes/packages.mjs),
+  // beside its own: watched from the scan that finds each, till the host closes
+  const beside = new Map();
+  const offPackages = garden.subscribe(() => {
+    for (const dir of garden.state?.scan?.ctx?.packages ?? []) if (!beside.has(dir) && !closed) {
+      beside.set(dir, null);
+      try {
+        const at = join(repo, dir), its = watch(at, { recursive: true }, (event, name) => { if (name) changed(join(at, name.toString())); });
+        its.on("error", () => {});
+        beside.set(dir, its);
+      } catch {}
+    }
+  });
+
   return {
     garden, route, handleNode, handleWeb, changed, watchFolder, mend, take, seen,
     // A line every open page shows in its footer ("Your app isn't running at :5173")
@@ -840,6 +854,8 @@ export function createHost({
       dev?.close();
       clearTimeout(timer);
       watcher?.close();
+      offPackages?.();
+      for (const its of beside.values()) its?.close();
       for (const stream of streams) stream.close();
       agents?.close();
       sending?.close();

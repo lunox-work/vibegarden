@@ -14,7 +14,8 @@ import { stat } from "node:fs/promises";
 import { isAbsolute, join, posix } from "node:path";
 import { promisify } from "node:util";
 import ts from "typescript";
-import { resolveImport } from "./routes/imports.mjs";
+import { inApp, inRepo, isOutside } from "./app-paths.mjs";
+import { resolveImport, resolveStyle } from "./routes/imports.mjs";
 import { backendParts, pageParts } from "./behind.mjs";
 import { SOURCE, isSource } from "./source-files.mjs";
 
@@ -135,7 +136,8 @@ function foldersIn(text, file) {
 const importCache = new WeakMap();
 export function importsReader(ctx) {
   if (importCache.has(ctx)) return importCache.get(ctx);
-  const fileSet = new Set(ctx.files);
+  // The app's, and those of the packages it takes in (src/routes/packages.mjs)
+  const fileSet = new Set([...ctx.files, ...(ctx.joined ?? [])]);
   const has = (f) => fileSet.has(f);
   const imports = new Map();
   async function importsOf(file) {
@@ -152,9 +154,7 @@ export function importsReader(ctx) {
       const add = (target) => { if (target && target !== file && has(target) && !targets.includes(target)) targets.push(target); };
       // A stylesheet takes in others by name: @import "./theme.css", @use "tokens"
       if (said && !text) for (const [, name] of said.matchAll(/@(?:import|use|forward)\s+(?:url\(\s*)?["']([^"':]+)["']/g)) {
-        const at = posix.join(posix.dirname(file), name), under = posix.join(posix.dirname(at), `_${posix.basename(at)}`), ends = ["", ...[".css", ".scss", ".sass", ".less"]];
-        const found = resolveImport(file, name, has, ctx.aliases ?? []) ?? ends.flatMap((end) => [`${at}${end}`, `${under}${end}`]).find(has);
-        add(found);
+        add(resolveImport(file, name, has, ctx.aliases ?? []) ?? resolveStyle(file, name, has));
       }
       // import.meta.glob("./posts/*.md"), and a folder of texts read from disk
       if (text) for (const folder of foldersIn(text, file)) for (const target of fileSet) if (folder(target)) add(target);
@@ -337,11 +337,14 @@ export async function redirectFree(scan) {
 // leaves out what is outside it; --no-renames lists a moved file under its
 // new name, as a pathspec did.
 // Exported for its tests
-export function lastCommits(dir, paths, deadline) {
+// place: dir's own place in the repository ("apps/web/"), for paths that lead
+// out of it (../../packages/ui/src/button.tsx): the log is read whole then
+export function lastCommits(dir, paths, deadline, place = "") {
+  const whole = paths.some(isOutside), named = (f) => (whole ? inRepo(place, f) : f);
   return new Promise((done) => {
-    const found = new Map(), want = new Set(paths);
+    const found = new Map(), want = new Map(paths.map((f) => [named(f), f]));
     if (!want.size) return done(found);
-    const git = spawn("git", [...GIT, "-C", dir, "log", "--relative", "--name-only", "--no-renames", "--no-merges", `-n${MAX_COMMITS}`,
+    const git = spawn("git", [...GIT, "-C", dir, "log", ...(whole ? [] : ["--relative"]), "--name-only", "--no-renames", "--no-merges", `-n${MAX_COMMITS}`,
       "--format=%x1e%h%x1f%ct%x1f%an%x1f%ae%x1f%B%x1d"], { stdio: ["ignore", "pipe", "ignore"] });
     // Stopped at the deadline: the dates found so far, marked cut short
     const timer = setTimeout(() => { found.cut = true; git.kill(); }, Math.max(0, deadline - Date.now()));
@@ -351,10 +354,10 @@ export function lastCommits(dir, paths, deadline) {
       const end = record.indexOf("\x1d");
       if (end < 0) return;
       const [commit, ct, author, email, body = ""] = record.slice(0, end).split("\x1f");
-      const files = record.slice(end + 1).split("\n").filter((f) => want.has(f));
+      const files = record.slice(end + 1).split("\n").filter((f) => want.has(f)).map((f) => want.get(f));
       if (!files.length) return;
       const entry = { commit, at: Number(ct) * 1000, subject: body.split("\n")[0].trim(), by: whoMade({ author, email, body }), files };
-      for (const f of files) { found.set(f, entry); want.delete(f); }
+      for (const f of files) { found.set(f, entry); want.delete(named(f)); }
     };
     git.stdout.setEncoding("utf8");
     git.stdout.on("data", (chunk) => {
@@ -371,13 +374,14 @@ export function lastCommits(dir, paths, deadline) {
 
 // Files with changes not committed, relative to dir. Porcelain paths are
 // the repository root's, so the app's prefix in the repository goes
-async function uncommittedFiles(dir, repoPrefix, timeout) {
-  const { stdout } = await exec("git", [...GIT, "-C", dir, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames", "--", "."], { timeout, maxBuffer: 32 * 1024 * 1024 });
+// folders: those of the packages it takes in, from there
+async function uncommittedFiles(dir, repoPrefix, timeout, folders = []) {
+  const { stdout } = await exec("git", [...GIT, "-C", dir, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames", "--", ".", ...folders], { timeout, maxBuffer: 32 * 1024 * 1024 });
   const files = new Set();
   for (const entry of stdout.split("\0")) {
     if (entry.length < 4 || entry[0] === "D" || entry[1] === "D") continue;
     const path = entry.slice(3);
-    if (path.startsWith(repoPrefix)) files.add(path.slice(repoPrefix.length));
+    if (path.startsWith(repoPrefix) || folders.length) files.add(inApp(repoPrefix, path));
   }
   return files;
 }
@@ -413,13 +417,13 @@ export async function readChanges(scan, { timeoutMs = TIMEOUT_MS } = {}) {
     const sharedOf = await sharedFiles(ctx, owned, parts);
     const all = [...new Set([...owned.values(), ...parts.map((p) => p.files), ...sharedOf.values()].flat())].sort();
     if (!all.length) return { pages, behind, shared };
-    const dirty = await uncommittedFiles(dir, repoPrefix.trim(), Math.max(1, deadline - Date.now()));
+    const dirty = await uncommittedFiles(dir, repoPrefix.trim(), Math.max(1, deadline - Date.now()), (ctx.packages ?? []).map((folder) => inApp(scan.app, folder)));
     const fileTimes = new Map();
     await Promise.all(all.filter((f) => dirty.has(f)).map(async (f) => {
       const s = await stat(join(dir, f)).catch(() => null);
       if (s) fileTimes.set(f, s.mtimeMs);
     }));
-    const commits = await lastCommits(dir, all.filter((f) => !fileTimes.has(f)), deadline);
+    const commits = await lastCommits(dir, all.filter((f) => !fileTimes.has(f)), deadline, repoPrefix.trim());
     if (commits.cut) failed = true;
     // The newest change among some files, in a lastChange's shape
     const newest = (files) => {
@@ -434,7 +438,7 @@ export async function readChanges(scan, { timeoutMs = TIMEOUT_MS } = {}) {
       // work not committed yet
       const touched = commit ? files.filter((f) => !fileTimes.has(f) && commits.get(f) === commit).length : files.filter((f) => fileTimes.has(f)).length;
       return {
-        at: new Date(best.at).toISOString(), file: prefix + best.file, files: touched,
+        at: new Date(best.at).toISOString(), file: inRepo(scan.app, best.file), files: touched,
         ...(commit ? { commit: commit.commit, subject: commit.subject, by: commit.by, ...(commitUrl(remote, commit.commit) ? { url: commitUrl(remote, commit.commit) } : {}) } : { uncommitted: true }),
       };
     };

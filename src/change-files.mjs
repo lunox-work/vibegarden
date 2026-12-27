@@ -91,9 +91,11 @@ export function createVersionFiles(repo, app = "") {
   async function print(version, name, { paths, styles, all }, setup) {
     const key = `${version.key} ${name} ${setup}`;
     if (!prints.has(key)) {
-      const files = await treeOf(version), said = [];
+      // A page that takes in a package of the repository: in doubt that
+      // package has to be the same too, so all of it is asked
+      const files = await treeOf(version), said = [], wide = all && paths.some((file) => !file.startsWith(prefix));
       for (const [file, blob] of files) {
-        if ((atRoot(file) && !ASIDE.test(file)) || (styles && STYLE.test(file)) || (all && file.startsWith(prefix))) said.push([file, blob]);
+        if ((atRoot(file) && !ASIDE.test(file)) || (styles && STYLE.test(file)) || (all && (wide || file.startsWith(prefix)))) said.push([file, blob]);
       }
       prints.set(key, digest([setup, said.sort(([a], [b]) => (a < b ? -1 : 1)), paths.map((file) => files.get(file) ?? null)]));
     }

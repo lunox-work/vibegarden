@@ -150,7 +150,9 @@ const read = (file) => readFile(file).catch(() => null);
 // where they are in every range it asks for (nearPackages, packages.near).
 // Gives whether any came from its package.json and not from its lockfile to
 // the letter, or are another's in its ranges (loose): the page says so of
-// what it shows; and, by folder, where those another's came from (nearAt)
+// what it shows; and, by folder, where those another's came from (nearAt).
+// own: { lift, settle }, the links to the app's own packages (placeAll), for
+// a copy that is switched to another version
 async function linkDependencies({ repo, copy, app, packages, held, signal, quiet, prepared, mayNear = false }) {
   let loose = false;
   const nearAt = new Map(), placed = [];
@@ -170,9 +172,9 @@ async function linkDependencies({ repo, copy, app, packages, held, signal, quiet
     const modules = await realpath(from).catch(() => null);
     if (modules) placed.push([join(copy, folder, "node_modules"), modules]);
   }
-  await placeAll(placed);
+  const own = await placeAll(placed, { repo, copy });
   for (const [target, modules] of placed) await prepared?.lay(dirname(target), modules);
-  return { loose, nearAt };
+  return { loose, nearAt, own };
 }
 
 // What a dev server prepares at its first start, kept for the next version in
@@ -644,7 +646,7 @@ export async function buildAhead(base, signal, { most = 3000, ms = 30_000, at = 
   until.removeEventListener("abort", end);
   return !until.aborted;
 }
-export function createWarmCopies({ repo, app = null, out, packages = null, appAt = async () => null, lanes = 2, idleMs = WARM_IDLE_MS, quiet = false, openMs = 45000, firstMs = 120000, seenMs = SEEN_MS, askMs = 30_000 }) {
+export function createWarmCopies({ repo, app = null, out, taken = () => false, packages = null, appAt = async () => null, lanes = 2, idleMs = WARM_IDLE_MS, quiet = false, openMs = 45000, firstMs = 120000, seenMs = SEEN_MS, askMs = 30_000 }) {
   const all = [];
   // unasked: a Next app that doesn't answer the garden's two files (a base
   // path, a middleware that sends them away) has no warm copy
@@ -841,7 +843,7 @@ export function createWarmCopies({ repo, app = null, out, packages = null, appAt
     lane.dir = join(lane.copy, app ?? "");
     if (await realpath(lane.dir).catch(() => null) !== lane.dir) throw NOT_WARM;
     row.phase(packages ? "its packages" : "linking the packages");
-    ({ loose: lane.loose, nearAt: lane.nearAt } = await linkDependencies({ repo, copy: lane.copy, app, packages, held: lane.held, signal, quiet, prepared: null, mayNear: !!version.near }));
+    ({ loose: lane.loose, nearAt: lane.nearAt, own: lane.own } = await linkDependencies({ repo, copy: lane.copy, app, packages, held: lane.held, signal, quiet, prepared: null, mayNear: !!version.near }));
     await linkEnv(repo, lane.copy, app);
     [lane.rev, lane.files] = [version.rev, version.files ?? {}];
     await start(lane, signal, row, first);
@@ -909,16 +911,20 @@ export function createWarmCopies({ repo, app = null, out, packages = null, appAt
     const restart = await restarts(lane, changed, lane.rev, version.rev, { ...lane.files, ...files });
     // Its source files, at the paths the dev server serves them from
     const paths = restart || next ? [] : changed.filter((path) => path.startsWith(prefix) && (SERVED.test(path) || IMPORTED.test(path)) && !path.slice(prefix.length).startsWith("public/")).map((path) => `/${path.slice(prefix.length)}`);
+    // And those of the packages it takes in, by their place on the disk
+    if (!restart && !next && prefix) paths.push(...changed.filter((path) => !path.startsWith(prefix) && (SERVED.test(path) || IMPORTED.test(path)) && taken(path)).map((path) => `/@fs${encodeURI(join(lane.copy, path).split(sep).join("/")).replace(/^(?!\/)/, "/")}`));
     const was = await served(lane, paths);
     // Tailwind's plugin keeps asking for an icon the version no longer has,
     // and no style is built until the server starts again
     const unmade = !restart && !next && !!(await git(repo, "diff", "--name-only", "--no-renames", "--diff-filter=D", lane.rev, version.rev, "--", "*.svg")).stdout;
+    await lane.own?.lift();
     if (await isWorktree(lane.copy)) {
       await git(lane.copy, "checkout", "--force", "--quiet", "--detach", version.rev);
       // What an earlier version's saved files left behind; the links stay
       await git(lane.copy, "clean", "-fdq", ...(next ? ["-e", SEEN_FILE, "-e", ".next"] : []), "-e", "node_modules", "-e", ".env*", "-e", "*.db", "-e", "*.db3", "-e", "*.sqlite", "-e", "*.sqlite3", "-e", "*-wal", "-e", "*-shm").catch(() => {});
     } else await rewrite(lane.copy, version.rev, changed);
     await overlay(lane.copy, files, join(out, "changes"));
+    await lane.own?.settle();
     [lane.rev, lane.files] = [version.rev, files];
     if (lane.doubted) { await again(); return; }
     if (restart || unmade) { await again(); return; }

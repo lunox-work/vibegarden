@@ -5,6 +5,7 @@ import { mkdtemp, mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import ts from "typescript";
+import { inApp } from "./app-paths.mjs";
 import { archiveBlob } from "./archive.mjs";
 import { createRules } from "./change-code.mjs";
 import { sameShape } from "./change-formatting.mjs";
@@ -39,7 +40,7 @@ const ROUTES_IN = /\b(?:Routes?|createBrowserRouter|createRoute|RouterProvider)\
 // until: the moment past which what a rule was and is goes unsaid, so that on a
 // busy machine the rest is still said
 export async function meaningOf({ repo, app = null, head, files, dirty = {}, until = Infinity }) {
-  const prefix = app ? `${app}/` : "", rel = (path) => path.slice(prefix.length);
+  const rel = (path) => inApp(app, path);
   const paths = files.map((f) => rel(f.path));
   const scan = await scanRepository(repo, { app }), light = await rulesBut(scan);
   if (!light) return null;

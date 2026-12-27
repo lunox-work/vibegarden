@@ -50,6 +50,8 @@ import { logicKey } from "./logic-store.mjs";
 import { loadSettings } from "./settings.mjs";
 import { defaultOut, suitePaths } from "./suite-paths.mjs";
 import { keptBrowser, launchBrowser } from "./browser.mjs";
+import { inRepo } from "./app-paths.mjs";
+import { isTaken } from "./routes/packages.mjs";
 import { unheard } from "./source-files.mjs";
 import { pageFiles, readChanges, readFirstCommitDate, redirectFree, sharedFiles } from "./last-change.mjs";
 import { addressesInCode } from "./code-addresses.mjs";
@@ -203,7 +205,10 @@ export const timelineRows = (tl) => ({ run: tl.run, steps: Object.fromEntries(tl
 export const pictureLimitOf = (value) => (/^[1-9]\d{0,3}$/.test(String(value ?? "")) ? Number(value) : null);
 
 export function createGarden({
-  repo, app = null, out = defaultOut(repo, app), name = basename(repo), configRoles = [], readdir, onStage = () => {}, throttleMs = SNAPSHOT_MS,
+  repo, app = null, out = defaultOut(repo, app), name = basename(repo),
+  // The folder its sign-ins are saved for, where that isn't the repository
+  // (a run started in an app's own folder)
+  signinsOf = repo, configRoles = [], readdir, onStage = () => {}, throttleMs = SNAPSHOT_MS,
   appUrl = null, pictures: takeOwnPictures = process.env.VIBEGARDEN_PICTURES !== "0", sketches = process.env.VIBEGARDEN_SKETCH !== "0", takePictures = takePicturesInBrowser, pictureDelayMs = PICTURE_DELAY_MS, pictureRetryMs = PICTURE_RETRY_MS,
   sessionsPollMs = SESSIONS_POLL_MS, timings = false,
   // Whether old versions are read and pictured before anyone asks for one (versionAhead)
@@ -238,6 +243,7 @@ export function createGarden({
   tryDevSignin: tryDev = tryDevSignin,
 } = {}) {
   repo = resolve(repo);
+  signinsOf = resolve(signinsOf);
   lastWay ??= out ? lastWays(join(out, LAST_WAYS)) : NO_LAST_WAYS;
   // Read now for demoWaysFor, which can't wait
   lastWay.first("").catch(() => {});
@@ -303,7 +309,7 @@ export function createGarden({
   // Whose each saved sign-in is, as a print, or null where it doesn't say
   // (accountIn). Kept with each picture taken with it (whose)
   let accounts = new Map();
-  const readAccounts = async (saved) => new Map(await Promise.all(saved.map(async (s) => [s.name, accountIn(await savedState(repo, s.name).catch(() => null))])));
+  const readAccounts = async (saved) => new Map(await Promise.all(saved.map(async (s) => [s.name, accountIn(await savedState(signinsOf, s.name).catch(() => null))])));
   // How many times another person's took its place, on the graph as role.turn:
   // the comparisons made as the last one are made again
   const turns = new Map();
@@ -314,22 +320,22 @@ export function createGarden({
   let copyOut = new Map(), dueTimer = null;
   const dueNow = () => new Set([...copyOut].filter(([, at]) => at !== null && at <= Date.now()).map(([who]) => who));
   async function readCopies(saved) {
-    copyOut = new Map(await Promise.all(saved.filter((s) => s.borrowed).map(async (s) => [s.name, ranOutAt(copyEnds(await savedState(repo, s.name).catch(() => null) ?? {}))])));
+    copyOut = new Map(await Promise.all(saved.filter((s) => s.borrowed).map(async (s) => [s.name, ranOutAt(copyEnds(await savedState(signinsOf, s.name).catch(() => null) ?? {}))])));
     // The state turns as the next one falls due, with nothing else to tell it
     clearTimeout(dueTimer);
     const next = Math.min(...[...copyOut.values()].filter((at) => at !== null && at > Date.now()));
     if (Number.isFinite(next)) { dueTimer = setTimeout(() => { if (closed || !graph) return; build(); publish(); }, next - Date.now() + 50); dueTimer.unref?.(); }
   }
   async function readJourneys() {
-    const saved = await savedRoles(repo).catch(() => []);
+    const saved = await savedRoles(signinsOf).catch(() => []);
     sessionStamps = await stampsOf(saved);
     accounts = await readAccounts(saved);
     await readCopies(saved);
     signedInAs = new Set(saved.map((s) => s.name));
     borrowedAs = borrowedOf(saved);
     devAs = devOf(saved);
-    borrowingOff = await borrowOff(repo).catch(() => false);
-    browserSaid = await browserIs(repo).catch(() => null);
+    borrowingOff = await borrowOff(signinsOf).catch(() => false);
+    browserSaid = await browserIs(signinsOf).catch(() => null);
     await readDemos();
     journeys = [...configRoles, ...saved.filter((s) => !configRoles.some((c) => c.name === s.name)).map(({ name }) => ({ name }))];
   }
@@ -1141,7 +1147,7 @@ export function createGarden({
     const owned = await pageFiles(ctx, scan.routes, prefix);
     const shared = await sharedFiles(ctx, owned, []);
     const all = [], at = new Map(), pages = {};
-    const id = (file) => { let i = at.get(file); if (i === undefined) { i = all.length; at.set(file, i); all.push(prefix + file); } return i; };
+    const id = (file) => { let i = at.get(file); if (i === undefined) { i = all.length; at.set(file, i); all.push(inRepo(scan.app, file)); } return i; };
     for (const route of scan.routes) {
       const set = new Set([...(owned.reach?.get(route.path)?.seen ?? []), ...(owned.get(route.path) ?? []), ...(shared.get(route.path) ?? [])]);
       pages[route.path] = [...set].map(id);
@@ -1157,8 +1163,8 @@ export function createGarden({
       const read = (async () => {
         const kept = await readKept(commit, "tree.json");
         if (kept?.found && "files" in kept) return kept.found;
-        const [found, files] = await withChangeTree({ repo, app, out, version: { rev: commit }, signal }, async (dir) => {
-          const scan = await scanRepository(dir, { readdir });
+        const [found, files] = await withChangeTree({ repo, app, out, version: { rev: commit }, signal }, async (dir, copy) => {
+          const scan = await scanRepository(copy, { app, readdir });
           return [scan, await pageFileMap(scan).catch(() => null)];
         });
         await keep(commit, "tree.json", { found, files }).catch(() => {});
@@ -1180,7 +1186,7 @@ export function createGarden({
     const names = await run("git", ["-C", repo, "diff", "--name-only", "--no-renames", "--relative", other, commit], { maxBuffer: 64 * 1024 * 1024 }).then(({ stdout }) => stdout.split("\n").filter(Boolean), () => null);
     if (!names) return undefined;
     const known = new Set([...a.files.all, ...b.files.all]), hit = new Set(names);
-    if (names.some((f) => !known.has(f) && !NOT_LOOKS.test(f))) return null;
+    if (names.some((f) => !known.has(f) && !NOT_LOOKS.test(f) && isTaken(scan, f))) return null;
     const changed = new Set();
     for (const map of [a.files, b.files]) for (const [path, at] of Object.entries(map.pages)) if (!at.length || at.some((i) => hit.has(map.all[i]))) changed.add(path);
     return changed;
@@ -1301,7 +1307,7 @@ export function createGarden({
   // What the folder holds, by name and time, is all that is compared
   let sessionsTimer = null, sessionsSeen = null, sessionsLooking = false, signingOut = false;
   async function sessionsPrint() {
-    const dir = sessionsDir(repo);
+    const dir = sessionsDir(signinsOf);
     // A sign-in being written or checked (.tmp, .check) isn't one yet
     const names = (await listDir(dir).catch(() => [])).filter((n) => !/\.(?:tmp|check)$/.test(n)).sort();
     const times = await Promise.all(names.map((n) => stat(join(dir, n)).then((s) => s.mtimeMs, () => 0)));
@@ -1316,8 +1322,8 @@ export function createGarden({
       const first = sessionsSeen === null;
       sessionsSeen = print;
       if (first || !graph) return;
-      const saved = await savedRoles(repo).catch(() => []);
-      const named = !sameSet(new Set(saved.map((s) => s.name)), signedInAs) || !sameSet(borrowedOf(saved), borrowedAs) || (await borrowOff(repo).catch(() => false)) !== borrowingOff || (await browserIs(repo).catch(() => null)) !== browserSaid || !sameSet(new Set(await demoRoles(repo).catch(() => [])), demosOn);
+      const saved = await savedRoles(signinsOf).catch(() => []);
+      const named = !sameSet(new Set(saved.map((s) => s.name)), signedInAs) || !sameSet(borrowedOf(saved), borrowedAs) || (await borrowOff(signinsOf).catch(() => false)) !== borrowingOff || (await browserIs(signinsOf).catch(() => null)) !== browserSaid || !sameSet(new Set(await demoRoles(signinsOf).catch(() => [])), demosOn);
       // The same names, written again: it matters while a sign-in is wanted
       const wanted = graph.roles.some((r) => r.signin === "out" || r.ranOut) || everyView(graph).some((p) => p.broken?.why === "signin");
       // Another person's, under the same name (vibegarden signin --window)
@@ -1449,7 +1455,7 @@ export function createGarden({
       // terminal) is on the tree before its lane begins
       let savedNow = [];
       const readSaved = async () => {
-        savedNow = await savedRoles(repo);
+        savedNow = await savedRoles(signinsOf);
         if (gone()) return;
         if (savedNow.length !== signedInAs.size || savedNow.some((r) => !signedInAs.has(r.name)) || !sameSet(borrowedOf(savedNow), borrowedAs) || !sameSet(devOf(savedNow), devAs)) { signedInAs = new Set(savedNow.map((r) => r.name)); borrowedAs = borrowedOf(savedNow); devAs = devOf(savedNow); build(); publish(); }
       };
@@ -1465,14 +1471,14 @@ export function createGarden({
         doubted.delete(who);
         if (verdict !== false) { build(); publish(); return true; }
         await writing;
-        await dropBorrowed(repo, who);
+        await dropBorrowed(signinsOf, who);
         const lost = [...pictures].filter(([, p]) => p.role === who && !isSketch(p));
         await forgetPictures(lost);
         signinLog.say(who, "browser", "no", "forgotten", "it never held a sign-in");
         log(`this browser's sign-in for ${who}: forgotten, it never held a sign-in`, "warn");
         if (sessionsTimer) sessionsSeen = await sessionsPrint().catch(() => sessionsSeen);
         await readJourneys();
-        savedNow = await savedRoles(repo).catch(() => savedNow);
+        savedNow = await savedRoles(signinsOf).catch(() => savedNow);
         build();
         publish();
         return false;
@@ -1492,22 +1498,22 @@ export function createGarden({
         const changed = async () => {
           if (sessionsTimer) sessionsSeen = await sessionsPrint().catch(() => sessionsSeen);
           await readJourneys();
-          savedNow = await savedRoles(repo).catch(() => savedNow);
+          savedNow = await savedRoles(signinsOf).catch(() => savedNow);
           build();
           publish();
           return true;
         };
         if (saved?.dev) {
-          const was = await devMade(repo, who);
+          const was = await devMade(signinsOf, who);
           const ranOut = role.signin === "out" && !devRetried.has(`${who} ${print}`);
           if (how && was === print && !ranOut) return false;
           if (ranOut) devRetried.add(`${who} ${print}`);
-          await dropDev(repo, who);
+          await dropDev(signinsOf, who);
           log(`dev sign-in for ${who}: let go, ${!how ? "its setting is gone" : ranOut ? "it no longer gets in" : "its setting changed"}`);
           if (!how) { signinLog.say(who, "dev", "no", "forgotten", "its setting is gone"); return changed(); }
           await changed();
         } else if (saved || !how) return false;
-        if (await devRefused(repo, who) === print) return false;
+        if (await devRefused(signinsOf, who) === print) return false;
         const aim = aimOf(who), tried = [];
         const said = how.open ? `opening ${new URL(how.open, "http://localhost").pathname}` : `setting the cookie ${how.cookie}`;
         const attempt = signinLog.begin(who, "dev", said, tried);
@@ -1521,11 +1527,11 @@ export function createGarden({
         if (!got.opened || other) {
           attempt.done("no", other ? `is a ${roleUser(other)}'s` : "didn't get in", other ? "the app says so: set the one for this user" : got.why ?? null);
           log(`dev sign-in for ${who}: ${other ? `the app says it is ${got.is}'s` : `didn't get in (${got.why})`}`, "warn");
-          await refuseDev(repo, who, print);
+          await refuseDev(signinsOf, who, print);
           if (sessionsTimer) sessionsSeen = await sessionsPrint().catch(() => sessionsSeen);
           return false;
         }
-        await saveDev(repo, who, await withAccount(got.state, baseUrl), print);
+        await saveDev(signinsOf, who, await withAccount(got.state, baseUrl), print);
         attempt.done("in", "got in", [tried.length ? `opened ${tried.at(-1).path}` : null, got.is === who ? "the app says it is theirs" : null].filter(Boolean).join("; ") || null);
         log(`dev sign-in for ${who}: got in`);
         return changed();
@@ -1934,7 +1940,7 @@ export function createGarden({
         // One the copy didn't let in either is no longer asked for
         if (!gone()) {
           build();
-          for (const r of graph.roles) if (demosOn.has(r.name) && r.demo?.state === "stuck") await setDemo(repo, r.name, false);
+          for (const r of graph.roles) if (demosOn.has(r.name) && r.demo?.state === "stuck") await setDemo(signinsOf, r.name, false);
           await readDemos();
           build();
           publish();
@@ -2289,7 +2295,7 @@ export function createGarden({
   // A journey shown with its demo login, or no longer: what it opened is
   // kept already, so the tree changes at once. Only one that works is
   // turned on. Returns whether it was done
-  async function readDemos() { demosOn = new Set(await demoRoles(repo).catch(() => [])); demosMore = new Set(await demoRoles(repo, { more: true }).catch(() => [])); demosStopped = new Set(await demoStopped(repo).catch(() => [])); }
+  async function readDemos() { demosOn = new Set(await demoRoles(signinsOf).catch(() => [])); demosMore = new Set(await demoRoles(signinsOf, { more: true }).catch(() => [])); demosStopped = new Set(await demoStopped(signinsOf).catch(() => [])); }
   // more: the pages it didn't open here too, in a private copy of the app
   async function useDemo(who, on, { more = false } = {}) {
     if (closed || !graph) return false;
@@ -2297,8 +2303,8 @@ export function createGarden({
     if (!role || (on && !["ready", "copy"].includes(role.demo?.state)) || (more && !role.demo?.more)) return false;
     if (!on) copying?.abort();
     // Stopped by the person: kept off, though it works
-    if (!on) await stopDemo(repo, who);
-    else await setDemo(repo, who, on, { more: more || demosMore.has(who) || (!role.demo?.copy && [...pictures.values()].some((p) => isSketch(p) && p.role === who && p.copy && p.screenshot)) });
+    if (!on) await stopDemo(signinsOf, who);
+    else await setDemo(signinsOf, who, on, { more: more || demosMore.has(who) || (!role.demo?.copy && [...pictures.values()].some((p) => isSketch(p) && p.role === who && p.copy && p.screenshot)) });
     if (sessionsTimer) sessionsSeen = await sessionsPrint().catch(() => sessionsSeen);
     await readDemos();
     log(`demo login for ${who}: ${on ? (more ? "on, and a copy of the app for the rest" : "on") : "off"}`);

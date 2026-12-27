@@ -14,6 +14,7 @@
 import ts from "typescript";
 import { DEMO_ID, DEMO_NAME, FUNCTION, demoFlag, demoPerson, demoSession, demoUser, demoValue, demoWho } from "./demo/account.mjs";
 import { readShapes, snake, typeOf } from "./demo/shapes.mjs";
+import { isOutside } from "./app-paths.mjs";
 import { resolveImport } from "./routes/imports.mjs";
 
 const HOOKS = ["useAuth", "useSession", "useUser", "useCurrentUser", "useAuthContext", "useAuthStore", "useUserContext", "useUserStore", "useAuthUser", "useAuthState"];
@@ -264,7 +265,7 @@ export async function readStandIn(ctx, sources, shapes = null) {
       for (const st of source.statements) {
         if (!ts.isImportDeclaration(st) || !st.importClause?.namedBindings || !ts.isNamedImports(st.importClause.namedBindings)) continue;
         const el = st.importClause.namedBindings.elements.find((e) => e.name.text === name);
-        const at = el && resolveImport(file, st.moduleSpecifier.text, (f) => (ctx.has ? ctx.has(f) : sources.includes(f)), ctx.aliases ?? []);
+        const at = el && resolveImport(file, st.moduleSpecifier.text, (f) => (ctx.has ? !isOutside(f) && ctx.has(f) : sources.includes(f)), ctx.aliases ?? []);
         if (at) return { file: (from = at), source: await ctx.parse(at), name: (el.propertyName ?? el.name).text };
       }
       return null;

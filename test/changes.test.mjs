@@ -264,7 +264,7 @@ export default function App() { return <Routes><Route element={<Shell />}><Route
 // What git itself says a merge brought in
 const gitFolded = async (git, sha) => (await git(["rev-list", "--reverse", `${sha}^1..${sha}`])).stdout.split("\n").filter(Boolean);
 
-test("read from a monorepo's root, a change to the web app names its pages, and one to another package none", async (t) => {
+test("read from a monorepo's root, a change to the web app names its pages, and one to an app it takes nothing from isn't its own", async (t) => {
   const { app, dir, write, commit } = await setup(t);
   await write("package.json", JSON.stringify({ name: "shop", private: true, workspaces: ["apps/*"] }));
   await write("apps/api/package.json", JSON.stringify({ name: "api" }));
@@ -281,8 +281,8 @@ test("read from a monorepo's root, a change to the web app names its pages, and 
   const scan = await scanRepository(app);
   assert.equal(scan.app, "apps/web");
   const { changes } = await buildChanges({ app, scan, dir });
-  assert.deepEqual(changes.map((c) => [c.label, c.pages]), [["Change the API", []], ["Say more about us", ["/about"]], ["Start", ["/", "/about"]]]);
-  assert.deepEqual(changes[1].files.map((f) => f.path), ["apps/web/src/pages/About.tsx"], "its files are named as git names them");
+  assert.deepEqual(changes.map((c) => [c.label, c.pages]), [["Say more about us", ["/about"]], ["Start", ["/", "/about"]]]);
+  assert.deepEqual(changes[0].files.map((f) => f.path), ["apps/web/src/pages/About.tsx"], "its files are named as git names them");
 });
 
 test("nested merges: each merge's commits are the ones git lists, in git's order", async (t) => {
