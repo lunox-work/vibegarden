@@ -18,6 +18,7 @@ import { commitUrl, frameFiles, importsReader, layoutsIn, originOf, pageFiles, w
 import { backendParts, pageParts } from "./behind.mjs";
 import { archiveBlob, readArchive, readBlob, readBlobBytes, stableJson } from "./archive.mjs";
 import { resolveImport } from "./routes/imports.mjs";
+import { editsShown } from "./change-asked.mjs";
 import { isNote } from "./change-notes.mjs";
 import { byText, listed, writeWhole } from "./util.mjs";
 import { readWorking } from "./working-tree.mjs";
@@ -615,6 +616,8 @@ export async function buildChanges({ app, scan, dir, limit = MAX_STEPS }) {
       // Every prompt so far is one typed to Claude Code (src/transcripts.mjs)
       text: t.prompt.text, agent: "claude-code",
       added: sum(files, "added"), removed: sum(files, "removed"), files,
+      // Edits pinned on pages, sent with it (src/change-asked.mjs)
+      ...(t.prompt.pinned ? { pinned: t.prompt.pinned } : {}),
     };
     if (!files.length) return entry;
     return {
@@ -700,6 +703,7 @@ export const PROMPT_SHOWN = 1200;
 export function changesForGraph(history) {
   return (history?.changes ?? []).map(({ recipe, notes, ...c }) => ({
     ...c,
+    ...(c.pinned ? { pinned: editsShown(c.pinned) } : {}),
     ...(c.text?.length > PROMPT_SHOWN ? { text: `${c.text.slice(0, PROMPT_SHOWN).trimEnd()}…` } : {}),
   }));
 }

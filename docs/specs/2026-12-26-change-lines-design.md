@@ -1,6 +1,6 @@
 # Change lines: one line for what changed and for what was asked
 
-Status: 27 December 2026: step 1 is built (`src/change-round.mjs`). It is right and seldom speaks ([how it did](#how-it-did)). Step 2 is not built. It rests on [change notes](2026-12-26-change-notes-design.md), which are in `main` and were [judged on real apps](../runs/2026-12-27-change-notes-on-real-apps.md).
+Status: 27 December 2026: step 1 is built (`src/change-round.mjs`). It is right and seldom speaks ([how it did](#how-it-did)). Step 2A is built too (`src/change-asked.mjs`, [as built](#a-as-built)). Step 2B is not. It rests on [change notes](2026-12-26-change-notes-design.md), which are in `main` and were [judged on real apps](../runs/2026-12-27-change-notes-on-real-apps.md).
 
 ## Why
 
@@ -112,6 +112,15 @@ On the last set of new apps 62% of the logic lines were right, 15% were wrong, a
 
 **A. From the garden, with no agent.** An edit pinned with **Edit page** already has its page, its part and the person's own words (“Pricing, Title: make it 28 px”), and Changes has them with the change they led to. What was found on that part of that page can stand under them. The words aren't read for a value: they are shown as typed, beside what the browser saw. This needs each pin kept with its prompt; today only their text is, for a week. It works for what was sent from the garden to Claude Code.
 
+#### A, as built
+
+- Each edit is kept with its prompt: its page, its part and its words (`pinned`, in the inbox's record as it is sent, then in the archived prompt for good). The agent is told nothing more than before.
+- On each version the part is found by its words, and by its place only where that was measured at the width versions are opened at. Two that could be it are none, and so is one of quite another size. [On real pages](../runs/2026-12-27-pinned-parts-on-real-pages.md) 1 in 200 found was another part.
+- A line stands under the edit whose part it is on or in, never under one it only surrounds, and under one edit alone: the one on the smallest part.
+- Over the page: the words, **Seen on the page** with those lines, then **Also changed** with the rest. Nothing on that part: the words alone. A page that looks the same has no pictures, so its edits stand over the lines of what changed behind it.
+- Left out: a rule from the code under the words. It stands with the page's other logic, and no browser saw it on that part.
+- Not measured yet: edits really sent to an agent, judged by readers.
+
 **B. From the agent, in its change note.** The person types as they do now. The agent puts the request in lines. It writes them in a file git ignores ([Decided](#decided)), beside the note it writes of what it changed. What the two hold, shown as one:
 
 ```json
@@ -189,7 +198,7 @@ These limits are a first proposal. Nothing of this has been measured.
 ## Order of work
 
 1. Step 1. Built.
-2. Step 2, A.
+2. Step 2, A. Built.
 3. The notes, merged and judged on real apps. Done.
 4. Step 2, B. The notes held up, and it is decided where requests are kept ([below](#decided)). It rests on agents writing the notes, and on their pointing at the right code.
 

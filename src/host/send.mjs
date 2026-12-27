@@ -13,6 +13,7 @@
 import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { editsOf } from "../change-asked.mjs";
 import { inboxIn, openInbox } from "../inbox.mjs";
 import { NOTE_LIMIT, cleanNote, notesPrompt, promptContext } from "../notes.mjs";
 import { nodeOf, pageById } from "../pages.mjs";
@@ -70,7 +71,7 @@ export function createSend({ repo, out, garden, streams, push }) {
     if (!words) return no(400, "Type what should change.");
     if (words.length > WORDS_MAX * 2 || notes.length > NOTE_LIMIT) return no(413, "That is too long to send.");
     if (notes.some((note) => !note || !pageById(garden.graph, note.node))) return no(400, "An edit's page isn't in this garden any more. Take it out to send the rest.");
-    const id = await inbox.send({ to: asked.to, words, more: moreOf(notes, typeof asked.page === "string" ? asked.page : null) });
+    const id = await inbox.send({ to: asked.to, words, more: moreOf(notes, typeof asked.page === "string" ? asked.page : null), pinned: editsOf(notes, (id) => pageById(garden.graph, id)?.page) });
     await fresh();
     return id ? { status: 200, body: { ok: true, id } } : no(409, GONE);
   }

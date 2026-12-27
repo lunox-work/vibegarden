@@ -1487,6 +1487,13 @@ button.dev-user-head{cursor:pointer}
 .changed-last{margin:20px 0 4px}
 .changed-list:not([hidden]) + .changed-last{margin-top:28px;padding-top:24px;border-top:1px solid var(--line)}
 .changed-group{grid-column:1/-1;min-width:0}
+.changed-said[hidden]{display:none}
+/* What the person asked for, in their words, over what was seen on its part */
+.asked-words{grid-column:1/-1;margin:0;font-size:14px;line-height:1.45;font-weight:600;overflow-wrap:anywhere;white-space:pre-line}
+.asked-words small{font-size:12px;font-weight:400;color:var(--muted)}
+.changed-asked{row-gap:2px}
+.changed-asked .changed-message{grid-column:1/-1;margin:0}
+.changed-said > .asked-rest{grid-column:1/-1;margin:8px 0 -4px;font-size:13px;font-weight:650}
 .changed-group h3{margin:0 0 2px;font-size:13px;font-weight:650;overflow-wrap:anywhere}
 .changed-group:not(.changed-rules){display:grid;grid-template-columns:subgrid;align-items:start}
 .changed-group:not(.changed-rules) > h3{margin:0;padding:6px 0;line-height:1.4;font-weight:600;color:var(--muted)}

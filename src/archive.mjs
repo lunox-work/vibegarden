@@ -17,6 +17,8 @@ import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { access, mkdir, readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
+import { pinnedFor } from "./change-asked.mjs";
+import { takenIn } from "./inbox.mjs";
 import { claudeHomes, readPrompts } from "./transcripts.mjs";
 import { byText, writeWhole } from "./util.mjs";
 
@@ -93,7 +95,9 @@ export async function archiveBlob(dir, bytes) {
 // app: the app's folder; dir: the archive's folder (<out>/changes). Copies
 // what Claude Code has now for this app into the archive. Returns how many
 // sessions and blobs it wrote. Never throws: a failure copies less
-export async function syncArchive(app, dir, { home = claudeHomes() } = {}) {
+// inbox: where what was sent from the garden is kept (src/inbox.mjs), for the
+// edits pinned on pages, which stay with their prompt after it is cleared
+export async function syncArchive(app, dir, { home = claudeHomes(), inbox = null } = {}) {
   const written = { sessions: 0, blobs: 0 };
   if (process.env.VIBEGARDEN_PROMPTS === "0") return written;
   try {
@@ -141,6 +145,7 @@ export async function syncArchive(app, dir, { home = claudeHomes() } = {}) {
       return out;
     };
 
+    const sent = inbox ? await takenIn(inbox) : [];
     const bySession = new Map();
     for (const p of prompts) (bySession.get(p.session) ?? bySession.set(p.session, []).get(p.session)).push(p);
     for (const [session, list] of [...bySession].sort(([a], [b]) => byText(a, b))) {
@@ -155,9 +160,10 @@ export async function syncArchive(app, dir, { home = claudeHomes() } = {}) {
         const before = kept.get(p.id);
         const snapshot = { ...(before?.snapshot ?? {}), ...(await files(session, p.snapshot)) };
         const deltas = { ...(before?.deltas ?? {}), ...(await files(session, p.deltas)) };
+        const pinned = before?.pinned ?? pinnedFor(p, session, sent);
         kept.set(p.id, {
           id: p.id, at: p.at, branch: p.branch, cwd: p.cwd, text: p.text, images: p.images, shell: p.shell,
-          edits: p.edits.filter(keep), changes, commands: p.commands, snapshot, deltas,
+          edits: p.edits.filter(keep), changes, commands: p.commands, snapshot, deltas, ...(pinned.length ? { pinned } : {}),
         });
       }
       const all = [...kept.values()].sort((a, b) => byText(a.at, b.at) || byText(a.id, b.id));

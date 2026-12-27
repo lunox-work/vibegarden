@@ -2,6 +2,10 @@
 
 What changed in each release of the [`vibegarden`](https://www.npmjs.com/package/vibegarden) package, newest first. Dates are when the version reached npm. A release is a version bump merged to `main` ([how](docs/development.md#release)).
 
+## Unreleased
+
+- **What you asked for, beside what changed.** Pin an edit on a part of a page with **Edit page** and send it to the Claude Code session you have open: the change it led to shows your own words, with what was seen to change on that part under them, and the rest under **Also changed**. Where nothing was seen there, it shows your words alone.
+
 ## 0.6.16 (2026-12-27)
 
 - **Your coding agent writes down what it changes.** `vibegarden init` leaves a short note in `AGENTS.md` (and for Claude Code, Replit and Bolt where they look) that asks for a small file with each change, and **Changes** shows its lines under **From your agent’s note**, beside what the garden finds in the code by itself. A line whose code isn't in the change is left out. In a monorepo the note is in the app's folder, and a line at the repository's top leads to it. It holds for changes made from now on: run `vibegarden init` again in an app that has Vibegarden. `"changes": "deterministic"` in your settings goes by the code alone.

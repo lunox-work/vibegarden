@@ -44,6 +44,7 @@ import { accountIn } from "./no-refresh.mjs";
 import { createRules } from "./change-code.mjs";
 import { isFrame } from "./change-replay.mjs";
 import { drawnBy, formattingOnly } from "./change-formatting.mjs";
+import { editsShown, foundOn } from "./change-asked.mjs";
 import { pinsOf } from "./change-pins.mjs";
 import { drawnFrom, undrawn } from "./change-stops.mjs";
 import { NOT_WARM, clearPrepared, comparisonVersions, createWarmCopies, packagesChanged, setupPrint, sweepCopies, withChangeCopy } from "./change-copy.mjs";
@@ -332,6 +333,8 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
     // The account that opens it: a context's is the user it belongs to
     const who = userOf(graph, role);
     const job = { id: entry.id, title: changeName(entry), path, role, who, address, at: clockOf(entry.at), journeys: (graph?.roles ?? []).map((x) => x.name).sort() };
+    const pinned = (entry.pinned ?? []).filter((edit) => edit.path === path);
+    if (pinned.length) job.pinned = pinned;
     job.kind = between?.get(shapeOf(page))?.kind ?? null;
     job.rules = frame ? [] : ruled.filter((rule) => rule.pages.includes(path));
     if (frame) Object.assign(job, { page, steps: frame.steps, said: frame.said });
@@ -697,8 +700,11 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
       });
       const kind = job.kind ?? steppedKind(job, sides) ?? (boxes?.length ? "changed" : alike && job.rules.length ? "rule" : null);
       const rules = job.rules.length ? await pinnedRules(job.rules, sides) : null;
+      // What the person asked for on this page, each with the lines on its part
+      const lined = boxes?.length && groups?.length ? groups : null, on = job.pinned && opened(sides) === 2 ? foundOn(job.pinned, await Promise.all(sides.map(({ html }) => store.parts(html))), lined) : null;
+      const asked = on && editsShown(job.pinned).map((edit, i) => ({ ...edit, found: on[i] }));
       if (!gone?.()) { note(job, sides); say(); }
-      return { viewport, before, after, boxes, ...(boxes?.length && groups?.length ? { groups } : {}), ...(rules ? { rules } : {}), ...(kind ? { kind } : {}), ...(alike ? { alike } : {}) };
+      return { viewport, before, after, boxes, ...(lined ? { groups } : {}), ...(asked ? { asked } : {}), ...(rules ? { rules } : {}), ...(kind ? { kind } : {}), ...(alike ? { alike } : {}) };
     }
   }
 

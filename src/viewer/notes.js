@@ -222,7 +222,7 @@ function addNote(view, index) {
   if (same) { openNote(same.id); return; }
   if (notes.length >= NOTE_LIMIT) { flashStrip(`One send takes up to ${NOTE_LIMIT} edits.`); return; }
   const id = Math.max(0, ...notes.map((n) => n.id)) + 1;
-  notes.push({ id, node: view.node.id, ...(view.node.role ? { role: view.node.role } : {}), size: screenSize, part, index, text: "", shot: view.shot, ...(view.live ? { live: new Date().toISOString() } : {}), label: view.node.label, path: view.node.path });
+  notes.push({ id, node: view.node.id, ...(view.node.role ? { role: view.node.role } : {}), size: screenSize, part, index, width: Math.round(view.map.viewport[0]), ...(part.name && view.map.items.filter((p) => p.name === part.name).length > 1 ? { several: true } : {}), text: "", shot: view.shot, ...(view.live ? { live: new Date().toISOString() } : {}), label: view.node.label, path: view.node.path });
   noteOpen = id;
   saveNotes();
   drawParts(view);

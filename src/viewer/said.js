@@ -115,7 +115,18 @@ function drawSaid(groups, windows, lined = false) {
 const higher = (a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top;
 // What the host calls the page itself
 const PAGE_NAME = "Page";
-function saidPanel(groups, frame) {
+// What the person asked for on a page, in their own words, over what was seen on
+// that part (src/change-asked.mjs). say: a line in place of what was found
+const ASKED_WORDS = { seen: "Seen on the page", rest: "Also changed", same: "This page looks the same.", behind: "This page looks the same. What changed behind it is below." };
+function askedItem({ text, part }, say = null) {
+  const box = el("section", "changed-group changed-asked"), words = el("p", "asked-words", text);
+  words.append(" ", el("small", null, part));
+  box.append(words);
+  if (say) box.append(el("p", "changed-message", say));
+  return box;
+}
+// asked: the edits pinned on this page, each with its lines (found: [group, line])
+function saidPanel(groups, frame, asked = []) {
   const panel = el("div", "changed-said");
   const marksOf = (key) => frame.querySelectorAll(`.changed-mark[data-said="${key}"]`);
   const placesOf = (key) => frame.querySelectorAll(`.changed-marks [data-said="${key}"]`);
@@ -158,14 +169,28 @@ function saidPanel(groups, frame) {
     button.onclick = () => add(button);
     return button;
   };
+  // What was asked for first, with all that was seen on its part. Nothing seen
+  // there is not said: the garden may have missed it
+  const under = new Set(asked.flatMap(({ found }) => found.map((at) => at.join("."))));
+  for (const edit of asked) {
+    const box = askedItem(edit);
+    if (edit.found.length) {
+      const list = el("ul");
+      list.append(...edit.found.map(([g, l]) => lineButton(groups[g].lines[l], `${g}.${l}`)));
+      box.append(el("h3", null, ASKED_WORDS.seen), list);
+    }
+    panel.append(box);
+  }
   // The two pages come first: a few lines over them, in the host's order,
   // and the rest when asked for. Never "1 more" where it would have fitted
-  const total = groups.reduce((n, group) => n + group.lines.length, 0);
+  const total = groups.reduce((n, group) => n + group.lines.length, 0) - under.size;
+  if (asked.length && total > 0) panel.append(el("h3", "asked-rest", ASKED_WORDS.rest));
   let room = total > SAID_FIRST + 1 ? SAID_FIRST : total;
   const later = [];
   for (const [g, group] of groups.entries()) {
     const box = el("section", "changed-group"), list = el("ul");
-    const items = group.lines.map((line, l) => lineButton(line, `${g}.${l}`)), now = Math.min(items.length, room);
+    const items = group.lines.flatMap((line, l) => (under.has(`${g}.${l}`) ? [] : [lineButton(line, `${g}.${l}`)])), now = Math.min(items.length, room);
+    if (!items.length) continue;
     room -= now;
     box.append(el("h3", null, group.name), list);
     list.append(...items.slice(0, now));
