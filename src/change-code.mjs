@@ -18,8 +18,9 @@ import { addressOf, backendParts, everyPart, partsCalled } from "./behind.mjs";
 import { backendLines, calledOtherwise, codeAt, ENV, envNames, functionOf, guardFile, matched, mayBeBehind, named, procedureIn, setsUpSignIn, sureOf, toldBy, unplaced, wordsOf } from "./change-backend.mjs";
 import { clicksReader, newEnds, sameSites } from "./change-clicks.mjs";
 import { controlsInMarkup, sameControl } from "./change-controls.mjs";
-import { factsIn, factsSaid, stillWritten, writtenIn } from "./change-facts.mjs";
+import { factsIn, factsSaid, ledBy, stillWritten, writtenIn } from "./change-facts.mjs";
 import { createNotes, withNotes } from "./change-notes.mjs";
+import { doneFor } from "./change-round.mjs";
 import { constantsChanged, rulesReader } from "./change-rules.mjs";
 import { hidden, hiddenCode } from "./change-secrets.mjs";
 import { isMigration, sqlLines } from "./change-sql.mjs";
@@ -39,8 +40,9 @@ const MAX_FILES = 400, MAX_USERS = 60;
 // is on the page; 3: what its migrations do; 4: the code behind the pages, and which part
 // of a file a rule is in; 5: what that code means, and no key shown; 6: limits
 // and checks that came or went, and who is let in; 7: moved files and tidying;
-// 8: what a query asks for, what a guard asks first and what a part can do)
-const READ = 8;
+// 8: what a query asks for, what a guard asks first and what a part can do;
+// 9: for whom a rule holds and what sets it off)
+const READ = 9;
 // What a change with migrations says where the SQL reader isn't installed
 export const SQL_MISSING = "The database setup changed. It couldn’t be read here.";
 
@@ -282,7 +284,28 @@ function createReader({ repo, app, out, store, scan, sql }) {
     const bothOf = (...of) => (made ??= sidesOf(...of));
     const held = await sure(entry, behind, versions, { texts, load, rules, bothOf });
     const led = await clicked(entry, held, versions, now, { texts, load, bothOf, rules }).catch(() => held);
-    return [...rules.map(addressed), ...lines, ...led].map(keyless);
+    const told = await onlyFor(entry, led, versions, { texts, bothOf }).catch(() => led);
+    return [...rules.map(addressed), ...lines, ...told].map(keyless);
+  }
+  // For whom the server newly does all that a line says, or no longer: what
+  // each of it is asked of before, in the version that has it. Of what is
+  // done in there itself: a helper may be called by others too
+  async function onlyFor(entry, lines, versions, { texts, bothOf }) {
+    const may = (l) => l.state === "changed" && /^(?:api|action|function|server)$/.test(l.about) && l.means && !l.value && l.gains.length + l.losses.length > 0 && l.gains.length + l.losses.length <= 8;
+    if (!lines.some(may)) return lines;
+    const sides = bothOf(entry, versions, texts), out = [];
+    for (const line of lines) {
+      if (!may(line)) { out.push(line); continue; }
+      const all = new Set();
+      for (const [facts, { ctx, reach }] of [[line.losses, sides[0]], [line.gains, sides[1]]]) {
+        if (!facts.length) continue;
+        const file = line.from && !ctx.has(line.file) ? line.from : line.file, here = ctx.has(file) ? await reach.at(file) : null, of = here ? doneFor(here, line.in ?? [], facts) : [null];
+        for (const who of of) all.add(who);
+      }
+      const [who] = all;
+      out.push(all.size === 1 && who ? { ...line, who } : line);
+    }
+    return out;
   }
   const changedIn = (entry) => new Set((entry.files ?? []).map((f) => f.path).filter((path) => path.startsWith(prefix)).map(rel));
   // The code of each of the two versions, to be followed by name
@@ -351,6 +374,10 @@ function createReader({ repo, app, out, store, scan, sql }) {
       // the same, by another way
       const ends = (facts) => new Set(facts.filter((f) => f.startsWith("leads ")).map((f) => f.slice(f.indexOf("\t") + 1))), [up, down] = [ends(gains), ends(losses)], both = (f) => { const end = f.slice(f.indexOf("\t") + 1); return up.has(end) && down.has(end); };
       for (const facts of [gains, losses]) facts.splice(0, facts.length, ...facts.filter((f) => !both(f)));
+      // The one thing that sets it off, where nothing else on the part does:
+      // no other control, and nothing that runs again as something is picked
+      const facts = [...gains.map((f) => [f, b, y0, 1]), ...losses.map((f) => [f, a, x0, 0])], endOf = (f) => f.slice(f.indexOf("\t") + 1), does = (one, end) => one.ends.has(end) || one.also.has(end);
+      const only = facts.every(([f, controls, opens, side]) => { const byItself = f.startsWith("leads opening\t"); return controls.filter((one) => does(one, endOf(f))).length === (byItself ? 0 : 1) && [...opens.values()].filter((one) => does(one, endOf(f))).length === (byItself ? 1 : 0) && !(byItself && runsAgain(texts[side].get(side ? file : old) ?? "")); });
       // What is new to press, where its line says it is new
       if (its >= 0) for (const y of b) if (!paired.has(y) && y.words && y.ends.size && out[its].gains?.some((f) => f.startsWith(`${y.kind} ${y.words}\t`))) for (const f of newEnds(y, nothing)) gains.push(`with ${y.kind === "fill" ? "field" : "button"} ${y.words}\t${f}`);
       if (!gains.length && !losses.length) continue;
@@ -358,12 +385,12 @@ function createReader({ repo, app, out, store, scan, sql }) {
       if (mine >= 0) {
         // Said by the button that does it, and not once more of the part
         const ended = (facts) => new Set(facts.map((f) => f.slice(f.indexOf("\t") + 1))), said = [ended(gains), ended(losses)], line = out[mine];
-        out[mine] = named({ ...line, gains: [...(line.gains ?? []).filter((f) => !said[0].has(f)), ...gains], losses: [...(line.losses ?? []).filter((f) => !said[1].has(f)), ...losses] });
+        out[mine] = named({ ...line, only, gains: [...(line.gains ?? []).filter((f) => !said[0].has(f)), ...gains], losses: [...(line.losses ?? []).filter((f) => !said[1].has(f)), ...losses] });
       } else {
         const at = by ?? file, code = codeAt(at, texts[0].get(at === file ? old : at) ?? null, texts[1].get(at) ?? null, at === file ? places[0].at : null), part = places[0].part;
         const label = wordsOf(part ?? file.split("/").at(-1).replace(/\.\w+$/, "")).replace(/^./, (c) => c.toUpperCase());
         const units = ((await sides[1].reach.at(file))?.units ?? []).filter((u) => !part || u.names.includes(part)).flatMap((u) => u.names);
-        out.push(named({ kind: "backend", file, before: null, after: null, plain: true, about: "part", state: "changed", label, gains, losses, in: units, ...(code ? { code } : {}) }));
+        out.push(named({ kind: "backend", file, before: null, after: null, plain: true, about: "part", state: "changed", label, only, gains, losses, in: units, ...(code ? { code } : {}) }));
       }
     }
     // What one part of the change no longer leads to and another does by now:
@@ -380,6 +407,8 @@ function createReader({ repo, app, out, store, scan, sql }) {
       return gains?.length || losses?.length || lines.some((x) => x.file === l.file && x.about === l.about) ? [named({ ...l, gains, losses })] : [];
     });
   }
+  // An effect that waits on what somebody picks on the page: [theme], a state
+  const runsAgain = (text) => { const states = new Set([...text.matchAll(/\[\s*(\w+)\s*,\s*\w+\s*\]\s*=\s*(?:React\.)?use(?:State|Reducer|LocalStorage)\b/g)].map((m) => m[1])); return [...text.matchAll(/\}\s*,\s*\[([^\]]*)\]\s*\)/g)].some((m) => m[1].split(/[^\w$]+/).some((name) => states.has(name))); };
   // What the app's server does at an address: the facts of the route's own
   // method, for a press may do through it now what it did by itself
   // reads: and what it reads, of any method
@@ -715,6 +744,20 @@ function createReader({ repo, app, out, store, scan, sql }) {
     const head = label && name.startsWith(label) ? label : name.split(": ")[0];
     return `${head}, in ${fileSaid(file)}${name.slice(head.length)}`;
   }
+  // "Max upload size, for people on Free": its name as it is read, beside the
+  // thing alone and for whom and when it is so
+  function forWhom({ who, when, thing, only, ...line }) {
+    if (line.kind === "backend") {
+      // "Editor: changed, “Save” can now send to /api/notes", all by one press
+      const facts = [...line.gains ?? [], ...line.losses ?? []], [of] = line.state === "changed" && facts.length ? facts.map((f) => (f.startsWith("leads ") ? f.slice(6).split("\t")[0] : null)) : [null], led = of && facts.every((f) => f.startsWith(`leads ${of}\t`)) ? ledBy(of) : null, own = only && led?.when && line.means?.startsWith(`${led.said} `);
+      if (!own && !who) return line;
+      const means = own ? line.means.slice(led.said.length + 1) : line.means;
+      return { ...line, name: `${line.label}${who ? `, for ${who}` : ""}${own ? `, on ${led.when}` : ""}: ${means}`, means, thing: line.label, ...(who ? { who } : {}), ...(own ? { when: led.when } : {}) };
+    }
+    if (!who && !when) return line;
+    const what = (who && thing) || line.name;
+    return { ...line, name: `${what}${who ? `, for ${who}` : ""}${when ? `, on ${when}` : ""}`, thing: what, ...(who ? { who } : {}), ...(when ? { when } : {}) };
+  }
   // Each with the pages it is on: a migration's line, those that use what it changed
   function placed(rules, now) {
     const said = [], behind = [];
@@ -722,12 +765,13 @@ function createReader({ repo, app, out, store, scan, sql }) {
       if (rule.kind === "backend") { const line = placedBehind(rule, now); if (line) behind.push(line); }
       else said.push({ ...rule, pages: [...(String(rule.kind).startsWith("sql") ? now.uses.get(rule.on?.toLowerCase()) : pagesUsing(now, rule.file, rule.in)) ?? []].sort(byText) });
     }
-    // One value many files share is one change, on all their pages
+    // One value many files share is one change, on all their pages, and for
+    // those alone who all of them name
     const same = new Map();
     for (const line of said) {
       const key = !String(line.kind).startsWith("sql") && (line.before !== null || line.after !== null) ? JSON.stringify([line.name, line.before, line.after]) : line;
       const had = same.get(key);
-      same.set(key, had ? { ...had, pages: [...new Set([...had.pages, ...line.pages])].sort(byText) } : line);
+      same.set(key, had ? { ...had, ...Object.fromEntries(["who", "when"].map((of) => [of, had[of] === line[of] ? had[of] : undefined])), pages: [...new Set([...had.pages, ...line.pages])].sort(byText) } : line);
     }
     // The same check put before many actions is one change
     const alike = new Map();
@@ -745,7 +789,7 @@ function createReader({ repo, app, out, store, scan, sql }) {
     const vague = (line) => Number(!line.means && line.before === null && line.after === null && /: (?:changed|new|removed)$/.test(line.name));
     behind.sort((a, b) => vague(a) - vague(b) || ORDER.indexOf(a.about) - ORDER.indexOf(b.about));
     const left = behind.length - MAX_BEHIND;
-    return [...same.values(), ...(left > 1 ? [...behind.slice(0, MAX_BEHIND), { kind: "backend", file: behind[MAX_BEHIND].file, name: `${left} more parts of the code behind the pages: changed`, before: null, after: null, pages: [] }] : behind)];
+    return [...[...same.values()].map(forWhom), ...(left > 1 ? [...behind.slice(0, MAX_BEHIND).map(forWhom), { kind: "backend", file: behind[MAX_BEHIND].file, name: `${left} more parts of the code behind the pages: changed`, before: null, after: null, pages: [] }] : behind.map(forWhom))];
   }
   // A missing SQL reader's answer is never kept: read again once it is there
   const keeps = (rules) => !rules.some((rule) => rule.kind === "sql-missing");

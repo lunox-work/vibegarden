@@ -462,6 +462,12 @@ function endsSaid(facts) {
   const words = clause(rest, "changed"), all = [...(words ? [words] : []), ...own];
   return and(all.slice(0, 3));
 }
+// The control something is led to by, as a line has it and as what sets it off:
+// null of one with no name, which may be any on a part that has more
+export function ledBy(of) {
+  const own = { it: "pressing it", form: "sending its form", opening: "opening it" }[of], name = `“${of.slice(of.indexOf(" ") + 1)}”`;
+  return own ? { said: own, when: of === "it" ? null : own } : { said: name, when: `${of.startsWith("field ") ? "filling in" : "pressing"} ${name}` };
+}
 const MOST = 2, MOST_SAID = 3;
 function clause(facts, state) {
   const said = [];
@@ -528,8 +534,7 @@ export function factsSaid({ state, gains = [], losses = [] }) {
     const led = (facts) => { const by = new Map(); for (const f of facts) if (f.startsWith("leads ")) { const [of, end] = f.slice(6).split("\t"); by.set(of, [...by.get(of) ?? [], end]); } return by; }, [to, from] = [led(gains), led(losses)];
     const same = new Map();
     for (const of of new Set([...to.keys(), ...from.keys()])) { const [x, y] = [to, from].map((by) => (by.has(of) ? endsSaid(by.get(of)) : "")), way = [x && `can now ${x}`, y && `can no longer ${y}`].filter(Boolean).join(" and "); same.set(way, [...same.get(way) ?? [], of]); }
-    const called = (one) => ({ it: "pressing it", form: "sending its form", opening: "opening it" })[one] ?? `“${one.slice(one.indexOf(" ") + 1)}”`;
-    const ways = [...same].map(([way, of]) => `${and((of.length > 3 ? of.slice(0, 2) : of).map(called).concat(of.length > 3 ? [`${of.length - 2} more`] : []))} ${way}`);
+    const ways = [...same].map(([way, of]) => `${and((of.length > 3 ? of.slice(0, 2) : of).map((one) => ledBy(one).said).concat(of.length > 3 ? [`${of.length - 2} more`] : []))} ${way}`);
     other.unshift(...ways);
   }
   // What is new to press or fill in, with what it is for

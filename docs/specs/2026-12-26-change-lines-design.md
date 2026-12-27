@@ -1,6 +1,6 @@
 # Change lines: one line for what changed and for what was asked
 
-Status: draft, 26 December 2026. Not built. The words and the order of work are agreed; whether restated requests may be committed with the app is open ([To decide](#to-decide)), and has to be settled before part B of step 2 is built. That part builds on [change notes](https://github.com/lunox-work/vibegarden/blob/vg1/docs/specs/2026-12-26-change-notes-design.md), which are on the branch `vg1` and not in `main` yet.
+Status: 27 December 2026: step 1 is built (`src/change-round.mjs`). It is right and seldom speaks ([how it did](#how-it-did)). Step 2 is not built. It rests on [change notes](2026-12-26-change-notes-design.md), which are in `main` and were [judged on real apps](../runs/2026-12-27-change-notes-on-real-apps.md).
 
 ## Why
 
@@ -28,7 +28,7 @@ The first idea was `Where · who or when · before → after · how we know`. He
   A rough count by the words of the lines, on public apps, with no weight for how often each came up. It is good enough to say that `→` can't be a part every line has.
 - **The thing itself has no place in it.** “Upload · when a file is over the limit · 10 → 100 MB” doesn't say which limit, and “when a file is over the limit” is what a limit is, not when this one holds. Today's “Max upload size” says it.
 - **Sometimes who or when is what changed.** ““Delete” shown to: everyone → admin”. There it is the value, and a second one beside it would say it twice.
-- **For a visual line, who and when are known already.** The browser opened the page as a user the garden names, as it loads, 1280 px wide. What shows only on a phone or after a click isn't compared at all.
+- **For a visual line, who and when are known already.** The browser opened the page as a user the garden names, as it loads, 1280 px wide. What shows only on a phone isn't compared at all, and what shows only after a click only where the agent's note carries [the steps](2026-12-26-change-notes-design.md#the-replay-where-a-change-needs-one).
 - **How we know is said by the heading.** What a browser saw stands with the pages; what was read from the code stands under **Logic changes**, behind the scenes. The same words at the end of every line would be read once and then skipped.
 
 ## The line
@@ -53,17 +53,19 @@ In the data, a line is what it is today with these beside it. Nothing the engine
 
 ```js
 {
-  side: "logic",            // or "visual"
-  from: "code",             // "browser", "migration", "agent" or "asked"
+  kind: "limit",
   pages: ["/upload"],
-  name: "Max upload size",
-  who: "people on Free",    // absent: not settled. null: read, and it holds for everyone
-  when: null,               // the same: absent, null, or “pressing “Save””
+  name: "Max upload size, for people on Free", // as it is read
+  thing: "Max upload size",                    // without who and when; absent where neither is said
+  who: "people on Free",                       // absent: not settled
+  when: "pressing “Save”",                     // the same
   before: "100 MB", after: "20 MB",
 }
 ```
 
-`from` is on every line and never lost on the way to the screen. It is what keeps **Evidence stays honest**: seen in the browser, read from the code (a migration is code too), said by the agent and asked for are four things, and no line is two of them.
+**How we know is `kind`,** which every line has had all along and never loses: a rule or `backend` is read from the code, `sql` from a migration, `agent` is the agent's word, and what a browser saw is kept apart from all of them. It is what keeps **Evidence stays honest**. The draft had a second field for it, `from`, and one for the side, `side`. Both would have said again what `kind` says. What was asked for gets a `kind` of its own with step 2.
+
+Nothing says “holds for everyone”. The draft had `null` for it. A check may stand in the code that calls this one, so one function never settles it, and a line that isn't settled is only that.
 
 ## Step 1: for whom, or when
 
@@ -71,17 +73,20 @@ The code is read as now, with no model.
 
 **Said where it is spelled out round the changed value itself:**
 
-- a role, a plan or being signed in: `plan === "free" ? 20 : 100`, a table with a row for each plan, an `if` round it, or an early `return` before it in the same function;
-- what sets it off: pressing a named button, sending a named form, opening the page. `src/change-clicks.mjs` follows these already;
-- one method of an address, or a schedule, where the line doesn't have it in its name.
+- a role, a plan, paying or being signed in: each side of `plan === "free" ? 20 : 100`, a table with a row for each plan, an `if` or `&&` round it, or an early `return` before it in the same function;
+- the same by a guard's name, which is how most apps do it: `await requireAuthAndRole(["ADMIN"])`, `protectedProcedure.mutation(…)`, `app.post("/notes", requireAuth, …)`. A guard that is given something that can't be read says nothing;
+- what sets it off: pressing a named button or sending a named form, where nothing else on the part does the same, and one method of an address for a limit in its code.
 
-**The words** are those Changes has: “people who pay”, “signed-in people”, “admin”, “until email confirmed”. At most one who and one when. With more than that, or one condition that can't be read, the line says neither.
+It is said of limits, fields, links and messages, and of what the server's own code can newly do, where every place that does it is asked the same before. What a press leads to was said already (“Editor: changed, “Save” can now …”) and is now in the line's own form (“Editor, on pressing “Save”: can now …”).
+
+**The words** are those Changes has: “people who pay”, “signed-in people”, “admins”. At most one who and one when. With more than that, or one condition that can't be read, the line says neither. Two are one where the first holds of the second anyway: an admin is signed in.
 
 **Held back, as every other claim is:**
 
-- It must be the same in both versions. A condition that changed is a change with a line of its own.
-- A condition that isn't settled is never “everyone”. The line is what it is today, and only the data tells *not settled* from *holds for everyone*, which step 2 needs.
-- A check in the code that calls it is left out, unless there is only one such caller. The line would be true of one way in and not of the others.
+- It must be the same in both versions. A condition that changed is a change with a line of its own. Of a limit that is new, or gone, it is that version's.
+- A condition that isn't settled is never “everyone”. The line is what it is today.
+- **Who is asked about must be whoever is using the app:** never one of a list, one looked up by an address or an email, one a form picks, or the person a card is about.
+- A check in the code that calls it is left out. The draft would have said it where there is only one such caller; that isn't built.
 
 **Ready when,** on commits of apps not used before, read by judges who write down what changed first and don't know which engine is which:
 
@@ -89,7 +94,9 @@ The code is read as now, with no model.
 - no more lines are wrong than without them (15% on the last such set);
 - the time for a commit stays within a tenth of today's 63 ms.
 
-The clones, lists and verdicts of the ten sets were kept in an ignored folder of a worktree that has since been removed. The new set has to be picked and judged from nothing.
+### How it did
+
+[Held against real commits](../runs/2026-12-27-who-and-when-on-real-commits.md) on 27 December 2026: 40 of 40 conditions right with the engine as it is now, only 7 of them in apps it had never met; the same lines as without them; no time that can be measured. **It speaks seldom, of about one line in forty**, mostly “signed-in people” and a button's name. A role or a plan beside the changed value is rare in real apps. So asked lines that name people (step 2B) will seldom find one in the code to be held against.
 
 ## Step 2: asked, beside found
 
@@ -105,7 +112,7 @@ On the last set of new apps 62% of the logic lines were right, 15% were wrong, a
 
 **A. From the garden, with no agent.** An edit pinned with **Edit page** already has its page, its part and the person's own words (“Pricing, Title: make it 28 px”), and Changes has them with the change they led to. What was found on that part of that page can stand under them. The words aren't read for a value: they are shown as typed, beside what the browser saw. This needs each pin kept with its prompt; today only their text is, for a week. It works for what was sent from the garden to Claude Code.
 
-**B. From the agent, in its change note.** The person types as they do now. The agent puts the request in lines. Where it writes them is **not decided** ([To decide](#to-decide)). Shown here is one of the ways, the same file `vg1` has it write for what it changed, which is committed with the app:
+**B. From the agent, in its change note.** The person types as they do now. The agent puts the request in lines. It writes them in a file git ignores ([Decided](#decided)), beside the note it writes of what it changed. What the two hold, shown as one:
 
 ```json
 {
@@ -132,7 +139,7 @@ On the last set of new apps 62% of the logic lines were right, 15% were wrong, a
 
 The names won't agree: the agent writes “Max upload size” where the engine reads “Upload limit”. So names of logic aren't compared. The agent points, and the garden looks for itself:
 
-1. An asked line leads to the agent's line for it (`for`), and that to a file and a piece of code, which `vg1` checks is in the change.
+1. An asked line leads to the agent's line for it (`for`), and that to a file and a piece of code, which the garden checks is in the change.
 2. The engine's own line on that same code is taken, if it has one.
 3. The two are held together by value, or by direction (“larger”) where no value was asked for.
 
@@ -156,15 +163,15 @@ What was found and belongs to no asked line stands under **Also changed**, looki
 
 This replaces the first idea of *asked and done*, *asked, but not found* and *changed, but not asked for*. The first is more than a line of code shows, and the other two read as faults of the agent where they are mostly gaps in what the garden sees.
 
-All of it is in the change's card and over its pages, where the lines are now. There is no new button, step or setting: `"changes": "deterministic"`, which `vg1` adds, turns B off with the notes. The new words go in [Words people see](../words.md) before they are shown.
+All of it is in the change's card and over its pages, where the lines are now. There is no new button, step or setting: `"changes": "deterministic"`, turns B off with the notes. The new words go in [Words people see](../words.md) before they are shown.
 
 ### The rule about the hook
 
 `AGENTS.md` says the waiting hook tells the agent “only what the person sent from the garden, when they sent it”. **That rule stays as it is.** The hook could ask for the lines with each prompt, but it would then speak for Vibegarden, and only in Claude Code, and only for prompts sent from the garden.
 
-The asking is in the marked note `init` leaves in the agent's instructions, which `vg1` adds. It can be seen there, is under version control, and reaches any agent that reads it. What would change:
+The asking is in the marked note `init` leaves in the agent's instructions, which is there already. It can be seen there, is under version control, and reaches any agent that reads it. What would change:
 
-- **The marked note:** a few lines more, on `asked` and on where to write it, once that is decided.
+- **The marked note:** a few lines more, on `asked` and on where to write it, that git ignores.
 - **“Evidence stays honest” in `AGENTS.md`:** one sentence more. *What was asked is never drawn as found, only a line from the browser or the code confirms it, and nothing found never reads as not done.*
 - **The hooks, the inbox and what the agent is told with a prompt:** nothing.
 
@@ -181,12 +188,12 @@ These limits are a first proposal. Nothing of this has been measured.
 
 ## Order of work
 
-1. Step 1. It needs nothing from other branches, though `vg1` also changes `src/change-code.mjs` and `src/change-backend.mjs`, so it starts from `main` once that is merged.
+1. Step 1. Built.
 2. Step 2, A.
-3. `vg1`'s notes, merged and judged on real apps as its own spec says is still to do.
-4. Step 2, B, only if those notes hold up, and once it is decided where requests are kept: it rests on agents writing the notes, and on their pointing at the right code.
+3. The notes, merged and judged on real apps. Done.
+4. Step 2, B. The notes held up, and it is decided where requests are kept ([below](#decided)). It rests on agents writing the notes, and on their pointing at the right code.
 
-`vg1-replay` lets a note carry the clicks that lead to a change. Where a replay shows a difference, it is something a browser saw, and counts as that here. `vg3` has no changes of its own yet.
+A note may carry the clicks that lead to a change. Where a replay shows a difference, it is something a browser saw, and counts as that here.
 
 ## What is borrowed
 
@@ -209,7 +216,7 @@ These limits are a first proposal. Nothing of this has been measured.
 
 - The agent may misread the request. The check on numbers and quoted words finds what it added, not what it misunderstood. The person's own words above the lines are what shows that.
 - In an app builder the garden has no prompt to check against.
-- If `asked` goes in the committed note, anyone with the repository can read what was asked for, done or not. That is the open question below.
+- If `asked` goes in the committed note, anyone with the repository can read what was asked for, done or not. That is why it doesn't ([Decided](#decided)).
 - A note is found with the code it came with, so lines kept in it show from the first saved edit, not before the work starts.
 
 ## Decided
@@ -217,15 +224,12 @@ These limits are a first proposal. Nothing of this has been measured.
 26 December 2026:
 
 - **The words** are “Couldn't be checked” and “Also changed”, in place of “asked, but not found” and “not asked for”.
-- **B comes after A**, and after `vg1`'s notes are judged on real apps.
+- **B comes after A**, and after the notes are judged on real apps.
+
+27 December 2026:
+
+- **Restated requests are not committed with the app.** They go in a file git ignores. [The guide](../guide/changes.md) and the README say “Prompts never leave your computer”, and an `asked` line, though no quote, is a close restatement of a prompt. In an app builder, where the garden and the agent share no computer of the person's, it may not reach the garden, and a change opened from another clone has no `asked` lines.
 
 ## To decide
 
-**May restated requests be committed with the app?** Open, to be settled before B is built.
-
-[The guide](../guide/changes.md) and the README say “Prompts never leave your computer”. An `asked` line is no quote, but it is a close restatement of a prompt, and once committed anyone with the repository can read it, also where the work was never done.
-
-- **In the committed note.** Works for any agent, app builders among them. The promise would no longer hold as people read it, and both places would have to say what is kept and where.
-- **In a file git ignores.** The promise holds. In an app builder, where the garden and the agent share no computer of the person's, it may not reach the garden, and a change opened from another clone has no `asked` lines. An ignored file isn't found with the change it came with, as a note is, so tying it to its change needs a way of its own.
-
-Whichever it is, `lines` in `vg1`'s notes say what the code does now, not what was asked for, and are not part of this question.
+**How an ignored file is tied to its change.** It isn't found with the change it came with, as a note is. To be settled with part B.
