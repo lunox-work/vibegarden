@@ -1052,11 +1052,29 @@ function rulesIn(code, file) {
   }
   const rootNamed = (node) => { let name = null; for (let up = node.parent; up; up = up.parent) if (ts.isVariableDeclaration(up) && ts.isIdentifier(up.name)) name = up.name.text; return name; };
   // Not what the app's settings or a model's tool are made of
+  // extract({ system, schema: draftSchema }), zodResponseFormat(draftSchema),
+  // { system, parse: (input) => draftSchema.parse(input) }: the shape an AI
+  // model answers in, which nobody fills in
+  const answered = new Map();
+  function modelAnswers(name) {
+    if (!answered.has(name)) answered.set(name, (() => {
+      let found = false;
+      const named = (n) => { let is = false; (function walk(at) { if (is) return; if (ts.isIdentifier(at) && at.text === name) is = true; else ts.forEachChild(at, walk); })(n); return is; };
+      (function walk(n) {
+        if (found) return;
+        if (ts.isCallExpression(n) && /(?:^|\.)(?:zod(?:Response|Text|Output)Format|betaZod\w+|withStructuredOutput)$/.test(n.expression.getText(here.source)) && n.arguments.some(named)) found = true;
+        else if (ts.isObjectLiteralExpression(n)) { const key = (p) => p.name?.getText(here.source) ?? "", all = n.properties; if (all.some((p) => /^(?:system(?:Prompt|Instruction)?|prompt|messages|instructions)$/.test(key(p))) && all.some((p) => /^(?:schema|(?:response|output|zod|result)_?(?:schema|format)|output|parse|validate)$/i.test(key(p)) && named(p))) found = true; }
+        if (!found) ts.forEachChild(n, walk);
+      })(here.source);
+      return found;
+    })());
+    return answered.get(name);
+  }
   function filledIn(node) {
     for (let at = node.parent; at; at = at.parent) {
       if (ts.isPropertyAssignment(at) && /^["']?[A-Z][A-Z\d_]+["']?$/.test(at.name.getText(here.source))) return false;
       if (ts.isCallExpression(at) && /(?:^|\.)(?:createEnv|tool|defineTool|registerTool|generateObject|streamObject)$/.test(at.expression.getText(here.source))) return false;
-      if (ts.isVariableDeclaration(at)) return !/^env|env$|env(?:Schema|Vars)|response/i.test(at.name.getText(here.source));
+      if (ts.isVariableDeclaration(at)) { const name = at.name.getText(here.source); return !/^env|env$|env(?:Schema|Vars)|response/i.test(name) && !modelAnswers(name); }
     }
     return true;
   }

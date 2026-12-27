@@ -8,7 +8,7 @@
 // src/change-facts.mjs's ("leads <control>\t<fact>").
 // Spec: docs/specs/2026-12-23-backend-changes-design.md
 import ts from "typescript";
-import { controlsIn, tidy, wordsOn } from "./change-controls.mjs";
+import { controlsIn, idleWords, tidy, wordsOn } from "./change-controls.mjs";
 import { factsIn } from "./change-facts.mjs";
 import { bare, chainOf, keyOf, nameOf, said, textOf } from "./change-queries.mjs";
 import { parseCode } from "./parse-code.mjs";
@@ -313,7 +313,7 @@ export function clicksReader(reach, { auto = async () => null, asks = async () =
     for (const m of page.matchAll(TAG)) for (const e of m[2].matchAll(ON)) {
       const code = (e[3] ?? e[4] ?? e[5] ?? "").trim();
       if (!code) continue;
-      const from = m.index + m[0].length, tag = m[1], end = page.indexOf(`</${tag}`, from), inside = m[0].endsWith("/>") || end < 0 ? "" : page.slice(from, end), form = /form$/i.test(tag), button = form ? /<(?:button|\w*Button)\b[^>]*>([\s\S]*?)<\//i.exec(inside)?.[1] ?? "" : inside;
+      const from = m.index + m[0].length, tag = m[1], end = page.indexOf(`</${tag}`, from), inside = m[0].endsWith("/>") || end < 0 ? "" : idleWords(page.slice(from, end)), form = /form$/i.test(tag), button = form ? /<(?:button|\w*Button)\b[^>]*>([\s\S]*?)<\//i.exec(inside)?.[1] ?? "" : inside;
       const words = /\{/.test(button) || (!form && /<(?:div|p|li|h\d|button)\b/.test(button)) ? null : tidy(squash(button.replace(/<[^>]*>/g, " ")));
       const source = parseCode(/^(?:[\w$.]+|\(?[\w$, {}]*\)?\s*=>[\s\S]*|(?:async\s+)?function\b[\s\S]*)$/.test(code) ? `(${code})` : `() => { ${code} }`, false);
       out.push({ on: `on${e[1]}`, name: tag, form, kind: /change|input|update/.test(e[1]) ? "fill" : "press", words, own: words ? null : squash(code).replace(/\(.*$/, "").slice(0, 60), part: null, does: source.statements[0]?.expression, at: [m.index, from], text: code });
@@ -333,7 +333,7 @@ export function clicksReader(reach, { auto = async () => null, asks = async () =
       if (v && (v.fn || v.run || v.any || v.prop)) await follow(v, to); else if (ts.isCallExpression(does)) await walk(does, here, to, 0); else to.unknown.add(squash(does.getText()).slice(0, 60));
       const also = new Set();
       for (const f of to.ends) if (/^call (?:send to|delete through) /.test(f)) for (const g of await asks(f)) also.add(g);
-      out.push({ kind: one.kind, words: one.words, own: one.own ?? null, part: one.part, on: `${one.name} ${one.on}`, form: Boolean(one.form), text: squash(does.getText()).slice(0, 200), at: one.at, ends: to.ends, unknown: to.unknown, also });
+      out.push({ kind: one.kind, words: one.words, own: one.own ?? null, part: one.part, on: `${one.name} ${one.on}`, form: Boolean(one.form), text: squash(does.getText()).slice(0, 200), at: one.at, ends: to.ends, unknown: to.unknown, also, sets: setsPage(does) || [...to.seen].some(setsPage) });
     }
     return out;
   }
@@ -382,12 +382,29 @@ export function sameSites(was, is) {
   }
   return pairs;
 }
+// setConfirmDeleteId(id), dialog.value = true, open = true: something else on
+// the page is there now, and may do the rest. What tells or closes isn't
+const OPENS = /confirm|dialog|modal|open|show|sheet|drawer|popup|popover|prompt|todelete|deleteid|deletetarget/i, TELLS = /toast|error|alert|message|notif/i;
+function setsPage(node) {
+  let is = false;
+  const off = (value) => !value || /^(?:false|null|undefined|""|'')$/.test(value.getText()), opens = (name) => OPENS.test(name) && !TELLS.test(name);
+  (function walk(n) {
+    if (is) return;
+    if (ts.isCallExpression(n)) { const name = nameOf(n.expression) ?? ""; is = opens(name) && (/^set[A-Z]/.test(name) ? !off(n.arguments[0]) : /^(?:on)?(?:open|show|confirm)/i.test(name) && name !== "confirm"); }
+    else if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken) is = opens(n.left.getText()) && !off(n.right);
+    if (!is) ts.forEachChild(n, walk);
+  })(node);
+  return is;
+}
 const DATA = /^(?:call|add|change|save|delete|does (?:create|update|delete|remove|add|save|run) )/;
 // What one leads to that the other doesn't, by any way: nothing where a name
 // that can't be followed came or went with it
 export function newEnds(is, was) {
   if ([...was.unknown].some((name) => !is.unknown.has(name))) return [];
-  const has = (f) => was.ends.has(f) || was.also.has(f) || was.ends.has(`unsaid ${f}`) || was.ends.has(`unsaid ${f.split(" ")[0]}`);
+  // “Delete” asks on the page now, not in the browser's box: what it did is
+  // the next button's
+  const asks = was.sets && ![...was.ends].some((f) => DATA.test(f) || f.startsWith("go "));
+  const has = (f) => (asks && (DATA.test(f) || f === "sure first")) || was.ends.has(f) || was.also.has(f) || was.ends.has(`unsaid ${f}`) || was.ends.has(`unsaid ${f.split(" ")[0]}`);
   // Its address is another, and what the server does there is the same
   const fresh = [...is.ends].filter((f) => !f.startsWith("unsaid ") && !has(f) && !is.ends.has(`unsaid ${f}`)), told = new Set([...was.ends, ...was.also].filter((f) => DATA.test(f)));
   // What the server did at the address is done all the same

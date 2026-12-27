@@ -275,3 +275,11 @@ test("state that is new was not optional before", () => {
   const form = (top, check) => `export function Form() { const [amount, setAmount] = useState(""); ${top} const send = () => { ${check} if (!amount) { toast.error("Give an amount"); return; } save(amount); }; return <form onSubmit={send} />; }`;
   assert.deepEqual(said(form("", ""), form('const [destination, setDestination] = useState("server");', 'if (!destination) { toast.error("Pick one"); return; }')).filter((l) => /optional/.test(l)), []);
 });
+
+test("the shape an AI model answers in is no form", () => {
+  const schema = (field, use) => `const draft = z.object({ title: z.string()${field} });\n${use}`, at = (use) => said(schema("", use), schema(", reason: z.string()", use));
+  assert.deepEqual(at("export const save = (input) => draft.parse(input);"), ["Reason: not asked for → required"]);
+  assert.deepEqual(at("export const ask = (text) => generateObject({ model, prompt: text, schema: draft });"), []);
+  assert.deepEqual(at("export const ask = (text) => extract({ system: RULES, user: text, parse: (input) => draft.parse(input) });"), []);
+  assert.deepEqual(at("export const ask = (text) => client.parse({ input: text, format: zodResponseFormat(draft, \"draft\") });"), []);
+});

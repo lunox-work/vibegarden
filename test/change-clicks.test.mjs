@@ -88,3 +88,10 @@ test("what waits for something else to change saves nothing as it opens, and a n
   assert.deepEqual(await between(next("const { check } = useForm();"), next("// const { check } = useForm();")), { more: [], less: [] });
   assert.deepEqual(await endsIn(next("const { check } = useForm();")), [["Next page", ["shows login modal"]]]);
 });
+test("a press that now opens a question on the page has lost nothing: the next button does it", async () => {
+  const page = (does) => ({ "App.tsx": `import { useState } from "react";\nexport function Row({ id }) { const [confirmDeleteId, setConfirmDeleteId] = useState(null), [loading, setLoading] = useState(false); const showToast = (text) => { document.title = text; }; return <button onClick={() => { ${does} }}>Delete note</button>; }` });
+  const removes = `if (confirm("Sure?")) fetch("/api/notes", { method: "DELETE" });`, less = async (does) => (await between(page(removes), page(does))).less;
+  assert.deepEqual(await less("setConfirmDeleteId(id);"), []);
+  // What only spins, tells or closes, or is commented out, does nothing for it
+  for (const does of ["setLoading(true);", "// setConfirmDeleteId(id);\n", "setConfirmDeleteId(null);", `showToast("Coming soon");`]) assert.equal((await less(does)).length, 2, does);
+});

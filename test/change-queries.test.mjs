@@ -294,3 +294,44 @@ test("a record's own user, a method of a word, and an import a new route needs a
   const router = (names, more) => `import express from "express";\nimport { ${names} } from "./controller";\nconst router = express.Router();\nrouter.get("/", protect, list);\n${more}router.put("/:id", protect, change);\nexport default router;\n`;
   assert.deepEqual(said("server/routes/notes.ts", router("list, change", ""), router("list, change, add", 'router.post("/:id/tickets", protect, add);\n')), ["/:id/tickets: new"]);
 });
+
+test("a procedure under another name is no new one, and one that asks who is there itself is open to nobody", () => {
+  const list = "protectedProcedure.input(z.object({ day: z.string(), limit: z.number() })).query(async ({ ctx, input }) => ctx.db.habit.findMany({ where: { day: input.day, userId: ctx.user.id }, take: input.limit }))";
+  const router = (inside) => `export const habits = router({\n  all: protectedProcedure.query(() => all()),\n  ${inside},\n});\n`, at = (a, b) => said("server/routers/habits.ts", router(a), router(b));
+  assert.ok(at(`today: ${list}`, `byDate: ${list}`).every((l) => !/new/.test(l)));
+  // One that deleted and marks as revoked now is another
+  const keys = (does) => `protectedProcedure.input(z.object({ ids: z.array(z.string()) })).mutation(async ({ ctx, input }) => { const done = await ctx.db.key.${does}({ where: { id: { in: input.ids }, userId: ctx.user.id } }); if (!done.count) throw new Error("No such key"); return done; })`;
+  assert.match(at(`deleteKeys: ${keys("deleteMany")}`, `revokeKeys: ${keys("updateMany")}`).join(), /Revoke keys: new, asks people to sign in first/);
+  const added = (does) => at("one: protectedProcedure.query(() => one())", `one: protectedProcedure.query(() => one()),\n  setRole: ${does}`);
+  assert.deepEqual(added("publicProcedure.mutation(() => up())"), ["Set role: new, anyone can call it"]);
+  assert.deepEqual(added("publicProcedure.mutation(async ({ ctx, input }) => { const me = await getServerSession(); if (me.role !== \"admin\") return null; return up(input); })"), ["Set role: new"]);
+  assert.deepEqual(added("publicProcedure.mutation(({ ctx, input }) => setRole(ctx, input))"), ["Set role: new"], "what it is handed on to may ask");
+  assert.deepEqual(added("publicProcedure.mutation(setRole)"), ["Set role: new"]);
+});
+
+test("words caught where they are thrown stop nobody, unless what was caught is shown or thrown on", () => {
+  const save = (body) => `export function Calendars({ id }) {\n  const save = async () => { ${body} };\n  return <button onClick={save}>Save</button>;\n}\n`, at = (caught) => said("components/Calendars.tsx", save("await patch(id);"), save(`try { const res = await patch(id); if (!res.ok) throw new Error("Patch failed"); } catch ${caught}`)).join();
+  assert.doesNotMatch(at("{ undo(id); }"), /Patch failed/);
+  assert.doesNotMatch(at("(error) { console.error(error); undo(id); }"), /Patch failed/);
+  assert.match(at("(error) { setError(error.message); }"), /Patch failed/);
+  assert.match(at("(error) { throw error; }"), /Patch failed/);
+});
+
+test("the same address asked another way, and a value read off the address another way, are no news", () => {
+  const part = (how) => `export function Slug({ slug }) {\n  useEffect(() => { ${how} }, [slug]);\n  return <p>{slug}</p>;\n}\n`;
+  const read = "fetch(`/api/visit?slug=${slug}`)", send = 'fetch("/api/visit", { method: "POST", body: JSON.stringify({ slug }) })';
+  assert.doesNotMatch(said("components/Slug.tsx", part(read), part(send)).join(), /can now send/);
+  assert.match(said("components/Slug.tsx", part(read), part(`${read}; ${send}`)).join(), /can now send to \/api\/visit/, "read still, and sent to as well");
+  const route = (reads) => `export async function POST(request) {\n  ${reads}\n  return Response.json({ slug });\n}\n`;
+  assert.doesNotMatch(said("app/api/visit/route.ts", route('const slug = new URL(request.url).searchParams.get("slug");'), route("const { slug } = await request.json();")).join(), /takes/);
+});
+
+test("a button that says one thing while it works is the button it was", () => {
+  const page = (button) => `<script>\n  let busy = false;\n</script>\n<section>${button}</section>\n`, of = (a, b) => said("src/routes/Panel.svelte", page(a), page(b));
+  assert.doesNotMatch(of("<button on:click={undo}>Roll back</button>", "<button on:click={undo}>{busy ? 'Working…' : 'Roll back'}</button>").join(), /Roll back/);
+  assert.match(of("", "<button on:click={undo}>{busy ? 'Working…' : 'Roll back'}</button>").join(), /now has the button “Roll back”/);
+  // An icon in place of its word, and a label that is worked out
+  const row = (reset, remove) => `<button onclick={() => reset(user)} ${reset}</button><button onclick={() => removeUser(user.id)} ${remove}</button>`;
+  assert.deepEqual(of(row(">{busy ? 'Resetting…' : 'Reset password'}", ">Delete"), row("aria-label={resetLabel}><Key />", 'aria-label="Delete user"><Trash />')).filter((l) => /button/.test(l)), []);
+  assert.match(of('<button :title="on ? \'Stop\' : \'Share\'" aria-label="Share where I am" @click="share"><Pin /></button>', "").join(), /no longer has the button “Share where I am”/, "one name is worked out, the other written");
+});
