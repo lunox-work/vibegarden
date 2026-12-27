@@ -2,7 +2,7 @@
 
 What changed in each release of the [`vibegarden`](https://www.npmjs.com/package/vibegarden) package, newest first. Dates are when the version reached npm. A release is a version bump merged to `main` ([how](docs/development.md#release)).
 
-## Unreleased
+## 0.6.16 (2026-12-27)
 
 - **Your coding agent writes down what it changes.** `vibegarden init` leaves a short note in `AGENTS.md` (and for Claude Code, Replit and Bolt where they look) that asks for a small file with each change, and **Changes** shows its lines under **From your agent’s note**, beside what the garden finds in the code by itself. A line whose code isn't in the change is left out. In a monorepo the note is in the app's folder, and a line at the repository's top leads to it. It holds for changes made from now on: run `vibegarden init` again in an app that has Vibegarden. `"changes": "deterministic"` in your settings goes by the code alone.
 - **A logic change says who it is for, and on what,** where the code says so: “Submit project, for signed-in people: now also saves “verified””, “Editor, on pressing “Save”: can now send to /api/notes”, “Max upload size, for people on Free: 100 MB → 20 MB”. Where the code doesn't settle it, the line is as it was.
