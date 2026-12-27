@@ -907,7 +907,6 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
     }
     return item;
   }
-  const showsIn = ({ entry, role }) => Object.values(settled[entry.id]?.[role] ?? {}).some((state) => SHOWS.includes(state));
   // An item is done with: how it came out is said, and its change is
   // finished once every journey's is
   function conclude(item, run) {

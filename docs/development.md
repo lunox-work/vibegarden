@@ -72,7 +72,7 @@ Without `--published` the checkout is packed under a one-off version, the next p
 
 ```sh
 npm test            # everything, including real-browser tests (CI on main, and a push to main)
-npm run test:unit   # the fast checks: the test files listed in package.json, no app needed (pre-commit, and CI on a pull request)
+npm run test:unit   # the fast checks: every test file but the slow ones named in scripts/test-fast.mjs, no app needed (pre-commit, and CI on a pull request)
 node --test test/e2e.test.mjs   # a whole run on a small app, sign-in included (about 25 s)
 npm run test:demo   # demo logins on small apps, one per sign-in service and pattern, and one on TanStack Start as in a builder's preview (their packages once, in out/demo/packages and out/demo/start-packages); -- <app>… for some
 node test/demo/database.mjs   # a copy of the app on a database of its own: Next.js with Auth.js and Prisma, with Better Auth and Drizzle, with Auth.js on Neon's HTTP driver, with Better Auth's organizations on Neon's WebSocket driver, and a Better Auth client whose server is elsewhere, `node test/demo/database.mjs <name>` for one (Next.js and the rest once, some 650 MB, in out/demo/database-packages or VIBEGARDEN_DATABASE_PACKAGES)
