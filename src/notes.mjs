@@ -114,7 +114,10 @@ export function cleanNote(note) {
   const live = !shot && typeof note.live === "string" && note.live.length <= 40 && noteDate(note.live) ? new Date(note.live).toISOString() : null;
   // The journey whose picture it was made on
   const role = typeof note.role === "string" && /^[\w-]{1,40}$/.test(note.role) ? note.role : null;
-  return { node: note.node, ...(role ? { role } : {}), size, part, text, shot, ...(live ? { live } : {}) };
+  // How wide the page was as the part's place was measured, and whether its
+  // name was there more than once: for finding it again (src/change-asked.mjs)
+  const width = whole(note.width, 200, 20000) ? note.width : null;
+  return { node: note.node, ...(role ? { role } : {}), size, part, text, shot, ...(live ? { live } : {}), ...(width ? { width } : {}), ...(note.several === true ? { several: true } : {}) };
 }
 
 // What a request needs from the graph: who each journey is, a page by its

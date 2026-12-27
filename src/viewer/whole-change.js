@@ -40,7 +40,7 @@ function openWhole(c, behind = false) {
 }
 // Its part of the page: a comparison for each page there is one of
 function fillWhole(change, frame, asking) {
-  Object.assign(change, { parts: [], bare: new Set(), queue: [], going: 0, asking, list: el("div", "changed-list"), note: el("p", "changed-message changed-note"), rules: null });
+  Object.assign(change, { parts: [], bare: new Set(), queue: [], going: 0, asking, list: el("div", "changed-list"), note: el("p", "changed-message changed-note"), rules: null, asked: null });
   change.note.setAttribute("role", "status");
   frame.append(change.note, change.list);
   change.near = new IntersectionObserver((entries) => {
@@ -84,13 +84,13 @@ function contentOf(html) {
 }
 // All that a comparison says and shows, in one string: null for one with a
 // side that didn't open, which is said for each page
-function comparisonLooks({ before, after, kind, boxes, groups, rules }, htmlOf) {
+function comparisonLooks({ before, after, kind, boxes, groups, rules, asked }, htmlOf) {
   const sides = [["before", before], ["after", after]].map(([name, side]) => {
     if (side.absent) return "absent";
     const html = side.html ?? htmlOf(name), content = html && contentOf(html);
     return content ? [content, side.as, !!side.loose] : null;
   });
-  return sides.includes(null) ? null : JSON.stringify([kind, sides, boxes, groups, rules]);
+  return sides.includes(null) ? null : JSON.stringify([kind, sides, boxes, groups, rules, asked]);
 }
 // The one name for pages that all stand under one address, "/docs/*": null
 // where they share no start, or the change has another page there that isn't
@@ -166,6 +166,34 @@ function wholeBare(part) {
   change.bare.add(wholeKey(part, part.path));
   wholeAgain();
 }
+// What was asked for on a page that isn't here because it looks the same: with
+// the page's name, over the lines of what changed behind it
+function wholeAsked(change, c) {
+  const alike = (path) => { const state = changedPageState(c, path); return ALIKE.includes(state) || ruledPage(c, path) || sameInWhole(change, changedNode(c, path) ?? { role }, path); };
+  const edits = (c.pinned ?? []).filter(({ path }) => alike(path)), unsure = ({ path }) => changedPageState(c, path) === "unsure" || partlySeen(c, path);
+  const say = (edit) => (unsure(edit) ? CHANGED_WORDS.unsure : changedRules(c).some((rule) => rule.pages?.includes(edit.path)) ? ASKED_WORDS.behind : ASKED_WORDS.same);
+  const named = edits.map((edit) => [{ ...edit, part: `${pageForChange(edit.path)?.label ?? edit.path} · ${edit.part}` }, say(edit)]), key = JSON.stringify(named);
+  if ((change.asked?.dataset.key ?? "[]") === key) return;
+  change.asked?.remove();
+  change.asked = null;
+  if (!edits.length) return;
+  change.asked = el("div", "changed-said changed-last changed-asked-same");
+  change.asked.dataset.key = key;
+  change.asked.append(...named.map(([edit, words]) => askedItem(edit, words)));
+  change.list.after(change.asked);
+}
+// What its agent took the person to ask for, of the pages that aren't here and of none
+function wholeUnderstood(change, items) {
+  const key = JSON.stringify(items);
+  if ((change.understood?.dataset.key ?? "[]") === key) return;
+  change.understood?.remove();
+  change.understood = null;
+  if (!items.length) return;
+  change.understood = understoodAlone(items);
+  change.understood.classList.add("changed-last");
+  change.understood.dataset.key = key;
+  (change.asked ?? change.list).after(change.understood);
+}
 // The pages it has now, as the host finds them: one comes in at its place, and
 // one found to have nothing to show goes
 function wholeAgain() {
@@ -184,12 +212,15 @@ function wholeAgain() {
   const some = change.parts.length > 0, coming = paths.some((path) => changedPageState(c, path) === "coming") || (!some && changeState(c) === "coming");
   change.note.textContent = coming ? (some ? WHOLE_WORDS.more : WHOLE_WORDS.wait) : some ? ""
     : stopOf(c)?.why ?? (!changedPages(c).length ? WHOLE_WORDS.pages : !touchedPages(c).length || openPages(c).length ? (unsurePages(c) ? UNSURE : WHOLE_WORDS.same) : WHOLE_WORDS.none);
+  wholeAsked(change, c);
   // What changed behind no page there is one of here, after all of the pages:
   // each line says the pages it is on. behind: only those on none
   const drawn = new Set(change.parts.map((part) => part.path)), loose = change.behind ? pagelessRules(c) : [];
-  const rules = loose.length ? loose : changedRules(c).filter((rule) => !rule.pages?.some((path) => drawn.has(path))).map((rule) => ({ ...rule, on: rulePages(c, rule) })), key = JSON.stringify(rules);
-  const alone = loose.length > 0;
+  const wanted = understoodOf(c).filter((item) => !drawn.has(item.page)).map(understoodThere), alone = loose.length > 0;
+  wholeUnderstood(change, wanted);
+  const rules = alone ? loose : rulesBeside(changedRules(c).filter((rule) => !rule.pages?.some((path) => drawn.has(path))), wanted).map((rule) => ({ ...rule, on: rulePages(c, rule) })), key = JSON.stringify(rules);
   change.list.hidden = change.note.hidden = alone;
+  for (const part of [change.asked, change.understood]) if (part) part.hidden = alone;
   change.frame?.classList.toggle("behind-alone", alone);
   if (change.rules?.dataset.key === key || (!change.rules && !rules.length)) return;
   change.rules?.remove();
@@ -198,5 +229,5 @@ function wholeAgain() {
   change.rules = el("div", "changed-said changed-last");
   change.rules.dataset.key = key;
   change.rules.append(rulesPanel(rules, null));
-  change.list.after(change.rules);
+  (change.understood ?? change.asked ?? change.list).after(change.rules);
 }

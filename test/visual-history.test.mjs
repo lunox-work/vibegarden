@@ -1030,6 +1030,51 @@ test("a page that looks the same is no two pictures: among a change's others its
   assert.equal(asked.visual, 3);
 });
 
+test("an edit pinned on a page has what was seen on its part, in the browser's own lines", async (t) => {
+  const page = (size, more) => `document.body.innerHTML = '<main><h1 style="font-size:${size}px;width:300px">Pricing</h1><p style="margin-top:200px">Three plans${more}</p></main>';`;
+  const made = await site(t, { "src/main.js": page(18, "") }, { "src/main.js": page(28, " for you") });
+  const at = { box: [0, 0, 300, 24], tag: "h1", role: "heading", name: "Pricing" };
+  made.entry.pinned = [{ path: "/", text: "make it 28 px", part: "Heading “Pricing”", at }, { path: "/", text: "add a footer", part: "Part", at: { box: [0, 0, 10, 10], tag: "div" } }, { path: "/docs", text: "blue", part: "Link", at }];
+  const { asked, groups } = await made.open("/", "guest");
+  assert.deepEqual(asked.map(({ found, ...edit }) => edit), [{ path: "/", text: "make it 28 px", part: "Heading “Pricing”" }, { path: "/", text: "add a footer", part: "Part" }], "this page's, without where they were");
+  assert.deepEqual(asked.map(({ found }) => found.map(([g, l]) => groups[g].lines[l].text)).map((all) => all.some((x) => /18 → 28 px/.test(x))), [true, false]);
+  const all = groups.reduce((n, g) => n + g.lines.length, 0);
+  assert.ok(asked[0].found.length < all, "and the rest is no part of it");
+  assert.deepEqual(asked[1].found, []);
+});
+
+test("what was asked for on a part stands in the person's words over what was seen there, the rest under Also changed, and nothing says it wasn't done", async (t) => {
+  const { changes, roles } = withChanges(sampleGraph()), a = changes.find((c) => c.pages?.length);
+  const title = { path: "/", text: "make it 28 px", part: "Heading “Home”" }, foot = { path: "/", text: "add a footer", part: "Footer" }, buy = { path: "/pricing", text: "limit it to 5", part: "Button “Buy”" };
+  const prompt = { ...a, id: "asked", kind: "prompt", agent: "claude-code", text: "Three edits", pages: [], pagesBehind: [], logic: undefined, byPage: {}, pinned: [title, foot, buy] };
+  const rule = { kind: "limit", file: "src/a.ts", name: "Max items", before: "10", after: "5", pages: ["/pricing"] }, all = (pages) => Object.fromEntries(roles.map((r) => [r.name, pages]));
+  const comparisons = { going: false, words: {}, pages: { asked: all({ "/": "ready", "/pricing": "rule" }) }, rules: { asked: [rule] } };
+  const side = { html: "<p>Page", height: 800 }, line = (text, y) => ({ text, before: [[8, y, 80, 24]], after: [[8, y, 80, 24]] });
+  const groups = [{ name: "Main", lines: [line("Larger, 18 → 28 px", 8), line("Button moved left", 60)] }, { name: "Header", lines: [line("Bold", 8)] }];
+  const { page } = await viewer(t, () => ({ viewport: { width: 1280, height: 800 }, before: side, after: side, boxes: [{ x: 8, y: 8, w: 80, h: 24 }], kind: "changed", groups, asked: [{ ...title, found: [[0, 0], [1, 0]] }, { ...foot, found: [] }] }), comparisons, { changes: [prompt] });
+  await page.evaluate(() => vibegardenTest.setRole("guest"));
+  if (!(await page.locator("#changesPanel").evaluate((p) => p.classList.contains("open")))) await page.locator("#changesToggle").click();
+  await page.locator('#changesList .change[data-id="asked"] .change-head').click();
+  const frame = page.locator(".changed-page:not(.leaving)"), part = frame.locator(".changed-part");
+  await part.locator(".changed-asked").first().waitFor();
+  assert.deepEqual(await part.locator(".asked-words").allInnerTexts(), ["make it 28 px Heading “Home”", "add a footer Footer"]);
+  assert.deepEqual(await part.locator(".changed-asked").nth(0).locator("h3, .changed-line").allInnerTexts(), ["Seen on the page", "Larger, 18 → 28 px", "Bold"]);
+  assert.equal(await part.locator(".changed-asked").nth(1).locator("h3, li, .changed-message").count(), 0, "nothing seen: the words alone");
+  assert.equal(await part.locator(".asked-rest").innerText(), "Also changed");
+  assert.deepEqual(await part.locator(".changed-group:not(.changed-asked) .changed-line").allInnerTexts(), ["Button moved left"]);
+  // A line lights its place, there as anywhere
+  await part.locator(".changed-asked .changed-line").first().hover();
+  assert.equal(await part.locator('.changed-mark.lit[data-said="0.0"]').count(), 2);
+  // On a page that looks the same: said under the words, with no pictures
+  const same = frame.locator(".changed-asked-same");
+  assert.deepEqual([await same.locator(".asked-words").allInnerTexts(), await same.locator(".changed-message").allInnerTexts()], [["limit it to 5 Pricing · Button “Buy”"], ["This page looks the same. What changed behind it is below."]]);
+  assert.deepEqual(await frame.evaluate((f) => [...f.children].slice(-2).map((x) => x.classList.contains("changed-asked-same"))), [true, false], "right over the lines of what did");
+  await openChanged(page, "asked", "/pricing");
+  await page.waitForFunction(() => location.hash.includes("pricing"));
+  await alone(page);
+  assert.deepEqual([await same.locator(".changed-message").allInnerTexts(), await frame.locator(".rule-value").allInnerTexts(), await frame.locator("iframe").count()], [["This page looks the same. What changed behind it is below."], ["10", "5"], 0]);
+});
+
 test("each side of a comparison shows as it comes in, stays as it is, and the outlines come last, with nothing moved", async (t) => {
   const { page } = await viewer(t, () => shown);
   await page.evaluate(() => {

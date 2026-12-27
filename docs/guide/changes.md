@@ -21,6 +21,7 @@ Each is a prompt you typed to Claude Code, a commit no prompt made (one built in
 - **Click a change's date** to see the tree as that change left the app, from its pages before and after too.
 - **Click its card**, anywhere on it, to see every page it changed before and after, one under another, in the tree's place. The card is filled while they are shown. Click it again, or the arrow over the list, to go back to the tree, which stays at the version it was at.
 - **Click a page** over them to see that page alone before and after, with what changed outlined, and again for all of them. A page with something changed behind it has a second button, on the **Logic** line, and **Behind the scenes** there shows only what changed on none of them; click it again for the pages. A page that looks the same has no pictures, only the lines that say what changed behind it, and isn't counted as visual. Nor is one whose versions can’t be opened here.
+- **Edits you pinned** with **Edit page** and sent to an open Claude Code session stand over their page in your own words, with what was **Seen on the page** on that part, and the rest under **Also changed**. Words with nothing under them mean that nothing was seen there, not that it wasn't done.
 - **Click its count of logic** and the card also turns over to the rules, migrations and code behind the pages it changed, each line opening on its code. Again turns it back.
 - **Point at a change's time** for its commit's number, which opens the commit, where the repository is on GitHub, GitLab or Bitbucket.
 - **One still on its way says Building.** Click it and it goes next.
@@ -48,7 +49,21 @@ The code alone doesn't always say what a change means. So `vibegarden init` leav
 - **It may leave steps for what only a click shows,** such as a dialog. The garden plays them in its copies of the two versions, never in your running app or with your sign-in, and shows the page after each step where the two differ. Requests that may save are stopped. An app that saves on a plain page load (a GET) could still do so, as it could when its pages are opened.
 - **Your git has to keep the files.** Where it ignores `.vibegarden/`, `init` says so, and Changes can’t show them.
 
-`"changes": "deterministic"` in your [settings](settings.md#the-settings-file) turns it off: the garden leaves the notes aside, and the next `vibegarden init` takes its own out of your agent's files. Vibegarden calls no model either way: the notes are your own agent's.
+### What you asked for
+
+The same note asks your agent to write down, before it starts, what it understood you to ask for. Open the change, and each of those lines stands under **As your agent understood it**, below your own words, with what the garden found for it:
+
+- **Seen on the page**: the browser saw that difference on that part. The line it saw is under it.
+- **In the code**: the value or the words you asked for are in the code your agent added for it, and were not in what they replaced. That line of code is under it.
+- **Now 24 px, not 28 px**, or **Asked to stay. Now 25 MB**: what was found is something else.
+- **Your agent says so**: the garden has only your agent's own line for it. This is the most common one.
+- **This page looks the same**, or **Couldn’t be checked**. Neither means that it wasn’t done: a change may show only after a click, on a phone, or in code the garden can’t read.
+
+A number or a quoted text that isn’t in your prompt is left off these lines, since it is your agent’s own choice. Everything else that changed stands under **Also changed**.
+
+These lines are close to your prompt, so they are not committed: they stay in `.vibegarden/asked/`, which `vibegarden init` has git ignore. In another copy of the repository, and in most app builders, a change has none.
+
+`"changes": "deterministic"` in your [settings](settings.md#the-settings-file) turns both off: the garden leaves the notes aside, and the next `vibegarden init` takes its own out of your agent's files. Vibegarden calls no model either way: the notes are your own agent's.
 
 ### Pages that came or went
 

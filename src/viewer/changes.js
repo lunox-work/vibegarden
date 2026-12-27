@@ -799,6 +799,8 @@ function fillChange(li, c) {
   else if (!touchedPages(c).length && !changedLogic(c) && !changedRules(c).length) chips.append(el("span", "change-none", "No visible changes"));
   foot.append(chips, changeWhen(c));
   if (!prompt) card.append(head);
+  const wanted = open ? understoodCard(c) : null;
+  if (wanted) card.append(wanted);
   if (picture && !logic) card.append(picture);
   if (logic) card.append(...[logicList(c), runs ? logicPanel(c) : null].filter(Boolean));
   card.append(foot);

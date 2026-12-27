@@ -138,6 +138,31 @@ test("each prompt's checkpoints, by its id wherever the line falls", async (t) =
   ]);
 });
 
+test("a turn the garden started has its own checkpoints, though they name the last prompt typed", async (t) => {
+  const { app, home, session } = await setup(t);
+  const typed = prompt(app, "2026-12-01T10:00:00.000Z", "Hello"), sent = prompt(app, "2026-12-01T10:05:00.000Z", "Make it bigger"), next = prompt(app, "2026-12-01T10:10:00.000Z", "Thanks");
+  const snap = (id) => ({ type: "file-history-snapshot", messageId: id, snapshot: { messageId: id, trackedFileBackups: {} } });
+  const delta = (id, at, path, name) => ({ type: "file-history-delta", snapshotMessageId: id, timestamp: at, trackingPath: path, backup: { backupFileName: name, version: 1 } });
+  await session("s1", [
+    typed, snap(typed.uuid), delta(typed.uuid, "2026-12-01T10:00:04.000Z", "src/Home.tsx", "home@v1"),
+    sent, delta(typed.uuid, "2026-12-01T10:05:04.000Z", "src/About.tsx", "about@v1"),
+    // One with a checkpoint of its own is as Claude Code says, late or not
+    next, snap(next.uuid), delta(typed.uuid, "2026-12-01T10:10:04.000Z", "src/Late.tsx", "late@v1"),
+  ]);
+  const { prompts } = await readPrompts(app, { home });
+  assert.deepEqual(prompts.map((p) => p.deltas), [{ "src/Home.tsx": "home@v1", "src/Late.tsx": "late@v1" }, { "src/About.tsx": "about@v1" }, {}]);
+});
+
+test("an edit's lines have the tabs the file has, which Claude Code writes as spaces", async (t) => {
+  const { app, home, session } = await setup(t);
+  const was = "a\n\t\tmax: 8,\n\tb\n  two\n", hunk = { oldStart: 1, oldLines: 4, newStart: 1, newLines: 5, lines: [" a", "-    max: 8,", "+    max: 10,", "+      deep: $&,", "   b", "   two"] };
+  const edit = (at, extra) => edited(app, at, join(app, "src/a.ts"), { structuredPatch: [hunk], originalFile: was, oldString: "\t\tmax: 8,", newString: "\t\tmax: 10,\n\t\t\tdeep: $&,", ...extra });
+  await session("s1", [prompt(app, "2026-12-01T10:00:00.000Z", "Up to 10"), edit("2026-12-01T10:00:05.000Z"),
+    edit("2026-12-01T10:00:06.000Z", { originalFile: null }), edit("2026-12-01T10:00:07.000Z", { newString: "\t\tmax: 12," })]);
+  const { prompts: [p] } = await readPrompts(app, { home });
+  assert.deepEqual(p.changes.map((c) => c.hunks[0].lines), [[" a", "-\t\tmax: 8,", "+\t\tmax: 10,", "+\t\t\tdeep: $&,", " \tb", "   two"], hunk.lines, hunk.lines], "as written where the file isn’t there, or doesn’t agree");
+});
+
 test("only sessions run in the app: not a sibling folder, not a repository inside it", async (t) => {
   const { app, home, base, session } = await setup(t);
   await mkdir(join(app, "lab", "other", ".git"), { recursive: true });

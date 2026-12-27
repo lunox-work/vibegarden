@@ -155,7 +155,29 @@ function editOf(entry) {
   const hunks = r.structuredPatch.filter((h) => h && Array.isArray(h.lines))
     .map(({ oldStart, oldLines, newStart, newLines, lines }) => ({ oldStart, oldLines, newStart, newLines, lines }));
   const write = (r.type === "create" || r.type === "update") && typeof r.content === "string";
-  return { file: r.filePath, at: entry.timestamp, hunks, ...(write ? { content: r.content } : {}) };
+  return { file: r.filePath, at: entry.timestamp, hunks: withTabs(hunks, r), ...(write ? { content: r.content } : {}) };
+}
+
+// Claude Code writes an edit's lines with two spaces for each tab they start
+// with, which no file has. The file as it was and the words put in say what
+// they were; where the two don't agree on every line, they stay as written
+function withTabs(hunks, { originalFile: was, oldString: from, newString: to, replaceAll }) {
+  if (typeof was !== "string" || !from || typeof from !== "string" || typeof to !== "string" || !/^\t/m.test(`${was}\n${to}`) || !was.includes(from)) return hunks;
+  const spaced = (line) => line?.replace(/^\t+/, (tabs) => "  ".repeat(tabs.length));
+  const old = was.split("\n"), now = (replaceAll ? was.split(from).join(to) : was.replace(from, () => to)).split("\n");
+  let same = true;
+  const exact = hunks.map((h) => {
+    let i = h.oldStart - 1, j = h.newStart - 1;
+    return { ...h, lines: h.lines.map((line) => {
+      if (line[0] === "\\") return line;
+      const text = line[0] === "+" ? now[j] : old[i];
+      if (line[0] !== "+") i++;
+      if (line[0] !== "-") j++;
+      if (spaced(text) !== spaced(line.slice(1))) same = false;
+      return line[0] + text;
+    }) };
+  });
+  return same ? exact : hunks;
 }
 
 // Whether a folder the person worked in is the app's: inside it, and not
@@ -181,7 +203,9 @@ function belongsTo(roots, cache) {
 // A checkpoint names the backup of each file the session touched, as it was
 // at a prompt (`file-history-snapshot`), or as it was when a turn first
 // touched it (`file-history-delta`, null for a file that wasn't there):
-// each goes to its prompt by id, wherever its line falls
+// each goes to its prompt by id, wherever its line falls. A turn that a hook
+// started, as one sent from the garden is, gets no checkpoint of its own, and
+// what it touches names the last prompt typed: that goes to the turn it is of
 async function readSession(file, extra, roots, owns) {
   const prompts = [], byId = new Map(), snapshots = new Map(), deltas = [];
   let current = null;
@@ -238,7 +262,8 @@ async function readSession(file, extra, roots, owns) {
     }
   }
   for (const d of deltas) {
-    const turn = byId.get(d.snapshotMessageId);
+    const named = byId.get(d.snapshotMessageId), running = named && d.timestamp ? prompts.findLast((p) => p.at <= d.timestamp) : null;
+    const turn = running && running.at > named.at && !snapshots.has(running.id) ? running : named;
     const path = turn && rel(turn, d.trackingPath);
     if (path) turn.deltas[path] = d.backup.backupFileName ?? null;
   }

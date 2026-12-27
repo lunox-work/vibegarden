@@ -12,6 +12,8 @@ import { mkdir, readFile, readdir, rename, rm, stat, utimes, writeFile } from "n
 import { join } from "node:path";
 
 export const inboxIn = (out) => join(out, "inbox");
+// What sessions have been given, for the prompts they became (src/archive.mjs)
+export const takenIn = (dir) => all(join(dir, "taken"));
 // Where Claude Code runs, by what it says of itself
 const SURFACES = { cli: "terminal", "claude-desktop": "desktop app", "claude-vscode": "VS Code" };
 const TICK_MS = 400, BEAT_MS = 5000, QUIET_MS = 20000;
@@ -125,12 +127,14 @@ export function openInbox(dir) {
       sent: sent.map(({ p, state: at }) => ({ id: p.id, words: p.words, state: at })),
     };
   }
-  async function send({ to, words, more }) {
+  // pinned: the edits among the words, each with its page and part (editsOf,
+  // src/change-asked.mjs): kept here for Changes, never said to the agent
+  async function send({ to, words, more, pinned = [] }) {
     const session = safe(to), record = session && await readJson(join(dir, "sessions", `${session}.json`));
     if (!record || !alive(record.claude)) return null;
     await make(dir);
     const id = randomUUID().slice(0, 8);
-    await writeJson(join(dir, "prompts", `${id}.json`), { id, at: Date.now(), to: session, claude: record.claude, words, message: messageOf({ words, more }) });
+    await writeJson(join(dir, "prompts", `${id}.json`), { id, at: Date.now(), to: session, claude: record.claude, words, message: messageOf({ words, more }), ...(pinned.length ? { pinned } : {}) });
     return id;
   }
   // One that is waiting is taken back; one that is over is put away. The
@@ -148,7 +152,7 @@ export function openInbox(dir) {
     if (!was || !record || !alive(record.claude)) return null;
     await forget(id);
     const next = randomUUID().slice(0, 8);
-    await writeJson(join(dir, "prompts", `${next}.json`), { id: next, at: Date.now(), to: record.session, claude: record.claude, words: was.words, message: was.message });
+    await writeJson(join(dir, "prompts", `${next}.json`), { id: next, at: Date.now(), to: record.session, claude: record.claude, words: was.words, message: was.message, ...(was.pinned ? { pinned: was.pinned } : {}) });
     return next;
   }
   return { state, send, forget, again };

@@ -2,6 +2,8 @@
 
 Status: the notes built 26 December 2026, not released. So is the replay, optional for each change.
 
+Since then: the block also asks, before the work, for what the agent was asked for, in `.vibegarden/asked/` under the note’s own name, and each line of a note may point at one of those with `for` ([change lines, step 2B](2026-12-26-change-lines-design.md#b-as-built)). `init` writes `.vibegarden/.gitignore` to keep that folder out of git, the one thing Vibegarden writes in `.vibegarden/`.
+
 ## Why
 
 Every change, past or new, is read by rules alone. Pictures catch most of what a page shows as it opens. Rules catch less of the logic: on 47 commits of twelve apps not seen before, a right line stood for 39% of what matters and none for 54% ([run](../runs/2026-12-26-logic-changes-on-real-commits.md)), and the last round of new rules moved that by a point. Nothing at all is seen of what shows only after a click: a dialog, an error, a second step.

@@ -20,6 +20,7 @@ import { clicksReader, newEnds, sameSites } from "./change-clicks.mjs";
 import { controlsInMarkup, sameControl } from "./change-controls.mjs";
 import { factsIn, factsSaid, ledBy, stillWritten, writtenIn } from "./change-facts.mjs";
 import { createNotes, withNotes } from "./change-notes.mjs";
+import { askedIn, heldInCode } from "./change-understood.mjs";
 import { doneFor } from "./change-round.mjs";
 import { constantsChanged, rulesReader } from "./change-rules.mjs";
 import { hidden, hiddenCode } from "./change-secrets.mjs";
@@ -134,14 +135,22 @@ function swallows(root) {
 export function createRules({ notes = () => false, left, ...given }) {
   const read = createCode(given), noted = createNotes({ repo: given.repo, out: given.out, objects: objectsAt, left });
   const paths = () => (given.scan?.()?.routes ?? []).map((route) => route.path);
+  // What was asked, as the agent understood it, of the rules given for a change
+  // (src/change-understood.mjs): a rule that one is held against says which (asked)
+  const asked = new WeakMap();
   const both = (ask) => async (entry, versions) => {
     const rules = await read[ask](entry, versions);
     if (!rules || !entry.notes?.length || !notes()) return rules;
-    return withNotes(rules, await noted.notesOf(entry, versions, paths()));
+    const [lines, wanted] = await Promise.all([noted.notesOf(entry, versions, paths()), askedIn(entry, given.repo, paths())]);
+    if (!wanted.length) return withNotes(rules, lines);
+    const held = heldInCode(wanted, rules, lines), marked = (rule) => { const of = held.flatMap(({ found }, k) => (found.includes(rule) ? [k] : [])); return of.length ? { ...rule, asked: of } : rule; };
+    const all = withNotes(rules.map(marked), lines.map(marked));
+    asked.set(all, held);
+    return all;
   };
   // The pages the steps of its notes lead to (src/change-replay.mjs)
   const frames = async (entry) => (notes() ? noted.framesIn(entry, paths()) : []);
-  return { between: both("between"), known: both("known"), frames, kept: read.kept };
+  return { between: both("between"), known: both("known"), frames, asked: (rules) => asked.get(rules) ?? [], kept: read.kept };
 }
 function createCode({ repo, app, out, store, scan = () => null, sql = sqlReader() }) {
   const own = createReader({ repo, app, out, store, scan, sql });

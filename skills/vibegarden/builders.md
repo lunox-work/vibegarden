@@ -25,7 +25,7 @@ It installs vibegarden with the project's package manager, then edits the config
 
 **Without a shell** (Lovable, Bolt), make the edits yourself.
 
-1. In `package.json`, add `"vibegarden": "^0.6.16"` to `devDependencies`. The builder installs it.
+1. In `package.json`, add `"vibegarden": "^0.6.17"` to `devDependencies`. The builder installs it.
 2. **Vite** (`vite.config.ts`, `.js` or `.mjs`): add the import and the plugin, keeping everything else as it is.
 
    ```ts
@@ -54,20 +54,40 @@ It installs vibegarden with the project's package manager, then edits the config
 
 4. Other frameworks, or a Next.js app with only a `pages/` folder, have no preview garden. Stop here and say so.
 
-5. Add this to `AGENTS.md` as it is, marks and all, below what is there (create the file if it's missing); on Bolt, to `.bolt/prompt` too. In a project whose app is in a subfolder, put that folder before `.vibegarden/changes/`.
+5. Add this to `AGENTS.md` as it is, marks and all, below what is there (create the file if it's missing); on Bolt, to `.bolt/prompt` too. In a project whose app is in a subfolder, put that folder before each `.vibegarden/` in it. Then write `.vibegarden/.gitignore` with the one line `asked/`, so that what the person asks for stays out of the repository.
 
 ````md
 <!-- vibegarden:changes:start -->
 
 ## Write down what you change (Vibegarden)
 
-When you change what this app does or shows, finish by writing one new file, `.vibegarden/changes/<date>-<a few words>.json`, before you commit. The person reads it in Vibegarden, beside the pages before and after.
+When a request will change what this app does or shows, write two small files with the same name, `<date>-<a few words>.json`. The person reads them in Vibegarden, beside the pages before and after. Write none for a refactor, tests, docs or formatting.
+
+**1. Before you start: what you were asked for,** in `.vibegarden/asked/`. Git ignores that folder, so it stays on this computer: never commit it. If `.vibegarden/.gitignore` doesn't say `asked/`, add that line first.
+
+```json
+{
+  "asked": [
+    { "id": 1, "kind": "logic", "page": "/checkout", "thing": "Free delivery", "after": "from $50" },
+    { "id": 2, "kind": "logic", "page": "/checkout", "thing": "Free delivery", "who": "members", "stays": true },
+    { "id": 3, "kind": "visual", "page": "/checkout", "thing": "“Pay now” button", "how": "larger" },
+    { "id": 4, "kind": "visual", "page": "/checkout", "thing": "Bar for free delivery", "how": "new, shows how much is left" }
+  ]
+}
+```
+
+- One line for each thing asked for. Keep what the person gave: where it is to change, names, addresses, numbers. Add nothing they didn't say: for "make it bigger" that is "larger", not a size or a place you chose. What you decide yourself goes in the second file alone.
+- `thing`: what it is about, by its name. For a part of a page, the words on it in “quotes”, and what it is. `who`: only where it was asked for some people.
+- Then one of these: `after`, the value asked for; `how`, what should be different, in a few words ("larger", "open in a new tab", "removed"); or `"stays": true`, for what was to stay as it is. "new" alone only says that it wasn't there.
+
+**2. When it is done, before you commit: what you changed,** in `.vibegarden/changes/`. Commit this one with the change.
 
 ```json
 {
   "version": 1,
   "lines": [
     {
+      "for": 1,
       "kind": "logic",
       "page": "/checkout",
       "says": "Free delivery starts at $50, was $75",
@@ -75,6 +95,7 @@ When you change what this app does or shows, finish by writing one new file, `.v
       "code": "subtotal >= 50"
     },
     {
+      "for": 4,
       "kind": "visual",
       "page": "/checkout",
       "says": "A bar shows how far the cart is from free delivery",
@@ -86,11 +107,13 @@ When you change what this app does or shows, finish by writing one new file, `.v
 ```
 
 - One line for each thing that changed. `logic`: what the app does (rules, limits, checks, who may do what, what is saved or fetched, errors). `visual`: what a page shows.
+- `for`: the `id` of the thing asked for that the line does. Leave it out for what nobody asked for.
 - `says`: what is different for the people who use the app, in one plain sentence, with the old value where there was one. Say what the code does now, not what was asked for.
 - `file` and `code`: the file, and a short piece copied exactly from a line you changed. For something you removed, copy the code that went. A line whose code isn't in the change is left out.
 - `page`: the page's route. Leave it out where no page shows it.
 - `replay`: optional, beside `lines`, and only where it takes a click to see the change (a dialog, an error, a second step). The steps to it, like `"replay": [{ "goto": "/checkout" }, { "click": { "role": "button", "name": "Details" } }]`. Also `fill` and `select`, each with a `value`, and `press`, a key. Name a thing by its `role` and `name`, or by `label`, `text` or `placeholder`. Vibegarden plays them in throwaway copies of the app. End before a step that saves, pays, sends or deletes.
-- Write none for a refactor, tests, docs or formatting. Don't edit older files there. Never put a key, a password or personal data in one.
+
+Don't edit older files in either folder. Never put a key, a password or personal data in one.
 
 <!-- vibegarden:changes:end -->
 ````

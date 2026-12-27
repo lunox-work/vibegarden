@@ -1487,6 +1487,29 @@ button.dev-user-head{cursor:pointer}
 .changed-last{margin:20px 0 4px}
 .changed-list:not([hidden]) + .changed-last{margin-top:28px;padding-top:24px;border-top:1px solid var(--line)}
 .changed-group{grid-column:1/-1;min-width:0}
+.changed-said[hidden]{display:none}
+/* What the person asked for, in their words, over what was seen on its part */
+.asked-words{grid-column:1/-1;margin:0;font-size:14px;line-height:1.45;font-weight:600;overflow-wrap:anywhere;white-space:pre-line}
+.asked-words small{font-size:12px;font-weight:400;color:var(--muted)}
+.changed-asked{row-gap:2px}
+.changed-asked .changed-message{grid-column:1/-1;margin:0}
+/* What its agent took them to ask for, and what was found for each */
+.changed-group.understood{row-gap:10px}
+.understood > h3,.understood-item{grid-column:1/-1;min-width:0}
+.changed-group.understood > h3{padding-bottom:0}
+.change-understood{margin:0 0 8px}
+.change-understood .change-eyebrow{margin-top:0}
+.change-understood .understood-item{padding:4px 0}
+.understood-words{margin:0;font-size:14px;line-height:1.45;overflow-wrap:anywhere}
+.understood-words b{font-weight:600}
+.understood-said{margin:0;font-size:12.5px;line-height:1.45;color:var(--muted)}
+.understood-said.seen,.understood-said.code{color:var(--ink-2)}
+.understood-said.other,.understood-said.moved{color:var(--ink);font-weight:600}
+.understood-item ul{display:flex;flex-wrap:wrap;gap:6px;margin:3px 0 0;padding:0;list-style:none}
+.understood-item .rule-item{padding:0}
+.understood-code{font:12px/1.5 var(--mono);color:var(--ink-2)}
+.change-understood .understood-words,.change-understood .rule-line{font-size:12.5px;line-height:1.45}
+.changed-said > .asked-rest{grid-column:1/-1;margin:8px 0 -4px;font-size:13px;font-weight:650}
 .changed-group h3{margin:0 0 2px;font-size:13px;font-weight:650;overflow-wrap:anywhere}
 .changed-group:not(.changed-rules){display:grid;grid-template-columns:subgrid;align-items:start}
 .changed-group:not(.changed-rules) > h3{margin:0;padding:6px 0;line-height:1.4;font-weight:600;color:var(--muted)}

@@ -36,7 +36,8 @@ import { createRequire } from "node:module";
 import { delimiter, dirname, join, relative, resolve, sep } from "node:path";
 import { lastLines, runQuietly, stillInstalling, whyStopped, wontStart } from "./optional.mjs";
 import ts from "typescript";
-import { instructionWrites } from "./agent-instruction.mjs";
+import { instructionWrites, withAskedIgnored } from "./agent-instruction.mjs";
+import { ASKED_FOLDER } from "./change-understood.mjs";
 import { NOTES_FOLDER } from "./change-notes.mjs";
 import { findApp } from "./routes/detect.mjs";
 import { LOCKFILES, VITE_CONFIGS, appLocation, markSetUp, suitePaths, wasSetUp } from "./suite-paths.mjs";
@@ -147,7 +148,14 @@ async function agentWrites(dir, shown, say, { preview }) {
   const { settings } = await suitePaths(repo, join(dir, ".vibegarden"), null, app || null).then(loadSettings);
   const on = settings.changes !== "deterministic", folder = join(dir, NOTES_FOLDER);
   const writes = await instructionWrites({ dir, at, repo, shown, on, preview });
-  if (on && writes.length && await runQuietly("git", ["check-ignore", "-q", join(folder, "a.json")], { cwd: repo, timeoutMs: 5000 }).then((r) => r.code === 0, () => false)) say(`git ignores ${shown(folder)}, where your coding agent writes down its changes, so Changes can’t show them.`);
+  const ignored = (path) => runQuietly("git", ["check-ignore", "-q", path], { cwd: repo, timeoutMs: 5000 }).then((r) => r.code === 0, () => false);
+  // What a person asked for stays out of the repository. The line stays with the
+  // note taken out: files written before may still be there
+  if (on && !await ignored(join(dir, ASKED_FOLDER, "a.json"))) {
+    const path = join(dir, ".vibegarden", ".gitignore"), text = await optionalText(path), next = withAskedIgnored(text);
+    if (next) writes.push({ path, text: next, said: `${text === null ? "Wrote" : "Added a line to"} ${shown(path)}: what your coding agent writes of what you asked for stays on this computer` });
+  }
+  if (on && writes.length && await ignored(join(folder, "a.json"))) say(`git ignores ${shown(folder)}, where your coding agent writes down its changes, so Changes can’t show them.`);
   return writes;
 }
 // Where the app loads the hook's file from, from the repository's root: its

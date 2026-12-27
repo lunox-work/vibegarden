@@ -1,6 +1,6 @@
 # Change lines: one line for what changed and for what was asked
 
-Status: 27 December 2026: step 1 is built (`src/change-round.mjs`). It is right and seldom speaks ([how it did](#how-it-did)). Step 2 is not built. It rests on [change notes](2026-12-26-change-notes-design.md), which are in `main` and were [judged on real apps](../runs/2026-12-27-change-notes-on-real-apps.md).
+Status: 27 December 2026: step 1 is built (`src/change-round.mjs`). It is right and seldom speaks ([how it did](#how-it-did)). Step 2 is built too: A (`src/change-asked.mjs`, [as built](#a-as-built)) and B (`src/change-understood.mjs`, [as built](#b-as-built)). B rests on [change notes](2026-12-26-change-notes-design.md), which are in `main` and were [judged on real apps](../runs/2026-12-27-change-notes-on-real-apps.md).
 
 ## Why
 
@@ -112,6 +112,15 @@ On the last set of new apps 62% of the logic lines were right, 15% were wrong, a
 
 **A. From the garden, with no agent.** An edit pinned with **Edit page** already has its page, its part and the person's own words (“Pricing, Title: make it 28 px”), and Changes has them with the change they led to. What was found on that part of that page can stand under them. The words aren't read for a value: they are shown as typed, beside what the browser saw. This needs each pin kept with its prompt; today only their text is, for a week. It works for what was sent from the garden to Claude Code.
 
+#### A, as built
+
+- Each edit is kept with its prompt: its page, its part and its words (`pinned`, in the inbox's record as it is sent, then in the archived prompt for good). The agent is told nothing more than before.
+- On each version the part is found by its words, and by its place only where that was measured at the width versions are opened at. Two that could be it are none, and so is one of quite another size. [On real pages](../runs/2026-12-27-pinned-parts-on-real-pages.md) 1 in 200 found was another part.
+- A line stands under the edit whose part it is on or in, never under one it only surrounds, and under one edit alone: the one on the smallest part.
+- Over the page: the words, **Seen on the page** with those lines, then **Also changed** with the rest. Nothing on that part: the words alone. A page that looks the same has no pictures, so its edits stand over the lines of what changed behind it.
+- Left out: a rule from the code under the words. It stands with the page's other logic, and no browser saw it on that part.
+- [Two edits really sent](../runs/2026-12-27-asked-lines-on-real-changes.md#one-whole-run) to an agent came out right. Not measured yet: many of them, judged by readers.
+
 **B. From the agent, in its change note.** The person types as they do now. The agent puts the request in lines. It writes them in a file git ignores ([Decided](#decided)), beside the note it writes of what it changed. What the two hold, shown as one:
 
 ```json
@@ -134,6 +143,17 @@ On the last set of new apps 62% of the logic lines were right, 15% were wrong, a
 - The lines stand under the person's own words, as **As your agent understood it**. They never take their place.
 
 **An agent that sends no `asked`:** the card is what it is today, the person's words and what was found. Nothing says that lines are missing.
+
+#### B, as built
+
+Where this differs from the plan around it, this is what holds.
+
+- **Two files of one name.** Before the work the agent writes `.vibegarden/asked/<name>.json`, after it the note `.vibegarden/changes/<name>.json`. The name ties them, and `for` in a line of the note leads to a request in the other. The note is found with its change as before; the requests are read from the folder the garden runs in, not from git.
+- **Kept out of git** by the line `asked/` in `.vibegarden/.gitignore`, which `init` writes where git doesn't ignore the folder yet. The line stays when the notes are turned off, since files may still be there.
+- **In the code** has a second way to be known. The engine seldom has a line of its own on the very code the agent points at. So the value or the words asked for may also stand in the code the agent copied, where the change added them and what they replaced hadn't them. That code is then shown as it is.
+- **Everything asked for in a line must be found.** “New, with a gear icon” isn't seen because something new is there.
+- **What the garden can't tell, it leaves at the agent's word.** Among these: a look that was to stay and may have changed, and a line that asks for more than one thing where the code shows one.
+- **On the open card** a request names its page and has one line under it. What was found for it is with the pages.
 
 ### How the two are matched
 
@@ -184,14 +204,19 @@ On prompts given to agents in real apps, judged by readers who aren't told what 
 - the agent's `asked` lines leave out or change what was meant in at most 1 in 10 prompts;
 - the share of **Couldn't be checked** is reported. If it is most of them, B isn't worth its room on the card.
 
-These limits are a first proposal. Nothing of this has been measured.
+These limits were a first proposal. [Held against real changes](../runs/2026-12-27-asked-lines-on-real-changes.md) on 27 December 2026:
+
+- **In the code:** 10 of 10 right, too few to show 1 in 50. **Seen on the page:** 1 wrong of 43 on pages it hadn't met, just over the limit, and mended since.
+- **Now …, not …:** none of 15 wrong. **Asked to stay** never came up.
+- **The agent's lines** leave out or change something in 1 of 34 prompts.
+- **Couldn't be checked** is 7% by the code alone, but **Your agent says so** is 88%. With the pages opened it will be less, by how much isn't known: only [one change](../runs/2026-12-27-asked-lines-on-real-changes.md#one-whole-run) was followed from prompt to pages.
 
 ## Order of work
 
 1. Step 1. Built.
-2. Step 2, A.
+2. Step 2, A. Built.
 3. The notes, merged and judged on real apps. Done.
-4. Step 2, B. The notes held up, and it is decided where requests are kept ([below](#decided)). It rests on agents writing the notes, and on their pointing at the right code.
+4. Step 2, B. Built. It rests on agents writing the notes, and on their pointing at the right code.
 
 A note may carry the clicks that lead to a change. Where a replay shows a difference, it is something a browser saw, and counts as that here.
 
@@ -216,6 +241,8 @@ A note may carry the clicks that lead to a change. Where a replay shows a differ
 
 - The agent may misread the request. The check on numbers and quoted words finds what it added, not what it misunderstood. The person's own words above the lines are what shows that.
 - In an app builder the garden has no prompt to check against.
+- Requests stay in the folder they were written in. In another clone, another worktree and most app builders a change has none.
+- Only the prompt a change came with is checked. After “yes, do that”, a value from an earlier prompt is taken off its line.
 - If `asked` goes in the committed note, anyone with the repository can read what was asked for, done or not. That is why it doesn't ([Decided](#decided)).
 - A note is found with the code it came with, so lines kept in it show from the first saved edit, not before the work starts.
 
@@ -229,7 +256,4 @@ A note may carry the clicks that lead to a change. Where a replay shows a differ
 27 December 2026:
 
 - **Restated requests are not committed with the app.** They go in a file git ignores. [The guide](../guide/changes.md) and the README say “Prompts never leave your computer”, and an `asked` line, though no quote, is a close restatement of a prompt. In an app builder, where the garden and the agent share no computer of the person's, it may not reach the garden, and a change opened from another clone has no `asked` lines.
-
-## To decide
-
-**How an ignored file is tied to its change.** It isn't found with the change it came with, as a note is. To be settled with part B.
+- **A request is tied to its change by its file's name,** the same as the note's.

@@ -130,8 +130,8 @@ test("init's lines for the agent: added once, updated in place, taken out whole,
   assert.equal(withoutInstruction(first), mine);
   assert.equal(withoutInstruction(mine), null);
   assert.ok(instruction("apps/web").includes("`apps/web/.vibegarden/changes/"));
-  // The example it gives is a note this reads
-  assert.equal(readNote(/```json\n([\s\S]*?)```/.exec(instruction())[1]).length, 2);
+  // The example it gives, after that of what was asked, is a note this reads
+  assert.equal(readNote([...instruction().matchAll(/```json\n([\s\S]*?)```/g)][1][1]).length, 2);
 
   const names = async (files, more = {}) => { const dir = await tempFolder(t, "agent", files); return { dir, writes: await instructionWrites({ dir, shown: (p) => p.slice(dir.length + 1), ...more }) }; };
   const written = ({ dir, writes }) => writes.map((w) => w.path.slice(dir.length + 1));

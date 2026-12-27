@@ -73,6 +73,7 @@ import { standInServer } from "./stand-in-server.mjs";
 import { PICTURES_STAGE, applyPictures, borrowAim, bossWanted, doors, dropShots, dropStrayShots, isSketch, keptFrom, keyOf, keyless, needsSignin, noAnswer, noneAsked, notInWith, pictureKey, readPictures, retryable, sentHome, shownNotFound, sketchKey, stoppedAtSignin, takePictures as takePicturesInBrowser, visitorAsked, wantedCopies, wantedPictures, wantedSketches, writePictures } from "./pictures.mjs";
 import { firstLine, isLocalUrl, listed, writeWhole } from "./util.mjs";
 import { syncArchive } from "./archive.mjs";
+import { inboxIn } from "./inbox.mjs";
 import { saveWorking } from "./working-tree.mjs";
 import { buildChanges, changesForGraph, writeChanges } from "./changes.mjs";
 import { isNote } from "./change-notes.mjs";
@@ -916,7 +917,7 @@ export function createGarden({
           const parts = reading?.log() ?? null;
           const historyRead = (async () => {
             await timed(parts, "working", "saving what isn't committed", () => savedForRead());
-            if (readTranscripts) await timed(parts, "sessions", "copying Claude Code's sessions", () => syncArchive(repo, dir)).catch((error) => log(`history: ${error.message}`, "warn"));
+            if (readTranscripts) await timed(parts, "sessions", "copying Claude Code's sessions", () => syncArchive(repo, dir, { inbox: out ? inboxIn(out) : null })).catch((error) => log(`history: ${error.message}`, "warn"));
             return timed(parts, "changes", "commits and prompts into changes", () => buildHistory({ app: repo, scan, dir }), (h) => `${h.changes.length} changes`);
           })();
           historyRead.then((h) => reading?.done(`${h.changes.length} changes`), (error) => reading?.done(`failed: ${error.message}`));

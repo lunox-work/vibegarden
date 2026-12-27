@@ -436,7 +436,7 @@ async function nextApp(t, config, more = {}) {
   return dir;
 }
 // What init writes for the coding agent in an app with neither
-const NOTED = ["AGENTS.md", "CLAUDE.md"];
+const NOTED = [".vibegarden/.gitignore", "AGENTS.md", "CLAUDE.md"];
 const initIn = async (dir) => {
   const { init } = await import("../src/init.mjs");
   const said = [];
@@ -882,7 +882,7 @@ test("a first run runs init once and lists the files it changed; one taken out a
   const done = await first(dir, { running: async () => (/vibegarden/.test(await readFile(join(dir, "vite.config.ts"), "utf8")) ? null : new URL("http://localhost:5173")), serves: async (origin) => waited.push(origin) });
   assert.equal(done.changed, true);
   assert.match(done.said[0], /^First run in this app: .*vibegarden --no-init$/);
-  assert.ok(done.said.includes("Files changed: package.json, package-lock.json, vite.config.ts, AGENTS.md, CLAUDE.md"), done.said.join("\n"));
+  assert.ok(done.said.includes("Files changed: package.json, package-lock.json, vite.config.ts, AGENTS.md, CLAUDE.md, .vibegarden/.gitignore"), done.said.join("\n"));
   assert.deepEqual(waited, ["http://localhost:5173"], "the run waits for the restarted dev server before it opens the garden there");
   assert.match(await readFile(join(dir, "vite.config.ts"), "utf8"), /vibegarden\(\)/);
   assert.deepEqual(await first(dir), { changed: false, said: [] }, "a second run says nothing of it");

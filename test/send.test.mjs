@@ -14,7 +14,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { launchBrowser } from "../src/browser.mjs";
 import { createHost } from "../src/host/core.mjs";
-import { SENT_TAG, inboxIn, listen, messageOf, openInbox, sentWords } from "../src/inbox.mjs";
+import { SENT_TAG, inboxIn, listen, messageOf, openInbox, sentWords, takenIn } from "../src/inbox.mjs";
 import { readPrompts } from "../src/transcripts.mjs";
 import { removeFolder } from "./fixtures/folder.mjs";
 
@@ -172,8 +172,12 @@ test("only the garden's own page can send, and never in a builder's preview", as
   assert.equal(await post({}, { action: "send", to: "nobody", words: "Hi" }), 409);
   assert.equal(await post({}, undefined, shown.origin), 405);
   assert.doesNotMatch(await fetch(`${shown.origin}/vibegarden/`).then((r) => r.text()), /"send":\{/);
-  assert.equal(await post(), 200);
+  const home = host.garden.graph.nodes.find((n) => n.path === "/"), note = { node: home.id, text: "make it 28 px", shot: null, width: 1280, part: { box: [1, 2, 30, 40], tag: "h1", role: "heading", name: "Welcome" } };
+  assert.equal(await post({}, { action: "send", to: "a", words: "Hi", notes: [note] }), 200);
   assert.equal(sentWords(await waiting), "Hi");
+  // The edit is kept with the prompt, for Changes (src/change-asked.mjs)
+  const [taken] = await takenIn(inboxIn(out));
+  assert.deepEqual(taken.pinned, [{ path: "/", text: "make it 28 px", part: "Heading “Welcome”", at: { box: [1, 2, 30, 40], tag: "h1", role: "heading", name: "Welcome", width: 1280 } }]);
 });
 
 test("the box sends to the open session, says how it stands, and opens an agent where there is none", async (t) => {
