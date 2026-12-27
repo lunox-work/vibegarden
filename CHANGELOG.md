@@ -2,6 +2,15 @@
 
 What changed in each release of the [`vibegarden`](https://www.npmjs.com/package/vibegarden) package, newest first. Dates are when the version reached npm. A release is a version bump merged to `main` ([how](docs/development.md#release)).
 
+## 0.6.18 (2026-12-27)
+
+- **In a monorepo, a change to a shared package shows on the pages that use it.** Change the button in `packages/ui` and Changes lists it on each page of your app that draws it, with that page's date, history, and before and after. It works through any number of packages, and there is nothing to set up. Commits that touch only another app of the repository are no longer listed.
+- **Fixed: before and after in a monorepo showed today's packages on both sides,** so a change to one looked like no change at all. Each side now runs on the packages as they were. One served from built files that git ignores (`dist`) still looks the same on both.
+- **Web components are in before and after.** What a page shows with them (Shoelace, Lit, your own) was missing from both pictures, and an app made only of them counted as a blank page.
+- **Fixed: Changes never finished on some large apps.** A file of translations the app imported was read as code; on an app of 110 pages that took over 50 seconds, and takes 2 now.
+- **Fixed: on a slow computer, a sign-in done quickly in the garden's window could go unseen.**
+- Before and after pictures you already have are taken again, once.
+
 ## 0.6.17 (2026-12-27)
 
 - **What you asked for, beside what changed.** Pin an edit on a part of a page with **Edit page** and send it to the Claude Code session you have open: the change it led to shows your own words, with what was seen to change on that part under them, and the rest under **Also changed**. Where nothing was seen there, it shows your words alone.
