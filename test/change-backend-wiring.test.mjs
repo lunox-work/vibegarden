@@ -116,3 +116,31 @@ test("each kind of change behind an app says a line, on the pages that use it", 
     ["New setting PLAN_NAME []"],
   ]);
 });
+
+test("a menu in a layout is on the pages that layout goes round, whichever way the framework lays it", async (t) => {
+  const pkg = (dependencies) => JSON.stringify({ name: "app", dependencies }), MENU = 'export const links = [{ title: "Home", url: "/" }, { title: "Old", url: "/old" }];\n';
+  const page = (name) => `export default function ${name}() { return <h1>${name}</h1>; }\n`, vue = (meta = "") => `<script setup>${meta}</script>\n<template><h1>Page</h1></template>\n`;
+  const menu = 'import { links } from "@/lib/links";\nexport function Menu() { return <nav>{links.map((l) => <a href={l.url}>{l.title}</a>)}</nav>; }\n';
+  const next = { "tsconfig.json": FILES["tsconfig.json"], "lib/links.ts": MENU, "components/menu.tsx": menu };
+  const round = 'import { Menu } from "@/components/menu";\nexport default function Layout({ children }) { return <div><Menu />{children}</div>; }\n';
+  const apps = {
+    // In a group of pages, not round the sign-in page beside it
+    next: [{ ...next, "package.json": pkg({ next: "16", react: "19" }), "app/layout.tsx": FILES["app/layout.tsx"], "app/(dash)/layout.tsx": round, "app/(dash)/tasks/page.tsx": page("Tasks"), "app/(dash)/users/page.tsx": page("Users"), "app/login/page.tsx": page("Login") }, "lib/links.ts", ["/tasks", "/users"]],
+    pages: [{ ...next, "package.json": pkg({ next: "14", react: "18" }), "pages/_app.tsx": 'import { Menu } from "@/components/menu";\nexport default function App({ Component }) { return <><Menu /><Component /></>; }\n', "pages/index.tsx": page("Home"), "pages/tasks.tsx": page("Tasks") }, "lib/links.ts", ["/", "/tasks"]],
+    sveltekit: [{ "package.json": pkg({ "@sveltejs/kit": "2", svelte: "5" }), "src/lib/links.ts": MENU, "src/lib/Menu.svelte": '<script>import { links } from "$lib/links";</script>\n<nav>{#each links as l}<a href={l.url}>{l.title}</a>{/each}</nav>\n', "src/routes/(app)/+layout.svelte": '<script>import Menu from "$lib/Menu.svelte";</script>\n<Menu /><slot />\n', "src/routes/(app)/tasks/+page.svelte": "<h1>Tasks</h1>\n", "src/routes/login/+page.svelte": "<h1>Login</h1>\n" }, "src/lib/links.ts", ["/tasks"]],
+    // The default layout is round those that name none
+    nuxt: [{ "package.json": pkg({ nuxt: "4", vue: "3" }), "app/utils/links.ts": MENU, "app/layouts/default.vue": '<script setup>import { links } from "~/utils/links";</script>\n<template><div><a v-for="l in links" :href="l.url">{{ l.title }}</a><slot /></div></template>\n', "app/layouts/plain.vue": "<template><slot /></template>\n", "app/pages/tasks.vue": vue(), "app/pages/login.vue": vue('definePageMeta({ layout: "plain" })'), "app/pages/print.vue": vue("definePageMeta({ layout: false })") }, "app/utils/links.ts", ["/tasks"]],
+  };
+  await Promise.all(Object.entries(apps).map(async ([name, [files, path, pages]]) => {
+    const root = await mkdtemp(join(tmpdir(), "vibegarden-layouts-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const git = async (...args) => (await exec("git", ["-C", root, "-c", "user.name=Sam Lee", "-c", "user.email=sam@example.com", ...args], { env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", HOME: root } })).stdout.trim();
+    const commit = async (of) => { for (const [file, text] of Object.entries(of)) { await mkdir(dirname(join(root, file)), { recursive: true }); await writeFile(join(root, file), text); } await git("add", "-A"); await git("commit", "-q", "-m", "change"); return git("rev-parse", "HEAD"); };
+    await git("init", "-q");
+    const before = await commit(files), id = await commit({ [path]: MENU.replace(', { title: "Old", url: "/old" }', "") });
+    const scan = await scanRepository(root), kept = new Map();
+    const rules = createRules({ repo: root, out: root, store: { key: (...p) => JSON.stringify(p), rules: (k) => kept.get(k), setRules: async (k, list) => { kept.set(k, list); } }, scan: () => scan });
+    const lines = await rules.between({ id, files: [{ path }] }, [{ rev: before, key: before }, { rev: id, key: id }]);
+    assert.deepEqual(lines.map((l) => [l.name, l.pages]), [["Links: changed, no longer links to /old", pages]], name);
+  }));
+});

@@ -28,7 +28,7 @@ import { hidden, hiddenCode } from "./change-secrets.mjs";
 import { isMigration, sqlLines } from "./change-sql.mjs";
 import { blobsOf, isKept } from "./change-tree.mjs";
 import { codeReach } from "./code-reach.mjs";
-import { COMPONENT, importsReader, pageFiles, scriptAt, sharedFiles } from "./last-change.mjs";
+import { COMPONENT, importsReader, layoutsRound, pageFiles, scriptAt, sharedFiles } from "./last-change.mjs";
 import { draws, parseCode, servesActions } from "./parse-code.mjs";
 import { resolveImport } from "./routes/imports.mjs";
 import { isTaken } from "./routes/packages.mjs";
@@ -222,10 +222,12 @@ function createReader({ repo, app, out, store, scan, sql }) {
       for (const key of of.keys) into(uses, key, path);
     };
     for (const [key, of] of reached) { for (const unit of unitsOf(of)) into(behind, unit, key); for (const [unit, keys] of of.unitKeys) unitKeys.set(unit, keys); }
-    for (const [path, { seen }] of owned.reach) for (const file of seen) into(pages, file, path);
+    // A page has what its layouts show on it, whichever way its framework lays them round it
+    const laid = await layoutsRound(ctx, owned, now.routes ?? [], now.app ? `${now.app}/` : "");
+    for (const [path, { seen }] of owned.reach) for (const file of [...seen, ...(laid.get(path)?.seen ?? [])]) into(pages, file, path);
     const routes = new Map((now.routes ?? []).map((route) => [route.path, route])), strip = (f) => inApp(now.app, f);
     for (const [path] of owned.reach) {
-      const route = routes.get(path), of = await reach.from([...(route?.files ?? []), ...(route?.layouts ?? [])].map((file) => ({ file: strip(file) })));
+      const route = routes.get(path), of = await reach.from([...(route?.files ?? []).map(strip), ...(laid.get(path)?.files ?? [])].map((file) => ({ file })));
       take(path, of);
       for (const [unit, keys] of of.unitKeys) unitKeys.set(unit, keys);
       const called = partsCalled(of, every);
