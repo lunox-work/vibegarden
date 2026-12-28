@@ -4,6 +4,8 @@ Status: the notes built 26 December 2026, released in 0.6.16. So is the replay, 
 
 Since then: the block also asks, before the work, for what the agent was asked for, in `.vibegarden/asked/` under the note’s own name, and each line of a note may point at one of those with `for` ([change lines, step 2B](2026-12-26-change-lines-design.md#b-as-built)). `init` writes `.vibegarden/.gitignore` to keep that folder out of git, the one thing Vibegarden writes in `.vibegarden/`.
 
+Since then, too: before it writes the note, the agent is asked to read its whole change again for what it does beyond what was asked ([run](../runs/2026-12-28-change-notes-reread.md)).
+
 ## Why
 
 Every change, past or new, is read by rules alone. Pictures catch most of what a page shows as it opens. Rules catch less of the logic: on 47 commits of twelve apps not seen before, a right line stood for 39% of what matters and none for 54% ([run](../runs/2026-12-26-logic-changes-on-real-commits.md)), and the last round of new rules moved that by a point. Nothing at all is seen of what shows only after a click: a dialog, an error, a second step.
@@ -63,7 +65,7 @@ A short marked block that `init` writes in the file the agent reads:
 
 `AGENTS.md` is always written, in the app's folder: in a monorepo it names the notes' folder from the repository's top. There the same files at the top get a marked block of their own (`vibegarden:apps`), one line for each app set up, that sends the agent to the app's: it reads that one by itself only once it opens a file beside it, and a change may be all in another package. The whole block isn't repeated at the top, where a second app's would take the first's place. Where there is no `CLAUDE.md`, one that is only `@AGENTS.md` is written (not with `--preview`); one that doesn't import `AGENTS.md` gets the block itself. `replit.md` and `.bolt/prompt` are written only where the file is there or the project is that builder's. In a builder with no shell, the skill has the agent add the block as it sets the garden up.
 
-The block says: when a turn changes what the app does or shows, write one new note; give each thing changed a line, logic and visual; copy the code exactly; write none for a refactor, a test or docs; add steps only where it takes a click to see the change; never edit an older note; put no key, password or personal data in it.
+The block says: when a turn changes what the app does or shows, read the whole change again, then write one new note; give each thing changed a line, logic and visual; copy the code exactly; write none for a refactor, a test or docs; add steps only where it takes a click to see the change; never edit an older note; put no key, password or personal data in it.
 
 ## The replay, where a change needs one
 
@@ -141,6 +143,8 @@ With the steps in the block, four more on the same day, told nothing of steps: a
 On 27 December, 42 sessions of Claude Code in 13 public apps, judged by readers who weren't told whose the lines were ([run](../runs/2026-12-27-change-notes-on-real-apps.md)): 34 of 36 changes got a note and none of 6 refactors did. Of the notes' 90 lines 96% were right and 4% wrong. A right line stood for 70% of the logic that matters, against 6% by the rules alone on the same changes.
 
 In conversations of twelve requests, the same day ([run](../runs/2026-12-27-change-notes-in-long-sessions.md)): 52 of 52 changes had a note, the last ones as the first, and none of 9 refactors and comments did. Of 101 lines 87% were right and 5% wrong, no worse late than early.
+
+On 28 December the block asked the agent to read its change again first ([run](../runs/2026-12-28-change-notes-reread.md)). On 14 tasks not used before, a right line stood for 83% of the logic that matters, against 70% with the block as it was, for 14% more time over all tasks. It finds side effects, and next to none of the bugs a change brings in.
 
 Not tried: Lovable, Bolt, Replit, Cursor, Codex; a session long enough for its start to be summarized; an app builder's preview.
 

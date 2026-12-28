@@ -48,7 +48,7 @@ No line made something up about code that isn't there.
 
 ## What the notes leave out
 
-24 of the 104 things that matter had no right line. Three are the task with no note. Most of the others are what the agent didn't know it had done: a shortcut that gets past the check on the button, a setting that used to be hidden whole and now shows in part, an older account that can no longer be reached. A note is the agent's account of its own work, so it can't be relied on for these, and no wording of the block will change that.
+24 of the 104 things that matter had no right line. Three are the task with no note. Most of the others are what the agent didn't know it had done: a shortcut that gets past the check on the button, a setting that used to be hidden whole and now shows in part, an older account that can no longer be reached. A note is the agent's account of its own work, so it can't be relied on for these, and no wording of the block will change that. (Tried since: [some wording does](2026-12-28-change-notes-reread.md), for side effects, not for bugs.)
 
 Two were in a note, and the garden left the line out:
 
