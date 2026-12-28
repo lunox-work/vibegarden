@@ -82,6 +82,14 @@ When a request will change what this app does or shows, write two small files wi
 
 **2. When it is done, before you commit: what you changed,** in `.vibegarden/changes/`. Commit this one with the change.
 
+First read your whole change again (`git diff`, or the files you changed), as someone who didn't write it, and look for what it does beyond what was asked:
+
+- Where else is the code you changed used, and what is different there now?
+- What happens now to the other cases that go through it: nothing filled in, a failure, something saved earlier, another kind of user, the same thing done twice?
+- What did the old code do, check or show that the new code doesn't?
+
+Mend what is a mistake. What stays and people could notice gets its own line below, as much as what was asked for. Write only what you can point to in the code, and nothing where there is nothing.
+
 ```json
 {
   "version": 1,
