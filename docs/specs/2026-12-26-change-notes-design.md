@@ -1,6 +1,6 @@
 # Change notes: the agent keeps track of what it changed
 
-Status: the notes built 26 December 2026, not released. So is the replay, optional for each change.
+Status: the notes built 26 December 2026, released in 0.6.16. So is the replay, optional for each change.
 
 Since then: the block also asks, before the work, for what the agent was asked for, in `.vibegarden/asked/` under the note’s own name, and each line of a note may point at one of those with `for` ([change lines, step 2B](2026-12-26-change-lines-design.md#b-as-built)). `init` writes `.vibegarden/.gitignore` to keep that folder out of git, the one thing Vibegarden writes in `.vibegarden/`.
 

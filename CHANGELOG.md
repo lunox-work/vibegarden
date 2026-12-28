@@ -2,6 +2,14 @@
 
 What changed in each release of the [`vibegarden`](https://www.npmjs.com/package/vibegarden) package, newest first. Dates are when the version reached npm. A release is a version bump merged to `main` ([how](docs/development.md#release)).
 
+## 0.6.19 (2026-12-28)
+
+- **Lists on signed-in pages have something in them.** Where a demo login opens your app through a private copy with a Postgres or SQLite database of its own, that database now has a few made-up rows for the made-up person and their team. So a change to a card or a table row shows in before and after, where an empty list looked the same on both sides, and a record's own page can open from its list. The page says “with sample data and none of yours”. Your own database is never given any, and a page that breaks on a made-up row opens with its lists empty.
+- **Fixed: in some apps the demo login's made-up person never got into the private copy's database,** so pages that look the person up stayed shut.
+- **Fewer wrong lines under Logic change.** A tRPC procedure that checks who is asking in its own code is no longer said to be open to anyone, one that was only renamed is no longer called new, and an address asked another way is no longer news. The shape an AI model answers in is no longer read as a form.
+- **Fixed: a long sentence in your agent's note was cut in the middle of a word.** It ends at a word now.
+- Signed-in pages a private copy pictured before are taken again, once.
+
 ## 0.6.18 (2026-12-27)
 
 - **In a monorepo, a change to a shared package shows on the pages that use it.** Change the button in `packages/ui` and Changes lists it on each page of your app that draws it, with that page's date, history, and before and after. It works through any number of packages, and there is nothing to set up. Commits that touch only another app of the repository are no longer listed.

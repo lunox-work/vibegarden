@@ -1,6 +1,6 @@
 # Sample rows in a copy's database
 
-Status: built 28 December 2026, not released.
+Status: built 28 December 2026, released in 0.6.19.
 
 A copy of the app runs on a database of its own ([D2](2026-12-18-sign-in-that-holds-design.md#d2-a-database-for-the-copy-of-the-app)), with the made-up people and their sessions in it and nothing else. So every list on a signed-in page was empty there, and a change to a card compared as "this page looks the same". Only Supabase lists a browser asks for had sample rows. Now a copy's database has a few as well.
 
