@@ -1,8 +1,10 @@
 # Vibegarden
 
-**See what your coding agent changed in your web app, page by page.**
+**See what your agents and contributors changed in your web app, page by page.**
 
-Your app as a tree: every page a branch with its picture, and its recent changes before and after. It reads your git history, so it works on changes you already made.
+Nobody reviews every line of code anymore. Agents make commits by the hundred, contributors keep sending pull requests, and you still need to know what's being built. A diff tells you which lines changed, not what the page looks like now.
+
+So Vibegarden draws your app as a tree: every page a branch with its picture, and its recent changes before and after. It reads your git history, so it works on changes already made. A pull request you merged or squashed is one change, under its own title.
 
 Start your dev server, then in your app's folder:
 
@@ -17,6 +19,10 @@ The tree opens in your browser. It comes from your routes and your git history, 
 Click a change to see every page it touched before and after:
 
 ![See what your agent changed: a sample app's pricing page before and after, with the new Monthly and Yearly switch outlined](docs/images/before-after.webp)
+
+It still misses many changes in logic, so use it to see where to look, not to skip the review. [Known issues](docs/known-issues.md) says what it misses.
+
+Where we're taking it: a visual development environment, where you work from the app and not its files. Seeing what changed works today, and [sending an edit to your agent](#send-to-your-agent) is in beta. The rest isn't built yet.
 
 The first time you run it in a Vite or Next.js app, it also puts the garden in your app's own dev server (`vibegarden init`, below) and lists the files it changed. To leave your app as it is, run `npx vibegarden --no-init`.
 
