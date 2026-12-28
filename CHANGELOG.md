@@ -2,6 +2,13 @@
 
 What changed in each release of the [`vibegarden`](https://www.npmjs.com/package/vibegarden) package, newest first. Dates are when the version reached npm. A release is a version bump merged to `main` ([how](docs/development.md#release)).
 
+## 0.6.20 (2026-12-28)
+
+- **Your agent's note tells you more of what a change did besides what you asked for.** The note `vibegarden init` writes for your coding agent now asks it to read its whole change again before it says what it did. In our tests on new requests it told 83% of the logic changes that matter, up from 70%, and a turn took about 14% longer. It still rarely spots a bug it made. Run `vibegarden init` once more in an app already set up to get it.
+- **Logic changes are easier to read, and show no code.** Each one is a row of its own in plain words: what changed on the left, what it does now beside it. A line that is on several pages of a change stands once, with how many it is on.
+- **A change to a menu or header shows on every page that has it.** In TanStack it showed on the home page alone, and in Next.js, SvelteKit and Nuxt on none. In Nuxt, one the layout uses without importing it by name is still missed.
+- **In Morph, you can point at a small change while the page is turning.** Its line lights up, as it does on the two pages.
+
 ## 0.6.19 (2026-12-28)
 
 - **Lists on signed-in pages have something in them.** Where a demo login opens your app through a private copy with a Postgres or SQLite database of its own, that database now has a few made-up rows for the made-up person and their team. So a change to a card or a table row shows in before and after, where an empty list looked the same on both sides, and a record's own page can open from its list. The page says “with sample data and none of yours”. Your own database is never given any, and a page that breaks on a made-up row opens with its lists empty.
