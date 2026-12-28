@@ -781,7 +781,7 @@ function fillChange(li, c) {
   // One that changed no page says so to a screen reader alone
   if (!changedPages(c).length) head.append(el("span", "sr", ". No pages changed"));
   head.onclick = () => pickRow(c);
-  li.onclick = (e) => { if (!e.target.closest("button, a, .change-logic details, .logic-panel") && !String(getSelection())) pickRow(c); };
+  li.onclick = (e) => { if (!e.target.closest("button, a, .logic-panel") && !String(getSelection())) pickRow(c); };
   const from = el("p", "change-from"), card = el("div", "change-card");
   from.append(makerMark(makerOf(c)), el("b", null, makerOf(c)), ...(stopOf(c) && !changesPage() ? stopMark(c) : dayMark(li)));
   const foot = el("div", "change-foot"), picture = li.classList.contains("last") ? lastPicture(c) : null;

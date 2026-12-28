@@ -33,20 +33,22 @@ function saidColours(groups) {
 const svgEl = (name, attributes = {}) => { const e = document.createElementNS("http://www.w3.org/2000/svg", name); for (const [k, v] of Object.entries(attributes)) e.setAttribute(k, v); return e; };
 // A place too small to see at the size the pages are shown: the page again,
 // larger, in a round glass beside it. Its page comes with the first look
-function closeUp(page, [x, y, w, h], width, height) {
-  const glass = el("span", "changed-close"), across = (x + w / 2) / width, down = (y + h / 2) / height, { zoom } = CLOSE;
+function closeUp(page, box, width, height) {
+  const [x, y, w, h] = box, glass = el("span", "changed-close"), across = (x + w / 2) / width, down = (y + h / 2) / height;
+  glass.box = box;
   glass.style.cssText = `--x:${across * 100}%;--y:${down * 100}%`;
   if (across > 0.5) glass.classList.add("left");
-  glass.fill = () => {
-    if (glass.firstChild) return;
-    const again = el("iframe"), from = page.querySelector("iframe");
-    again.setAttribute("sandbox", "");
-    again.tabIndex = -1;
-    again.srcdoc = from.srcdoc;
-    again.style.cssText = `width:${width}px;height:${height}px;transform:translate(${-(x + w / 2) * zoom}px,${-(y + h / 2) * zoom}px) scale(${zoom})`;
-    glass.append(again);
-  };
+  glass.fill = () => { if (!glass.firstChild) glass.append(closeLook(page, box)); };
   return glass;
+}
+// What a glass holds: a page (its .changed-surface), larger, with a box of it in the middle
+function closeLook(page, [x, y, w, h]) {
+  const again = el("iframe"), { zoom } = CLOSE;
+  again.setAttribute("sandbox", "");
+  again.tabIndex = -1;
+  again.srcdoc = page.querySelector("iframe").srcdoc;
+  again.style.cssText = `width:${page.style.width};height:${page.style.height};transform:translate(${-(x + w / 2) * zoom}px,${-(y + h / 2) * zoom}px) scale(${zoom})`;
+  return again;
 }
 const tiny = ([, , w, h]) => Math.max(w, h) <= CLOSE.most;
 // The large under the small, and an edge that runs along another's a step inside it, so that every
@@ -150,13 +152,13 @@ function understoodItem(item, { lineOf = null, brief = false } = {}) {
   if (brief) return box;
   const line = lineOf?.(item);
   if (line) { const list = el("ul"); list.append(line); box.append(list); }
-  else if (item.line) box.append(el("p", item.state === "code" ? "rule-line understood-code" : "rule-line", item.line));
+  // One found in the code alone has a line of code: that it is there is said, the line never shown
+  else if (item.line && item.state !== "code") box.append(el("p", "rule-line", item.line));
   for (const rule of item.found ?? []) {
     // One that looks the same, with what the agent says of it all the same
     if (rule.kind === "agent" && !["agent", "unknown"].includes(item.state)) box.append(el("p", "understood-said agent", UNDERSTOOD_WORDS.agent));
     const its = el("div", "rule-item");
     its.append(sqlLineOf(rule));
-    if (rule.code) its.append(ruleCode(rule, false));
     box.append(its);
   }
   return box;

@@ -52,9 +52,9 @@ test("a change's migrations are said from the migrations, in its card and for th
 
   // On no page: its list of logic changes is the card's
   assert.equal(await card("two").locator(".rule-line").innerText(), "The database setup changed. It couldn’t be read here.");
-  assert.equal(await card("three").locator(".change-logic summary").first().innerText(), "2 statements not read");
+  assert.equal(await card("three").locator(".change-logic .rule-line").first().innerText(), "2 statements not read");
 
-  // Its page looks the same, so its logic is there at once: a line each, opening on its SQL, those not read in one fold
+  // Its page looks the same, so its logic is there at once: a line each, those not read counted in one, and no SQL
   const box = card("one").locator(".change-logic");
   await box.waitFor();
   assert.equal(await box.locator(".eyebrow").last().textContent(), "Database, from the migrations");
@@ -64,13 +64,9 @@ test("a change's migrations are said from the migrations, in its card and for th
   assert.equal(await items.count(), 7, "and the rest when asked for");
   assert.equal(await items.nth(2).locator(".rule-line").innerText(), "Tags: who can read: everyone: all of them");
   assert.equal(await items.nth(3).locator(".rule-line").innerText(), "Notes: who can delete: removed");
-  assert.equal(await box.locator(".rule-card").count(), 0, "no cards: each line says it");
-  assert.equal(await items.nth(4).locator(".rule-code-side").count(), 1, "no Before for a new thing");
-  assert.equal(await items.nth(5).evaluate((d) => d.open), false);
-  const unread = items.nth(6);
-  assert.equal(await unread.locator("summary").innerText(), "2 statements not read");
-  await unread.locator("summary").click();
-  assert.deepEqual(await unread.locator(".rule-code-at").allInnerTexts(), [`${FILE}, line 10`, `${FILE}, line 11`]);
+  assert.equal(await items.nth(6).innerText(), "2 statements not read");
+  assert.equal(await page.evaluate(() => document.activeElement?.closest(".rule-item")?.innerText), "Function has_role: changed", "the keyboard goes on from the first that came");
+  assert.equal(await box.locator("details, pre").count(), 0);
 
   // For the page, which looks the same: its own group and no pictures
   await openChanged(page, "one");
@@ -78,6 +74,6 @@ test("a change's migrations are said from the migrations, in its card and for th
   const group = frame.locator(".changed-rules");
   await group.waitFor();
   assert.deepEqual(await group.locator("h3").allInnerTexts(), ["From the migrations"]);
-  assert.deepEqual(await group.locator(".rule-value").allInnerTexts(), ["signed-in people: their own", "signed-in people: their own and admins"]);
+  assert.deepEqual(await group.locator(".rule-line :is(.rule-was, b)").allInnerTexts(), ["signed-in people: their own", "signed-in people: their own and admins"]);
   assert.equal(await frame.locator("iframe, .rule-pin").count(), 0);
 });

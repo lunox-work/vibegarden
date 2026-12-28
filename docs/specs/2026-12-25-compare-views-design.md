@@ -2,6 +2,8 @@
 
 Status: built on 25 December 2026.
 
+Since then (28 December 2026): in Morph a small place is pointed at on its way too, as on the pages: its line lights, and its glass has both pages in it, the second as far come as the page is. The page goes on turning meanwhile, but waits where the place itself goes somewhere.
+
 Side by side shows both pages at under half their size, and the eye goes back and forth for a small difference. An eye beside the change's words opens a menu that now shows every page of the change in one of three ways, and is remembered in the browser (`vibegarden:compare`):
 
 - **Side by side**, as before but with Before at the far left and After at the far right, as in the other two, and what a new person sees.

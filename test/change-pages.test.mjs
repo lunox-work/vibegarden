@@ -100,8 +100,8 @@ test("a limit changed in a helper is on the page that reaches it, which opens wi
   const { rules: listed, ...rest } = api.comparisons;
   assert.deepEqual(rest, { going: false, pages: { c: { guest: { "/upload": "rule" } } }, why: {}, words: {} });
   assert.deepEqual(listed.c.map((r) => ({ ...said(r), pages: r.pages, kind: r.kind, file: r.file })), [{ ...rule, pages: ["/upload"], kind: "limit", file: "src/check.ts" }]);
-  // Its code is where its value is written, in each version
-  assert.deepEqual([listed.c[0].code.before.text, listed.c[0].code.after.text], ["export const MAX_UPLOAD_SIZE = 10 * 1024 * 1024;", "export const MAX_UPLOAD_SIZE = 100 * 1024 * 1024;"]);
+  // The page is never sent its code
+  assert.deepEqual([listed.c[0].code, rules[0].code], [undefined, undefined]);
   assert.deepEqual([kind, rules.map(said), boxes, alike], ["rule", [rule], [], "same"]);
   assert.equal(rules[0].pins, undefined, "a limit is on no part of the page");
   assert.match((before.html ?? before.reason) + (after.html ?? after.reason), /Page \/upload.*Page \/upload/s);

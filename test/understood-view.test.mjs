@@ -73,7 +73,7 @@ test("over the two pages: each line of what was asked with what was found for it
   assert.deepEqual(await readOut(rest.locator(".understood-item")), [
     ["Owners: told when a limit is near", "Your agent says so", "Owners get an email when a limit is near"],
     ["Max upload size, for people on Pro: stays", "Asked to stay. Now 50 MB"],
-    ["Sign-in: locked after 5 tries", "In the code", "if (tries >= 5) lock();"],
+    ["Sign-in: locked after 5 tries", "In the code"],
     ["Menu: closed on a phone", "Couldn’t be checked: only on a phone"],
   ]);
   await shot(page, "understood-1440");

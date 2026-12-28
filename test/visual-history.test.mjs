@@ -815,6 +815,50 @@ test("a place too small to see is shown larger beside it only while it or its li
   await shows(both.page);
 });
 
+test("in Morph a small place is pointed at on its way as it is on the pages: its glass turns with it, and one that goes somewhere waits", async (t) => {
+  let pictures = null;
+  const side = (words) => ({ as: "demo", html: `<p>${words}`, height: 800 }), still = { text: "Corner drawn differently", before: [[272, 208, 8, 8]], after: [[272, 208, 8, 8]] }, goes = { text: "Dot moved right", before: [[400, 600, 8, 8]], after: [[900, 600, 8, 8]] };
+  const { page } = await viewer(t, (_, query) => (query.has("moving") ? { pictures, moves: [{ from: [400, 600, 8, 8], to: [900, 600, 8, 8], p: -1 }] } : { viewport: { width: 1280, height: 800 }, before: side("Old"), after: side("New"), boxes: [{ x: 272, y: 208, w: 8, h: 8 }], groups: [{ name: "Page", before: null, after: null, lines: [still, goes] }], kind: "changed" }));
+  pictures = [await picture(page, 100), await picture(page, 100)];
+  const frame = await openFirst(page, "guest"), range = frame.getByRole("slider", { name: "From before to after" }), at = () => frame.locator(".changed-grid").getAttribute("data-at");
+  const to = (v) => range.evaluate((i, value) => { i.value = value; i.dispatchEvent(new Event("input", { bubbles: true })); }, v);
+  const lit = () => frame.locator(".changed-line.lit").allTextContents(), away = async () => { await page.mouse.move(2, 2); await page.waitForFunction(() => !document.querySelector(".changed-line.lit")); };
+  await frame.getByRole("button", { name: /^Show before and after as: / }).click();
+  await frame.getByRole("menuitemradio", { name: "Morph", exact: true }).click();
+  await page.waitForFunction(() => document.querySelector(".changed-grid").dataset.at === "moving");
+  // Half way: its line, and both pages in its glass, the second half come
+  await to(500);
+  const ring = (n) => frame.locator(".changed-rings .changed-mark").nth(n), glass = frame.locator(".changed-rings .changed-close");
+  await ring(0).hover();
+  assert.deepEqual(await lit(), [still.text]);
+  assert.deepEqual(await glass.nth(0).locator("iframe").evaluateAll((all) => all.map((f) => [f.srcdoc.includes("Old"), Number(getComputedStyle(f).opacity)])), [[true, 1], [false, 0.5]]);
+  await page.waitForFunction(() => getComputedStyle(document.querySelector(".changed-rings .changed-close")).opacity === "1");
+  assert.equal(await glass.nth(1).evaluate((g) => getComputedStyle(g).opacity), "0");
+  assert.equal(await ring(1).evaluate((m) => getComputedStyle(m).opacity), "0", "the other's place is out of the way");
+  await away();
+  // At rest the real page's own places take the pointer, not those of the way there
+  await to(0);
+  assert.equal(await at(), "before");
+  await frame.locator(".changed-side").first().locator(".changed-mark.small").first().hover();
+  assert.deepEqual(await lit(), [still.text]);
+  await away();
+  // Playing: one that stays is watched as it turns, one that goes is waited for
+  await to(500);
+  await frame.getByRole("button", { name: /^Show before and after as: / }).click();
+  await frame.getByRole("menuitemradio", { name: "Morph", exact: true }).click();
+  // By hand: it moves on under a pointer that is sent to where it was
+  await page.waitForFunction(() => new Promise((done) => { const mark = [...document.querySelectorAll(".changed-rings .changed-mark")].find((m) => m.dataset.said === "0.1"); if (document.querySelector(".changed-grid").dataset.at !== "moving") return done(false); mark.dispatchEvent(new PointerEvent("pointerenter")); done(true); }));
+  const held = await range.inputValue();
+  await page.waitForTimeout(400);
+  assert.equal(await range.inputValue(), held, "it waits");
+  assert.deepEqual(await lit(), [goes.text]);
+  await ring(1).evaluate((m) => m.dispatchEvent(new PointerEvent("pointerleave")));
+  await page.waitForFunction((was) => document.querySelector(".changed-play input").value !== was, held);
+  await ring(0).evaluate((m) => m.dispatchEvent(new PointerEvent("pointerenter")));
+  const on = await range.inputValue();
+  await page.waitForFunction((was) => document.querySelector(".changed-play input").value !== was, on);
+});
+
 test("a change's card counts its pages, with none of their names and none of what changed", async (t) => {
   const { changes, roles } = withChanges(sampleGraph()), paths = ["/", "/pricing", "/blog", "/docs", "/login"];
   const one = { ...changes.find((x) => x.pages?.length), pages: paths, pagesBehind: [], byPage: Object.fromEntries(paths.map((p) => [p, { files: [] }])) };
@@ -983,9 +1027,8 @@ test("a rule that changed is said as behind the scenes, with its place on a page
   await card("two").locator(".change-head").click();
   const whole = page.locator(".changed-page");
   await whole.getByText("No pages changed", { exact: true }).waitFor();
-  assert.deepEqual(await whole.locator(".rule-value").allInnerTexts(), ["20", "50"]);
-  assert.equal(await whole.locator(".rule-ratio").innerText(), "×2.5");
-  assert.equal(await whole.locator(".rule-code").count(), 0, "no code where none was read");
+  assert.equal(await whole.locator(".rule-line").textContent(), "Daily emails limit: 20 → 50");
+  assert.equal(await whole.locator(".rule-line b").getAttribute("data-times"), "×2.5");
   assert.equal(await whole.locator(".changed-side").count(), 0);
   await openChanged(page, "one");
   const frame = page.locator(".changed-page");
@@ -994,18 +1037,15 @@ test("a rule that changed is said as behind the scenes, with its place on a page
   const rules = frame.locator(".changed-rules");
   assert.ok(await frame.evaluate((f) => f.querySelector(".changed-grid").getBoundingClientRect().bottom <= f.querySelector(".changed-rules").getBoundingClientRect().top), "under the two pages");
   assert.equal(await frame.locator("iframe").count(), 2);
-  // A limit: two cards to scale, its code folded
+  // A limit: what it is and its values, side by side, and how many times it is
   const limit = rules.locator(".rule-item").nth(0);
-  assert.deepEqual(await limit.locator(".rule-value").allInnerTexts(), ["10 MB", "100 MB"]);
-  assert.equal(await limit.locator(".rule-ratio").innerText(), "×10");
-  assert.deepEqual(await limit.locator(".rule-bar i").evaluateAll((bars) => bars.map((b) => b.style.width)), ["10%", "100%"]);
-  assert.equal(await limit.locator(".rule-code").evaluate((d) => d.open), false);
-  await limit.locator(".rule-code summary").click();
-  assert.deepEqual(await limit.locator(".rule-code-at").allInnerTexts(), ["src/limits.ts, line 3", "src/limits.ts, line 3"]);
-  assert.deepEqual(await limit.locator(".rule-code mark").allInnerTexts(), ["10 * 1024 * 1024", "100 * 1024 * 1024"]);
+  assert.deepEqual([await limit.locator(".rule-name").innerText(), await limit.locator(".rule-says").innerText()], ["Max upload size", "10 MB → 100 MB"]);
+  assert.ok(await limit.evaluate((i) => i.querySelector(".rule-part").getBoundingClientRect().right <= i.querySelector(".rule-says").getBoundingClientRect().left));
+  assert.equal(await limit.locator("b").getAttribute("data-times"), "×10");
+  // A row each, one under another, all as wide
+  assert.deepEqual(await rules.locator(".rule-item").evaluateAll((all) => all.map((i, n) => i.offsetWidth === i.parentElement.clientWidth && (!n || i.getBoundingClientRect().top >= all[n - 1].getBoundingClientRect().bottom))), [true, true, true]);
   // A field: its line lights its tags on both pages, which say where they come from
   const pinned = rules.locator(".rule-item").nth(1);
-  assert.equal(await pinned.locator(".rule-card").count(), 0);
   assert.deepEqual(await frame.locator(".rule-pin b").allInnerTexts(), ["40", "60"]);
   assert.equal(await frame.locator(".rule-pins.few").count(), 2, "few enough to show at rest");
   assert.equal(await pinned.locator("button").getAttribute("aria-label"), "Full name max length: 40 → 60, behind the scenes: show it on the pages");
@@ -1013,11 +1053,36 @@ test("a rule that changed is said as behind the scenes, with its place on a page
   assert.equal(await frame.locator(".rule-pin.lit").count(), 2);
   assert.match(await pinned.locator("button").getAttribute("class"), /\bplaced lit\b/, "its line is lit with them");
   assert.equal(await frame.evaluate((f) => f.classList.contains("pinning")), true);
-  // A pattern: its code open, only the version that has it
-  const code = rules.locator(".rule-item").nth(2);
-  assert.equal(await code.locator(".rule-card").count(), 0);
-  assert.equal(await code.locator(".rule-code").evaluate((d) => d.open), true);
-  assert.deepEqual([await code.locator(".rule-code-side figcaption").allTextContents(), await code.locator(".rule-code-none").count()], [["Beforesrc/limits.ts, line 3"], 0]);
+  // A pattern is code: that it changed is said, never what it is
+  assert.equal(await rules.locator(".rule-line").nth(2).textContent(), "Code pattern: changed");
+  // No code anywhere, over the pages or in the card
+  assert.equal(await page.locator("#changesList .change details, .changed-page details, .changed-page pre").count(), 0);
+  assert.doesNotMatch(await page.locator("body").innerText(), /\[a-z|MAX_UPLOAD_SIZE|limits\.ts|maxLength/);
+});
+
+test("a line on several of a change's pages stands once, after them all, with how many; on one page alone, under it", async (t) => {
+  const { changes, roles } = withChanges(sampleGraph()), a = changes.find((c) => c.pages?.length);
+  const list = [{ ...a, id: "menu", kind: "commit", label: "Change menu", by: "Sam", pages: [], pagesBehind: [], logic: undefined, byPage: {} }];
+  const menu = { kind: "backend", file: "src/menu.ts", name: "Menu: changed, no longer links to /old", means: "no longer links to /old", before: null, after: null, pages: ["/", "/pricing"] }, limit = { kind: "limit", file: "src/upload.ts", name: "Max upload size", before: "10 MB", after: "100 MB", pages: ["/pricing"] };
+  const comparisons = { going: false, asOpened: true, words: {}, pages: { menu: Object.fromEntries(roles.map((r) => [r.name, { "/": "ready", "/pricing": "ready" }])) }, rules: { menu: [menu, limit] } };
+  const side = (path) => ({ as: "demo", html: `<main>Page ${path}</main>`, height: 800 }), said = ({ pages, ...rule }) => rule;
+  const { page } = await viewer(t, (n, query) => { const path = query.get("path"); return { viewport: { width: 1280, height: 800 }, before: side(path), after: side(path), boxes: [{ x: 8, y: 8, w: 80, h: 24 }], kind: "changed", rules: [menu, limit].filter((r) => r.pages.includes(path)).map(said) }; }, comparisons, { changes: list });
+  await page.evaluate(() => vibegardenTest.setRole("guest"));
+  if (!(await page.locator("#changesPanel").evaluate((p) => p.classList.contains("open")))) await page.locator("#changesToggle").click();
+  await page.locator('#changesList .change[data-id="menu"] .change-head').click();
+  const frame = page.locator(".changed-page:not(.leaving)"), part = (label) => frame.locator(".changed-part", { has: page.locator(".changed-name", { hasText: label }) });
+  await part("Pricing").scrollIntoViewIfNeeded();
+  await part("Pricing").locator(".rule-line").waitFor();
+  assert.deepEqual(await part("Pricing").locator(".rule-line").allTextContents(), ["Max upload size: 10 MB → 100 MB"]);
+  assert.equal(await frame.locator(".changed-part .rule-line").count(), 1, "the menu's is under neither page");
+  const last = frame.locator(":scope > .changed-last .rule-line");
+  assert.equal(await last.count(), 1);
+  assert.match(await last.textContent(), /^Menu: changed, no longer links to \/old, on \S.* and \S/);
+  // Alone in its group, it has the whole row
+  assert.deepEqual(await frame.locator(".changed-rules").evaluateAll((all) => all.map((s) => s.querySelector(".rule-item").offsetWidth === s.clientWidth)), [true, true]);
+  // One page by itself has all of its lines
+  await openChanged(page, "menu", "/pricing");
+  await page.waitForFunction(() => document.querySelectorAll(".changed-page:not(.leaving) .changed-last .rule-line").length === 2);
 });
 
 test("a page that looks the same is no two pictures: among a change's others its lines stand last with its name, and alone it has only them", async (t) => {
@@ -1031,7 +1096,7 @@ test("a page that looks the same is no two pictures: among a change's others its
   await page.evaluate(() => vibegardenTest.setRole("guest"));
   if (!(await page.locator("#changesPanel").evaluate((p) => p.classList.contains("open")))) await page.locator("#changesToggle").click();
   const frame = page.locator(".changed-page:not(.leaving)"), open = async (id) => { await page.locator(`#changesList .change[data-id="${id}"] .change-head`).click(); await page.waitForFunction((id) => location.hash.includes(id), id); await alone(page); };
-  const lines = () => frame.locator(".changed-last .rule-line").allInnerTexts();
+  const lines = () => frame.locator(".changed-last .rule-line").allTextContents();
 
   await open("both");
   await frame.locator("iframe").nth(1).waitFor();
@@ -1047,7 +1112,7 @@ test("a page that looks the same is no two pictures: among a change's others its
   await frame.locator('.change-chip.logic[data-path="/pricing"]').click();
   await page.waitForFunction(() => location.hash.includes("pricing"));
   await alone(page);
-  assert.deepEqual(await frame.locator(".rule-value").allInnerTexts(), ["10 MB", "100 MB"]);
+  assert.deepEqual(await frame.locator(".rule-line").allTextContents(), ["Max upload size: 10 MB → 100 MB"]);
   assert.equal(await frame.locator("iframe, .changed-side, .changed-message").count(), 0);
 
   await open("none");
@@ -1066,7 +1131,7 @@ test("a page that looks the same is no two pictures: among a change's others its
   await frame.getByText("No visible changes", { exact: true }).waitFor();
   assert.deepEqual([await lines(), await frame.locator(".changed-part, iframe").count()], [["Max upload size: 10 MB → 100 MB, on Pricing"], 0]);
   await openChanged(page, "late");
-  await frame.locator(".rule-value").first().waitFor();
+  await frame.locator(".rule-line").first().waitFor();
   assert.equal(await frame.locator("iframe, .rule-pin, .changed-grid").count(), 0);
   assert.equal(asked.visual, 3);
 });
@@ -1113,7 +1178,7 @@ test("what was asked for on a part stands in the person's words over what was se
   await openChanged(page, "asked", "/pricing");
   await page.waitForFunction(() => location.hash.includes("pricing"));
   await alone(page);
-  assert.deepEqual([await same.locator(".changed-message").allInnerTexts(), await frame.locator(".rule-value").allInnerTexts(), await frame.locator("iframe").count()], [["This page looks the same. What changed behind it is below."], ["10", "5"], 0]);
+  assert.deepEqual([await same.locator(".changed-message").allInnerTexts(), await frame.locator(".rule-line :is(.rule-was, b)").allInnerTexts(), await frame.locator("iframe").count()], [["This page looks the same. What changed behind it is below."], ["10", "5"], 0]);
 });
 
 test("each side of a comparison shows as it comes in, stays as it is, and the outlines come last, with nothing moved", async (t) => {

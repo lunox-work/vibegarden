@@ -194,6 +194,20 @@ function wholeUnderstood(change, items) {
   change.understood.dataset.key = key;
   (change.asked ?? change.list).after(change.understood);
 }
+// A line on several of its pages, a menu's in the layout round them, say:
+// once, after them all, with the pages it is on. Settled when first asked, so
+// none goes or stands twice as pages come in. One found for what was asked
+// stands under that, on its page
+function wholeOnce(change, { file, name, asked }) {
+  const c = changeById(change.id), key = `${file}\n${name}`, known = (change.once ??= new Map());
+  if (!c || asked?.length) return false;
+  if (!known.has(key)) {
+    const rule = changedRules(c).find((one) => one.file === file && one.name === name);
+    if (!rule) return false;
+    known.set(key, touchedPages(c).filter((path) => rule.pages?.includes(path)).length > 1);
+  }
+  return known.get(key);
+}
 // The pages it has now, as the host finds them: one comes in at its place, and
 // one found to have nothing to show goes
 function wholeAgain() {
@@ -213,12 +227,12 @@ function wholeAgain() {
   change.note.textContent = coming ? (some ? WHOLE_WORDS.more : WHOLE_WORDS.wait) : some ? ""
     : stopOf(c)?.why ?? (!changedPages(c).length ? WHOLE_WORDS.pages : !touchedPages(c).length || openPages(c).length ? (unsurePages(c) ? UNSURE : WHOLE_WORDS.same) : WHOLE_WORDS.none);
   wholeAsked(change, c);
-  // What changed behind no page there is one of here, after all of the pages:
-  // each line says the pages it is on. behind: only those on none
+  // What changed behind no page there is one of here, or behind several, after
+  // all of the pages: each line says the pages it is on. behind: only those on none
   const drawn = new Set(change.parts.map((part) => part.path)), loose = change.behind ? pagelessRules(c) : [];
   const wanted = understoodOf(c).filter((item) => !drawn.has(item.page)).map(understoodThere), alone = loose.length > 0;
   wholeUnderstood(change, wanted);
-  const rules = alone ? loose : rulesBeside(changedRules(c).filter((rule) => !rule.pages?.some((path) => drawn.has(path))), wanted).map((rule) => ({ ...rule, on: rulePages(c, rule) })), key = JSON.stringify(rules);
+  const rules = alone ? loose : rulesBeside(changedRules(c).filter((rule) => wholeOnce(change, rule) || !rule.pages?.some((path) => drawn.has(path))), wanted).map((rule) => ({ ...rule, on: rulePages(c, rule) })), key = JSON.stringify(rules);
   change.list.hidden = change.note.hidden = alone;
   for (const part of [change.asked, change.understood]) if (part) part.hidden = alone;
   change.frame?.classList.toggle("behind-alone", alone);

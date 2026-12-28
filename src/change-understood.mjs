@@ -283,8 +283,9 @@ export function heldOnPage(asked, sides, groups, alike = null) {
 // rule as the viewer has them. phone: what only a phone shows was asked for,
 // and no version is opened as one
 const PHONE = /\b(?:phones?|mobile|small(?:er)? screens?|tablets?)\b/i;
+// A line of code it was found by is left behind: the viewer shows no code
 export const understoodShown = ({ kind, page, thing, who, after, how, stays, state, is, not, found = [], at, line }, said) => ({
   kind, page, name: `${capital(thing)}${who ? `, for ${who}` : ""}`, ...(stays ? { stays } : { want: [after, how].filter(Boolean).join(", ") || null }), state,
-  ...(is ? { is, not: not ?? after } : {}), ...(found.length ? { found: found.map(said) } : {}), ...(at ? { at } : {}), ...(line ? { line } : {}),
+  ...(is ? { is, not: not ?? after } : {}), ...(found.length ? { found: found.map(said) } : {}), ...(at ? { at } : {}), ...(line && state !== "code" ? { line } : {}),
   ...(kind === "visual" && state === "unknown" && PHONE.test([thing, who, after, how].join(" ")) ? { phone: true } : {}),
 });

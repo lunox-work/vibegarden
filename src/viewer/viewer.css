@@ -1450,8 +1450,8 @@ button.dev-user-head{cursor:pointer}
    veil, and each change in its own colours, ringed, with a glow and a shadow.
    One palette by day and night: what is under it is the app's own page */
 /* What comes from the code has a terminal's: near-black, green, monospaced */
-.changed-page{--lift:#5a5fe0;--pin:#0b9a6a;--term:#101713;--term-fg:#7df0b8;--term-dim:#93ab9f;--code:#0a7a55;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
-:root[data-theme=night] .changed-page{--term:#07100b;--code:#6be0aa}
+.changed-page{--lift:#5a5fe0;--pin:#0b9a6a;--term:#101713;--term-fg:#7df0b8;--term-dim:#93ab9f;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+:root[data-theme=night] .changed-page{--term:#07100b}
 .changed-marks{--edge:3px;container-type:size;position:absolute;inset:0;pointer-events:none}
 .changed-veil{position:absolute;inset:0;width:100%;height:100%;animation:changed-in .35s ease-out}
 .changed-dim{fill:#171a33;fill-opacity:.13}
@@ -1507,7 +1507,6 @@ button.dev-user-head{cursor:pointer}
 .understood-said.other,.understood-said.moved{color:var(--ink);font-weight:600}
 .understood-item ul{display:flex;flex-wrap:wrap;gap:6px;margin:3px 0 0;padding:0;list-style:none}
 .understood-item .rule-item{padding:0}
-.understood-code{font:12px/1.5 var(--mono);color:var(--ink-2)}
 .change-understood .understood-words,.change-understood .rule-line{font-size:12.5px;line-height:1.45}
 .changed-said > .asked-rest{grid-column:1/-1;margin:8px 0 -4px;font-size:13px;font-weight:650}
 .changed-group h3{margin:0 0 2px;font-size:13px;font-weight:650;overflow-wrap:anywhere}
@@ -1603,6 +1602,8 @@ button.dev-user-head{cursor:pointer}
   &.lone[data-at=fading] > .changed-side:has(~ .changed-side) .absent p{opacity:clamp(0,1 - 3*var(--fade),1)}
   &.lone[data-at=fading] > .changed-side ~ .changed-side .absent p{opacity:clamp(0,3*var(--fade) - 2,1)}
   &[data-at=before] > .changed-side ~ .changed-side > .changed-window,&[data-at=after] > .changed-side:has(~ .changed-side) > .changed-window{pointer-events:none}
+  /* A small place takes the pointer only on the page that is seen, or on its way */
+  &[data-at=before] > .changed-side ~ .changed-side .changed-mark.small,&[data-at=after] > .changed-side:has(~ .changed-side) .changed-mark.small,&[data-at=moving] > .changed-side .changed-mark.small,&:not([data-at=moving]) > .changed-turn .changed-mark.small{pointer-events:none}
   & .changed-window{cursor:pointer}
   & > .changed-turn{display:block;grid-area:3/1/4/2;align-self:start;position:relative;overflow:hidden;border-radius:5px;opacity:0;pointer-events:none}
   &[data-at=moving] > .changed-turn{opacity:1;pointer-events:auto;cursor:pointer}
@@ -1610,6 +1611,8 @@ button.dev-user-head{cursor:pointer}
 }
 .changed-turn canvas{display:block;width:100%;height:auto}
 .changed-rings{container-type:size}
+.pointing .changed-rings .changed-mark:not(.lit){opacity:0!important}
+.changed-rings .changed-close iframe + iframe{opacity:var(--come,0)}
 /* From one name to the other, clear of the commit beside each */
 .changed-play{align-items:center;width:calc(100% - 244px);margin:-2px 0 0 128px}
 /* The handle's edge meets the track's at both ends, so none of it shows past the handle; filled up to the handle's middle */
@@ -1637,57 +1640,12 @@ button.dev-user-head{cursor:pointer}
 .rule-line b{font-weight:600;color:var(--ink)}
 /* A rule from the code, before and after (rule-views.js) */
 .rule-item{min-width:0;padding:0 0 8px}
-/* Over the pages, the rules across the whole width, in as many columns as fit */
-.changed-said .changed-rules{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));column-gap:20px;align-items:start}
-.changed-rules > h3,.changed-rules > .changed-more{grid-column:1/-1}
-.changed-rules .rule-line.changed-line{display:block;padding:3px 8px 3px 30px}
-.rule-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:4px 0 2px}
-.rule-cards.one{grid-template-columns:minmax(0,calc(50% - 3px))}
-.rule-card{min-width:0;margin:0;padding:7px 9px 8px;border:1px solid var(--line);border-radius:8px;background:var(--field)}
-.rule-card figcaption,.rule-code-side figcaption{display:flex;gap:6px;align-items:baseline;justify-content:space-between;color:var(--muted);font-size:11px;font-weight:600;letter-spacing:.02em}
-.rule-value{margin:3px 0 0;color:var(--ink);font-size:17px;font-weight:650;line-height:1.25;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
-.rule-card:first-child .rule-value{color:var(--ink-2);font-weight:500}
-.rule-value mark{background:var(--mark);color:inherit;border-radius:3px;padding:0 2px}
-.rule-ratio{color:var(--accent);font-weight:700;font-variant-numeric:tabular-nums}
-.rule-bar{display:block;height:5px;margin-top:7px;border-radius:3px;background:var(--chip);overflow:hidden}
-.rule-bar i{display:block;height:100%;border-radius:3px;background:var(--muted)}
-.rule-card:last-child .rule-bar i{background:var(--accent)}
-.rule-switch{display:inline-block;position:relative;width:24px;height:14px;margin-right:7px;border-radius:7px;background:var(--chip);vertical-align:-1px;box-shadow:inset 0 0 0 1px var(--line)}
-.rule-switch::after{content:"";position:absolute;top:2px;left:2px;width:10px;height:10px;border-radius:50%;background:var(--muted);transition:left .2s var(--ease-out)}
-.rule-switch[data-on=true]{background:var(--accent);box-shadow:none}
-.rule-switch[data-on=true]::after{left:12px;background:var(--field)}
-.rule-code{margin:3px 0 0}
-.rule-code summary{width:max-content;color:var(--muted);font-size:12px;cursor:pointer}
-@media(hover:hover){.rule-code summary:hover{color:var(--ink)}}
-/* Code is wide: Before over After, as a diff reads */
-.rule-code-pair{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;margin-top:4px}
-.rule-code-side{min-width:0;margin:0}
-.rule-code-at{min-width:0;overflow:hidden;font-weight:400;letter-spacing:0;text-overflow:ellipsis;white-space:nowrap;direction:rtl;text-align:left}
-.rule-code-side pre{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:8px;margin:3px 0 0;padding:6px 8px;border:1px solid var(--line);border-radius:7px;background:var(--field);font:11px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}
-.rule-code-n{color:var(--tick);text-align:right;user-select:none}
-.rule-code-side code{min-width:0;color:var(--ink-2);white-space:pre-wrap;overflow-wrap:anywhere}
-.rule-code-side mark{background:var(--mark);color:var(--ink);border-radius:3px;box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 45%,transparent)}
-.rule-code-side code:has(> .whole){margin:0 -4px;padding:0 4px;border-radius:3px;background:var(--mark)}
-.rule-code-side mark.whole{background:none;box-shadow:none}
-/* Over the two pages: code before and after stand side by side, as the pages under them do */
-.changed-rules .rule-item:has(> .rule-code[open]){grid-column:1/-1}
-.changed-rules .rule-code-pair{grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:6px 12px}
-.changed-rules .rule-code-side:only-child{max-width:640px}
-.changed-rules .rule-item:has(> .rule-code[open]) .rule-cards{max-width:420px}
-.rule-code-none{margin:3px 0 0;color:var(--muted);font-size:11.5px}
-/* The card's list of logic changes: a line each, the ones with code opening on it */
+/* The card's list of logic changes: a line each */
 .change-logic{margin:0 0 8px}
 .change-logic .change-eyebrow:first-child{margin-top:0}
 .change-logic > div + div{margin-top:10px}
 .change-logic .rule-line{font-size:12.5px;line-height:1.45;color:var(--ink-2)}
 .change-logic .rule-item{padding:3px 0}
-.logic-row > summary{display:flex;align-items:baseline;gap:8px;list-style:none;cursor:pointer}
-.logic-row > summary::-webkit-details-marker{display:none}
-.logic-row > summary .rule-line{flex:1;min-width:0}
-.logic-row > summary::after{content:"";flex:none;width:5px;height:5px;margin-right:2px;border:solid var(--muted);border-width:0 1.4px 1.4px 0;transform:translateY(-2px) rotate(45deg);transition:transform .15s ease}
-.logic-row[open] > summary::after{transform:translateY(1px) rotate(225deg)}
-@media(hover:hover){.logic-row > summary:hover .rule-line{color:var(--ink)}}
-@media(prefers-reduced-motion:reduce){.logic-row > summary::after{transition:none}}
 /* Its tags on the two pages: four corners that aim at the part, never an
    outline, and a line of a terminal saying the value and where it comes from.
    One palette by day and night: what is under it is the app's page */
@@ -1713,7 +1671,7 @@ button.dev-user-head{cursor:pointer}
 .rule-pin.low .rule-tag,.rule-pin.edge .rule-tag{top:calc(100% + 10px);bottom:auto}
 .rule-pins:not(.few) .rule-pin,.pinning .rule-pin:not(.lit){opacity:0}
 .rule-pins .rule-pin.lit{opacity:1}
-@media(prefers-reduced-motion:reduce){.rule-pin,.rule-pin.lit:not(.edge)::before,.rule-pin.lit .rule-tag::after,.rule-switch::after{animation:none;transition:none}}
+@media(prefers-reduced-motion:reduce){.rule-pin,.rule-pin.lit:not(.edge)::before,.rule-pin.lit .rule-tag::after{animation:none;transition:none}}
 .changed-line,.changed-more{display:block;max-width:calc(100% + 8px);margin-left:-8px;padding:3px 8px;border:0;border-radius:6px;background:transparent;color:var(--ink-2);font-size:13px;line-height:1.4;text-align:left;overflow-wrap:anywhere}
 .changed-more{color:var(--muted)}
 /* A line with a place on the pages has that place's outline before it, small:
@@ -1728,20 +1686,34 @@ button.dev-user-head{cursor:pointer}
 @media(prefers-reduced-motion:reduce){.changed-line,.changed-line::before{transition:none}}
 .changed-line:focus-visible{background:var(--hover)}
 @media(hover:hover){.changed-line:hover,.changed-more:hover{background:var(--hover);color:var(--ink)}}
-.changed-rules{--accent:var(--code)}
-/* Behind the scenes pressed: what is on no page alone, lit */
-.behind-alone > .changed-said{padding:12px 14px;border-radius:var(--r-card);background:color-mix(in srgb,var(--code) 9%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--code) 32%,transparent)}
-.behind-alone > .changed-said > :last-child,.behind-alone > .changed-said > :last-child > .rule-item:last-child{padding-bottom:0}
-.changed-rules > h3{display:flex;align-items:center;gap:6px}
+/* Logic over the pages: a list, a row for each change. What changed stands on
+   the left and what it does now beside it, so either side reads down by itself */
+.changed-rules{--rule-part:min(34%,280px);--rule-gap:24px}
+.changed-rules + .changed-rules{margin-top:20px}
+.changed-rules > h3{display:flex;align-items:center;gap:7px;margin:0;padding:0 0 9px;border-bottom:1px solid var(--line)}
 .changed-rules > h3 svg{color:var(--s-muted)}
-.changed-rules .rule-line{font:12px/1.5 var(--mono)}
-.changed-rules .rule-line b,.changed-rules .rule-value{color:var(--code)}
-.changed-rules .rule-value{font-family:var(--mono);font-size:15px}
-.changed-line.rule-line.placed::before{--c:color-mix(in srgb,var(--muted) 80%,transparent);--w:1.5px;--arm:4px;border:0;border-radius:0;height:10px;top:7px}
-.changed-rules .changed-line.rule-line:is(.lit,:focus-visible){background-color:var(--term);color:var(--term-dim)}
-.changed-line.rule-line.lit::before{--c:var(--term-fg)}
-.changed-line.rule-line.lit :is(b,.rule-was){color:inherit}
-.changed-rules .changed-line.rule-line.lit b{color:var(--term-fg)}
+.changed-rules > .rule-item{position:relative;padding:11px 0;border-bottom:1px solid var(--line)}
+.changed-rules > .rule-item:last-child{border-bottom:0}
+.changed-rules .rule-line{display:grid;grid-template-columns:var(--rule-part) minmax(0,1fr);column-gap:var(--rule-gap);align-items:baseline;padding:0;color:var(--ink-2);font-size:13.5px;line-height:20px}
+.changed-rules > .rule-line{display:block;padding-block:11px}
+.changed-rules .rule-line.whole{grid-template-columns:minmax(0,1fr)}
+.changed-rules .rule-name{color:var(--ink);font-weight:600}
+.changed-rules .rule-says{display:block;min-width:0;text-wrap:pretty}
+.changed-rules .rule-says:is(.worded,:has(> .rule-state))::first-letter{text-transform:uppercase}
+.changed-rules .rule-says b{color:inherit;font-weight:inherit}
+.changed-rules .rule-was + b{color:var(--ink);font-weight:600}
+.changed-rules b[data-times]::after{content:attr(data-times);margin-left:8px;color:var(--muted);font-weight:400;font-variant-numeric:tabular-nums}
+.changed-rules .rule-on{color:var(--muted)}
+.changed-rules .rule-mark{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:pre}
+.changed-rules .rule-before{margin:2px 0 0 calc(var(--rule-part) + var(--rule-gap));color:var(--muted);font-size:13px;line-height:20px}
+/* A line with its place on the pages keeps its corners, and lights them */
+.changed-rules .changed-line.rule-line{width:calc(100% + 8px);max-width:none;margin:-5px 0 -5px -8px;padding:5px 8px;border-radius:var(--r-chip);cursor:pointer}
+.changed-rules .changed-line.rule-line.placed .rule-part{padding-left:23px}
+.changed-line.rule-line.placed::before{--c:var(--pin);--w:1.5px;--arm:4px;border:0;border-radius:0;height:10px;top:10px}
+.changed-line.rule-line.lit::before{--fill:color-mix(in srgb,var(--pin) 22%,transparent)}
+.changed-rules .changed-more{margin-top:7px}
+/* Too narrow for two sides: what it does now stands under what changed */
+@media(max-width:680px){.changed-rules{--rule-part:0px;--rule-gap:0px}.changed-rules .rule-line{grid-template-columns:minmax(0,1fr);row-gap:2px}}
 @media(max-width:680px){.changed-window.absent{aspect-ratio:auto}.changed-side:has(.absent) > .changed-message{display:none}.changed-grid{grid-template-columns:minmax(0,1fr)}.frame.changed-page{padding:14px}}
 
 /* Logic examples and their revision history, inside the Changes sheet */
