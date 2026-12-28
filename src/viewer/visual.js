@@ -278,7 +278,10 @@ function compareIn(change, frame, asking, { whole = false } = {}) {
       // With lines, each has its own colour, there and on both pages; with none,
       // the outlines are all there is
       drawSaid(groups ?? [{ name: PAGE_NAME, lines: areas.map((box) => ({ before: [box], after: [box] })) }], surfaces, !!groups);
-      if (rules) drawRulePins(rules, surfaces);
+      // Among a change's others, a line on several of them stands after them
+      // all: here only with its place on these two
+      const all = whole ? wholeShown() : null, here = rules?.filter((rule) => rule.pins || !all || !wholeOnce(all, rule)) ?? [];
+      if (here.length) drawRulePins(here, surfaces);
       // With no lines, the person's words alone
       if (!groups && asked && both) { const box = el("div", "changed-said"); box.append(...asked.map((edit) => askedItem(edit))); grid.before(box); }
       if (groups) {
@@ -288,9 +291,9 @@ function compareIn(change, frame, asking, { whole = false } = {}) {
         if (frame.scrollTop > 0) frame.scrollTop += frame.scrollHeight - high;
       }
       // What is seen first, and what is behind it last: under the two pages
-      if (rules) {
+      if (here.length) {
         const behind = el("div", "changed-said changed-last");
-        behind.append(rulesPanel(rulesBeside(rules, understood), frame));
+        behind.append(rulesPanel(rulesBeside(here, understood), frame));
         if (behind.childElementCount) (grid.parentElement.querySelector(":scope > .changed-loose") ?? grid).after(behind);
       }
       if (both || lone) cmpReady(grid, both ? query : null);

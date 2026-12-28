@@ -139,7 +139,7 @@ export function wordsFor({ behind, shared: sharing, ...m }) {
   const told = m.rules.filter((r) => r.kind === "sql"), code = m.rules.filter((r) => !String(r.kind).startsWith("sql") && !toldBelow(r));
   // What a rule or a migration does, in Changes' own words
   // Without a before or an after its name says it whole ("new column “notes”")
-  const lines = [...code, ...told].map((r) => (r.kind === "backend" && r.label && means(r) ? `${plain(r.name, 100)}${r.after === null ? "" : `: ${plain(r.before, 40)} → ${plain(r.after, 40)}`}${behindSaid((r.pages ?? []).filter((path) => !m.edited.includes(path)))}` : r.before && r.after ? `${plain(r.name)}: ${plain(r.before, 40)} → ${plain(r.after, 40)}` : r.after ? `${plain(r.name)}: ${plain(r.after)}` : r.before ? `${plain(r.name)}: ${plain(r.before, 40)}, taken out` : plain(r.name)));
+  const lines = [...code, ...told].map((r) => (r.kind === "backend" && r.label && means(r) ? `${plain(r.name, 100)}${r.after === null ? "" : `: ${plain(r.before, 40)} → ${plain(r.after, 40)}`}${behindSaid((r.pages ?? []).filter((path) => !m.edited.includes(path)))}` : r.plain === false && (r.before || r.after) ? `${plain(r.name)}: changed` : r.before && r.after ? `${plain(r.name)}: ${plain(r.before, 40)} → ${plain(r.after, 40)}` : r.after ? `${plain(r.name)}: ${plain(r.after)}` : r.before ? `${plain(r.name)}: ${plain(r.before, 40)}, taken out` : plain(r.name)));
   said.push(...new Set(lines));
   // A migration that reads as nothing here, or can't be read
   const { files: sqlFiles, pages: sqlPages } = m.migrations;

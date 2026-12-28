@@ -311,27 +311,70 @@ function cmpDraw(canvas, { pictures: [a, b], layers, root, foot }, t) {
   draw({ from: [0, 0, width, tall[0]], to: [0, 0, width, tall[1]], kids: root.kids }, 0, [0, 0, width, tall[0]], [0, 0, width, tall[1]]);
   ctx.restore();
 }
-// The outlines go along: each place with the one it became, by its line
-function cmpRings(grid, over) {
-  const sides = ["first", "last"].map((which) => {
-    const pane = grid.querySelector(`:scope > .changed-side${which === "first" ? "" : " ~ .changed-side"} .changed-window`), box = pane.getBoundingClientRect(), by = new Map();
+// The outlines go along: each place with the one it became, by its line. A small
+// one is pointed at as it is on the pages, and its glass turns with it
+// hold: told whether one that goes somewhere is pointed at, so that it waits
+function cmpRings(grid, over, hold) {
+  const panes = ["", " ~ .changed-side"].map((which) => grid.querySelector(`:scope > .changed-side${which} .changed-window`)), sides = panes.map((pane) => {
+    const box = pane.getBoundingClientRect(), by = new Map();
     for (const mark of pane.querySelectorAll(".changed-mark:not(.quiet)")) {
       const r = mark.getBoundingClientRect(), key = mark.dataset.said;
       (by.get(key) ?? by.set(key, []).get(key)).push({ mark, at: [r.left - box.left, r.top - box.top, r.width, r.height].map((v) => (v / box.width) * 100) });
     }
     return by;
   });
-  const rings = [], add = ({ mark }, from, to, alpha) => { const ring = mark.cloneNode(true); over.append(ring); rings.push({ ring, from, to, alpha }); };
+  const rings = [], add = ({ mark }, from, to, alpha) => {
+    const ring = mark.cloneNode(true), goes = Math.hypot(to[0] - from[0], to[1] - from[1]) > 1;
+    if (mark.classList.contains("small")) {
+      ring.onpointerenter = () => { hold(goes); mark.onpointerenter?.(); };
+      ring.onpointerleave = () => { hold(false); mark.onpointerleave?.(); };
+    }
+    over.append(ring);
+    rings.push({ ring, from, to, alpha });
+  };
   for (const key of new Set(sides.flatMap((by) => [...by.keys()]))) {
     const [was, now] = sides.map((by) => by.get(key) ?? []);
     if (was.length === now.length) was.forEach((one, i) => add(one, one.at, now[i].at, null));
     else { for (const one of was) add(one, one.at, one.at, 1); for (const one of now) add(one, one.at, one.at, 0); }
   }
+  const glasses = cmpGlasses(panes, over);
   return (t) => {
+    glasses(t);
     for (const { ring, from, to, alpha } of rings) {
       const [x, y, w, h] = cmpLerp(from, to, t);
       ring.style.cssText += `;left:${x}cqw;top:${y}cqw;width:${w}cqw;height:${h}cqw;right:auto;bottom:auto;animation:none;transition:none`;
       if (alpha !== null) ring.style.opacity = alpha ? 1 - cmpBlend(t) : cmpBlend(t);
+    }
+  };
+}
+// The glasses of the small places: each has both pages in it, the second over
+// the first as far as it has come. A place on one page alone is looked for on both
+function cmpGlasses(panes, over) {
+  const pages = panes.map((pane) => pane.querySelector(".changed-surface")), all = [];
+  if (!pages.every(Boolean)) return () => {};
+  const wide = pages.map((page) => parseFloat(page.style.width)), middle = ([x, y, w, h], side) => [((x + w / 2) / wide[side]) * 100, ((y + h / 2) / wide[side]) * 100];
+  const sides = panes.map((pane) => [...pane.querySelectorAll(".changed-close")]);
+  for (const key of new Set(sides.flat().map((glass) => glass.dataset.said))) {
+    const [was, now] = sides.map((glasses) => glasses.filter((glass) => glass.dataset.said === key));
+    const pairs = was.length === now.length ? was.map((one, i) => [one, now[i]]) : [...was, ...now].map((one) => [one, one]);
+    for (const [one, other] of pairs) {
+      const glass = el("span", "changed-close"), boxes = [one.box, other.box];
+      glass.dataset.said = key;
+      glass.style.setProperty("--lift", one.style.getPropertyValue("--lift"));
+      // light() fills it as it does those on the pages; one already lit as this is made has had its call
+      glass.fill = () => { if (!glass.firstChild) glass.append(...pages.map((page, side) => closeLook(page, boxes[side]))); };
+      if (one.classList.contains("lit")) { glass.classList.add("lit"); glass.fill(); }
+      over.append(glass);
+      all.push({ glass, at: boxes.map(middle) });
+    }
+  }
+  return (t) => {
+    for (const { glass, at: [from, to] } of all) {
+      const [x, y] = cmpLerp(from, to, t);
+      glass.style.setProperty("--x", `${x}cqw`);
+      glass.style.setProperty("--y", `${y}cqw`);
+      glass.style.setProperty("--come", cmpBlend(t).toFixed(3));
+      glass.classList.toggle("left", x > 50);
     }
   };
 }
@@ -344,13 +387,13 @@ function cmpMorph(grid) {
   bar.append(range);
   grid.append(stage, bar);
   // at: 0 on the first page, 1 on the second. heading: where it goes. rest: until when it stays
-  let scene = null, state = "none", rings = null, at = 0, heading = 1, playing = !reduceMotion, single = false, rest = 0, last = 0, frame = 0, seen = false;
+  let scene = null, state = "none", rings = null, at = 0, heading = 1, playing = !reduceMotion, single = false, rest = 0, last = 0, frame = 0, seen = false, holding = false;
   const on = () => cmpView() === "morph" && grid.isConnected;
   function show() {
     const t = at * at * (3 - 2 * at), moving = at > 0 && at < 1;
     grid.dataset.at = at <= 0 ? "before" : at >= 1 ? "after" : scene ? "moving" : "fading";
     grid.style.setProperty("--fade", t.toFixed(3));
-    if (moving && scene) { rings ??= cmpRings(grid, over); cmpDraw(canvas, scene, t); rings(t); }
+    if (moving && scene) { rings ??= cmpRings(grid, over, (on) => { holding = on; }); cmpDraw(canvas, scene, t); rings(t); }
     range.value = String(Math.round(at * 1000));
     range.style.setProperty("--at", String(at));
     range.setAttribute("aria-valuetext", at <= 0 ? "Before" : at >= 1 ? "After" : `${Math.round(at * 100)}% of the way to After`);
@@ -359,7 +402,7 @@ function cmpMorph(grid) {
   function step(now) {
     frame = 0;
     if (!on() || !seen || (!playing && !single)) return;
-    if (now >= rest && state !== "coming") {
+    if (now >= rest && state !== "coming" && (single || !holding)) {
       at = clamp(at + (heading * clamp(now - last, 0, 50)) / CMP_TURN, 0, 1);
       // There: not at the end it is only now leaving
       if (at === (heading > 0 ? 1 : 0)) {
@@ -407,7 +450,7 @@ function cmpMorph(grid) {
   }, { rootMargin: "80px 0px" });
   near.observe(grid);
   return {
-    start() { playing = !reduceMotion; single = false; heading = at >= 1 ? -1 : 1; show(); if (seen) { load(); go(); } },
+    start() { playing = !reduceMotion; single = holding = false; heading = at >= 1 ? -1 : 1; show(); if (seen) { load(); go(); } },
     stop() { delete grid.dataset.at; },
   };
 }

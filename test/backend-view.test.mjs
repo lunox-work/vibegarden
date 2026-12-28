@@ -47,9 +47,8 @@ test("a change behind the pages is listed, says which part, and shows its code, 
   assert.equal(await card("three").getByText("No pages changed").count(), 0);
   await card("three").locator(".change-turn").click();
   await card("three").locator(".change-logic").waitFor();
-  // What it means stands out, and its code is folded under it
+  // What it means stands out
   assert.equal(await card("three").locator(".rule-line b").innerText(), REFUSES.means);
-  assert.equal(await card("three").locator(".logic-row").evaluate((d) => d.open), false);
 
   // Its count turned it over, and opened the change in the tree's place; again, and it is turned back
   const turn = card("three").locator(".change-turn");
@@ -61,17 +60,9 @@ test("a change behind the pages is listed, says which part, and shows its code, 
   const box = card("one").locator(".change-logic"), items = box.locator(".rule-item");
   await box.waitFor();
   assert.equal(await items.count(), 3);
-  assert.equal(await box.locator(".rule-card").count(), 0, "a line each");
-  assert.equal(await items.nth(0).locator(".rule-code-pair").isVisible(), false);
-  await items.nth(0).locator("summary").click();
-  assert.equal(await items.nth(0).locator(".rule-code-pair").isVisible(), true, "opens on its code");
-  // A line that is another whole is lit whole, a row for each line
-  assert.deepEqual(await items.nth(0).locator("mark.whole").allInnerTexts(), ["if (!user) return no(401);"]);
-  assert.deepEqual(await items.nth(0).locator(".rule-code-side").nth(1).locator(".rule-code-n").allInnerTexts(), ["4", "5"]);
-  assert.equal(await items.nth(0).locator(".rule-code-none").innerText(), "2 more places changed in this file.");
+  assert.equal(await items.nth(0).locator(".rule-line").innerText(), "/api/plans: changed");
+  assert.equal(await box.locator("details, summary, pre").count(), 0, "its code is never shown");
   assert.equal(await items.nth(1).locator(".rule-line").innerText(), "Scheduled job /api/cron: every day at 09:00 UTC");
-  assert.equal(await items.nth(1).locator(".rule-code-side").count(), 1, "no Before for a new thing");
-  assert.equal(await items.nth(2).evaluate((x) => x.tagName), "DIV", "a setting is its name alone");
   await openChanged(page, "one");
   const frame = page.locator(".changed-page");
   // The page left stays a moment under the one opened (showFrame, page.js)
@@ -79,9 +70,6 @@ test("a change behind the pages is listed, says which part, and shows its code, 
   await frame.locator(".changed-rules").waitFor();
   assert.deepEqual(await frame.locator(".changed-rules h3").allInnerTexts(), ["Logic change"]);
   assert.equal(await frame.locator(".changed-rules h3 svg").innerHTML(), await card("one").locator(".change-count.logic svg").innerHTML(), "one icon for logic everywhere");
-  // The code before and after stand side by side, as the pages under them do
-  const sides = await frame.locator(".rule-code-side").evaluateAll((all) => all.map((x) => x.getBoundingClientRect()).map(({ top, left }) => [Math.round(top), Math.round(left)]));
-  assert.equal(sides[0][0], sides[1][0]);
-  assert.ok(sides[1][1] > sides[0][1]);
+  assert.equal(await frame.locator("details, summary, pre").count(), 0, "nor over the pages");
   assert.equal(await frame.locator("iframe, .changed-side, .changed-message").count(), 0, "no two pictures of one page, and nothing said of them");
 });

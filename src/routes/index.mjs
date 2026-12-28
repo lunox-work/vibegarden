@@ -78,6 +78,8 @@ export async function readRoutes(repo, { app = null, readdir, limit = 20000, lai
   for (const r of routes) {
     r.evidence.sort((a, b) => byCodeUnit(a.file, b.file) || a.line - b.line);
     r.files.sort(byCodeUnit);
+    // A layout with its page's own address was read after the page, maybe
+    if (r.layouts && !(r.layouts = r.layouts.filter((l) => !r.files.includes(l))).length) delete r.layouts;
   }
   return { dir: found.dir, app: found.rel, frameworks: used, detected: found.frameworks, files, fileLimit, ctx, routes, redirects: [...redirects.values()].filter((r) => !byPath.has(r.path)).sort((a, b) => byCodeUnit(a.path, b.path)) };
 }

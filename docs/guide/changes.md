@@ -22,7 +22,7 @@ Each is a prompt you typed to Claude Code, a commit no prompt made (one built in
 - **Click its card**, anywhere on it, to see every page it changed before and after, one under another, in the tree's place. The card is filled while they are shown. Click it again, or the arrow over the list, to go back to the tree, which stays at the version it was at.
 - **Click a page** over them to see that page alone before and after, with what changed outlined, and again for all of them. A page with something changed behind it has a second button, on the **Logic** line, and **Behind the scenes** there shows only what changed on none of them; click it again for the pages. A page that looks the same has no pictures, only the lines that say what changed behind it, and isn't counted as visual. Nor is one whose versions can’t be opened here.
 - **Edits you pinned** with **Edit page** and sent to an open Claude Code session stand over their page in your own words, with what was **Seen on the page** on that part, and the rest under **Also changed**. Words with nothing under them mean that nothing was seen there, not that it wasn't done.
-- **Click its count of logic** and the card also turns over to the rules, migrations and code behind the pages it changed, each line opening on its code. Again turns it back.
+- **Click its count of logic** and the card also turns over to the rules, migrations and code behind the pages it changed, a line each in plain words. Again turns it back.
 - **Point at a change's time** for its commit's number, which opens the commit, where the repository is on GitHub, GitLab or Bitbucket.
 - **One still on its way says Building.** Click it and it goes next.
 - **The five hold still, and what you make next is added.** Once all five are ready they are never picked again. Every prompt, commit or uncommitted edit made after that which touches a page is added at the foot as the new **Live**, and none leaves. One of those that looks the same before and after is left out; your own prompts stay. Changes to tests, docs or tooling alone are never listed. Until the five are ready, one that turns out to look the same gives its place to a change close by, the one whose code changed most of what a page shows.
@@ -37,7 +37,7 @@ Over the two pages the garden says what changed, in lines: “Button “Later”
 
 Some changes show on no page: an upload limit, a field that is now required, where a link leads. The garden reads those from the code of both revisions and says them as “From the code: Max upload size: 10 MB → 100 MB”, on the pages that use that code. It reads JavaScript and TypeScript, and leaves out what it can’t tell for sure.
 
-A change that adds a database migration (in `supabase/migrations`, `prisma/migrations` or `drizzle`) is said the same way, “From the migrations”: one line for each new statement, such as “Projects: who can read: signed-in people: their own → signed-in people: their own and admins” or “Projects: “name”: optional → required”, with its SQL. Supabase’s lines go on the pages whose code uses that table, function or file bucket. Statements it can’t say are counted as not read, never left out. Nothing asks the database, so a change made in Supabase’s dashboard isn’t seen. The SQL reader (PostgreSQL’s own parser, about 2 MB) is installed by `vibegarden init`; a garden in your dev server never installs it itself, and says a change’s migrations couldn’t be read until it is there.
+A change that adds a database migration (in `supabase/migrations`, `prisma/migrations` or `drizzle`) is said the same way, “From the migrations”: one line for each new statement, such as “Projects: who can read: signed-in people: their own → signed-in people: their own and admins” or “Projects: “name”: optional → required”. Supabase’s lines go on the pages whose code uses that table, function or file bucket. Statements it can’t say are counted as not read, never left out. Nothing asks the database, so a change made in Supabase’s dashboard isn’t seen. The SQL reader (PostgreSQL’s own parser, about 2 MB) is installed by `vibegarden init`; a garden in your dev server never installs it itself, and says a change’s migrations couldn’t be read until it is there.
 
 ### From your agent’s note
 
@@ -54,7 +54,7 @@ The code alone doesn't always say what a change means. So `vibegarden init` leav
 The same note asks your agent to write down, before it starts, what it understood you to ask for. Open the change, and each of those lines stands under **As your agent understood it**, below your own words, with what the garden found for it:
 
 - **Seen on the page**: the browser saw that difference on that part. The line it saw is under it.
-- **In the code**: the value or the words you asked for are in the code your agent added for it, and were not in what they replaced. That line of code is under it.
+- **In the code**: the value or the words you asked for are in the code your agent added for it, and were not in what they replaced.
 - **Now 24 px, not 28 px**, or **Asked to stay. Now 25 MB**: what was found is something else.
 - **Your agent says so**: the garden has only your agent's own line for it. This is the most common one.
 - **This page looks the same**, or **Couldn’t be checked**. Neither means that it wasn’t done: a change may show only after a click, on a phone, or in code the garden can’t read.

@@ -202,7 +202,7 @@ export async function pageFiles(ctx, routes, prefix = "") {
 // TanStack's routes/__root, SvelteKit's +layout. Nuxt's app.vue and
 // layouts/ are over every page
 const LAYOUT = /(?:^|\/)(?:(?:src\/)?app\/(?:.*\/)?(?:layout|template)|(?:src\/)?pages\/_(?:app|document)|app\/root|routes\/__root)\.[cm]?[jt]sx?$|(?:^|\/)\+layout(?:\.server)?\.(?:svelte|[jt]s)$/;
-const EVERY_PAGE_LAYOUT = /^(?:app\.vue|layouts\/[^/]+\.vue)$/;
+const EVERY_PAGE_LAYOUT = /^(?:app\/)?(?:app\.vue|layouts\/[^/]+\.vue)$/;
 // Style config every page shows
 const STYLE_CONFIG = /^(?:tailwind|postcss)\.config\.[cm]?[jt]s$/;
 
@@ -254,6 +254,35 @@ export async function frameFiles(ctx, owned, parts = []) {
 export function layoutsIn(ctx) {
   return [...ctx.files].filter((file) => LAYOUT.test(file) || EVERY_PAGE_LAYOUT.test(file))
     .map((file) => ({ file, folder: EVERY_PAGE_LAYOUT.test(file) ? "" : file.slice(0, file.lastIndexOf("/") + 1) }));
+}
+
+// The layouts round each page, for what is said to be on it: those its router
+// names (route.layouts) and those the framework goes by. Of Nuxt's layouts/
+// it is in one alone, the one it names or the default.
+// Route path → { files: the layouts, seen: they and what they import }
+export async function layoutsRound(ctx, owned, routes, prefix = "") {
+  const { importsOf } = importsReader(ctx), named = layoutsIn(ctx), given = new Map(routes.map((route) => [route.path, route.layouts ?? []])), below = new Map(), round = new Map();
+  const reached = async (file) => {
+    if (!below.has(file)) {
+      const seen = new Set([file]), queue = [file];
+      while (queue.length) for (const next of await importsOf(queue.shift())) if (!seen.has(next)) { seen.add(next); queue.push(next); }
+      below.set(file, seen);
+    }
+    return below.get(file);
+  };
+  for (const [path, { own }] of owned.reach ?? []) {
+    const files = new Set((given.get(path) ?? []).map((f) => (prefix && f.startsWith(prefix) ? f.slice(prefix.length) : f)));
+    const its = named.some(({ file }) => NUXT_LAYOUT.test(file)) ? nuxtLayoutOf((await Promise.all(own.map((f) => ctx.read(f)))).join("\n")) : null;
+    for (const { file, folder } of named) if (!own.includes(file) && own.some((f) => f.startsWith(folder)) && (!NUXT_LAYOUT.test(file) || NUXT_LAYOUT.exec(file)[1] === its)) files.add(file);
+    if (files.size) round.set(path, { files: [...files], seen: new Set((await Promise.all([...files].map(reached))).flatMap((seen) => [...seen])) });
+  }
+  return round;
+}
+const NUXT_LAYOUT = /^(?:app\/)?layouts\/([^/]+)\.vue$/;
+// definePageMeta({ layout: "admin" }), or false for none. One worked out as it runs is not known
+function nuxtLayoutOf(text) {
+  const meta = /\bdefinePageMeta\s*(?:<[^>]*>)?\s*\(([^]*?)\)/.exec(text)?.[1] ?? "", said = /\blayout\s*:\s*(?:(["'`])([\w-]+)\1|(\S))/.exec(meta);
+  return said ? said[2] ?? null : "default";
 }
 
 // The code each page shows but doesn't own, for its pictures alone: what

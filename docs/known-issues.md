@@ -122,7 +122,8 @@ Open problems found on real-app runs ([first run](runs/2026-12-05-first-real-run
 
 - **tRPC, GraphQL and a server in another language tie to no page.** Their changes are listed ("Server code: changed"), on no page unless an address is spelled out. *Proposed:* follow a tRPC router's names and a GraphQL document's fields as addresses are followed.
 
-- **What code can newly do is told by the calls it spells out.** A refusal through a helper of a package (`auth.protect()`), a table reached through a library that names it otherwise, or an address put together from parts says only "changed". So does a condition, a filter or a sort: the line opens on its code.
+- **Nuxt's automatic imports aren't followed.** A component or a function used by its name alone (`<AppMenu />`, `useCart()`), as most Nuxt apps have them, is on no page: its logic change is said, but with no page. One imported by a written `import` is on its pages.
+- **What code can newly do is told by the calls it spells out.** A refusal through a helper of a package (`auth.protect()`), a table reached through a library that names it otherwise, or an address put together from parts says only "changed". So does a condition, a filter or a sort.
 
 - **A `DO` block in a migration is not read.** It says "1 statement not read" and opens on its SQL: what it does depends on the database it runs in.
 - **Some changes on the server only say “changed”.** A filter by owner that is dropped, a client with more rights put in the place of another, a webhook's signature no longer checked, and code put in a `try` or a helper of its own all read “/api/projects: changed”, opening on the code (`src/change-backend.mjs`). The first three matter and have no words yet. *Proposed:* say who a query is limited to, as a policy's line does.

@@ -2,7 +2,7 @@
 // where the code spells it out: refuse (status 401), read or save a table,
 // ask another service, send someone to another page. A change's line says
 // those one version has and the other hasn't ("can now delete from projects");
-// whatever isn't spelled out is no fact, and the line opens on its code.
+// whatever isn't spelled out is no fact, and the line says only that it changed.
 // Pure: which code a version reaches is src/change-code.mjs's to say.
 // Spec: docs/specs/2026-12-23-backend-changes-design.md
 import ts from "typescript";
