@@ -455,6 +455,29 @@ test("a pages folder named like build output is an address; build output beside 
   assert.deepEqual(paths(await readRoutes(svelte)), ["/", "/build"]);
 });
 
+test("TanStack file routes: a page's layouts are the routes its id goes on from, one with no address of its own too", async (t) => {
+  const route = (id) => `import { createFileRoute } from "@tanstack/react-router";\nexport const Route = createFileRoute("${id}")({ component: () => null });\n`;
+  const read = await readRoutes(await tempFolder(t, "routes-tanstack", {
+    "package.json": { dependencies: { "@tanstack/react-router": "1" } },
+    "src/routes/_app/route.tsx": route("/_app"),
+    "src/routes/_app/index.tsx": route("/_app/"),
+    "src/routes/_app/tasks/index.tsx": route("/_app/tasks/"),
+    "src/routes/_app/settings/route.tsx": route("/_app/settings"),
+    "src/routes/_app/settings/index.tsx": route("/_app/settings/"),
+    "src/routes/_app/settings/account.tsx": route("/_app/settings/account"),
+    "src/routes/posts.tsx": route("/posts"),
+    "src/routes/posts.$id.tsx": route("/posts/$id"),
+    "src/routes/posts_.$id.edit.tsx": route("/posts_/$id/edit"),
+    "src/routes/(auth)/sign-in.tsx": route("/(auth)/sign-in"),
+  }));
+  const app = "src/routes/_app/route.tsx";
+  assert.deepEqual(Object.fromEntries(read.routes.map((r) => [r.path, r.layouts ?? []])), {
+    // A layout at its page's own address is the page's file, and is said once
+    "/": [], "/posts": [], "/posts/:id": ["src/routes/posts.tsx"], "/posts/:id/edit": [], "/settings": [app],
+    "/settings/account": [app, "src/routes/_app/settings/route.tsx"], "/sign-in": [], "/tasks": [app],
+  });
+});
+
 test("SvelteKit, Nuxt and Astro read their page files", async (t) => {
   const svelte = await repo(t, {
     "package.json": pkg("@sveltejs/kit"),

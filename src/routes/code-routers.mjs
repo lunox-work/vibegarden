@@ -624,7 +624,7 @@ export async function fileRoutesIn(file, source) {
   (function visit(node) {
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && FILE_ROUTE.test(node.expression.text) && text(node.arguments[0]) != null) {
       if (builderOwn(text(node.arguments[0])) || (serverOnly(node) && endpointPath(text(node.arguments[0])))) return;
-      routes.push({ path: fileRoutePath(text(node.arguments[0])), file, line: lineOf(source, node.arguments[0]), kind: "file-route", component: node.expression.text === "getRouteApi" ? null : file });
+      routes.push({ id: text(node.arguments[0]), path: fileRoutePath(text(node.arguments[0])), file, line: lineOf(source, node.arguments[0]), kind: "file-route", component: node.expression.text === "getRouteApi" ? null : file });
       return;
     }
     ts.forEachChild(node, visit);
@@ -639,6 +639,11 @@ export const tanstack = {
       const content = await read(file);
       if (content && /create(?:Lazy)?FileRoute|getRouteApi/.test(content)) routes.push(...(await fileRoutesIn(file, await parse(file))));
     }
-    return routes;
+    // A route shows inside each one whose id its own goes on from, outermost
+    // first: "/_authenticated/tasks/" in "/_authenticated", whose address is
+    // another page's. "/posts_/$id" goes on from no "/posts"
+    const byId = new Map();
+    for (const { id, component } of routes) if (component) byId.set(id, [...byId.get(id) ?? [], component]);
+    return routes.map(({ id, ...route }) => ({ ...route, layouts: route.component ? [...id.slice(1).matchAll(/\//g)].flatMap(({ index }) => byId.get(id.slice(0, index + 1)) ?? []).filter((file) => file !== route.component) : [] }));
   },
 };
