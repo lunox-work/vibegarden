@@ -6,7 +6,7 @@ Nobody reviews every line of code anymore. Agents make commits by the hundred, c
 
 An IDE is built around files. A VDE is built around the app: its pages, what each prompt did to them, and a look at a change before you commit it.
 
-![Drawing: an app as a tree with a page on each branch. One prompt, "Add yearly prices, and make the free trial 30 days", lights up the two pages it changed, Home and Pricing](docs/images/sample-sitemap.webp)
+![Drawing: a leafy tree on a hill, with an app's nine pages pictured on its branches. One prompt, "Add yearly prices, and make the free trial 30 days", runs to the tree and lights up the two pages it changed, Home and Pricing. Beside it: The vibecoding development environment. An IDE shows you files. A VDE shows you your app](docs/images/sample-sitemap.webp)
 
 Start your dev server, then in your app's folder:
 
