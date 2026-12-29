@@ -1,6 +1,6 @@
 # Changes
 
-What a live garden shows of your app's history, and how it compares a page before and after. The [README](../../README.md#changes) has the short version.
+What a live garden shows of your app's history, and how it compares a page before and after.
 
 ## The list
 
@@ -18,6 +18,8 @@ It starts with five changes from your app's history, the first at the top and th
 
 Each is a prompt you typed to Claude Code, a commit no prompt made (one built in Lovable, a hand edit) by its subject, or what you haven't committed yet (**Not committed yet**), under whoever made it, with how many pages look different after it (**4 visual**) and how many things changed behind them (**2 logic**). Halfway is counted in changes, not in days. An app with fewer than five changes has fewer rows.
 
+An edit shows as soon as it is saved, whoever made it: a prompt's own, through Claude Code's edit tools or, with `vibegarden init`'s hook, the shell; anything else (a hand edit, another agent, a sync) under **Not committed yet**, until it is committed.
+
 - **Click a change's date** to see the tree as that change left the app, from its pages before and after too.
 - **Click its card**, anywhere on it, to see every page it changed before and after, one under another, in the tree's place. The card is filled while they are shown. Click it again, or the arrow over the list, to go back to the tree, which stays at the version it was at.
 - **Click a page** over them to see that page alone before and after, with what changed outlined, and again for all of them. A page with something changed behind it has a second button, on the **Logic** line, and **Behind the scenes** there shows only what changed on none of them; click it again for the pages. A page that looks the same has no pictures, only the lines that say what changed behind it, and isn't counted as visual. Nor is one whose versions can’t be opened here.
@@ -27,7 +29,7 @@ Each is a prompt you typed to Claude Code, a commit no prompt made (one built in
 - **One still on its way says Building.** Click it and it goes next.
 - **The five hold still, and what you make next is added.** Once all five are ready they are never picked again. Every prompt, commit or uncommitted edit made after that which touches a page is added at the foot as the new **Live**, and none leaves. One of those that looks the same before and after is left out; your own prompts stay. Changes to tests, docs or tooling alone are never listed. Until the five are ready, one that turns out to look the same gives its place to a change close by, the one whose code changed most of what a page shows.
 
-A box at the foot takes your next prompt, and **Send** hands it to your coding agent, in beta ([where it goes](../../README.md#send-to-your-agent)).
+A box at the foot takes your next prompt, and **Send** hands it to your coding agent, in beta ([where it goes](send.md#send-to-your-agent)).
 
 **Timeline**, in the bar over the list, opens the same prompts and changes as a timeline, a line or two each, in a panel of its own over the list.
 

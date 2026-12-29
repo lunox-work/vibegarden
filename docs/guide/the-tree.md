@@ -1,6 +1,6 @@
 # Reading the tree
 
-What a live garden draws, and what each mark on the tree means. The [README](../../README.md#open-a-live-garden) has the short version; the rules the viewer keeps are in [viewer rules](../viewer-rules.md).
+What a live garden draws, and what each mark on the tree means. The rules the viewer keeps are in [viewer rules](../viewer-rules.md).
 
 ## As it grows
 
@@ -17,6 +17,12 @@ The picture browser only looks: it clicks nothing and can't save data on this co
 - **The favicon tag** on the trunk: click it for the app name and the repository's first commit date.
 
 A page the browser hasn't opened is **pending**, and says why where its picture would be, then what to do next ("Next: Sign in once with vibegarden signin member: the garden then pictures this journey's pages."). In a live garden that is a **Sign in** button instead of a command.
+
+## When a page last changed
+
+Hovering a page on the tree shows when its code last changed beside its picture ("Changed 5 min ago", by Claude Code, Lovable or whoever committed it, or "Not committed yet"); an open page's **Changes** have that change's words and its commit, where it is one of the changes shown. The times come from the repository's git history, read when the garden starts; a file only one page uses counts for that page, a shared one for none.
+
+When the code behind a page changes (an API route it calls, a Supabase edge function, a table it reads), a thin vein of warm light runs inside that page's branch for a day, and the hover card says when it changed, under "Code behind it". The page's **Changes** name the route, function or table.
 
 ## On the ground
 
@@ -37,3 +43,5 @@ Past a phone's width, **Changes** is the column on the left, on the tree and bes
 The sun/moon button at the top right (in the footer on a phone) switches to night mode, the same garden after dark; the viewer follows your system setting until you choose, and remembers the choice in this browser.
 
 From 1 December to 6 January the tree is a Christmas fir, with a star on top, small lights and a little snow behind it. It reads the same way: needles where a page has its picture, a bare bough where it is pending. Each page hangs from its bough as a bauble, and the helper pages wait under the tree as presents, one for each group and bigger the more pages it holds: click one to unwrap it and watch its young trees grow. The people round it dress up as well. The star switch beside the sun/moon brings the usual tree back, and the choice is remembered in this browser.
+
+For two weeks either side of Chinese New Year it is a plum tree in flower, hung with red pockets. The star and lantern switches turn either on or off, from December until the Lantern Festival.

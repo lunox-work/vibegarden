@@ -1,6 +1,6 @@
 # Measured traffic
 
-How people reached your app and moved through it, from a file you export, drawn on the garden. The [README](../../README.md#show-measured-traffic) has the short version; the design is in [analytics in the tree](../specs/2026-12-08-analytics-tree-design.md).
+How people reached your app and moved through it, from a file you export, drawn on the garden. The design is in [analytics in the tree](../specs/2026-12-08-analytics-tree-design.md).
 
 Import a version 1 traffic JSON file into the app's garden:
 

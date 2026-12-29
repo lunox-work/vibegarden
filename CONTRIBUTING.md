@@ -53,7 +53,7 @@ To try a change on an app of your own, run `vibegarden` in that app's folder aft
 - CI runs `npm run test:unit` and the logic tests on every pull request. The whole suite and the app suite run on `main` after the merge.
 - If you change what the app suite expects (which pages a journey opens, leaves pending, drops or puts on saplings), say which expectations changed and why. Change them only for intended changes.
 - For viewer changes that affect layout or interaction, check the sample preview at 1440, 1000 and 390 px wide.
-- Keep the README and the skill (`skills/vibegarden/`) in step with the CLI's options and output.
+- Keep the README, the guides (`docs/guide/`) and the skill (`skills/vibegarden/`) in step with the CLI's options and output.
 
 ## Report a bug or ask for a feature
 
