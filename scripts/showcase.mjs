@@ -21,9 +21,10 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { launchBrowser } from "../src/browser.mjs";
 import { options } from "./args.mjs";
+import { PORT } from "./showcase/gate.mjs";
 import { cut, gif, movesIn } from "./showcase/morph.mjs";
 import { commentOf, inOrder, pageOf } from "./showcase/page.mjs";
-import { needsContainer, parseLink, readBranch, readPull } from "./showcase/source.mjs";
+import { needsContainer, parseLink, readBranch, readPull, readTaken } from "./showcase/source.mjs";
 import { describe } from "./showcase/words.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url)), OUT = join(ROOT, "out", "showcase");
@@ -32,31 +33,48 @@ const json = (file) => readFile(file, "utf8").then(JSON.parse).catch(() => null)
 // What the container is given of this checkout, to read: never all of it, since
 // lab/ and out/ hold other people's apps and what runs in there may reach the network
 const GIVEN = ["src", "scripts", "test", "node_modules", "package.json"];
-export const containerArgs = ({ version, work, to }) => ["run", "--rm", "--init", "--ipc=host", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--pids-limit=2048",
-  // This computer's own servers aren't there under the name Docker gives it
-  "--add-host=host.docker.internal:127.0.0.1", "--add-host=gateway.docker.internal:127.0.0.1",
-  // The folders are the person's, and git reads another user's only when told to
-  ...Object.entries({ VIBEGARDEN_PROMPTS: "0", HOME: "/tmp", GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "safe.directory", GIT_CONFIG_VALUE_0: "*" }).flatMap(([name, value]) => ["-e", `${name}=${value}`]),
-  ...GIVEN.flatMap((name) => ["-v", `${join(ROOT, name)}:/vibegarden/${name}:ro`]), "-v", `${work}:/work`, "-v", `${to}:/to`, "-w", "/work",
-  `mcr.microsoft.com/playwright:v${version}-noble`, "node", "/vibegarden/scripts/showcase/take.mjs", "/work/job.json"];
+// The clone and its packages stay in the container and go with it (npm's locks
+// don't hold on a folder shared with this computer, either): pictures come out
+const INSIDE = { work: "/tmp/showcase", to: "/to" };
+const imageOf = (version) => `mcr.microsoft.com/playwright:v${version}-noble`, BOUND = ["--rm", "--init", "--cap-drop=ALL", "--security-opt=no-new-privileges"];
+export const containerArgs = ({ version, file, to, net }) => ["run", ...BOUND, "--ipc=private", "--shm-size=1g", "--pids-limit=2048", `--network=${net}`,
+  // git reads another user's folders only when told to
+  ...Object.entries({ VIBEGARDEN_PROMPTS: "0", HOME: "/tmp", GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "safe.directory", GIT_CONFIG_VALUE_0: "*", NODE_USE_ENV_PROXY: "1",
+    ...Object.fromEntries(["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"].map((name) => [name, `http://gate:${PORT}`])), NO_PROXY: "localhost,127.0.0.1,::1", no_proxy: "localhost,127.0.0.1,::1" }).flatMap(([name, value]) => ["-e", `${name}=${value}`]),
+  ...GIVEN.flatMap((name) => ["-v", `${join(ROOT, name)}:/vibegarden/${name}:ro`]), "-v", `${file}:/job.json:ro`, "-v", `${to}:${INSIDE.to}`, "-w", "/tmp",
+  imageOf(version), "node", "/vibegarden/scripts/showcase/take.mjs", "/job.json"];
+
+// A network with no way out, not even to this computer, and the gate on it
+// (gate.mjs), which is on Docker's own network too. Gone once run has ended
+export async function behindGate(version, run) {
+  const net = `showcase-${process.pid}`, gate = `${net}-gate`, docker = (...args) => exec("docker", args);
+  try {
+    await docker("network", "create", "--internal", "-o", "com.docker.network.bridge.gateway_mode_ipv4=isolated", net);
+    await docker("run", "-d", "--name", gate, ...BOUND, "-v", `${join(ROOT, "scripts", "showcase", "gate.mjs")}:/gate.mjs:ro`, imageOf(version), "node", "/gate.mjs");
+    await docker("network", "connect", "--alias", "gate", net, gate);
+    return await run(net);
+  } finally {
+    await docker("rm", "-f", gate).catch(() => {});
+    await docker("network", "rm", net).catch(() => {});
+  }
+}
 
 // The step that runs the app: with a bare environment here, or in a container
 async function runTake(job, contained, flag) {
   const file = join(job.work, "job.json");
   await mkdir(job.work, { recursive: true });
-  let command = process.execPath, args = [join(ROOT, "scripts", "showcase", "take.mjs"), file];
-  const env = Object.fromEntries(["PATH", "HOME", "LANG", "TMPDIR", "PLAYWRIGHT_BROWSERS_PATH"].filter((name) => process.env[name]).map((name) => [name, process.env[name]]));
-  if (contained) {
-    await exec("docker", ["info"]).catch(() => { throw new Error(flag("--container") ? "Docker isn't running" : "this pull request is open and by somebody outside the project, so it runs in a container, and Docker isn't running. Start Docker, or read its code and add --trust"); });
-    const { version } = await json(join(ROOT, "node_modules", "playwright", "package.json"));
-    command = "docker";
-    args = containerArgs({ version, ...job });
-    job = { ...job, work: "/work", to: "/to" };
+  const started = async (command, args, env) => {
+    const child = spawn(command, args, { stdio: ["ignore", "inherit", "inherit"], env });
+    if (await new Promise((done, fail) => { child.once("error", fail); child.once("close", done); }) !== 0) throw new Error("the app couldn't be shown: the line above says why");
+  };
+  await writeFile(file, JSON.stringify(contained ? { ...job, ...INSIDE } : job));
+  if (!contained) {
+    const env = Object.fromEntries(["PATH", "HOME", "LANG", "TMPDIR", "PLAYWRIGHT_BROWSERS_PATH"].filter((name) => process.env[name]).map((name) => [name, process.env[name]]));
+    return started(process.execPath, [join(ROOT, "scripts", "showcase", "take.mjs"), file], { ...env, VIBEGARDEN_PROMPTS: "0" });
   }
-  await writeFile(file, JSON.stringify(job));
-  const child = spawn(command, args, { stdio: ["ignore", "inherit", "inherit"], env: contained ? process.env : { ...env, VIBEGARDEN_PROMPTS: "0" } });
-  const code = await new Promise((done, fail) => { child.once("error", fail); child.once("close", done); });
-  if (code !== 0) throw new Error("the app couldn't be shown: the line above says why");
+  await exec("docker", ["info"]).catch(() => { throw new Error(flag("--container") ? "Docker isn't running" : "this pull request is open and by somebody outside the project, so it runs in a container, and Docker isn't running. Start Docker, or read its code and add --trust"); });
+  const { version } = await json(join(ROOT, "node_modules", "playwright", "package.json"));
+  return behindGate(version, (net) => started("docker", containerArgs({ version, file, to: job.to, net }), process.env));
 }
 
 // A few at a time, in order
@@ -87,8 +105,7 @@ async function main() {
   if (!Number.isInteger(want) || want < 1 || want > 30) throw new Error("--n is a number from 1 to 30");
   const asked = parseLink(link), pull = asked.pr ? await readPull(asked) : null, tip = pull ? null : await readBranch(asked), source = pull ? asked : { ...asked, branch: tip.branch }, contained = flag("--container") || (needsContainer(pull) && !flag("--trust"));
   const place = `${source.owner}-${source.repo}`, to = resolve(OUT, place, pull ? `pr-${source.pr}` : source.branch.replace(/[^\w.-]+/g, "-"));
-  // A container's packages are Linux's, and a stranger's clone is its own
-  const work = resolve(OUT, ".work", contained ? `${place}-${pull ? `pr-${source.pr}` : "container"}` : place);
+  const work = resolve(OUT, ".work", place);
   await mkdir(to, { recursive: true });
   let taken = flag("--again") ? null : await json(join(to, "take.json"));
   // Kept only for the version it was taken of
@@ -96,7 +113,7 @@ async function main() {
   if (!taken) {
     for (const file of await readdir(to)) if (/^[0-9a-f]{10}-\d-(?:before|after)\.png$|^(?:take|words)\.json$|^tree\.(?:html|png)$|^index\.html$|^comment\.md$|^morph\.gif$/.test(file)) await rm(join(to, file));
     await runTake({ source, pull, to, work, app: opt("--app"), want }, contained, flag);
-    taken = await json(join(to, "take.json"));
+    taken = await readTaken(to);
     if (pull) await writeFile(join(to, "take.json"), `${JSON.stringify({ ...taken, pull: pull.head }, null, 1)}\n`);
   }
   const at = (file) => relative(process.cwd(), join(to, file));

@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, symlink, writeFile } from "node:fs/promises";
+import { createServer, request } from "node:http";
 import { join } from "node:path";
 import { test } from "node:test";
 import { launchBrowser } from "../src/browser.mjs";
 import { containerArgs } from "../scripts/showcase.mjs";
+import { createGate, isPublic } from "../scripts/showcase/gate.mjs";
 import { SCENE, drawing, movesIn } from "../scripts/showcase/morph.mjs";
 import { commentOf, inOrder, pageName, pageOf } from "../scripts/showcase/page.mjs";
-import { needsContainer, parseLink } from "../scripts/showcase/source.mjs";
+import { needsContainer, parseLink, readTaken } from "../scripts/showcase/source.mjs";
 import { boxOf } from "../scripts/showcase/take.mjs";
 import { clean } from "../scripts/showcase/words.mjs";
 import { tempFolder } from "./fixtures/folder.mjs";
@@ -29,9 +31,37 @@ test("an open pull request by somebody outside the project needs a container", (
 });
 
 test("a container is given only what it needs of this checkout, to read, and no other folder to write", () => {
-  const args = containerArgs({ version: "1.0.0", work: "/w", to: "/t" }), mounts = args.filter((_, i) => args[i - 1] === "-v");
-  assert.deepEqual(mounts.map((m) => m.split(":").slice(1).join(":")), ["/vibegarden/src:ro", "/vibegarden/scripts:ro", "/vibegarden/test:ro", "/vibegarden/node_modules:ro", "/vibegarden/package.json:ro", "/work", "/to"]);
-  assert.ok(args.includes("--cap-drop=ALL"));
+  const args = containerArgs({ version: "1.0.0", file: "/w/job.json", to: "/t", net: "n" }), mounts = args.filter((_, i) => args[i - 1] === "-v");
+  assert.deepEqual(mounts.map((m) => m.split(":").slice(1).join(":")), ["/vibegarden/src:ro", "/vibegarden/scripts:ro", "/vibegarden/test:ro", "/vibegarden/node_modules:ro", "/vibegarden/package.json:ro", "/job.json:ro", "/to"]);
+  assert.ok(args.includes("--cap-drop=ALL") && args.includes("--network=n"));
+});
+
+test("the gate leads to the public web alone, by where a name leads", async (t) => {
+  for (const address of ["127.0.0.1", "10.1.2.3", "172.17.0.1", "192.168.65.254", "169.254.169.254", "100.64.0.1", "0.0.0.0", "::1", "::ffff:127.0.0.1", "fe80::1", "fd00::1", "2002:7f00:1::", "64:ff9b::7f00:1", "nonsense"]) assert.equal(isPublic(address), false, address);
+  for (const address of ["140.82.121.4", "2606:4700::6810:1"]) assert.equal(isPublic(address), true, address);
+  const mine = createServer((_, res) => res.end("mine")).listen(0, "127.0.0.1"), gate = createGate({ find: async () => [{ address: "127.0.0.1" }] }).listen(0, "127.0.0.1");
+  t.after(() => { mine.close(); gate.close(); });
+  await Promise.all([mine, gate].map((s) => new Promise((done) => { if (s.listening) done(); else s.once("listening", done); })));
+  const ask = (options) => new Promise((done, fail) => { const req = request({ host: "127.0.0.1", port: gate.address().port, ...options }); req.on("connect", (res, socket) => { socket.destroy(); done(res.statusCode); }); req.on("response", (res) => { res.resume(); done(res.statusCode); }); req.on("error", fail); req.end(); });
+  for (const at of [`127.0.0.1:${mine.address().port}`, "127.0.0.1:443", "looks-public.test:443", "[::1]:443", "nonsense"]) assert.equal(await ask({ method: "CONNECT", path: at }), 403, at);
+  assert.equal(await ask({ path: `http://127.0.0.1:${mine.address().port}/` }), 403);
+  assert.equal(await ask({ path: "http://looks-public.test/" }), 403);
+});
+
+test("what a stranger's code left is never followed out of its folder", async (t) => {
+  const root = await tempFolder(t, "showcase-left-"), to = join(root, "to"), mine = join(root, "mine");
+  await mkdir(to);
+  await writeFile(mine, "mine");
+  const page = { path: "/", files: ["aaaaaaaaaa-0-before.png", "aaaaaaaaaa-0-after.png"], box: { x: 0, y: 0, w: 1, h: 1 }, moves: [] }, taken = { looked: 1, failed: [], seen: [{ commit: "a".repeat(40), paths: ["/"], differ: ["/"], pages: [page] }], tree: null };
+  const put = (value) => writeFile(join(to, "take.json"), JSON.stringify(value));
+  await put(taken);
+  for (const name of ["comment.md", "morph.gif", "aaaaaaaaaa-0-before.png"]) await symlink(mine, join(to, name));
+  assert.deepEqual(await readTaken(to), taken);
+  assert.deepEqual(await readdir(to), ["take.json"], "the links are gone");
+  assert.equal(await readFile(mine, "utf8"), "mine");
+  for (const files of [["../../mine", "aaaaaaaaaa-0-after.png"], ["/etc/hosts", "/etc/hosts"], []]) { await put({ ...taken, seen: [{ ...taken.seen[0], pages: [{ ...page, files }] }] }); await assert.rejects(readTaken(to), /isn't what it should be/); }
+  await put({ ...taken, seen: [{ ...taken.seen[0], commit: '"><script>' }] });
+  await assert.rejects(readTaken(to), /isn't what it should be/);
 });
 
 test("the part shown holds what changed, never past the page", () => {

@@ -26,7 +26,8 @@ function claude(t) {
   return child;
 }
 const envOf = (child, more = {}) => ({ CLAUDE_CODE_SESSION_ATTENDED: "1", CLAUDE_CODE_ENTRYPOINT: "cli", CLAUDE_PID: String(child.pid), ...more });
-async function until(what, ms = 5000) {
+// Longer than a new process takes to start on a machine busy with other tests
+async function until(what, ms = 30000) {
   for (const end = Date.now() + ms; Date.now() < end; await new Promise((done) => { setTimeout(done, 25); })) { const got = await what(); if (got) return got; }
   assert.fail(`never came: ${what}`);
 }

@@ -3,8 +3,8 @@
 // Spec: docs/specs/2026-12-29-showcase-design.md
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
-import { dirname } from "node:path";
+import { lstat, mkdir, readFile, readdir, rm } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 
 const exec = promisify(execFile);
@@ -84,4 +84,21 @@ export async function fetchSource({ owner, repo, pr, branch }, pull, dir) {
   const only = stdout.trim();
   await checkout(only);
   return { head: only, only };
+}
+
+// What the step that runs the app left, held to what it should be: a stranger's
+// code could write there too. A link would be followed when this computer reads
+// or writes by its name, so anything but a plain file goes; and take.json may
+// name only pictures beside it
+const PICTURE = /^[0-9a-f]{10}-\d-(?:before|after)\.png$/, SHA = /^[0-9a-f]{40}$/;
+export async function readTaken(to) {
+  for (const name of await readdir(to)) if (!(await lstat(join(to, name))).isFile()) await rm(join(to, name), { recursive: true, force: true });
+  const taken = JSON.parse(await readFile(join(to, "take.json"), "utf8")), number = Number.isFinite, wrong = () => { throw new Error("what came out of the app's run isn't what it should be, so nothing was made of it"); };
+  if (!Array.isArray(taken.seen) || !Array.isArray(taken.failed) || !number(taken.looked)) wrong();
+  for (const { commit, pages, paths, differ } of taken.seen) {
+    if (!SHA.test(commit) || !Array.isArray(pages) || !pages.length || ![paths, differ].every((list) => Array.isArray(list) && list.every((path) => typeof path === "string"))) wrong();
+    for (const { files, box, moves } of pages) if (files?.length !== 2 || !files.every((file) => PICTURE.test(file)) || !["x", "y", "w", "h"].every((side) => number(box?.[side])) || !Array.isArray(moves)) wrong();
+  }
+  if (taken.tree && (taken.tree.file !== "tree.png" || !number(taken.tree.width) || !number(taken.tree.height) || !Object.values(taken.tree.spots ?? {}).every(([x, y]) => number(x) && number(y)))) wrong();
+  return taken;
 }

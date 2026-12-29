@@ -114,7 +114,9 @@ export async function installApp(repo, app, root, { log = () => {} } = {}) {
   const said = { manager, ...(named?.name === manager ? { version: named.version, corepack: true } : {}), ...(more.passed.length ? { passed: more.passed } : {}) };
   await mkdir(cache, { recursive: true });
   const home = await mkdtemp(join(cache, "home-"));
-  const env = { PATH: process.env.PATH, HOME: home, USERPROFILE: home, LANG: process.env.LANG ?? "en_US.UTF-8", TMPDIR: process.env.TMPDIR ?? "/tmp", CI: "1", ...corepackEnv(cache), npm_config_update_notifier: "false", ...more.env };
+  // A proxy where there is no other way out (the showcase's container)
+  const proxy = Object.fromEntries(Object.entries(process.env).filter(([name]) => /^(?:https?|no)_proxy$/i.test(name)));
+  const env = { ...proxy, PATH: process.env.PATH, HOME: home, USERPROFILE: home, LANG: process.env.LANG ?? "en_US.UTF-8", TMPDIR: process.env.TMPDIR ?? "/tmp", CI: "1", ...corepackEnv(cache), npm_config_update_notifier: "false", ...more.env };
   let why = "no package manager answered";
   try {
     // Kept from an earlier run: its native packages looked at again, for an

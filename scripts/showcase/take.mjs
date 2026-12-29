@@ -5,7 +5,7 @@
 import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join, relative } from "node:path";
+import { basename, delimiter, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { launchBrowser } from "../../src/browser.mjs";
@@ -25,7 +25,9 @@ import { fetchSource } from "./source.mjs";
 
 // How far back it looks for changes that can be seen, how many of a change's
 // pages it opens, and how many of those that differ are kept to choose from
-const LOOK_BACK = 60, PAGES = 6, KEEP = 3;
+// How long a comparison may take: an older version's packages are installed in
+// it, and nobody waits at a screen
+const LOOK_BACK = 60, PAGES = 6, KEEP = 3, COMPARE_MS = 600_000;
 const say = (text) => console.error(text);
 
 // The part of the page that changed, with what is round it. Taller than a
@@ -48,10 +50,21 @@ export function boxOf(areas, { width, height }) {
   return { x, y, w, h };
 }
 
+// The package manager on the path for the older versions' packages too, which
+// are installed with it by its name: in the work folder, where this computer
+// or container has none
+async function manager({ name, version }, work) {
+  if (!["pnpm", "yarn"].includes(name) || await promisify(execFile)(name, ["--version"], { cwd: work }).then(() => true, () => false)) return;
+  const at = join(work, "tools");
+  await promisify(execFile)("npm", ["install", "--global", "--prefix", at, `${name}@${version}`, "--no-audit", "--no-fund", "--loglevel=error"], { cwd: work, timeout: 300_000 }).catch((error) => { throw new Error(`${name} didn't install: ${String(error.stderr).split("\n")[0]}`); });
+  process.env.PATH = [join(at, "bin"), process.env.PATH].join(delimiter);
+}
+
 // Its packages. Corepack can't start some versions a project names (pnpm 12),
 // and a container has npm alone: through npx then, as vibegarden init does
 async function install(repo, folder, work) {
   const named = namedManager(repo, folder), lock = lockOf(repo, folder), mark = join(lock.dir, "node_modules", ".showcase-lock"), hash = await lockHash(lock);
+  await manager(named ?? { name: lock.manager, version: "latest" }, work);
   if ((await readFile(mark, "utf8").catch(() => "")) === hash) return;
   const first = await installApp(repo, folder, work);
   if (!first.ok) {
@@ -76,7 +89,7 @@ async function takeChanges({ repo, app, to, kept, want, only }) {
   const open = new Set(pagesOf(graph, "guest").map((x) => x.path).filter((path) => !/[:*[\]]/.test(path) || at(path)));
   const { changes } = await buildChanges({ app, scan, dir: join(kept, "changes") });
   const inside = relative(await realpath(repo), await realpath(app));
-  const visual = createVisualHistory({ repo, ...(inside ? { app: inside } : {}), out: kept, log: createWorkLog({ max: 5000 }), scan: () => scan, ways: () => DEMO_WAYS, history: async () => ({ changes }), soFar: () => ({ changes, full: true }), push: () => {}, compareMs: 240_000 });
+  const visual = createVisualHistory({ repo, ...(inside ? { app: inside } : {}), out: kept, log: createWorkLog({ max: 5000 }), scan: () => scan, ways: () => DEMO_WAYS, history: async () => ({ changes }), soFar: () => ({ changes, full: true }), push: () => {}, compareMs: COMPARE_MS });
   const git = async (...args) => (await promisify(execFile)("git", ["-C", repo, ...args], { maxBuffer: 1 << 26 })).stdout.trim();
   const listed = changes.filter((c) => c.recipe?.commit && (!only || c.recipe.commit === only)).map((change) => ({ change, commit: change.recipe.commit, paths: Object.keys(change.byPage ?? {}) }));
   const queue = listed.map((x) => ({ ...x, tries: x.paths.filter((path) => open.has(path)).slice(0, PAGES) })).filter((x) => x.tries.length).slice(0, only ? 1 : LOOK_BACK);
@@ -173,7 +186,10 @@ export async function takeTree({ scan, found, repo, app, to, kept, name }) {
 }
 
 export async function take({ source, pull, to, work, app: folder = null, want }) {
-  await mkdir(to, { recursive: true });
+  await Promise.all([to, work].map((dir) => mkdir(dir, { recursive: true })));
+  // The older versions' packages from what the first install fetched
+  const cache = join(work, "cache");
+  Object.assign(process.env, { npm_config_cache: join(cache, "npm"), npm_config_store_dir: join(cache, "pnpm"), pnpm_config_store_dir: join(cache, "pnpm"), YARN_CACHE_FOLDER: join(cache, "yarn") });
   const repo = join(work, "repo"), kept = join(work, "garden"), t = performance.now(), step = (text) => say(`${((performance.now() - t) / 1000).toFixed(0).padStart(4)} s  ${text}`);
   step("getting the code");
   const { head, only } = await fetchSource(source, pull, repo), app = folder ? join(repo, folder) : repo;

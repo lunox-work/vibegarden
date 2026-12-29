@@ -148,7 +148,7 @@ The tests in `stash/test/` belong to the work set aside on 2026-12-12 and don't 
 
 It needs `gh` signed in (pull requests), ffmpeg (the GIF) and Claude Code signed in: Opus 5.6 writes a sentence for each change from its pictures. That is why it is a script here and not in the package, which calls no model. Read each sentence against its pictures before sending anything: the comment says that you did.
 
-What was taken is used again while the branch or pull request stands at the same commit; `--again` starts over. `--app apps/web` names the app's folder in a repository of several. An open pull request by somebody outside the project runs in a container, so Docker must be running; `--trust` runs it on this computer, for one whose code you have read, and `--container` puts any other in one too. Clones and packages stay in `out/showcase/.work/`, about 1 GB an app: delete them when done.
+What was taken is used again while the branch or pull request stands at the same commit; `--again` starts over. `--app apps/web` names the app's folder in a repository of several. An open pull request by somebody outside the project runs in a container, so Docker must be running; `--trust` runs it on this computer, for one whose code you have read, and `--container` puts any other in one too. Clones and packages stay in `out/showcase/.work/`, up to some 4 GB an app: delete them when done. A container keeps its own and takes them with it, so it starts from nothing each time.
 
 ## Documents
 

@@ -42,8 +42,8 @@ It has no tools, and is told that the title and the diff are other people's word
 Making the pictures runs the app.
 
 - Packages are installed with no install scripts, and the app gets none of the environment's variables but the few a program needs.
-- **An open pull request by somebody who isn't a member of the project runs in a container** with its own output folder and, to read, the parts of this checkout that do the work. Never all of it: `lab/` and `out/` hold other apps, and what runs in there can reach the network. It can still reach other machines on the same network. With no Docker running it stops and says so. `--trust` runs it here all the same, for one that somebody has read.
-- What comes out of the container is pictures and JSON. The model and the page are made outside it.
+- **An open pull request by somebody who isn't a member of the project runs in a container** with its own output folder and, to read, the parts of this checkout that do the work. Never all of it: `lab/` and `out/` hold other apps, and what runs in there can reach the web. Its only way there is a gate (`gate.mjs`, in a container of its own), which refuses every private address: this computer's databases and servers, other containers and the local network. With no Docker running it stops and says so. `--trust` runs it here all the same, for one that somebody has read.
+- The clone and its packages stay in the container and are gone when it ends. What comes out is pictures and JSON, held to what they should be before anything is read or written beside them (`readTaken`): a link left there would lead out of the folder. The model and the page are made outside it.
 
 ## Where it goes
 
