@@ -35,4 +35,4 @@ Check the changed behavior with the smallest useful check when needed, such as o
 
 ## Docs
 
-User-facing docs are the README and the skill. Keep them in step with the CLI's options and output. The README is also the npm page, where relative links resolve against this repository on GitHub. Development and release steps: [docs/development.md](docs/development.md). Open problems go in [docs/known-issues.md](docs/known-issues.md) and leave it once fixed; notes from real-app runs go in `docs/runs/`.
+User-facing docs are the README, the guides in `docs/guide/` and the skill. Keep them in step with the CLI's options and output. The README stays short: what Vibegarden is, how to start, and links. Details go in a guide. The README is also the npm page, where relative links resolve against this repository on GitHub. Development and release steps: [docs/development.md](docs/development.md). Open problems go in [docs/known-issues.md](docs/known-issues.md) and leave it once fixed; notes from real-app runs go in `docs/runs/`.

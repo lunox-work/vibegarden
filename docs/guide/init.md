@@ -1,6 +1,6 @@
 # The garden in your dev server
 
-What `vibegarden init` changes, and the bubble it puts on your app's pages. The [README](../../README.md#open-a-live-garden) has the short version.
+What `vibegarden init` changes, and the bubble it puts on your app's pages.
 
 ```sh
 npx -y vibegarden@latest init
@@ -10,7 +10,7 @@ npx -y vibegarden@latest init
 
 | Option | Effect |
 |---|---|
-| `--preview` | Set it up for an app builder's preview ([In an app builder](../../README.md#in-an-app-builder)) |
+| `--preview` | Set it up for an app builder's preview ([In an app builder](app-builders.md)) |
 | `--no-open` | Don't open the app or the garden at the end |
 | `--no-hook` | Don't add the [Claude Code hook](#the-line-in-claude-code), or take it out |
 | `--once` | Do nothing where `init` has run before on this computer. The skill's agent runs it so |
@@ -46,7 +46,7 @@ For Next.js App Router, start `next dev --hostname localhost` and open `http://l
 
 ## Sending from the garden
 
-The same file gets a second hook, which waits beside each Claude Code session open in the repository for what you send from the garden ([how it works for you](../../README.md#send-to-your-agent)). It hands over your words when you press **Send** and does nothing otherwise. It is one small process for each open session, and ends with it. `claude -p`, scripts and CI are left alone. `--no-hook` and `VIBEGARDEN_HOOK=0` turn it off with the line above.
+The same file gets a second hook, which waits beside each Claude Code session open in the repository for what you send from the garden ([how it works for you](send.md#send-to-your-agent)). It hands over your words when you press **Send** and does nothing otherwise. It is one small process for each open session, and ends with it. `claude -p`, scripts and CI are left alone. `--no-hook` and `VIBEGARDEN_HOOK=0` turn it off with the line above.
 
 ## The bubble
 

@@ -1,6 +1,6 @@
 # The picture browser and your settings
 
-What the browser that takes the pictures does, what it installs, and what you can set in the app's `.vibegarden/tests.json`. The [README](../../README.md#settings) has the short version.
+What the browser that takes the pictures does, what it installs, and what you can set in the app's `.vibegarden/tests.json`.
 
 ## The picture browser
 
@@ -45,7 +45,7 @@ Where your app has a sign-in for development only (an address that signs in a te
 
 | Variable | Effect |
 |---|---|
-| `VIBEGARDEN_AGENTS=1` | Turn on **Ask an agent** in a live garden ([README](../../README.md#ask-an-agent-from-the-garden)) |
+| `VIBEGARDEN_AGENTS=1` | Turn on **Ask an agent** in a live garden ([how](send.md#ask-an-agent-from-the-garden)) |
 | `VIBEGARDEN_PICTURES=0` | A live garden takes no pictures of its own |
 | `VIBEGARDEN_HOOK=0` | The Claude Code hooks do nothing ([init](init.md#the-line-in-claude-code)) |
 | `VIBEGARDEN_BORROW=0` | Never take a copy of your browser's own sign-in ([sign-in](sign-in.md#your-browsers-own-sign-in)) |

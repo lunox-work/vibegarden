@@ -1,6 +1,6 @@
 # Signed-in pages
 
-How a live garden gets in as your app's users. The [README](../../README.md#signed-in-pages) has the short version.
+How a live garden gets in as your app's users.
 
 Visitor pages are pictured as they are. For a signed-in user's pages, sign in yourself, once per account, with the dev server running:
 
