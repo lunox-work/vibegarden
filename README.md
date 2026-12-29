@@ -1,12 +1,12 @@
 # Vibegarden
 
-**A vibecoding development environment (VDE): work from your app, not its files.**
+**Vibecoding Development Environment (VDE). An IDE shows you files. A VDE shows you your app.**
 
 Nobody reviews every line of code anymore. Agents make commits by the hundred, contributors keep sending pull requests, and you still need to know what's being built. A diff tells you which lines changed, not what the page looks like now.
 
-An IDE is built around files. A VDE is built around the app: its pages, what each prompt did to them, and a look at a change before you commit it.
+![Gently moving drawing: an app's sitemap as a leafy tree on a hill. Home is at the foot of the trunk, with branches to Projects, Blog and Pricing, and from those to Team, Post and Checkout. Each page says when it last changed and what changed, such as "Team, 5 days ago, seats 10 → 25". One prompt to a coding agent, "Add yearly prices, and make the free trial 30 days", runs to the tree and lights up the two pages it changed just now, shown with their pictures: Home, trial 14 → 30 days, and Pricing, yearly prices added. Beside it: Vibecoding Development Environment, its V, D and E in blue. An IDE shows you files. A VDE shows you your app](docs/images/sample-sitemap.webp)
 
-![Drawing: a leafy tree on a hill, with an app's nine pages pictured on its branches. One prompt, "Add yearly prices, and make the free trial 30 days", runs to the tree and lights up the two pages it changed, Home and Pricing. Beside it: The vibecoding development environment. An IDE shows you files. A VDE shows you your app](docs/images/sample-sitemap.webp)
+Vibegarden draws your web app's sitemap as a tree, and shows on it what each prompt changed. Here one prompt changed two pages: Home, where the free trial went from 14 to 30 days, and Pricing, which gained yearly prices.
 
 Start your dev server, then in your app's folder:
 
@@ -16,25 +16,26 @@ npx vibegarden
 
 The tree opens in your browser. It comes from your routes and your git history, with no model involved, so it works on changes already made.
 
-### Your whole app, as a tree
+- **Your whole sitemap at once.** Point at a page to see its picture and when it last changed. Click it to open it.
+- **Changes by page, not by file.** A list beside the tree has the prompts you typed to Claude Code and the commits made without one, each with the pages it changed.
 
-Every page is a branch with its picture, so you see the entire sitemap at once. Click a page to open it.
-
-### What each prompt changed, page by page
-
-A prompt you typed to Claude Code is listed with what it did: the pages that look different, before and after, and the logic that changed behind them. Go through them a page at a time. The list starts with five changes from your history and adds each one you make after that. A commit made without a prompt is listed the same way, and a pull request you merged or squashed is one change, under its own title.
+## From a prompt to before and after
 
 ![Animated drawing: "Add yearly prices, and make the free trial 30 days" is typed to a coding agent in its desktop app. The work comes in under it, one tool call after another. It takes before screenshots of the Pricing and Home pages, shown inline. It edits Pricing.tsx and Home.tsx, each with its changed lines. It takes after screenshots of both pages, now changed. The agent says it is done, and under that comes the line "Vibegarden: edited Pricing and Home. See it on the tree", with a link to localhost:5173/vibegarden. A click on it opens the VDE: on the left, under a back arrow and “In worktree yearly-prices”, a chat of prompts, each answered with the pages it changed, the newest on a card that pictures them and says Not committed yet, over a box to type the next, the app as a leafy tree in the middle, with only Pricing and Home named, lit and pictured on it, and the two pages on the right, turning from before to after as a slider is dragged. Pricing gains a Monthly and Yearly switch and lower prices, and its logic now takes 20% off. Home offers a free trial of 30 days instead of 14, and so does its logic. Then the chat is scrolled up to older changes. A click on what “Make the uploader nicer, and allow bigger files” changed lights Files on the tree instead. Its bare Choose file button turns into a place to drop files, and under it its logic now takes PDF, JPG and PNG instead of PDF alone, 50 MB instead of 5 MB, and 10 files at once instead of 1. A click on “Deleted Blog, Jobs” shows those two pages dropping off the tree, their places left empty and marked Deleted](docs/images/before-after.webp)
 
-### The change, before you commit it
+1. **Prompt your coding agent as usual.** When it has changed your app, Claude Code ends its turn with a link, before you commit anything:
 
-An edit is listed as soon as it is saved, and its before and after follow. In Claude Code, a hook ends a turn that changed your app with a link to the change:
+   ```
+   Vibegarden: edited Pricing and Home. See it on the tree: http://localhost:5173/vibegarden/#change=4f1c2d3e
+   ```
 
-```
-Vibegarden: edited Checkout and Cart. See it on the tree: http://localhost:5173/vibegarden/#change=4f1c2d3e
-```
+2. **Open the link to see the pages it changed**, before and after: side by side, with a slider, or as a morph from one to the other.
+3. **Look at the logic behind them too**, in plain words, such as a trial of 14 days that is now 30, or a file limit raised from 5 to 50 MB.
+4. **Go back to older changes.** The list starts with five from your history and adds each one you make after that. A page that a change deleted is marked Removed.
 
-These three work today, and [sending an edit to your agent](docs/guide/send.md#send-to-your-agent) is in beta. The rest of the VDE isn't built yet. Vibegarden still misses many changes in logic, so use it to see where to look, not to skip the review. [Known issues](docs/known-issues.md) says what it misses.
+The link comes from a Claude Code hook that Vibegarden adds. Edits by another agent, or by hand, are listed as soon as they are saved, under "Not committed yet".
+
+Both pictures are drawings of a made-up app, so the real garden doesn't look quite like them. The four steps work today. Typing the next prompt in the garden and [sending it to your agent](docs/guide/send.md#send-to-your-agent) is in beta. Vibegarden still misses many changes in logic, so use it to see where to look, not to skip the review. [Known issues](docs/known-issues.md) says what it misses.
 
 ## What it does to your app
 
