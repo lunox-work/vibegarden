@@ -9,9 +9,9 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { gardenAddress } from "../src/garden-address.mjs";
 import { gardenId } from "../src/host/core.mjs";
-import { turnEnd } from "../src/turn-end.mjs";
+import { turnEnd, turnSoFar } from "../src/turn-end.mjs";
 import { meaningOf, wordsFor } from "../src/turn-meaning.mjs";
-import { readTurn, turnStart, turnsIn } from "../src/turn-start.mjs";
+import { archiveIn, readTurn, turnStart, turnsIn } from "../src/turn-start.mjs";
 
 const exec = promisify(execFile), HOOK = fileURLToPath(new URL("../bin/hook.mjs", import.meta.url));
 let base, home;
@@ -331,6 +331,22 @@ test("the hook's command: one JSON object for the person, exit 0 whatever happen
   s.edited("src/pages/Pricing.tsx");
   await s.save();
   assert.deepEqual(await run("turn-end", s.input, { VIBEGARDEN_HOOK: "0" }), quiet);
+});
+
+test("a turn still running is kept as far as it has come, by its session, and still told as it ends", async () => {
+  const p = await project("so-far"), s = p.session();
+  const kept = async () => JSON.parse(await readFile(join(archiveIn(p.repo, null), "turns", `${s.id}.json`), "utf8")).turns;
+  assert.equal(await turnSoFar({ dir: p.repo, session: s.id }), false, "no hook noted its start");
+  assert.equal(await turnSoFar({ dir: p.repo, session: null }), false);
+  await p.start(s);
+  s.prompt("99998888-7777");
+  await p.sub("src/pages/Home.tsx", "<Card />", "<Card />Hi");
+  s.tool("Bash", { command: "sed" });
+  await s.save();
+  assert.equal(await turnSoFar({ dir: p.repo, session: s.id }), true);
+  assert.deepEqual((await kept()).map((t) => [t.open, Object.keys(t.files)]), [[true, ["src/pages/Home.tsx"]]]);
+  assert.match(await p.stop(s), /edited Home\..*#change=99998888/);
+  assert.deepEqual((await kept()).map((t) => [t.open, Object.keys(t.files)]), [[undefined, ["src/pages/Home.tsx"]]]);
 });
 
 test("the link goes to this app's garden, and never another's", async (t) => {

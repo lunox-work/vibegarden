@@ -368,7 +368,7 @@ async function turnsOf(dir, sessions, since = -Infinity, hooked = new Map()) {
     for (let k = 0; k < prompts.length; k++) {
       const p = prompts[k], next = prompts[k + 1];
       if (Date.parse(p.at) < since) continue;
-      const kept = hookTurnOf(hooked.get(session), p, next);
+      const turn = hookTurnOf(hooked.get(session), p, next), kept = turn?.files ?? null;
       const paths = [...new Set([...p.changes.map((c) => c.path), ...Object.keys(p.deltas)])].sort(byText);
       const files = [];
       for (const path of paths) {
@@ -402,7 +402,7 @@ async function turnsOf(dir, sessions, since = -Infinity, hooked = new Map()) {
       }
       files.sort((a, b) => byText(a.path, b.path));
       const last = p.changes.at(-1)?.at ?? p.at;
-      turns.push({ id: p.id, session, index: k, prompt: p, files, at: Date.parse(last), promptAt: Date.parse(p.at) });
+      turns.push({ id: p.id, session, index: k, prompt: p, files, at: Date.parse(last), promptAt: Date.parse(p.at), began: turn?.stood ? { head: turn.head, files: turn.stood } : null });
     }
   }
   return turns;
@@ -411,16 +411,18 @@ async function turnsOf(dir, sessions, since = -Infinity, hooked = new Map()) {
 // ---- the hook's turns
 
 // What the Claude Code hook kept of each turn (src/turn-end.mjs keepTurn), by
-// session: [{ at, files: { path: { start, end } } }], paths made the app's
+// session: [{ at, head, files: { path: { start, end } }, stood: { path: hash } }], paths made the app's
 // own (prefix: the app's folder in the repository). A file outside it is left out
 async function readHookTurns(dir, prefix) {
   const out = new Map();
   for (const name of (await readdir(join(dir, "turns")).catch(() => [])).filter((n) => n.endsWith(".json")).sort(byText)) {
     const data = await readFile(join(dir, "turns", name), "utf8").then(JSON.parse, () => null);
     if (data?.version !== 1 || typeof data.session !== "string" || !Array.isArray(data.turns)) continue;
+    const own = (files, ok) => Object.entries(files).filter(([path, f]) => path.startsWith(prefix) && ok(f)).map(([path, f]) => [path.slice(prefix.length), f]);
     const turns = data.turns.filter((t) => Number.isFinite(t?.at) && t.files && typeof t.files === "object").map((t) => ({
       at: t.at, ...(Number.isFinite(t.end) ? { end: t.end } : {}),
-      files: Object.fromEntries(Object.entries(t.files).filter(([path, f]) => path.startsWith(prefix) && validHash(f?.start) && validHash(f?.end)).map(([path, f]) => [path.slice(prefix.length), { start: f.start, end: f.end }])),
+      files: Object.fromEntries(own(t.files, (f) => validHash(f?.start) && validHash(f?.end)).map(([path, f]) => [path, { start: f.start, end: f.end }])),
+      ...(t.stood && typeof t.stood === "object" && t.head && validHash(t.head) && Object.values(t.stood).every(validHash) ? { head: t.head, stood: Object.fromEntries(own(t.stood, () => true)) } : {}),
     }));
     out.set(data.session, [...(out.get(data.session) ?? []), ...turns].sort((a, b) => a.at - b.at));
   }
@@ -436,7 +438,7 @@ function hookTurnOf(list, p, next) {
   const at = Date.parse(p.at), until = next ? Date.parse(next.at) : Infinity;
   const ends = (t) => t.end ?? t.at;
   const found = list.filter((t) => at >= t.at - HOOK_SKEW_MS && at <= ends(t) && until > ends(t)).sort((a, b) => Math.abs(a.at - at) - Math.abs(b.at - at))[0];
-  return found && Object.keys(found.files).length ? found.files : null;
+  return found && Object.keys(found.files).length ? found : null;
 }
 // Lines added and removed between two kept contents, by line: a line in
 // one more often than in the other. A binary file counts none
@@ -574,6 +576,15 @@ export async function buildChanges({ app, scan, dir, limit = MAX_STEPS }) {
   // A file the turn left alone but its session had changed since the base,
   // not committed yet, is on both sides: the turn's own files may need it
   const recipeOf = (t) => {
+    const recipe = fromCommits(t);
+    // Nothing committed, nor an earlier turn of its session, holds what it
+    // started from: another session's work, or a hand edit. The hook saw all
+    // of it as the prompt was sent
+    if (!recipe.cannot || !t.began || t.files.some((f) => f.end === undefined)) return recipe;
+    const before = Object.entries(t.began.files).filter(([path]) => !isNote(path)).sort(([a], [b]) => byText(a, b));
+    return { base: t.began.head, files: Object.fromEntries([...new Map([...before, ...t.files.map((f) => [f.path, f.end])])].sort(([a], [b]) => byText(a, b))), ...(before.length ? { before: Object.fromEntries(before) } : {}) };
+  };
+  const fromCommits = (t) => {
     const want = new Map(), overlay = new Map(), loose = new Map();
     const resolve = (turn, path, hash, depth) => {
       if (steps.some((s) => at(s.sha, path) === hash) || depth > 50) { want.set(path, hash); return true; }

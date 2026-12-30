@@ -2533,6 +2533,11 @@ export function createGarden({
     // trusted, else null
     // fresh: with the whole one in hand, the newest changes read since
     historySoFar: () => (history ? { changes: history.changes, full: true, ...(headFresh && head ? { fresh: head.changes } : {}) } : head ? { changes: head.changes, full: false } : null),
+    // Read again now, what isn't committed and the prompt being worked on with
+    // it: settles once the list has them (src/host/shots.mjs)
+    historyNow: () => readHistory(),
+    // Where the history is kept, or null
+    get historyDir() { return historyDir(); },
     // Waits for the tree, which starts the read: never null while one is due
     historyDone: async () => {
       for (let tree = null; tree !== treeRun;) { tree = treeRun; await tree.promise.catch(() => {}); }

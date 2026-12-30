@@ -28,6 +28,7 @@ Usage, in your app's folder:
   vibegarden signin [who]     Sign in once; the garden then pictures that journey's pages too
   vibegarden init             Put /vibegarden in the app's own dev server. The first run at a terminal does this by itself
   vibegarden traffic <file>   Show measured traffic on the garden
+  vibegarden shots            For your coding agent: the before and after of the pages it just changed
 
 Options:
   --open, --no-open        Open the tree in your browser, or don't (from a terminal it opens)
@@ -419,6 +420,7 @@ const COMMANDS = {
   signin: async (argv) => (await import("./signin.mjs")).signin(argv),
   init: async (argv) => { await (await import("./init.mjs")).init(argv); },
   traffic: async (argv) => (await import("./traffic/cli.mjs")).importTraffic(argv),
+  shots: async (argv) => (await import("./shots.mjs")).shots(argv),
   help: async () => { console.log(HELP); },
 };
 

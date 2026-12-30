@@ -39,6 +39,7 @@
     "lab": "node scripts/lab.mjs",
     "bench": "node scripts/bench-turns.mjs",
     "corpus": "node scripts/corpus.mjs",
+    "showcase": "node scripts/showcase.mjs",
     "signin-report": "node scripts/signin-report.mjs"
   },
   "engines": {

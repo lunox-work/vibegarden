@@ -2,6 +2,8 @@
 
 Status: built 24 December 2026, released in 0.6.14.
 
+Since then: the hook's turn also keeps how every uncommitted file stood as the prompt was sent (`stood` in `keepTurn`), and a turn may be kept before it ends (`turnSoFar`). A prompt that starts from what another session or a hand edit left uncommitted is rebuilt from that, where it used to say "It started from code no commit holds" ([before and after in the agent's chat](2026-12-30-shots-in-chat-design.md#found-on-the-way)).
+
 ## Why
 
 Changes listed an edit before its commit only when Claude Code made it with its own edit tools, in a session started in the app's folder: those are the edits its checkpoints keep. Everything else waited for a commit: an edit made through the shell, a hand edit, another agent's (Cursor, Codex, a session started in a parent folder), files a builder synced. The person saw the agent finish and the list stay as it was. The aim: every edit that changes what a page shows, or the code behind one, is in the list with its before and after as soon as it is made, with the pictures as reliable as a commit's.
