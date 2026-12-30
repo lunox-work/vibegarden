@@ -7,6 +7,8 @@
 //   npm run fresh                     this checkout, packed as try packs it
 //   npm run fresh -- --published      what is on npm now
 //   npm run fresh -- --limit 600      give up after so many seconds (900)
+//   npm run fresh -- --between        then have one change between two of the
+//                                     five built, as a person would, and time it
 //   npm run fresh -- --warm           then start the dev server again on what
 //                                     the run kept, and time that too
 //
@@ -26,7 +28,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const argv = process.argv.slice(2);
 const { flag, opt } = options(argv);
 if (flag("--help") || flag("-h")) {
-  console.log("Usage: npm run fresh [-- --published] [-- --limit <seconds>] [-- --warm]");
+  console.log("Usage: npm run fresh [-- --published] [-- --limit <seconds>] [-- --between] [-- --warm]");
   process.exit(0);
 }
 const LIMIT = Number(opt("--limit", 900)) * 1000;
@@ -191,6 +193,29 @@ const report = { stamp, loadAtStart, app, version: (/vibegarden (\S+) there only
 const cold = await pass("cold", () => devStarted);
 report.cold = show("A newcomer's first run", cold, devStarted);
 report.loadAfterCold = load();
+
+// One change between two of the five, asked for from the garden's page as its
+// list does: until it is ready, with what each of its pages came to
+if (flag("--between")) {
+  const url = `${app}/vibegarden/changes`, live = JSON.parse(/const LIVE = (.*);\nconst TRAFFIC = /.exec(await (await fetch(`${app}/vibegarden/`)).text())[1]);
+  const { gaps = [] } = await (await fetch(url)).json(), gap = gaps.toSorted((a, b) => b.n - a.n)[0];
+  if (!gap) console.log(cold.milestones[`change ${STOPS} ready`] ? "\nNo change stands between two of the five." : "\nNone between was asked for: the five weren't all ready in time (--limit).");
+  else {
+    const { list } = await (await fetch(`${url}?${new URLSearchParams({ older: gap.older, newer: gap.newer })}`)).json(), { id } = list[Math.floor(list.length / 2)], start = Date.now();
+    const res = await fetch(`${url}?${new URLSearchParams({ add: id })}`, { method: "POST", headers: { "x-vibegarden-visual": live.visual.token } });
+    let stop = null, pages = null;
+    const rec = record("between", (msg) => {
+      stop = msg.changes?.stops?.find((one) => one.id === id) ?? stop;
+      pages = msg.comparisons?.pages?.[id] ?? pages;
+      return stop?.state === "ready";
+    });
+    const timer = setTimeout(rec.stop, LIMIT);
+    await rec.done;
+    clearTimeout(timer);
+    report.between = { gaps: gaps.map(({ n }) => n), status: res.status, state: stop?.state ?? null, why: stop?.why ?? null, s: +((Date.now() - start) / 1000).toFixed(1), pages };
+    console.log(`\n== One between, asked for\n${JSON.stringify(report.between)}`);
+  }
+}
 
 if (flag("--warm")) {
   await waitFor(/The app is running at/);

@@ -401,7 +401,9 @@ function renderChanges({ fly = true, place = true } = {}) {
   const keys = new Map(soFar.map((c) => [c, keyOf(c)]));
   const waits = !here && !!changesHeld.stops?.length && changesHeld.stops.every((stop) => stop.state === "building");
   const none = here ? noStoryWords() : null;
-  const key = [changesDay, changeLogic, here ?? "", list.length ? "" : none, awaitsChanges(), waits, ...keys.values()].join("\n");
+  // Not beside an open page, nor in a list filtered to one behaviour: neither has two changes side by side
+  const gaps = new Map(here || changeLogic || !soFar.length ? [] : gapsListed().map((gap) => [gap.older, gap]));
+  const key = [changesDay, changeLogic, ...[...gaps.values()].map(gapSays), here ?? "", list.length ? "" : none, awaitsChanges(), waits, ...keys.values()].join("\n");
   const moved = here !== changesHere;
   changesHere = here;
   if (key !== changesKey) {
@@ -444,6 +446,8 @@ function renderChanges({ fly = true, place = true } = {}) {
         li.classList.toggle("last", c === last);
         return fillChange(li, c);
       });
+      const gap = gaps.get(c.id);
+      if (gap) row(`gap:${gap.older}`, gapSays(gap), () => gapRow(gap));
       before = c;
     }
     if (here && !rows.length) row("none", none, () => el("li", "story-say", none));
@@ -795,6 +799,9 @@ function fillChange(li, c) {
   // Nothing of it to count: said, where its counts would be (the head
   // says so to a screen reader)
   else if (!changedPages(c).length) { const none = el("span", "change-none", "No pages changed"); none.setAttribute("aria-hidden", "true"); chips.append(none); }
+  // One a person asked for that no version of could be opened: said, where
+  // the garden's own say nothing on their card
+  else if (stopOf(c)?.added && !stopOf(c).why && !shownPages(c).length && touchedPages(c).length && !changedRules(c).length) chips.append(el("span", "change-none", WHOLE_WORDS.none));
   // A prompt whose pages all look the same: listed all the same, and said
   else if (!touchedPages(c).length && !changedLogic(c) && !changedRules(c).length) chips.append(el("span", "change-none", "No visible changes"));
   foot.append(chips, changeWhen(c));

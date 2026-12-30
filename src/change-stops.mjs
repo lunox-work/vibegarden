@@ -103,12 +103,28 @@ export function pickStops(changes, { held = null, alike = new Set(), weight = ()
 // since: when the newest of the five was made. Where that one is gone (its
 // commit amended or rebased), what stood between it and the next isn't taken
 // for made since: only what is as new as it was
-export function fixedStops(changes, fixed, alike = new Set(), since = null) {
+// added: those a person asked for between them, each in its own place, whatever
+// it shows (docs/specs/2026-12-30-build-between-design.md)
+export function fixedStops(changes, fixed, alike = new Set(), since = null, added = []) {
   const all = changes ?? [], at = new Map(all.map((c, i) => [c.id, i])), kept = (fixed ?? []).filter((id) => at.has(id));
   if (!kept.length) return null;
   const newest = Math.min(...kept.map((id) => at.get(id))), from = kept[0] === fixed[0] ? NaN : Date.parse(since);
-  const made = (c) => counts(c) && (c.kind === "prompt" || !alike.has(c.id)) && !(Date.parse(c.at) < from);
-  return [...all.slice(0, newest).filter(made).map((c) => c.id), ...kept];
+  const asked = new Set(added.filter((id) => at.has(id) && !kept.includes(id)));
+  const made = (c) => asked.has(c.id) || (counts(c) && (c.kind === "prompt" || !alike.has(c.id)) && !(Date.parse(c.at) < from));
+  const between = [...asked].filter((id) => at.get(id) > newest);
+  return [...all.slice(0, newest).filter(made).map((c) => c.id), ...(between.length ? [...kept, ...between].sort((a, b) => at.get(a) - at.get(b)) : kept)];
+}
+
+// What stands between each two of the changes listed (ids, newest first) and
+// could be built: those that count, less those known to look the same. Only
+// the gaps with something in them: { older, newer, ids }, newest first
+export function gapsOf(changes, ids, alike = new Set()) {
+  const all = changes ?? [], at = new Map(all.map((c, i) => [c.id, i])), gaps = [];
+  for (let i = 0; i < ids.length - 1; i++) {
+    const [newer, older] = [ids[i], ids[i + 1]], within = all.slice(at.get(newer) + 1, at.get(older)).filter((c) => counts(c) && !alike.has(c.id) && !ids.includes(c.id));
+    if (within.length) gaps.push({ older, newer, ids: within.map((c) => c.id) });
+  }
+  return gaps;
 }
 
 // One that changed which packages the app has: two sets of them to install, where

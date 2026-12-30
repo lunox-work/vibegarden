@@ -12,6 +12,8 @@ Since then (24 December 2026, later): an open page's list is those of the change
 
 Since then (24 December 2026): a click on a change opens every page it changed before and after in the tree's place, where it put the tree at that change; the reel under the tree still does. One still being built goes next all the same.
 
+Since then (30 December 2026): **Choosing other stops, or more than five** is no longer left out: a person can have any change between the five built ([build between](2026-12-30-build-between-design.md)).
+
 ## Why
 
 On a new install the garden works through a history nobody asked for: the newest 20 changes compared in every journey, back to 200 while few show something, then the trees and pictures of up to 60 days. The list down the left grows and shifts for minutes while that runs. A person wants to see two things at once, the app as it is and what was just done to it, and after that a sense of how it got here. Five changes give that.

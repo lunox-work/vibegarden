@@ -56,6 +56,7 @@ const PARTS = [
   "selection.js", // choosing a page, switching journeys
   "search.js", // search and its results
   "ready.js", // what has come in: pages pictured, and the list of changes, merged and never emptied
+  "gaps.js", // what stands between two changes of the list, and one of them asked for
   "logic.js", // the replayable examples below a prompt or commit
   "changes.js", // the app's history down the left of the tree: changes, their prompts and pages
   "send.js", // the box under Changes: what is typed and the edits pinned on pages, sent to the person's agent

@@ -33,6 +33,12 @@ A box at the foot takes your next prompt, and **Send** hands it to your coding a
 
 **Timeline**, in the bar over the list, opens the same prompts and changes as a timeline, a line or two each, in a panel of its own over the list.
 
+### The changes in between
+
+Once the five are ready, a row between two of them says how many others stand there: **12 changes between**. Click it for a line each, and **click a line to build that change**: its before and after, its logic and the tree as it left the app, the same as the five. It can take a minute or more, and says **Building** meanwhile; several are built one at a time, in the order you clicked them. It then stays in the list, also after a restart. One that looks the same before and after, or can't be opened, stays too and says so.
+
+Changes to tests, docs or tooling alone aren't among them, nor any already found to look the same. A saved file has none: building one needs your dev server.
+
 ## What changed, in lines
 
 Over the two pages the garden says what changed, in lines: “Button “Later” added”, “Title larger, 18 → 24 px”, “Start” → “Try it free”, each under the part of the page it is in. Click a line to go to it. The lines come from comparing the two pages, part by part; no model writes them.
