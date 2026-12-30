@@ -314,13 +314,14 @@ let n = 1; function next() { document.getElementById("c").textContent = "slide "
 const COMING = {
   timers: `setTimeout(() => say(performance.now() < 2800 ? "early" : "late"), 2900);`,
   order: `setTimeout(() => say("third"), 900); setTimeout(() => say("first"), 100); setTimeout(() => say("second"), 400);`,
+  apart: `setTimeout(() => say("third"), 900); for (const end = performance.now() + 200; performance.now() < end;); setTimeout(() => say("second"), 400);`,
   nested: `setTimeout(() => setTimeout(() => say("inner"), 400), 500);`,
   cleared: `const id = setTimeout(() => say("cleared"), 900); setTimeout(() => clearTimeout(id), 350);`,
   givesup: `const c = new AbortController(), id = setTimeout(() => c.abort(), 2500); fetch("/slow", { signal: c.signal }).then((r) => r.text()).then((x) => { clearTimeout(id); say(x); }, () => say("gave up"));`,
   database: `const o = indexedDB.open("d", 1); o.onupgradeneeded = () => o.result.createObjectStore("s"); o.onsuccess = () => { const s = o.result.transaction("s", "readwrite").objectStore("s"); s.put("kept", 1); s.get(1).onsuccess = (e) => say(e.target.result); };`,
   frames: `let n = 0; const next = () => (++n < 30 ? requestAnimationFrame(next) : say("drawn")); next();`,
 };
-const CAME = { timers: ["early"], order: ["first", "second", "third"], nested: ["inner"], cleared: [], givesup: ["answered"], database: ["kept"], frames: ["drawn"] };
+const CAME = { timers: ["early"], order: ["first", "second", "third"], apart: ["second", "third"], nested: ["inner"], cleared: [], givesup: ["answered"], database: ["kept"], frames: ["drawn"] };
 test("a page's timers go early in their order, never ahead of an answer it waits for, and what else it waits for is in the copy", async (t) => {
   const server = createServer((req, res) => {
     const path = new URL(req.url, "http://x").pathname.slice(1);

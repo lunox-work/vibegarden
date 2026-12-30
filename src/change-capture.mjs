@@ -425,6 +425,9 @@ function copyOf(partsOf) {
   return { html: root.outerHTML, rules: rules.join("\n"), parts, shut, past: past.join("\n") };
 }
 
+// How long after the last request began or ended a page's timers may go early
+const HEARD_MS = 150;
+
 // as: how the page is opened ("demo", "visitor", "signin"; null for a
 // visitor's own). away(): where the app tried to send the browser, off itself.
 // inside: reached from the app's start, as a click would. no: how the app
@@ -459,10 +462,12 @@ async function freeze(page, address, at, { as = null, act = null, dir = null, aw
   page.on("request", (request) => { pending++; active = Date.now(); if (request.resourceType() === "script" && request.url().startsWith(`${own}/`)) code.add(request); });
   for (const end of ["requestfinished", "requestfailed"]) page.on(end, (request) => { pending = Math.max(0, pending - 1); active = Date.now(); code.delete(request); });
   // The network quiet: the browser's own idle, or the bench's shorter one.
-  // The page's timers go early meanwhile, whenever nothing is in flight
+  // The page's timers go early meanwhile, whenever nothing is in flight and
+  // hasn't been for a moment: on a busy machine a request is heard of a little
+  // after the page makes it, and its end a little before the page has the answer
   const quiet = async (limit) => {
     let over = false;
-    const hurrying = (async () => { while (!over) { if (!pending) await page.evaluate(() => window.__vibegardenHurry()).catch(() => {}); await new Promise((done) => setTimeout(done, 50)); } })();
+    const hurrying = (async () => { while (!over) { if (!pending && Date.now() - active >= HEARD_MS) await page.evaluate(() => window.__vibegardenHurry()).catch(() => {}); await new Promise((done) => setTimeout(done, 50)); } })();
     try { await idle(limit); } finally { over = true; await hurrying; }
   };
   const idle = async (limit) => {
@@ -525,12 +530,14 @@ async function freeze(page, address, at, { as = null, act = null, dir = null, aw
       return id;
     };
     // Those now, in the order they would fire, each once any shorter one set
-    // with it has had its turn. Only with nothing in flight: one that gives up
-    // on an answer is cleared by the answer
+    // with it has had its turn: one set a moment later and due sooner holds
+    // back those after it. Only with nothing in flight: one that gives up on
+    // an answer is cleared by the answer
     window.__vibegardenHurry = () => {
       const now = performance.now();
-      for (const [id, { run }] of [...due].filter(([, t]) => now - t.set >= 300).sort(([, a], [, b]) => a.at - b.at)) {
+      for (const [id, { set, run }] of [...due].sort(([, a], [, b]) => a.at - b.at)) {
         if (!due.has(id)) continue;
+        if (now - set < 300) break;
         forget.call(window, id);
         try { run(); } catch (error) { later.call(window, () => { throw error; }, 0); }
       }

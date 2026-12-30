@@ -1431,8 +1431,9 @@ test("the first visit says what the garden is, then shows where to find it again
   assert.equal(await page.evaluate(() => vibegardenTest.sap.a), 1, "light climbs the tree with it");
   assert.equal(await kept(), null);
   // A key sends it home to the tag on the trunk, which glints
+  // (its clock goes 64 ms a frame at most, so a slow machine takes longer)
   await page.keyboard.press("a");
-  await page.waitForSelector(".app-tag.found", { timeout: 3000 });
+  await page.waitForSelector(".app-tag.found", { timeout: 8000 });
   const [at, tag] = await page.evaluate(() => [".turf-note", ".app-tag"].map((s) => { const b = document.querySelector(s).getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; }));
   assert.ok(Math.hypot(at.x - tag.x, at.y - tag.y) < 12, `home at the tag: ${JSON.stringify([at, tag])}`);
   assert.equal(await kept(), "1");
