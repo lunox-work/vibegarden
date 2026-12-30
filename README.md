@@ -14,7 +14,9 @@ Start your dev server, then in your app's folder:
 npx vibegarden
 ```
 
-The tree opens in your browser. It comes from your routes and your git history, with no model involved, so it works on changes already made.
+Just looking? `npx vibegarden --no-init` shows you the same tree and changes none of your files. Without it, the first run in a Vite or Next.js app also [sets the garden up in your app](#what-it-does-to-your-app).
+
+The tree opens in your browser. It comes from your routes and your git history, with no model involved, so it works on changes already made. The first before and after takes a few minutes more, since Vibegarden runs your app as it was on each side of the change. Until then the change says **Building**.
 
 - **Your whole sitemap at once.** Point at a page to see its picture and when it last changed. Click it to open it.
 - **Changes by page, not by file.** A list beside the tree has the prompts you typed to Claude Code and the commits made without one, each with the pages it changed.
@@ -35,7 +37,15 @@ The tree opens in your browser. It comes from your routes and your git history, 
 
 Your agent is also asked to show you the before and after in its chat. It does so once its edits are done, for three pages at most, as files or links to them ([how](docs/guide/changes.md#in-your-agents-chat)). The link comes from a Claude Code hook that Vibegarden adds. Edits by another agent, or by hand, are listed as soon as they are saved, under "Not committed yet".
 
-Both pictures are drawings of a made-up app, so the real garden doesn't look quite like them. The four steps work today. Typing the next prompt in the garden and [sending it to your agent](docs/guide/send.md#send-to-your-agent) is in beta. Vibegarden still misses many changes in logic, so use it to see where to look, not to skip the review. [Known issues](docs/known-issues.md) says what it misses.
+Both pictures so far are drawings of a made-up app, so the real garden doesn't look quite like them. From 1 December to 6 January its tree is a Christmas fir, until you turn that off with the star at the top right. The four steps work today. Typing the next prompt in the garden and [sending it to your agent](docs/guide/send.md#send-to-your-agent) is in beta. Vibegarden still misses many changes in logic, so use it to see where to look, not to skip the review. [Known issues](docs/known-issues.md) says what it misses.
+
+## In the pipeline: see what breaks
+
+**Not built yet.** We plan for every change to be tested on every page of the tree. This drawing, with the same made-up app, shows the idea.
+
+![Animated drawing, headed "See what breaks. Every change is tested on every page.": beside an app's tree of pages, "Add support for EUR (€)" is sent to a coding agent in a chat. The agent edits Pricing, and a stream of blue water carries the change to the Pricing page, which gains a switch from $ to €. Then a CI card joins the chat, says "Testing 7 pages" over a bar in seven parts, and counts up to 7/7. A green line climbs from Home up every branch, and a soft green light sweeps across each page as it is tested. Five pages pass and shrink to green ticks on their branches. Team and Checkout get a red cross, the leaves around them wither, and they open large in the middle of the tree, each held up by its own branch: for someone paying in USD, an extra seat on Team went from $24 to €24, and the total on Checkout from $24 to $0. The card opens too: "This change broke 2 pages", "USD teams see the price in €", "USD customers pay $0", and why, "EUR replaced USD prices". A click on "Fix both" sends that as the next message, and a green stream runs back to the tree as the two are fixed and tested again. Both turn green and say "fixed", the leaves come back, and the CI card says "All 7 pages work"](docs/images/ci-on-the-tree.webp)
+
+A change to one page can break another that nobody thought to open. Here euros on Pricing break Team and Checkout for people who pay in dollars. After each change, CI would test all the pages, show on the tree which ones broke and why, and let you ask your agent to fix them.
 
 ## What it does to your app
 

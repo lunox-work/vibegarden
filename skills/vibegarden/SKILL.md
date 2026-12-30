@@ -48,7 +48,7 @@ The garden opens on the active journey with its route veins and page nodes visib
   { "version": 1, "settings": { "writeHosts": ["abc.supabase.co"], "reads": ["POST /auth/v1/token"] } }
   ```
 
-  `writeHosts` lists hosts whose saves are dropped; `reads` lists requests that read through POST and may pass; `timezone` and `locale` set the browser's (UTC and en-US otherwise). Read the host from the app's environment file **keys and URL hosts only**; do not print secrets.
+  `writeHosts` lists hosts whose saves are dropped; `reads` lists requests that read through POST and may pass; `timezone` and `locale` set the browser's (UTC and en-US otherwise). Ask the user which host their app saves to. Don't open the app's environment files for it: they hold secrets.
 - `devSignin` in the same file lets the app sign a user in by itself, with no person: `{ "member": { "open": "/dev/sign-in?as=member" } }` (a path of the app's that signs in a test user in development only) or `{ "admin": { "cookie": "dev_user", "value": "admin@example.test" } }`. The garden reads it from `tests.json` alone. Set one, or add a development-only route for it, only when the user asks; never put a real password or a real person's account in it.
 - A journey that starts on a record (owner, collaborator) needs a role config outside the repository; see Role config. The garden lists its pages, but pictures only Visitor and signed-in accounts for now, so those pages stay pending: say so.
 
