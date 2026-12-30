@@ -112,9 +112,10 @@ test("the hook hands the prompt over on stderr with 2, a long one as a file, and
   const quiet = { code: 0, out: "", err: "" };
   assert.deepEqual(await Promise.all([run({ VIBEGARDEN_HOOK: "0" }), run({ CLAUDE_CODE_SESSION_ATTENDED: "0" }), run({}, "not json"), run({ CLAUDE_PROJECT_DIR: home })]), [quiet, quiet, quiet, quiet]);
   const waiting = run(), { readdir } = await import("node:fs/promises");
-  const name = await until(async () => (await readdir(join(home, ".vibegarden")).catch(() => []))[0]);
+  // A process of its own: beside the rest of the suite on a busy machine it takes longer than 5 s to start
+  const name = await until(async () => (await readdir(join(home, ".vibegarden")).catch(() => []))[0], 30000);
   const inbox = openInbox(inboxIn(join(home, ".vibegarden", name)));
-  await until(async () => (await inbox.state()).sessions.length);
+  await until(async () => (await inbox.state()).sessions.length, 30000);
   await inbox.send({ to: "a", words: "Make it green", more: "x".repeat(12000) });
   const { code, out, err } = await waiting;
   assert.deepEqual([code, out], [2, ""]);
