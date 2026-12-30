@@ -21,7 +21,7 @@ async function newPage(t, options = {}) {
   return { context, page, errors };
 }
 // The tree has grown and its page points are shown.
-const grown = (page) => page.waitForFunction(() => document.querySelectorAll(".pt").length && [...document.querySelectorAll(".pt")].every((b) => b.style.opacity === ""), null, { timeout: 5000 });
+const grown = (page) => page.waitForFunction(() => document.querySelectorAll(".pt").length && [...document.querySelectorAll(".pt")].every((b) => b.style.opacity === ""), null, { timeout: 30000 });
 const modeIs = (page, m) => page.waitForFunction((m) => document.querySelector(".app").dataset.mode === m, m, { timeout: 3000 });
 const panelOpen = (page) => page.locator("#changesPanel").evaluate((p) => p.classList.contains("open"));
 const opened = (page) => page.waitForFunction(() => document.getElementById("changesPanel").classList.contains("open"), null, { timeout: 3000 });

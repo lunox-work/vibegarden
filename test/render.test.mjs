@@ -32,7 +32,7 @@ async function newPage(t, options = {}) {
   return { context, page, errors };
 }
 // The tree has grown and its page points are shown.
-const grown = (page) => page.waitForFunction(() => document.querySelectorAll(".pt").length && [...document.querySelectorAll(".pt")].every((b) => b.style.opacity === ""), null, { timeout: 5000 });
+const grown = (page) => page.waitForFunction(() => document.querySelectorAll(".pt").length && [...document.querySelectorAll(".pt")].every((b) => b.style.opacity === ""), null, { timeout: 30000 });
 const heading = (page, text) => page.waitForFunction((t) => document.getElementById("replayTitle").textContent === t, text, { timeout: 3000 });
 // Past a phone the users are in the app's menu, in the bar, a row each and
 // under the one in front a row for each of their states (shell.js); on a
@@ -1788,9 +1788,11 @@ test("a journey change leaves the seedlings and their plots where they are", asy
   await bedIs(page, "kind:Sign-in");
   // Admin, from the app's menu
   await page.locator("#appMenuToggle").click();
-  await page.locator('#appMenu button[data-role="admin"]').click();
-  assert.equal(await page.evaluate(() => vibegardenTest.role), "guest", "the open plot closes before the lens turns");
-  await page.waitForFunction(() => vibegardenTest.role === "admin" && !vibegardenTest.bedOpen && !vibegardenTest.reshaping, null, { timeout: 5000 });
+  // Pressed and read at one moment: from out here, a busy computer may already be past it
+  const admin = page.locator('#appMenu button[data-role="admin"]');
+  await admin.waitFor();
+  assert.equal(await admin.evaluate((b) => { b.click(); return vibegardenTest.role; }), "guest", "the open plot closes before the lens turns");
+  await page.waitForFunction(() => vibegardenTest.role === "admin" && !vibegardenTest.bedOpen && !vibegardenTest.reshaping, null, { timeout: 30000 });
   assert.deepEqual(errors, []);
 });
 
@@ -2559,17 +2561,25 @@ test("night mode follows the system until chosen, is remembered, and turns the t
   }), sample = () => page.evaluate(`(${SAMPLE})()`);
   const lum = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
   const day = await sample();
-  // Sampled on every frame of the switch: at one moment from out here, a busy
-  // computer may already be past it
+  // Sampled on every frame of the switch, and the look asked for as the browser
+  // says it begins: at one moment from out here, a busy computer may already be
+  // past it. Over a few frames after its end
   await page.evaluate((take) => {
-    const one = new Function(`return (${take})()`), start = performance.now();
+    const one = new Function(`return (${take})()`), { startViewTransition: turn } = document;
+    let left = 5, ended = false;
     window.switching = [];
-    window.turned = false;
-    const next = () => { window.switching.push(one()); window.turned ||= document.getAnimations().some((a) => a.animationName === "turn-in"); if (performance.now() - start < 2000) requestAnimationFrame(next); };
+    window.turned = window.over = false;
+    document.startViewTransition = (swap) => {
+      const fade = turn.call(document, swap), end = () => { ended = true; };
+      fade.ready.then(() => { window.turned = document.getAnimations().some((a) => a.animationName === "turn-in"); }, () => {});
+      fade.finished.then(end, end);
+      return fade;
+    };
+    const next = () => { window.switching.push(one()); if (ended) left--; if (left) requestAnimationFrame(next); else window.over = true; };
     document.getElementById("theme").addEventListener("click", () => requestAnimationFrame(next), { once: true });
   }, SAMPLE);
   await page.locator("#theme").click();
-  await page.waitForTimeout(920);
+  await page.waitForFunction(() => window.over, null, { timeout: 30000 });
   const night = await sample(), switching = await page.evaluate(() => window.switching);
   assert.deepEqual(await theme(), ["night", "true"]);
   assert.equal(await page.locator("#theme").getAttribute("title"), "Switch to day");

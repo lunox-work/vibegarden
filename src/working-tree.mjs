@@ -56,7 +56,8 @@ const MAX_KNOWN = 20000;
 export const readWorking = (dir) => readFile(join(dir, WORKING_FILE), "utf8").then(JSON.parse).then((w) => (w?.version === WORKING_VERSION ? w : null), () => null);
 
 // repo: the folder the garden reads (in git); dir: the archive's folder
-// (<out>/changes). Returns whether working.json says something else now.
+// (<out>/changes). Returns whether the list may read differently for it: not
+// where nothing is uncommitted and nothing was, whatever HEAD is.
 // Never throws: outside git, or before the first commit, there is nothing to save
 export async function saveWorking(repo, dir) {
   let head, prefix, paths;
@@ -95,7 +96,8 @@ export async function saveWorking(repo, dir) {
   const lines = cannot || !Object.keys(files).length ? {} : same ? was.lines : await linesOf(repo, files);
   const at = same ? was.at : new Date(Math.floor(newest || Date.now())).toISOString();
   const data = { version: WORKING_VERSION, head, files, lines, at, ...(left.length ? { left } : {}), ...(cannot ? { cannot } : {}) };
-  return writeIfOther(dir, data);
+  const says = (w) => !!w && (!!w.cannot || Object.keys(w.files ?? {}).length > 0);
+  return (await writeIfOther(dir, data)) && (says(data) || says(was));
 }
 
 // A file's git hash, its content kept in the archive. Null where it can't be read

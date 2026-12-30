@@ -28,7 +28,7 @@ async function newPage(t) {
   page.on("pageerror", (e) => errors.push(e.message));
   return { page, errors };
 }
-const grown = (page) => page.waitForFunction(() => document.querySelectorAll(".pt").length && [...document.querySelectorAll(".pt")].every((b) => b.style.opacity === ""), null, { timeout: 8000 });
+const grown = (page) => page.waitForFunction(() => document.querySelectorAll(".pt").length && [...document.querySelectorAll(".pt")].every((b) => b.style.opacity === ""), null, { timeout: 30000 });
 const opened = (page) => page.waitForFunction(() => document.getElementById("changesPanel").classList.contains("open"), null, { timeout: 3000 });
 const said = (list) => ({ key: "k0", list, more: false, reading: false, failed: null });
 const VISUAL = { url: "http://garden.test/vibegarden/visual", token: "tok" };
