@@ -2,6 +2,12 @@
 
 What changed in each release of the [`vibegarden`](https://www.npmjs.com/package/vibegarden) package, newest first. Dates are when the version reached npm. A release is a version bump merged to `main` ([how](docs/development.md#release)).
 
+## 0.6.21 (2026-12-30)
+
+- **Your coding agent shows you the before and after in its own chat.** Once it has changed how a page looks, it runs `npx vibegarden shots` and shows you up to three pages, as files or links to them. Your dev server has to be running, with the garden in it or beside it. Pages opened with your own sign-in are never among them ([how](docs/guide/changes.md#in-your-agents-chat)). `"shots": false` in your settings turns it off. Run `vibegarden init` once more in an app already set up to get it: it adds one rule to `.claude/settings.json`, so Claude Code can run that command without asking.
+- **The skill no longer sends your agent to your app's environment files.** To name the backend whose saves should be stopped, it asks you instead.
+- The README says how to look without changing your files, how long the first before and after takes, and what is planned next.
+
 ## 0.6.20 (2026-12-28)
 
 - **Your agent's note tells you more of what a change did besides what you asked for.** The note `vibegarden init` writes for your coding agent now asks it to read its whole change again before it says what it did. In our tests on new requests it told 83% of the logic changes that matter, up from 70%, and a turn took about 14% longer. It still rarely spots a bug it made. Run `vibegarden init` once more in an app already set up to get it.

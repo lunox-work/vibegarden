@@ -14,7 +14,9 @@ Start your dev server, then in your app's folder:
 npx vibegarden
 ```
 
-The tree opens in your browser. It comes from your routes and your git history, with no model involved, so it works on changes already made.
+Just looking? `npx vibegarden --no-init` shows you the same tree and changes none of your files. Without it, the first run in a Vite or Next.js app also [sets the garden up in your app](#what-it-does-to-your-app).
+
+The tree opens in your browser. It comes from your routes and your git history, with no model involved, so it works on changes already made. The first before and after takes a few minutes more, since Vibegarden runs your app as it was on each side of the change. Until then the change says **Building**.
 
 - **Your whole sitemap at once.** Point at a page to see its picture and when it last changed. Click it to open it.
 - **Changes by page, not by file.** A list beside the tree has the prompts you typed to Claude Code and the commits made without one, each with the pages it changed.
@@ -35,7 +37,7 @@ The tree opens in your browser. It comes from your routes and your git history, 
 
 Your agent is also asked to show you the before and after in its chat. It does so once its edits are done, for three pages at most, as files or links to them ([how](docs/guide/changes.md#in-your-agents-chat)). The link comes from a Claude Code hook that Vibegarden adds. Edits by another agent, or by hand, are listed as soon as they are saved, under "Not committed yet".
 
-Both pictures so far are drawings of a made-up app, so the real garden doesn't look quite like them. The four steps work today. Typing the next prompt in the garden and [sending it to your agent](docs/guide/send.md#send-to-your-agent) is in beta. Vibegarden still misses many changes in logic, so use it to see where to look, not to skip the review. [Known issues](docs/known-issues.md) says what it misses.
+Both pictures so far are drawings of a made-up app, so the real garden doesn't look quite like them. From 1 December to 6 January its tree is a Christmas fir, until you turn that off with the star at the top right. The four steps work today. Typing the next prompt in the garden and [sending it to your agent](docs/guide/send.md#send-to-your-agent) is in beta. Vibegarden still misses many changes in logic, so use it to see where to look, not to skip the review. [Known issues](docs/known-issues.md) says what it misses.
 
 ## In the pipeline: see what breaks
 
