@@ -35,7 +35,15 @@ The tree opens in your browser. It comes from your routes and your git history, 
 
 The link comes from a Claude Code hook that Vibegarden adds. Edits by another agent, or by hand, are listed as soon as they are saved, under "Not committed yet".
 
-Both pictures are drawings of a made-up app, so the real garden doesn't look quite like them. The four steps work today. Typing the next prompt in the garden and [sending it to your agent](docs/guide/send.md#send-to-your-agent) is in beta. Vibegarden still misses many changes in logic, so use it to see where to look, not to skip the review. [Known issues](docs/known-issues.md) says what it misses.
+Both pictures so far are drawings of a made-up app, so the real garden doesn't look quite like them. The four steps work today. Typing the next prompt in the garden and [sending it to your agent](docs/guide/send.md#send-to-your-agent) is in beta. Vibegarden still misses many changes in logic, so use it to see where to look, not to skip the review. [Known issues](docs/known-issues.md) says what it misses.
+
+## In the pipeline: see what breaks
+
+**Not built yet.** We plan for every change to be tested on every page of the tree. This drawing, with the same made-up app, shows the idea.
+
+![Animated drawing, headed "See what breaks. Every change is tested on every page.": beside an app's tree of pages, "Add support for EUR (€)" is sent to a coding agent in a chat. The agent edits Pricing, and a stream of blue water carries the change to the Pricing page, which gains a switch from $ to €. Then a CI card joins the chat, says "Testing 7 pages" over a bar in seven parts, and counts up to 7/7. A green line climbs from Home up every branch, and a soft green light sweeps across each page as it is tested. Five pages pass and shrink to green ticks on their branches. Team and Checkout get a red cross, the leaves around them wither, and they open large in the middle of the tree, each held up by its own branch: for someone paying in USD, an extra seat on Team went from $24 to €24, and the total on Checkout from $24 to $0. The card opens too: "This change broke 2 pages", "USD teams see the price in €", "USD customers pay $0", and why, "EUR replaced USD prices". A click on "Fix both" sends that as the next message, and a green stream runs back to the tree as the two are fixed and tested again. Both turn green and say "fixed", the leaves come back, and the CI card says "All 7 pages work"](docs/images/ci-on-the-tree.webp)
+
+A change to one page can break another that nobody thought to open. Here euros on Pricing break Team and Checkout for people who pay in dollars. After each change, CI would test all the pages, show on the tree which ones broke and why, and let you ask your agent to fix them.
 
 ## What it does to your app
 
