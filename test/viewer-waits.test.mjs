@@ -383,7 +383,9 @@ test("this browser's sign-in is not offered again for each page a visitor is sto
     let asked = 0;
     const live = { take: { url: "/signin/", token: "tk", header: "x-vibegarden-take" }, mend: { url: "/mend/", token: "tok", header: "x-vibegarden-mend" } };
     const graph = sampleGraph({ needs: { member: "none" } });
-    const { page, errors, base } = await host(t, () => renderHtml(graph, { testHooks: true, live }), ({ json }) => { asked++; json({ ok: true, took: false }); });
+    // An offer is a take: the page's heard, sent every few seconds, is none,
+    // and a slow machine is still here when it comes
+    const { page, errors, base } = await host(t, () => renderHtml(graph, { testHooks: true, live }), ({ url, json }) => { if (url.pathname === "/signin/take") asked++; json({ ok: true, took: false }); });
     if (holds) await page.addInitScript(() => { try { localStorage.setItem("sb-app-auth-token", "t1"); } catch {} });
     await page.goto(`${base}/`);
     await grown(page);
