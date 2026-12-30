@@ -23,7 +23,7 @@ import * as NEXT_PREVIEW from "../src/host/next-preview.mjs";
 import { MISSES, SILENT, asked, startProxy } from "../src/host/proxy.mjs";
 import { BUBBLE_TAG, injectBubble, withBubble } from "../src/host/inject.mjs";
 import { gzipSync } from "node:zlib";
-import { init as realInit, heldBuilds, installCommand, readsAsBefore, DOCUMENT_BUBBLE, NEXT_BUBBLE_IMPORT, nextBubbleElement, claudeHooks, nextDocument, olderVersion, packageManager, vibegardenIn, withNextBubble, withNextExternal, withVitePlugin } from "../src/init.mjs";
+import { init as realInit, heldBuilds, installCommand, readsAsBefore, DOCUMENT_BUBBLE, NEXT_BUBBLE_IMPORT, nextBubbleElement, SHOTS_RULE, claudeHooks, nextDocument, olderVersion, packageManager, vibegardenIn, withNextBubble, withNextExternal, withVitePlugin } from "../src/init.mjs";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { putFiles, tempFolder, tempHome } from "./fixtures/folder.mjs";
@@ -1658,7 +1658,7 @@ test("init takes out the note and hooks 0.5.0 wrote for before and after, and no
   await init([], { cwd: root, say: (l) => said.push(l) });
   assert.equal(await readFile(join(root, "AGENTS.md"), "utf8"), `# My rules\n\nKeep it small.\n\n${instruction()}\n`, "today's in its place");
   assert.equal(await readFile(join(root, "CLAUDE.md"), "utf8"), "@AGENTS.md\n", "an import of AGENTS.md is left as it is");
-  assert.deepEqual(JSON.parse(await readFile(join(root, ".claude/settings.json"), "utf8")), { permissions: { allow: ["Bash(ls)"] }, hooks: { PreToolUse: [mine], UserPromptSubmit: [{ hooks: HOOKS.UserPromptSubmit }], Stop: [{ hooks: HOOKS.Stop }], SessionStart: [{ hooks: HOOKS.SessionStart }] } });
+  assert.deepEqual(JSON.parse(await readFile(join(root, ".claude/settings.json"), "utf8")), { permissions: { allow: ["Bash(ls)", SHOTS_RULE] }, hooks: { PreToolUse: [mine], UserPromptSubmit: [{ hooks: HOOKS.UserPromptSubmit }], Stop: [{ hooks: HOOKS.Stop }], SessionStart: [{ hooks: HOOKS.SessionStart }] } });
   assert.ok(said.join("\n").split("\n").includes("Took the old Vibegarden note out of AGENTS.md: recording every change before and after is set aside for now"));
   assert.ok(said.some((l) => l.startsWith(`Added a Claude Code hook to ${join(".claude", "settings.json")}, in place of the old Vibegarden hooks:`)), said.join("\n"));
   said.length = 0;
@@ -1678,9 +1678,9 @@ test("init writes the Claude Code hook beside the person's own, updates it in pl
   const path = join(root, ".claude/settings.json"), shown = join(".claude", "settings.json"), settings = async () => JSON.parse(await readFile(path, "utf8"));
   const run = async (...args) => { const said = []; const { changed } = await init(args, { cwd: root, say: (l) => said.push(l) }); return { said, wrote: changed.includes(path) }; };
   const first = await run();
-  const full = { model: "opus", hooks: { Stop: [mine, { hooks: HOOKS.Stop }], SessionStart: [{ hooks: HOOKS.SessionStart }], UserPromptSubmit: [{ hooks: HOOKS.UserPromptSubmit }] } };
+  const full = { model: "opus", hooks: { Stop: [mine, { hooks: HOOKS.Stop }], SessionStart: [{ hooks: HOOKS.SessionStart }], UserPromptSubmit: [{ hooks: HOOKS.UserPromptSubmit }] }, permissions: { allow: [SHOTS_RULE] } };
   assert.deepEqual(await settings(), full);
-  assert.ok(first.said.some((l) => l.startsWith(`Added a Claude Code hook to ${shown}:`) && l.endsWith("vibegarden init --no-hook")), first.said.join("\n"));
+  assert.ok(first.said.some((l) => l.startsWith(`Added a Claude Code hook to ${shown}:`) && l.includes("To take it out: vibegarden init --no-hook\n") && l.endsWith("to show you the before and after of what it changed")), first.said.join("\n"));
   assert.equal((await run()).wrote, false, "a second run changes nothing");
   // An earlier version's own, before there was one that waits, put in a group by the person: updated where it stands
   const moved = structuredClone(full);
@@ -1691,7 +1691,7 @@ test("init writes the Claude Code hook beside the person's own, updates it in pl
   // A builder's preview leaves today's as it is, and never adds one
   assert.equal((await run("--preview")).wrote, false);
   const out = await run("--no-hook");
-  assert.ok(out.said.includes(`Took the Vibegarden hooks out of ${shown}`));
+  assert.ok(out.said.includes(`Took the Vibegarden hooks out of ${shown}\nTook the rule for npx vibegarden shots out of ${shown}`), out.said.join("\n"));
   assert.deepEqual(await settings(), { model: "opus", hooks: { Stop: [mine] } });
   assert.equal((await run("--no-hook")).wrote, false);
   assert.equal((await run("--preview")).wrote, false);
@@ -1708,7 +1708,31 @@ test("init in an app of a monorepo writes the hook to the repository's settings,
   assert.deepEqual((await readFile(join(root, "AGENTS.md"), "utf8")).match(/first read `[^`]+`/g), ["first read `apps/admin/AGENTS.md`", "first read `apps/web/AGENTS.md`"]);
   assert.equal(await readFile(join(root, "CLAUDE.md"), "utf8"), "@AGENTS.md\n");
   await init(["--no-hook"], { cwd: join(root, "apps/web"), say: () => {} });
-  assert.deepEqual(JSON.parse(await readFile(join(root, ".claude/settings.json"), "utf8")).hooks.Stop.map((g) => g.hooks), [of("admin").Stop]);
+  const left = async () => JSON.parse(await readFile(join(root, ".claude/settings.json"), "utf8"));
+  assert.deepEqual((await left()).hooks.Stop.map((g) => g.hooks), [of("admin").Stop]);
+  assert.deepEqual((await left()).permissions, { allow: [SHOTS_RULE] }, "the rule stays while an app has its hooks");
+  await init(["--no-hook"], { cwd: join(root, "apps/admin"), say: () => {} });
+  assert.equal((await left()).permissions, undefined);
+});
+
+test("init asks for no before and after in the chat, and allows no command for it, where the settings turn it off", async (t) => {
+  const root = await folder(t, { ...APP, ...INSTALLED, "node_modules/vibegarden/bin/hook.mjs": "", "vite.config.ts": "export default { plugins: [] };\n", "package.json": { name: "a", devDependencies: { vite: "6" } } });
+  const run = (...args) => init(args, { cwd: root, say: () => {} }), read = (file) => readFile(join(root, file), "utf8");
+  await run();
+  assert.ok((await read("AGENTS.md")).includes("npx vibegarden shots") && (await read(".claude/settings.json")).includes(SHOTS_RULE));
+  await writeFile(join(root, ".vibegarden/tests.json"), JSON.stringify({ settings: { shots: false } }));
+  await run();
+  assert.equal(await read("AGENTS.md"), `${instruction("", { shots: false })}\n`);
+  assert.deepEqual(Object.keys(JSON.parse(await read(".claude/settings.json"))), ["hooks"]);
+  assert.deepEqual((await run()).changed, []);
+  // A settings file init can't read is left as it is
+  await writeFile(join(root, ".claude/settings.json"), "{ // mine");
+  await run();
+  assert.equal(await read(".claude/settings.json"), "{ // mine");
+  // A builder's preview has no garden a command could ask
+  const shown = await folder(t, { ...APP, ...INSTALLED, "vite.config.ts": "export default { plugins: [] };\n", "package.json": { name: "b", devDependencies: { vite: "6" } } });
+  await init(["--preview"], { cwd: shown, say: () => {} });
+  assert.equal(await readFile(join(shown, "AGENTS.md"), "utf8"), `${instruction("", { shots: false })}\n`);
 });
 
 test("the hook's command is silent and exits 0 where vibegarden isn't installed", async (t) => {

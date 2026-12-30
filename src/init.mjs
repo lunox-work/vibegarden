@@ -36,7 +36,7 @@ import { createRequire } from "node:module";
 import { delimiter, dirname, join, relative, resolve, sep } from "node:path";
 import { lastLines, runQuietly, stillInstalling, whyStopped, wontStart } from "./optional.mjs";
 import ts from "typescript";
-import { instructionWrites, withAskedIgnored } from "./agent-instruction.mjs";
+import { SHOTS_COMMAND, instructionWrites, withAskedIgnored } from "./agent-instruction.mjs";
 import { ASKED_FOLDER } from "./change-understood.mjs";
 import { NOTES_FOLDER } from "./change-notes.mjs";
 import { findApp } from "./routes/detect.mjs";
@@ -140,6 +140,30 @@ export function withClaudeHooks(text, wanted, app = null, { oldOnly = false } = 
   if (JSON.stringify(out) === JSON.stringify(settings)) return { unchanged: true };
   return { text: JSON.stringify(out, null, indent) + (text.endsWith("\n") ? "\n" : ""), had, old };
 }
+// The settings file with, or without, the one rule that lets Claude Code run
+// the command the agent's note asks for (src/shots.mjs) without asking: that
+// command whole, and nothing after it. Null where nothing changes, or where
+// the person's own rules ask about it, refuse it or aren't in the usual shape
+export const SHOTS_RULE = `Bash(${SHOTS_COMMAND})`;
+export function withShotsRule(text, wanted) {
+  let settings;
+  try { settings = text?.trim() ? JSON.parse(text) : {}; } catch { return null; }
+  if (!settings || typeof settings !== "object" || Array.isArray(settings)) return null;
+  const { permissions = {} } = settings;
+  if (!permissions || typeof permissions !== "object" || Array.isArray(permissions) || [permissions.allow, permissions.ask, permissions.deny].some((list) => list !== undefined && !Array.isArray(list))) return null;
+  const { allow = [], ask = [], deny = [] } = permissions, has = allow.includes(SHOTS_RULE);
+  if (has === wanted || (wanted && [...ask, ...deny].includes(SHOTS_RULE))) return null;
+  const left = wanted ? [...allow, SHOTS_RULE] : allow.filter((rule) => rule !== SHOTS_RULE), rules = { ...permissions, allow: left }, out = { ...settings, permissions: rules };
+  if (!left.length) delete rules.allow;
+  if (!Object.keys(rules).length) delete out.permissions;
+  return JSON.stringify(out, null, text?.match(/^[ \t]+(?=")/m)?.[0] ?? "  ") + (!text?.trim() || text.endsWith("\n") ? "\n" : "");
+}
+// Whether the agent is asked to show a before and after in its chat: not
+// where the settings turn it off, or leave out the note that asks
+async function asksShots(dir) {
+  const { repo, app } = await appLocation(dir), { settings } = await suitePaths(repo, join(dir, ".vibegarden"), null, app || null).then(loadSettings);
+  return settings.changes !== "deterministic" && settings.shots !== false;
+}
 // The note for the coding agent (src/agent-instruction.mjs), unless the app's
 // settings go by the code alone. Where git ignores what the agent would write,
 // it never comes in with a change: said
@@ -147,7 +171,7 @@ async function agentWrites(dir, shown, say, { preview }) {
   const { repo, app } = await appLocation(dir), at = app ? app.split(sep).join("/") : "";
   const { settings } = await suitePaths(repo, join(dir, ".vibegarden"), null, app || null).then(loadSettings);
   const on = settings.changes !== "deterministic", folder = join(dir, NOTES_FOLDER);
-  const writes = await instructionWrites({ dir, at, repo, shown, on, preview });
+  const writes = await instructionWrites({ dir, at, repo, shown, on, preview, shots: !preview && settings.shots !== false });
   const ignored = (path) => runQuietly("git", ["check-ignore", "-q", path], { cwd: repo, timeoutMs: 5000 }).then((r) => r.code === 0, () => false);
   // What a person asked for stays out of the repository. The line stays with the
   // note taken out: files written before may still be there
@@ -178,12 +202,25 @@ async function hookWrites(dir, shown, say, { hook, preview }) {
     // Only what is ours goes; --preview takes out 0.5.0's alone
     const edit = withClaudeHooks(before, null, place, { oldOnly: hook });
     if (edit.reason) { left(edit.reason); return []; }
-    return edit.text ? [{ path, text: edit.text, said: `Took the ${edit.had ? "" : "old "}Vibegarden hooks out of ${shown(path)}` }] : [];
+    // The rule goes with the last app's hooks; --preview leaves it as it is
+    const text = edit.text ?? before, last = !hook && text && !text.includes(HOOK_MARK) ? withShotsRule(text, false) : null;
+    if (!edit.text && !last) return [];
+    return [{ path, text: last ?? edit.text, said: [edit.text && `Took the ${edit.had ? "" : "old "}Vibegarden hooks out of ${shown(path)}`, last && `Took the rule for ${SHOTS_COMMAND} out of ${shown(path)}`].filter(Boolean).join("\n") }];
   }
+  const asks = await asksShots(dir);
+  // The hooks' edit with the rule's on top: { text, said }, or null for neither. An
+  // app that isn't asked takes the rule out only where no other app has hooks
+  const hooksIn = (text) => { try { return Object.values(JSON.parse(text || "{}")?.hooks ?? {}).flat(); } catch { return []; } };
+  const ruled = (edit) => {
+    const text = edit?.text ?? before, others = !asks && hooksIn(text).some((group) => group?.hooks?.some((one) => isOurs(one) && appOf(one) !== (place ?? "")));
+    const next = others ? null : withShotsRule(text, asks);
+    if (!edit?.text && !next) return null;
+    return { text: next ?? edit.text, said: [edit?.said, next && (asks ? `Added a rule to ${shown(path)}: Claude Code may run ${SHOTS_COMMAND} without asking, to show you the before and after of what it changed` : `Took the rule for ${SHOTS_COMMAND} out of ${shown(path)}`)].filter(Boolean).join("\n") };
+  };
   const dry = withClaudeHooks(before, claudeHooks(HOOK_MARK, place), place);
   if (dry.reason) { left(dry.reason); return []; }
   const here = await hookScript(repo, dir);
-  if (here && withClaudeHooks(before, claudeHooks(here, place), place).unchanged) return [];
+  if (here && withClaudeHooks(before, claudeHooks(here, place), place).unchanged && !ruled(null)) return [];
   return [{ path, prepare: async () => {
     const script = await hookScript(repo, dir);
     // Nowhere to run it from (Yarn's Plug'n'Play): only 0.5.0's go
@@ -192,9 +229,9 @@ async function hookWrites(dir, shown, say, { hook, preview }) {
       return without.text ? { text: without.text, said: `Took the old Vibegarden hooks out of ${shown(path)}` } : null;
     }
     const edit = withClaudeHooks(before, claudeHooks(script, place), place);
-    if (!edit.text) return null;
-    return { text: edit.text, said: edit.had ? `Updated the Vibegarden hook in ${shown(path)}`
-      : `Added a Claude Code hook to ${shown(path)}${edit.old ? ", in place of the old Vibegarden hooks" : ""}: when a turn changes a page or what is behind it, one line says so with a link to it on the tree, and what you send from the garden goes to the session you have open. To take it out: vibegarden init --no-hook` };
+    if (!edit.text) return ruled(null);
+    return ruled({ text: edit.text, said: edit.had ? `Updated the Vibegarden hook in ${shown(path)}`
+      : `Added a Claude Code hook to ${shown(path)}${edit.old ? ", in place of the old Vibegarden hooks" : ""}: when a turn changes a page or what is behind it, one line says so with a link to it on the tree, and what you send from the garden goes to the session you have open. To take it out: vibegarden init --no-hook` });
   } }];
 }
 

@@ -271,6 +271,63 @@ test("the hook keeps a turn whatever it did: a file committed in it, one removed
   assert.deepEqual(again.turns[0].files["src/c.tsx"], { start: null, end: blobHash("c2\n") });
 });
 
+test("a turn kept before it ends has what the shell changed so far, and its end says it anew", async (t) => {
+  const { app, dir, write, commit, session } = await setup(t);
+  await write("src/pages/Home.tsx", "home\n");
+  await write("src/style.css", "a\n");
+  const c0 = await commit("Start", "2026-12-01T09:00:00Z");
+  const sent = Date.now(), was = { at: sent, began: sent, ...(await standing(app, null, dir)) }, read = async () => JSON.parse(await readFile(join(dir, "turns", "s1.json"), "utf8")).turns;
+  const keep = async (open) => keepTurn({ repo: app, keep: dir, session: "s1", was, now: await standing(app, null, dir), made: { paths: [] }, open });
+  assert.equal(was.head, c0);
+  assert.equal(await keep(true), false, "nothing yet");
+  await write("src/pages/Home.tsx", "hello\n");
+  await write("src/style.css", "b\n");
+  assert.equal(await keep(true), true);
+  await session("s1", [prompt("p1", new Date(sent).toISOString(), "Say hello", { shell: true, commands: ["sed -i '' s/home/hello/ src/pages/Home.tsx"] })]);
+  await saveWorking(app, dir);
+  const { changes } = await buildChanges({ app, scan: null, dir });
+  assert.deepEqual(changes.find((c) => c.id === "prompt:p1").recipe.files, { "src/pages/Home.tsx": blobHash("hello\n"), "src/style.css": blobHash("b\n") });
+  // The style is put back and the page changed further before the turn ends
+  await write("src/style.css", "a\n");
+  await write("src/pages/Home.tsx", "hello again\n");
+  assert.equal(await keep(false), true);
+  const [turn, ...others] = await read();
+  assert.deepEqual([others.length, turn.open, turn.files], [0, undefined, { "src/pages/Home.tsx": { start: blobHash("home\n"), end: blobHash("hello again\n") } }]);
+  // All of it put back: no turn is left
+  const later = { ...was, at: sent + 1, began: sent + 1, ...(await standing(app, null, dir)) }, more = async (open) => keepTurn({ repo: app, keep: dir, session: "s1", was: later, now: await standing(app, null, dir), made: { paths: [] }, open });
+  await write("src/style.css", "c\n");
+  assert.equal(await more(true), true);
+  await write("src/style.css", "a\n");
+  assert.equal(await more(false), false);
+  assert.deepEqual((await read()).map((one) => one.at), [sent]);
+});
+
+test("a prompt on top of another session's uncommitted work starts from it, as the hook saw it", async (t) => {
+  const { app, dir, write, commit, blob, session } = await setup(t);
+  await write("src/style.css", "a\n");
+  await write("src/Home.tsx", "home\n");
+  const c0 = await commit("Start", "2026-12-01T09:00:00Z");
+  // Left by another session, and by hand
+  await write("src/style.css", "a\nb\n");
+  await write("src/Cards.tsx", "cards\n");
+  await write(".vibegarden/changes/x.json", "{}\n");
+  const sent = Date.now(), was = { at: sent, began: sent, ...(await standing(app, null, dir)) };
+  await write("src/style.css", "a\nb\nc\n");
+  const said = [prompt("p1", new Date(sent).toISOString(), "Add a line to src/style.css", { edits: ["src/style.css"], deltas: { "src/style.css": await blob("a\nb\n") },
+    changes: [{ path: "src/style.css", at: new Date(sent + 1).toISOString(), hunks: [{ oldStart: 2, oldLines: 1, newLines: 2, lines: [" b", "+c"] }] }] })];
+  await session("s1", said);
+  await saveWorking(app, dir);
+  const recipe = async () => (await buildChanges({ app, scan: null, dir })).changes.find((c) => c.id === "prompt:p1").recipe;
+  assert.deepEqual(await recipe(), { cannot: "It started from code no commit holds" });
+  await keepTurn({ repo: app, keep: dir, session: "s1", was, now: await standing(app, null, dir), made: { paths: [] } });
+  const style = blobHash("a\nb\n"), cards = blobHash("cards\n");
+  assert.deepEqual(await recipe(), { base: c0, before: { "src/Cards.tsx": cards, "src/style.css": style }, files: { "src/Cards.tsx": cards, "src/style.css": blobHash("a\nb\nc\n") } });
+  // A file too large to keep: its start isn't whole
+  await rm(join(dir, "turns"), { recursive: true });
+  await keepTurn({ repo: app, keep: dir, session: "s1", was: { ...was, hashes: { ...was.hashes, "big.bin": "" } }, now: await standing(app, null, dir), made: { paths: [] } });
+  assert.deepEqual(await recipe(), { cannot: "It started from code no commit holds" });
+});
+
 test("a backend edit not committed yet names the part and the pages behind which it is", async (t) => {
   const { app, dir, write, commit } = await setup(t);
   await write("package.json", JSON.stringify({ name: "app", dependencies: { react: "^18.0.0", "react-router-dom": "^6.0.0" } }));

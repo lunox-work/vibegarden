@@ -93,7 +93,7 @@ test("with no folder named, a run reads the one it was started from", () => {
 });
 
 test("help names every command, and every option of a run", () => {
-  for (const command of ["signin", "init", "traffic"]) assert.match(HELP, new RegExp(`^  vibegarden ${command}\\b`, "m"), command);
+  for (const command of ["signin", "init", "traffic", "shots"]) assert.match(HELP, new RegExp(`^  vibegarden ${command}\\b`, "m"), command);
   // Set aside in stash/ with the tests and before-and-after they belong to
   for (const gone of ["test", "before", "after", "dev", "auth", "change", "pages", "changes"]) assert.doesNotMatch(HELP, new RegExp(`^  vibegarden ${gone}\\b`, "m"), gone);
   const flags = [...USAGE.matchAll(/--[a-z-]+/g)].map(([flag]) => flag);
