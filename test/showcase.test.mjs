@@ -34,6 +34,8 @@ test("a container is given only what it needs of this checkout, to read, and no 
   const args = containerArgs({ version: "1.0.0", file: "/w/job.json", to: "/t", net: "n" }), mounts = args.filter((_, i) => args[i - 1] === "-v");
   assert.deepEqual(mounts.map((m) => m.split(":").slice(1).join(":")), ["/vibegarden/src:ro", "/vibegarden/scripts:ro", "/vibegarden/test:ro", "/vibegarden/node_modules:ro", "/vibegarden/package.json:ro", "/job.json:ro", "/to"]);
   assert.ok(args.includes("--cap-drop=ALL") && args.includes("--network=n"));
+  // Where Next's server on localhost can be found
+  assert.ok(args.includes("--sysctl=net.ipv6.conf.all.disable_ipv6=1"));
 });
 
 test("the gate leads to the public web alone, by where a name leads", async (t) => {
