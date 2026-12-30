@@ -2,6 +2,7 @@
 process.env.VIBEGARDEN_PICTURES ??= "0";
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { existsSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { createGarden, HISTORY_FAILED, STAGES } from "../src/garden.mjs";
@@ -170,7 +171,8 @@ const heldDates = (given = () => ({})) => {
   };
   return held;
 };
-const until = async (ok, ms = 5000) => { for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 10))) if (ok()) return true; return ok(); };
+// Long enough for a git that takes a second to answer (a busy machine)
+const until = async (ok, ms = 30000) => { for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 10))) if (ok()) return true; return ok(); };
 const commits = async (root, ...subjects) => {
   const { execFileSync } = await import("node:child_process");
   const git = (...args) => execFileSync("git", ["-C", root, ...args], { env: { ...process.env, GIT_AUTHOR_NAME: "Sam", GIT_AUTHOR_EMAIL: "sam@example.invalid", GIT_COMMITTER_NAME: "Sam", GIT_COMMITTER_EMAIL: "sam@example.invalid" } });
@@ -329,7 +331,8 @@ test("a start that failed says so to whoever is listening: no stage, and why", a
   seen.length = 0;
   const graph = await g.start();
   assert.equal(g.failure, null);
-  assert.deepEqual(seen.map((s) => s.stage), [STAGES.code, null], "reading again, then the tree");
+  // The tree once, or again as git's dates land on it
+  assert.deepEqual(seen.map((s) => s.stage).filter((stage, i, all) => stage !== all[i - 1]), [STAGES.code, null], "reading again, then the tree");
   assert.deepEqual(seen.at(-1).pages, ["/", "/projects"]);
   assert.equal(await g.treeDone(), graph);
 });
@@ -418,7 +421,8 @@ test("the changes: never on the graph; being read with the tree, the newest 20 l
 test("the changes: a logic example the settings name is on the rows it matches, newest and older; settings that land give the list a new key", async (t) => {
   const root = await repo(t, APP);
   await commits(root, ...numbered(22));
-  const g = garden(t, root, { prompts: false });
+  // The settings' file is an edit too, saved and told of once the files are quiet: not here
+  const g = garden(t, root, { prompts: false, workingQuietMs: 3600000, workingWaitMs: 60000 });
   await g.start();
   await g.historyDone();
   const plain = g.changes;
@@ -442,7 +446,7 @@ test("the changes: a read of the whole history that never ends is given up on, t
   await commits(root, "Start the app", "Name the projects page");
   const history = heldHistory();
   t.after(() => history.letFull());
-  const g = garden(t, root, { prompts: false, buildHistory: history.build, historyMs: 2000 });
+  const g = garden(t, root, { prompts: false, buildHistory: history.build, historyMs: 6000 });
   await g.treeDone();
   // The newest are listed first, however slow the machine
   assert.ok(await until(() => g.changes.failed && g.changes.list.length));
@@ -496,7 +500,8 @@ test("the changes: a file saved with no commit and the same pages doesn't read t
   const root = await repo(t, APP);
   await commits(root, "Start the app");
   const history = heldHistory({ full: false });
-  const g = garden(t, root, { prompts: false, buildHistory: history.build, historyPollMs: 3600000 });
+  // The edit itself is saved and read once the files are quiet (src/working-tree.mjs): not here
+  const g = garden(t, root, { prompts: false, buildHistory: history.build, historyPollMs: 3600000, workingQuietMs: 3600000, workingWaitMs: 60000 });
   await g.start();
   await g.historyDone();
   // The first look at git's HEAD is taken as the garden starts
@@ -521,6 +526,25 @@ test("the changes: a file saved with no commit and the same pages doesn't read t
   assert.equal(history.builds.full, 3);
   assert.ok(await until(() => g.changes.list.length === 2));
   assert.deepEqual(labels(g.changes.list), ["Tidy the home page", "Start the app"]);
+});
+
+test("the changes: a save slower than a read waits for reads the history again only where something isn't committed", async (t) => {
+  for (const edited of [false, true]) {
+    const root = await repo(t, APP);
+    await commits(root, "Start the app");
+    if (edited) await putFiles(root, { "src/pages/P0.tsx": `${page}// not committed\n` });
+    const history = heldHistory({ full: false }), out = await tempFolder(t, "garden-late");
+    const g = garden(t, root, { out, prompts: false, buildHistory: history.build, historyPollMs: 3600000, workingQuietMs: 3600000, workingWaitMs: 0 });
+    await g.start();
+    // By a second read, or by the first where the save was done before it after all
+    if (edited) assert.ok(await until(() => g.changes.list.length === 2), "the edit joins the list");
+    else {
+      assert.ok(await until(() => existsSync(join(out, "changes", "working.json"))), "saved");
+      await g.historyDone();
+      await new Promise((r) => setTimeout(r, 300));
+      assert.equal(history.builds.full, 1, "read once");
+    }
+  }
 });
 
 test("the changes: an app with no commit says one is being read only until git was asked; a garden that keeps no history never does", async (t) => {

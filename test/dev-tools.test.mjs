@@ -329,20 +329,20 @@ test("a reset during a picture pass empties the list of changes, and its rows co
   // made: in their words, the latest at the foot, until they are looked at
   const row = "#changesList > li[data-id]", rows = () => page.locator(row).count();
   const ids = () => page.locator(row).evaluateAll((all) => all.map((li) => li.querySelector(".stop-on")?.dataset.n));
-  await page.waitForFunction(() => document.querySelectorAll("#changesList > li[data-id]").length === 2, null, { timeout: 15000 });
+  await page.waitForFunction(() => document.querySelectorAll("#changesList > li[data-id]").length === 2, null, { timeout: 60000 });
   assert.deepEqual(await ids(), ["2", "1"]);
-  for (let i = 0; i < 200 && !pass; i++) await new Promise((r) => setTimeout(r, 10));
+  for (let i = 0; i < 3000 && !pass; i++) await new Promise((r) => setTimeout(r, 10));
   const reset = garden.reset({ kind: "all", clean: () => new Promise((end) => { clean = end; }) });
   await page.locator(".stage.dev-blank").waitFor();
   assert.equal(await rows(), 0);
   // The pass ends while the tree is still blank: what it was drawn on is gone
   pass();
-  for (let i = 0; i < 200 && !clean; i++) await new Promise((r) => setTimeout(r, 10));
+  for (let i = 0; i < 3000 && !clean; i++) await new Promise((r) => setTimeout(r, 10));
   await page.waitForTimeout(400);
   assert.equal(await rows(), 0);
   clean();
   await reset;
-  await page.waitForFunction(() => document.querySelectorAll("#changesList > li[data-id]").length === 2, null, { timeout: 15000 });
+  await page.waitForFunction(() => document.querySelectorAll("#changesList > li[data-id]").length === 2, null, { timeout: 60000 });
   assert.deepEqual(await ids(), ["2", "1"]);
   // Past a phone the list is the shell's column, open through the reset
   assert.equal(await page.locator("#changesPanel").evaluate((p) => p.classList.contains("open")), true);

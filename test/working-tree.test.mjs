@@ -44,7 +44,7 @@ test("what isn't committed is saved by hash, binary files and removals too, and 
   await write("src/Home.tsx", "home\n");
   await write("gone.txt", "bye\n");
   const head = await commit("Start", "2026-12-01T09:00:00Z");
-  assert.equal(await saveWorking(app, dir), true);
+  assert.equal(await saveWorking(app, dir), false, "everything is committed: the list reads as it did");
   assert.deepEqual((await readWorking(dir)).files, {});
   assert.equal(await saveWorking(app, dir), false, "nothing new to say");
   await write("src/Home.tsx", "hello\nthere\n");

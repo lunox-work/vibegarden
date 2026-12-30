@@ -227,6 +227,9 @@ export function createGarden({
   // What builds the history of changes, and how long the whole of it may
   // take: others in tests
   buildHistory = buildChanges, historyMs = HISTORY_MS,
+  // How long files are left alone before what isn't committed is saved, and
+  // how long a read waits for that: others in tests
+  workingQuietMs = WORKING_QUIET_MS, workingWaitMs = WORKING_WAIT_MS,
   // What judges a copy of this browser's sign-in kept from before, as the
   // garden starts (judgeBorrowed in src/signin.mjs): another in tests. And
   // the sign-in log, which hears one let go (src/signin-report.mjs)
@@ -1257,10 +1260,10 @@ export function createGarden({
     })().finally(() => { savingNow = null; });
     return savingNow;
   }
-  // A read of the history waits for the save a moment at most (WORKING_WAIT_MS)
+  // A read of the history waits for the save a moment at most (workingWaitMs)
   async function savedForRead() {
     const saving = saveWorkingTree();
-    const done = await Promise.race([saving.then(() => true, () => true), new Promise((r) => { setTimeout(r, WORKING_WAIT_MS).unref?.(); }).then(() => false)]);
+    const done = await Promise.race([saving.then(() => true, () => true), new Promise((r) => { setTimeout(r, workingWaitMs).unref?.(); }).then(() => false)]);
     if (!done) saving.then((changed) => { if (changed && !closed) { log("history: an edit not committed yet, saved late"); readHistory(); readHead(); } }, () => {});
   }
   // After the app's files changed: once they are left alone for a moment,
@@ -1272,9 +1275,9 @@ export function createGarden({
     workingTimer = setTimeout(async () => {
       workingTimer = null;
       if (closed) return;
-      if (Date.now() - heardAt < WORKING_QUIET_MS) { workingSoon(); return; }
+      if (Date.now() - heardAt < workingQuietMs) { workingSoon(); return; }
       if (await saveWorkingTree()) { log("history: an edit not committed yet"); readHistory(); readHead(); }
-    }, WORKING_QUIET_MS);
+    }, workingQuietMs);
     workingTimer.unref?.();
   }
   function watchHistory() {
@@ -1283,7 +1286,7 @@ export function createGarden({
     historyTimer = setInterval(async () => {
       const print = await historyPrint().catch(() => historySeen);
       // An edit the hosts didn't hear (one in a hidden folder), saved once the files are quiet
-      const moved = !workingTimer && Date.now() - heardAt >= WORKING_QUIET_MS && await saveWorkingTree();
+      const moved = !workingTimer && Date.now() - heardAt >= workingQuietMs && await saveWorkingTree();
       if (print === historySeen && !moved) return;
       log(print === historySeen ? "history: an edit not committed yet" : "history: a commit or a prompt");
       historySeen = print;

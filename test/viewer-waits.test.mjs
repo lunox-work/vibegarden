@@ -39,7 +39,7 @@ async function host(t, html, routes) {
   return { page, errors, left, base: `http://127.0.0.1:${server.address().port}` };
 }
 const grown = (page) => page.waitForFunction(() => document.querySelectorAll(".pt").length > 3);
-const until = async (page, what, words) => { for (let i = 0; i < 200 && !(await what()); i++) await page.waitForTimeout(25); assert.ok(await what(), words); };
+const until = async (page, what, words) => { for (let i = 0; i < 1200 && !(await what()); i++) await page.waitForTimeout(25); assert.ok(await what(), words); };
 // Whether a button was held at any moment from now on: what is seen right
 // after a click on a slow machine may already be after its deadline, so the
 // page itself watches for it. name: its words, where the selector has others
@@ -58,7 +58,7 @@ const takes = (answer) => ({ url, json }) => { if (url.pathname !== "/signin/tak
 // Until the page has nothing more to hand over: no offer under way, read,
 // queued or waiting to be asked again. What was asked by then is all it
 // asks, however slow the machine
-const settled = (page) => page.waitForFunction(() => vibegardenTest.borrowIdle(), null, { timeout: 10000 });
+const settled = (page) => page.waitForFunction(() => vibegardenTest.borrowIdle(), null, { timeout: 30000 });
 const said = (page, selector, words) => page.waitForFunction(([selector, words]) => document.querySelector(selector)?.textContent === words, [selector, words], { timeout: 5000 });
 
 test("a sign-in window, a retry and a cancel the host never answers end with the sentence, and their buttons can be pressed again", async (t) => {

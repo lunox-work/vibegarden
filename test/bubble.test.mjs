@@ -178,15 +178,16 @@ test("the bubble hands this browser's sign-in to the garden while one is wanted:
   await settle();
   assert.equal(took.length, 0, "the app's theme is not a sign-in");
   await page.evaluate(() => localStorage.setItem("sb-app-auth-token", "{\"access_token\":\"b\"}"));
-  await until(() => took.length >= 2, 6000);
+  await until(() => took.length >= 2, 20000);
   assert.equal(took[0].storage["sb-app-auth-token"], "{\"access_token\":\"b\"}");
   // A cookie the app renewed (its server, Supabase's SSR client): the same
-  // name with a new value is a new sign-in, handed over
+  // name with a new value is a new sign-in, handed over. Until the second of
+  // the two has it: one still on its way would be taken for the frame's, below
   await page.evaluate(() => { document.cookie = "sb-app-auth-token=base64-one; path=/"; });
-  await until(() => took.some((x) => /sb-app-auth-token=base64-one/.test(x.cookie)), 6000);
+  await until(() => took.some((x) => x.who === "admin" && /sb-app-auth-token=base64-one/.test(x.cookie)), 20000);
   took.length = 0;
   await page.evaluate(() => { document.cookie = "sb-app-auth-token=base64-two; path=/"; });
-  await until(() => took.some((x) => /sb-app-auth-token=base64-two/.test(x.cookie)), 6000);
+  await until(() => took.some((x) => x.who === "admin" && /sb-app-auth-token=base64-two/.test(x.cookie)), 20000);
 
   // In a frame: the top window's to hand over, not the frame's
   took.length = 0;

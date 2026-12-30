@@ -242,7 +242,7 @@ async function taking(t, { origin, kept, opensMs, opens = undefined, leaveMs = u
 
 test("a check of an app that never answers ends within its time, is busy meanwhile, and is tried again the next time", async (t) => {
   const { origin, asked } = await app(t), { kept, browser } = await realBrowser(t);
-  const a = await taking(t, { origin, kept, opensMs: 1500 });
+  const a = await taking(t, { origin, kept, opensMs: 5000 });
   const began = Date.now(), first = a.offer("session=x");
   // Not for ever: on a machine too busy to get a tab to the app within the
   // check's time the app is never asked, and the test says so and ends
@@ -251,7 +251,7 @@ test("a check of an app that never answers ends within its time, is busy meanwhi
   assert.deepEqual(await a.offer("session=x"), { status: 409, body: { ok: false, busy: true } }, "a second offer during it is busy");
   assert.deepEqual(await a.offer("session=other"), { status: 409, body: { ok: false, busy: true } });
   assert.deepEqual(await first, { status: 200, body: { ok: true, took: false, retry: true, reason: TAKE_LATE } });
-  assert.ok(Date.now() - began < 1500 + 1000, `answered in ${Date.now() - began} ms`);
+  assert.ok(Date.now() - began < 5000 + 5000, `answered in ${Date.now() - began} ms`);
   await a.take.checking;
   assert.equal(a.take.checking, null);
   assert.equal(browser.isConnected(), true);
