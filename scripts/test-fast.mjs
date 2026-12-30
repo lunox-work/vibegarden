@@ -10,7 +10,7 @@ const SLOW = `
   change-deadline change-elements change-index change-pages change-replay
   change-versions changes-view contracts corpus-forms demo-apart dev-signin
   dev-tools e2e festive hosts kept-browser live-frame logic-view new-year
-  page-history-view pictures point render showcase signin signin-idb
+  page-history-view pictures point render shots showcase signin signin-idb
   signin-session-storage sketch-view sql-view stand-in-server time-machine
   traffic turn viewer-waits visual-history
 `.trim().split(/\s+/);

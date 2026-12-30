@@ -12,14 +12,17 @@ import { NOTES_FOLDER } from "./change-notes.mjs";
 import { ASKED_FOLDER } from "./change-understood.mjs";
 import { byText } from "./util.mjs";
 
+// The command the note asks for, and the one init lets Claude Code run
+export const SHOTS_COMMAND = "npx vibegarden shots";
 const START = "<!-- vibegarden:changes:start -->", END = "<!-- vibegarden:changes:end -->";
 const TOP_START = "<!-- vibegarden:apps:start -->", TOP_END = "<!-- vibegarden:apps:end -->";
 const OLD_START = "<!-- vibegarden:start -->", OLD_END = "<!-- vibegarden:end -->";
 
 // at: the app's folder from the repository's top, "" for the repository's own.
 // Laid out as Prettier leaves it, so that an app that formats its Markdown and
-// a later init don't undo each other
-export function instruction(at = "") {
+// a later init don't undo each other. shots: with the step that shows a before
+// and after in its chat (src/shots.mjs), not for a builder's preview
+export function instruction(at = "", { shots = true } = {}) {
   const top = at ? `${at}/` : "", folder = `${top}${NOTES_FOLDER}/`, asked = `${top}${ASKED_FOLDER}/`, ignore = `${top}.vibegarden/.gitignore`;
   return `${START}
 
@@ -86,7 +89,9 @@ Mend what is a mistake. What stays and people could notice gets its own line bel
 - \`replay\`: optional, beside \`lines\`, and only where it takes a click to see the change (a dialog, an error, a second step). The steps to it, like \`"replay": [{ "goto": "/checkout" }, { "click": { "role": "button", "name": "Details" } }]\`. Also \`fill\` and \`select\`, each with a \`value\`, and \`press\`, a key. Name a thing by its \`role\` and \`name\`, or by \`label\`, \`text\` or \`placeholder\`. Vibegarden plays them in throwaway copies of the app. End before a step that saves, pays, sends or deletes.
 
 Don't edit older files in either folder. Never put a key, a password or personal data in one.
-
+${shots ? `
+**3. Before you say you are done: the before and after.** If a page looks different now, run \`${SHOTS_COMMAND}\` ${at ? `in \`${at}\`` : "in this folder"} and do what it says. If it fails or has nothing to show, go on without it.
+` : ""}
 ${END}`;
 }
 
@@ -115,7 +120,7 @@ function withBlock(text, wanted, start, end) {
   const next = from >= 0 && to > from ? text.slice(0, from) + wanted + text.slice(to + end.length) : `${text.trimEnd()}\n\n${wanted}\n`;
   return next === text ? null : next;
 }
-export const withInstruction = (text, at = "") => withBlock(text, instruction(at), START, END);
+export const withInstruction = (text, at = "", more = {}) => withBlock(text, instruction(at, more), START, END);
 // The same for the repository's top: this app's line put in, or taken out with
 // the block where it was the last. Null where nothing changes
 export const withTop = (text, at) => withBlock(text, topOf([...new Set([...appsIn(text), at])].sort(byText)), TOP_START, TOP_END);
@@ -139,8 +144,8 @@ const WROTE = "it writes down what each change did, and Changes shows it";
 // that is theirs. repo: the repository's top, which gets a line that leads to
 // the app's where that is in a folder of it. on: false takes ours out.
 // preview: an app builder's, with no Claude Code to write a CLAUDE.md for
-export async function instructionWrites({ dir, at = "", repo = dir, shown, on = true, preview = false }) {
-  const given = { shown, on, preview }, own = { put: (text) => withInstruction(text, at), take: withoutInstruction, why: WROTE };
+export async function instructionWrites({ dir, at = "", repo = dir, shown, on = true, preview = false, shots = !preview }) {
+  const given = { shown, on, preview }, own = { put: (text) => withInstruction(text, at, { shots }), take: withoutInstruction, why: WROTE };
   if (!at || repo === dir) return writesIn(dir, own, given);
   const top = { put: (text) => withTop(text, at), take: (text) => withoutTop(text, at), has: (text) => appsIn(text).length > 0, why: `it leads to the one in ${shown(join(dir, "AGENTS.md"))}, for a change made outside the app’s folder` };
   return [...await writesIn(dir, own, given), ...await writesIn(repo, top, given)];

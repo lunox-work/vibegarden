@@ -10,6 +10,7 @@
 //                        and the cookies it sends the app's origin, heard (F3)
 //   /vibegarden/seen    a page the person opened, from the bubble (seen.mjs)
 //   /vibegarden/changes the list of changes: the five the garden shows
+//   /vibegarden/shots   the before and after of the agent's last change, as files (shots.mjs)
 //
 // Dev only, and only to this machine: a request is answered when it comes
 // from a loopback address with a Host of localhost, 127.0.0.1 or [::1], so
@@ -36,6 +37,7 @@ import { trafficPath, watchTraffic } from "../traffic/cache.mjs";
 import { createAgentActions } from "../agents/actions.mjs";
 import { agentResponse } from "./agent-http.mjs";
 import { createSend, SEND_HEADER, SEND_MAX } from "./send.mjs";
+import { createShots, SHOTS_MAX } from "./shots.mjs";
 import { status } from "../status.mjs";
 import { devMode, devToolsOn, watchViewer } from "./dev.mjs";
 import { createDevTools, DEV_HEADER } from "./dev-tools.mjs";
@@ -394,6 +396,9 @@ export function createHost({
   // What the person sends to the Claude Code session they have open
   // (send.mjs): never in a builder's preview, whose visitors aren't them
   const sending = preview || !out ? null : createSend({ repo, out, garden, streams, push: () => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice: said(), send: sending.state })}\n\n`); } });
+  // What the coding agent shows of its change in its chat (shots.mjs): never
+  // in a builder's preview
+  const shooting = preview || !out || !visual?.pictured || !garden.historyNow ? null : createShots({ out, garden, visual });
   // The page's tokens ride on every snapshot too: a dev server restarted
   // under an open page has new ones, and the page picks them up from the
   // stream it reconnects to (which a page on another site can't read), so
@@ -460,6 +465,7 @@ export function createHost({
     if (take && rest === "/signin/heard") return method === "GET" ? { type: "heard" } : { type: "not-allowed" };
     if (seen && rest === "/seen") return method === "POST" ? { type: "seen" } : { type: "not-allowed" };
     if (sending && rest === "/send") return method === "POST" ? { type: "send" } : { type: "not-allowed" };
+    if (shooting && rest === "/shots") return method === "POST" ? { type: "shots" } : { type: "not-allowed" };
     if (method !== "GET" && method !== "HEAD") return { type: "not-allowed" };
     if (rest === "" || rest === "/" || rest === "/index.html") return { type: "page" };
     if (rest === "/events" || rest === "/events/") return { type: "events" };
@@ -641,6 +647,15 @@ export function createHost({
       })().then(({ status, body }) => send(status, "application/json; charset=utf-8", JSON.stringify(body)), () => send(500, "application/json; charset=utf-8", JSON.stringify({ ok: false })));
       return true;
     }
+    if (decision.type === "shots") {
+      (async () => {
+        let size = 0;
+        const chunks = [];
+        for await (const chunk of req) { size += chunk.length; if (size > SHOTS_MAX) return { status: 413, body: { ok: false } }; chunks.push(chunk); }
+        return shooting.respond({ method: req.method, header: (name) => req.headers[name], text: Buffer.concat(chunks).toString("utf8") });
+      })().then(({ status, body }) => send(status, "application/json; charset=utf-8", JSON.stringify(body)), () => send(500, "application/json; charset=utf-8", JSON.stringify({ ok: false })));
+      return true;
+    }
     if (decision.type === "heard") { res.writeHead(req.headers[TAKE_HEADER] === take.token ? 204 : 403, { "cache-control": "no-store" }); res.end(); return true; }
     if (decision.type === "page") { page().then((html) => send(200, "text/html; charset=utf-8", html), () => send(TEXT.failed[0], "text/plain; charset=utf-8", pageFailed())); return true; }
     if (decision.type === "status") { statusBody().then((body) => send(200, "application/json; charset=utf-8", body), () => send(TEXT.failed[0], "text/plain; charset=utf-8", TEXT.failed[1])); return true; }
@@ -740,6 +755,11 @@ export function createHost({
     if (decision.type === "send") {
       const text = await request.text().catch(() => "");
       const { status, body } = text.length > SEND_MAX ? { status: 413, body: { ok: false } } : await sending.respond({ method: request.method, header: (name) => request.headers.get(name), origin: `${url.protocol}//${request.headers.get("host") ?? url.host}`, text }).catch(() => ({ status: 500, body: { ok: false } }));
+      return new Response(JSON.stringify(body), { status, headers: headers("application/json; charset=utf-8") });
+    }
+    if (decision.type === "shots") {
+      const text = await request.text().catch(() => "");
+      const { status, body } = text.length > SHOTS_MAX ? { status: 413, body: { ok: false } } : await shooting.respond({ method: request.method, header: (name) => request.headers.get(name), text }).catch(() => ({ status: 500, body: { ok: false } }));
       return new Response(JSON.stringify(body), { status, headers: headers("application/json; charset=utf-8") });
     }
     if (decision.type === "heard") return new Response(null, { status: request.headers.get(TAKE_HEADER) === take.token ? 204 : 403, headers: { "cache-control": "no-store" } });

@@ -53,15 +53,24 @@ async function filesChanged(repo, app, was, now, made) {
   return out;
 }
 
+// When the turn began. A Stop after one that ended, with no prompt noted
+// between (a prompt sent from the garden comes by a notification), is a turn
+// that began at that Stop; after one a background agent kept going, the same turn
+const beganAt = (was) => (was.ended && !was.working ? was.at : was.began ?? was.at);
+
 // ---- What the turn changed, kept ----
 // Every file the turn changed, whatever it is, its content before and after
 // by hash, in the archive (<out>/changes/turns/<session>.json): what the
 // history gives a prompt that edited through the shell (src/changes.mjs).
 // A file clean before or after is read from the commit HEAD was on then.
 // Paths are from the repository's top. A second Stop of the same turn adds
-// to it: its start stays the first's
+// to it: its start stays the first's. One kept while the turn still runs
+// (open, by turnSoFar) is written anew each time, and by the turn's end:
+// a file put back meanwhile is no change. stood: every uncommitted file as
+// the turn began, by hash, whoever left it so (another session, a hand edit):
+// with head, the whole of what it started from. Left out where one is too large
 export const HOOK_TURNS_VERSION = 1;
-export async function keepTurn({ repo, keep, session, was, now, made }) {
+export async function keepTurn({ repo, keep, session, was, now, made, open = false }) {
   if (!was.hashes || !now.hashes || !session) return false;
   const paths = [...new Set([...Object.keys(was.hashes), ...Object.keys(now.hashes), ...made.paths])].sort();
   // What the commits hold of the files that were clean, read in one go
@@ -77,21 +86,34 @@ export async function keepTurn({ repo, keep, session, was, now, made }) {
     if (start === "" || end === "" || start === undefined || end === undefined || start === end) continue;
     files[path] = { start, end };
   }
-  if (!Object.keys(files).length) return false;
   const folder = join(keep, "turns"), file = join(folder, `${String(session).replace(/[^\w-]/g, "").slice(0, 80) || "session"}.json`);
   const old = await readFile(file, "utf8").then(JSON.parse, () => null);
-  const list = old?.version === HOOK_TURNS_VERSION && Array.isArray(old.turns) ? old.turns : [];
-  const began = was.began ?? was.at, same = list.find((t) => t.at === began);
+  const all = old?.version === HOOK_TURNS_VERSION && Array.isArray(old.turns) ? old.turns : [];
+  const began = was.began ?? was.at, list = all.filter((t) => !(t.open && t.at === began)), any = Object.keys(files).length > 0;
+  if (!any && list.length === all.length) return false;
+  const same = list.find((t) => t.at === began);
   if (same) for (const [path, f] of Object.entries(files)) same.files[path] = { start: Object.hasOwn(same.files, path) ? same.files[path].start : f.start, end: f.end };
-  else list.push({ at: began, head: was.head, files });
+  else if (any) {
+    const stood = Object.fromEntries(Object.entries(was.hashes).filter(([path]) => !/(?:^|\/)\.(?:vibegarden|claude)\//.test(path)));
+    list.push({ at: began, head: was.head, files, ...(Object.values(stood).includes("") ? {} : { stood }), ...(open ? { open } : {}) });
+  }
   if (same) { same.end = Date.now(); for (const [path, f] of Object.entries(same.files)) if (f.start === f.end) delete same.files[path]; }
-  else list.at(-1).end = Date.now();
+  else if (any) list.at(-1).end = Date.now();
   list.sort((a, b) => a.at - b.at);
   await mkdir(folder, { recursive: true });
   const part = `${file}.${randomUUID().slice(0, 8)}.part`;
   await writeFile(part, `${JSON.stringify({ version: HOOK_TURNS_VERSION, session, turns: list }, null, 1)}\n`);
   await rename(part, file);
-  return true;
+  return any;
+}
+// The turn as far as it has come, kept the same way, so that the history has
+// what the shell changed before the turn ends (src/shots.mjs). Nothing where
+// the hook noted no start
+export async function turnSoFar({ dir, app = null, session }) {
+  const repo = session ? await repoOf(dir) : null, kept = repo && await readTurn(turnsIn(repo, app), session);
+  if (!kept) return false;
+  const keep = archiveIn(repo, app), was = revive(kept), began = beganAt(was), now = await standing(repo, app, keep);
+  return keepTurn({ repo, keep, session, was: { ...was, began }, now, made: await committed(repo, was.head, now.head, was.at), open: began === was.at });
 }
 // Files as commits hold them, kept, by "<commit>:<path>": the hash, null
 // where the commit hasn't the file (or there is no commit), "" where it is
@@ -142,11 +164,7 @@ export async function turnEnd({ input, dir, app = null, find }) {
   const keep = archiveIn(repo, app), was = revive(kept), now = await standing(repo, app, keep);
   // Told once: a second Stop of the turn starts from here
   const working = (input.background_tasks ?? []).some((t) => t?.status === "running" && /agent/i.test(t.type ?? ""));
-  // began: when the turn began. A Stop after one that ended, with no prompt
-  // noted between (a prompt sent from the garden comes by a notification),
-  // is a turn that began at that Stop; after one a background agent kept
-  // going, the same turn
-  const turnBegan = was.ended && !was.working ? was.at : was.began ?? was.at;
+  const turnBegan = beganAt(was);
   await writeTurn(turns, input.session_id, { version: 1, at: Date.now(), began: turnBegan, ...now, ended: true, working });
   const made = await committed(repo, was.head, now.head, was.at);
   // Whatever it changed, kept for the history, before anything decides the line

@@ -51,6 +51,17 @@ The code alone doesn't always say what a change means. So `vibegarden init` leav
 - **It may leave steps for what only a click shows,** such as a dialog. The garden plays them in its copies of the two versions, never in your running app or with your sign-in, and shows the page after each step where the two differ. Requests that may save are stopped. An app that saves on a plain page load (a GET) could still do so, as it could when its pages are opened.
 - **Your git has to keep the files.** Where it ignores `.vibegarden/`, `init` says so, and Changes can’t show them.
 
+### In your agent’s chat
+
+The same note asks your agent, once it has changed how a page looks, to run `npx vibegarden shots` and show you the before and after in its chat: three pages at most, sent as files where your agent can send them, else as links.
+
+- **Your dev server has to be running**, with the garden in it or beside it. The command waits 20 seconds at most; a comparison that takes longer is in the garden when it is done.
+- **Pages opened with your own sign-in are never among them.** Their pictures stay in the garden. A page opened as a visitor or with a demo login may be sent, and your agent may send it through its own service, so it can leave your computer.
+- **Nothing makes the agent do it.** Without it you still have the garden, and in Claude Code the link.
+- The files are in `~/.vibegarden/<repo>/shots-in-chat/`, for a week.
+
+`"shots": false` in your [settings](settings.md#the-settings-file) turns it off. Run `vibegarden init` again after that, and it takes the step and its rule out.
+
 ### What you asked for
 
 The same note asks your agent to write down, before it starts, what it understood you to ask for. Open the change, and each of those lines stands under **As your agent understood it**, below your own words, with what the garden found for it:

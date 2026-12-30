@@ -16,7 +16,7 @@ What `npx vibegarden` does, prints and saves.
 | `--app <dir>` | In a monorepo, the app to read. By default, the first workspace with a router (Next.js, React Router, Remix, TanStack, SvelteKit, Nuxt, Astro, Vue Router) |
 | `--config <roles.json>` | Journeys beyond the ones found in the code |
 
-Each command takes `--help`. `signin` takes `--window`, `--url` and `--session-path` ([signed-in pages](sign-in.md)); `init` takes `--preview`, `--no-open` and `--no-hook` ([the garden in your dev server](init.md)); `traffic` takes `--app`, `--out` and `--preview` ([measured traffic](traffic.md)).
+Each command takes `--help`. `signin` takes `--window`, `--url` and `--session-path` ([signed-in pages](sign-in.md)); `init` takes `--preview`, `--no-open` and `--no-hook` ([the garden in your dev server](init.md)); `traffic` takes `--app`, `--out` and `--preview` ([measured traffic](traffic.md)). `shots` takes none: your coding agent runs it, for [the before and after in its chat](changes.md#in-your-agents-chat).
 
 ## The live garden
 
@@ -50,6 +50,7 @@ In `~/.vibegarden/<repo>/`:
 | `index.html` | The tree, as one page that works offline |
 | `flow.json` | The graph behind the tree |
 | `shots/`, `pictures.json` | The pictures a live garden took of each page |
+| `shots-in-chat/` | The before and after [your agent showed you](changes.md#in-your-agents-chat), for a week |
 | `signin/log.jsonl` | Each try a live garden made at getting in as your app's users, and why it didn't work: names and paths only, never a cookie's or token's value. Send it when a sign-in doesn't work |
 
 ## Limits
