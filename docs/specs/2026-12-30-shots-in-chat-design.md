@@ -1,6 +1,6 @@
 # Before and after, in the agent's chat
 
-Status: proposed 30 December 2026. Not built.
+Status: built 30 December 2026 ([run](../runs/2026-12-30-shots-in-chat.md)). Sending the files from VS Code or the desktop app hasn't been tried in a session of its own.
 
 ## Why
 
@@ -36,28 +36,30 @@ Before and after come together, after the edits. Which pages a change touches is
 
 **The note asks.** The marked note `init` writes for the coding agent (`src/agent-instruction.mjs`) gets a third step, after the file that says what changed:
 
-> **3. Before you say you are done:** if a page looks different now, run `npx vibegarden shots` in this folder and do what it says. If it fails or says there is nothing to show, go on without it.
+> **3. Before you say you are done: the before and after.** If a page looks different now, run `npx vibegarden shots` in this folder and do what it says. If it fails or has nothing to show, go on without it.
 
 In a builder's preview (`--preview`) the step is left out: there is no garden there that a command can ask. The hooks stay as they are: they say nothing to the agent and hold up no turn.
 
 **The command**, `vibegarden shots` (`src/shots.mjs`):
 
-1. finds the app's running garden as the hook does (`src/garden-address.mjs`);
+1. finds the app's running garden as the hook does (`src/garden-address.mjs`), and files the turn as far as it has come, from the start the hook noted (`turnSoFar` in `src/turn-end.mjs`): the history has what the shell changed only from there, and all of a `claude -p` session's before. The turn's end files it anew;
 2. asks it for the pictures of this session's change, naming the session by `CLAUDE_CODE_SESSION_ID` where there is one;
 3. prints what to do, in plain text, and always exits 0.
 
 ```
 Before and after of 2 pages:
-  Pricing  /Users/…/shots-in-chat/4f1c2d3e/pricing-before.png
-           /Users/…/shots-in-chat/4f1c2d3e/pricing-after.png
-  Home     /Users/…/shots-in-chat/4f1c2d3e/home-before.png
-           /Users/…/shots-in-chat/4f1c2d3e/home-after.png
-Show them to the person: send these files if you have a tool that does, else link to each in your last reply. Don't open them yourself.
+  Pricing
+    before: /Users/…/shots-in-chat/prompt-4f1c2d3e/pricing-before.png
+    after:  /Users/…/shots-in-chat/prompt-4f1c2d3e/pricing-after.png
+  Home (opened with a demo login)
+    before: /Users/…/shots-in-chat/prompt-4f1c2d3e/home-before.png
+    after:  /Users/…/shots-in-chat/prompt-4f1c2d3e/home-after.png
+Show them to the person: send these files if you have a tool that does, else end your last reply with a link to each, as in [Home, before](/path/to/home-before.png). No need to open them.
 ```
 
 **The garden's side**, `POST /vibegarden/shots` (`src/host/shots.mjs`):
 
-- **Which change.** The one of the session's last prompt, where the list has it with files. Else the row "Not committed yet", which is where a shell edit stands until the turn ends ([spec](2026-12-24-uncommitted-changes-design.md)). That row may hold the person's own edits too, so the command then says "of everything not committed yet".
+- **Which change.** The one of the session's last prompt, where the list has it with files. Else the row "Not committed yet", which is where a shell edit stands until the turn ends ([spec](2026-12-24-uncommitted-changes-design.md)). That row may hold the person's own edits too, so the command then says "of everything not committed yet". Else the newest commit made since the prompt, for an agent that commits as it goes. Never an older change.
 - **Which pages.** Those whose before and after differ to look at, the likeliest first, as Changes orders them. Three at most, then "and 4 more in the garden". A new page has only an after, and a removed one only a before.
 - **The pictures** are the kept comparison's own frozen pages, drawn by `shotOf` (`src/change-capture.mjs`). Nothing is opened again, and no second way of taking a picture is added.
 - **Where they go:** `<out>/shots-in-chat/<change>/`, in Vibegarden's output folder and never in the app, readable by the person alone. Folders older than a week are removed, as old turns are.
@@ -69,9 +71,12 @@ Show them to the person: send these files if you have a tool that does, else lin
 | Case | The command prints |
 |---|---|
 | No garden is running | No garden is running, so there is no before and after. |
+| It was found and gave no answer | The garden didn't answer, so there is no before and after here. |
 | Not ready in 20 seconds | The before and after isn't ready yet. It will be in the garden. |
 | Every page looks the same | No page looks different. |
-| Only pages opened with the person's sign-in | These pages were opened with the person's sign-in, so their pictures stay in the garden. |
+| Only pages opened with the person's sign-in | 2 pages were opened with the person's sign-in, so their pictures stay in the garden. |
+| `"shots": false` | The app's settings turn this off, so there is no before and after to show. |
+| A garden of an older version, or one with its files elsewhere (`--out`) | The garden that is running can't give a before and after here. |
 | A version couldn't be opened | The garden's own reason. |
 
 No case fails the agent's work, and none is retried.
@@ -80,7 +85,7 @@ No case fails the agent's work, and none is retried.
 
 A picture sent with `SendUserFile` can leave this computer: in the trial it was given an id of Claude's file service. So:
 
-- A page opened with a person's own sign-in never becomes a file here. How a side was opened is only part of the hashed key it is kept under today (`openedAs` in `src/visual-history.mjs`), so nothing can read it back: the kept side is to say it in words too (visitor, demo login or sign-in). A pair with a side opened by sign-in is left out, and so is one that doesn't say, which is every one kept before this is built.
+- A page opened with a person's own sign-in never becomes a file here. Each side is kept under a key that holds how it was opened (`openedAs` in `src/visual-history.mjs`), so the way whose key finds the pair is the way it was opened (`own` in `look`). A pair found under a sign-in is counted and left out.
 - A page opened as a visitor or with a demo login may be sent. A visitor's page shows what the app's dev server shows anyone.
 - The files hold nothing else: no address, prompt or code. Their names are the page's name.
 - `"shots": false` in the settings leaves the step out of the note and turns the command off, for an app whose public pages are secret too.
@@ -89,19 +94,27 @@ The README says the prompts Vibegarden lists never leave the computer. That stay
 
 ## Who may ask
 
-The request writes files and starts work, so not every page on this machine may make it. The garden writes a token to `<out>/shots-in-chat/token`, readable by the person alone, new at each start. The command reads it there and sends it in `x-vibegarden-shots`. A request that has an `Origin`, which a browser's has, is refused. Never in a builder's preview.
+The request writes files and starts work, so not every page on this machine may make it. The command writes a secret of its own to `<out>/shots-in-chat/asks/`, readable by the person alone, and sends it in `x-vibegarden-shots`; the garden looks for it there and deletes it (`src/shots-files.mjs`). So only a program that can write to that folder is answered, once for each secret, within a minute. A request that has an `Origin`, which a browser's has, is refused. Never in a builder's preview.
 
 ## Permission to run it
 
-Claude Code asks before it runs a command it wasn't allowed. **To be agreed at review:** `init` adds the one rule `Bash(npx vibegarden shots)` to `permissions.allow` in the `.claude/settings.json` it already writes its hooks to, and lists the file as changed.
+Claude Code asks before it runs a command it wasn't allowed. Agreed at review: `init` adds the one rule `Bash(npx vibegarden shots)` to `permissions.allow` in the `.claude/settings.json` it already writes its hooks to, and lists the file as changed.
 
 - The rule names the whole command, with nothing after it, so it allows nothing else.
 - `init --no-hook` leaves it out and takes it out.
+- Where the person's own rules ask about the command or deny it, it is not added.
 - Without it, everything else here is the same, and the person is asked once in each project.
 
 ## Evidence
 
 The pictures are what a browser saw in both versions, so they may be shown as observed. A page opened with a demo login or sample rows says so beside its name in the command's text, as the garden does over the page.
+
+## Found on the way
+
+Real sessions showed two gaps in the history that this needs, both mended for the garden too:
+
+- **A turn's shell edits were known only once it ended.** The command runs before that, so an after could lack half of the change, and a `claude -p` session, of which Claude Code keeps no copies, had no before at all. The command now files the turn as far as it has come.
+- **A new session on uncommitted work had no before.** "It started from code no commit holds": the history knew only what its own session had touched. The hook had seen every uncommitted file as the prompt was sent, and dropped the ones the turn didn't change. They are kept now, and the start is rebuilt from them where nothing else holds it. A turn from before this keeps its old answer.
 
 ## Left out
 
@@ -119,7 +132,7 @@ The pictures are what a browser saw in both versions, so they may be shown as ob
 ## Checks
 
 - **The command** (`test/shots.test.mjs`), against a made-up garden: each line of the table above, exit 0 for all, a session with no id, a garden of another app, and an answer that never comes.
-- **The garden's side:** a prompt's change, the uncommitted row, three pages of five, a new page, a removed page, and a pair opened with a sign-in, whose files must not exist. No token, a wrong one and a request with an `Origin` are refused.
+- **The garden's side:** a prompt's change, the uncommitted row, three pages of five, a new page, a removed page, and a pair opened with a sign-in, whose files must not exist. No secret, a wrong one, one used before and a request with an `Origin` are refused.
 - **`init`:** the step in the note, none with `--preview` or `"shots": false`, the rule added and taken out, and the person's own rules left as they were.
 - **Real sessions**, on the made-up app: VS Code and a terminal, then the desktop app. Whether the agent ran the command, what showed, and what it added to the turn's time, over at least ten prompts, go in a note in `docs/runs/`.
 

@@ -386,7 +386,8 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   const keyOf = (job, version, how) => keysOf(job, version, how).key;
 
   // Where a comparison stands with the sign-in now saved: its two sides, or
-  // the captures it still needs. tries: how often one that may pass is taken
+  // the captures it still needs. tries: how often one that may pass is taken.
+  // own: whether the sides are those opened with the person's own sign-in
   function look(job, held, tries) {
     const need = [];
     const pair = (how) => job.versions.map((version) => {
@@ -401,15 +402,15 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
     });
     // rows: the best so far was opened with sample rows, which may be all that
     // was wrong with it: what is said is what the next way found
-    let sides = null, rows = false;
+    let sides = null, rows = false, as = null;
     for (const how of attempts(job, held)) {
       // Both sides in it, so what differs is the change, not who looks.
       // Asked for as soon as one stopped, while its version still runs
       const now = pair(how);
-      if (!sides || (!need.length && (how.held || (rows && !wayNamed(how.way)?.rows) ? opened(now) >= opened(sides) : opened(now) > opened(sides)))) { sides = now; rows = !!wayNamed(how.way)?.rows; }
+      if (!sides || (!need.length && (how.held || (rows && !wayNamed(how.way)?.rows) ? opened(now) >= opened(sides) : opened(now) > opened(sides)))) { sides = now; as = how; rows = !!wayNamed(how.way)?.rows; }
       if (!now.some((s) => s?.signin)) break;
     }
-    return { sides, need };
+    return { sides, need, own: !!as?.held };
   }
 
   // ---- Taking captures ----
@@ -741,6 +742,53 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
       const pictures = await Promise.all(hashes.map((hash) => shots(hash, () => (coming ??= launch()))));
       return pictures.includes(null) ? null : { pictures: pictures.map((png) => `data:image/png;base64,${png.toString("base64")}`), moves: movesBetween(...parts) };
     } finally { stop.removeEventListener("abort", shut); shut(); }
+  }
+
+  // ---- For the coding agent's chat (src/host/shots.mjs) ----
+  // The pages of a change that are kept and look different, the likeliest
+  // first, each once, in the first journey that shows it so: { path, role,
+  // kind, as, samples, sides: [the page before, after; null where there was
+  // none] }. Opens nothing. own: how many show a difference only as the
+  // person signed in, which stays in the garden. need: those not compared
+  // yet, [{ path, role }]. why: what kept a version of a page from opening.
+  // done: every journey has looked at the change as it is now
+  async function pictured(entry, graph) {
+    await prepare();
+    const found = { pages: [], own: 0, need: [], why: null, done: finished.has(entry.id) && isNow(entry) };
+    const versions = await versionsOf(entry.recipe), shut = versions.find((v) => v.reason);
+    if (shut) return { ...found, why: shut.reason, done: true };
+    const between = await pagesOf.between(versions, signal), all = everyView(graph), weight = (path) => entry.byPage?.[path]?.files?.length ?? 0;
+    const paths = [...new Set([...Object.keys(entry.byPage ?? {}), ...pagesBeside(entry, graph, between)])].filter((path) => path.startsWith("/")).sort((a, b) => weight(b) - weight(a) || (a < b ? -1 : 1));
+    const helds = new Map();
+    for (const path of paths) {
+      const there = all.filter((n) => n.path === path).map((n) => n.role), need = [];
+      let page = null, own = false;
+      for (const role of journeysAhead(graph)) {
+        if (there.length ? !there.includes(role) : role !== "guest") continue;
+        if (role !== "guest" && there.includes("guest") && likeVisitor(graph, role)) continue;
+        const job = await jobOf({ entry, path, role, graph, between });
+        if (job.lost) continue;
+        job.noCopy = !copyAhead(graph, role);
+        if (!helds.has(job.who)) helds.set(job.who, await signinOf(job.who));
+        const { sides, own: signed } = look(job, helds.get(job.who), () => 0);
+        if (sides.some((side) => !side) || !outlined(sides)) { need.push({ path, role }); continue; }
+        const [a, b] = sides, differs = opened(sides) === 2 ? !!store.boxes(a.html, b.html)?.length : (a.absent && !!b.html) || (b.absent && !!a.html);
+        if (!differs) { if (opened(sides) < 2) found.why ??= sides.find((side) => !side.html && !side.absent && !side.signin)?.reason ?? null; continue; }
+        if (signed) { own = true; continue; }
+        page = { path, role, kind: job.kind, as: (a.html ? a : b).as ?? null, samples: sides.some((side) => side.samples), sides: sides.map((side) => side.html ?? null) };
+        break;
+      }
+      if (page) found.pages.push(page);
+      else { found.need.push(...need); if (own) found.own++; }
+    }
+    return found;
+  }
+  // Kept pages as pictures, null for one whose files are gone. The browser is
+  // started only for a picture not in hand
+  async function pngsOf(hashes) {
+    let coming = null;
+    try { return await Promise.all(hashes.map((hash) => shots(hash, () => (coming ??= launch())))); }
+    finally { await coming?.then((browser) => browser.close()).catch(() => {}); }
   }
 
   // ---- What was found, for every open page ----
@@ -1577,7 +1625,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   let closing = null;
 
   return {
-    token, signedIn, prefetch, looked, alike: unmoved, plan, onlyAsOpened, warmUp, still, drawn, serve, tidy, clearWith,
+    token, signedIn, prefetch, looked, pictured, pngsOf, alike: unmoved, plan, onlyAsOpened, warmUp, still, drawn, serve, tidy, clearWith,
     // The comparisons being opened again after a sign-in, or null: { done, total, opened, waiting }
     get state() { return reopening; },
     // What has been found of each comparison looked at (pages, why, words,

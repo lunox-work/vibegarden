@@ -10,6 +10,8 @@
 //   behavior           named examples for comparing historical HTTP handlers
 //   changes            "agent" (the default): what the coding agent writes of
 //                      its changes counts too; "deterministic": the code alone
+//   shots              false: the coding agent isn't asked to show a before and
+//                      after in its chat, and `vibegarden shots` gives none
 //   devSignin          each user's dev sign-in (src/dev-signin.mjs), read
 //                      from tests.json alone: the person sets it by hand
 //
@@ -34,6 +36,7 @@ const HOST_NAME = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-
 const SETTINGS = {
   behavior: logicProblem, // the key apps already have
   changes: (v) => (["agent", "deterministic"].includes(v) ? null : 'changes must be "agent" or "deterministic"'),
+  shots: (v) => (typeof v === "boolean" ? null : "shots must be true or false"),
   timezone: (v) => (ZONES.has(v) ? null : "timezone must be an IANA time zone name, like Asia/Jakarta"),
   locale: (v) => (nonEmpty(v) && accepts(() => Intl.getCanonicalLocales(v)) ? null : "locale must be a language tag, like id-ID"),
   reads: (v) => (Array.isArray(v) && v.every((r) => typeof r === "string" && READ_PATTERN.test(r)) ? null : 'reads must be a list of "/path" or "METHOD /path", with an uppercase method and no query'),
