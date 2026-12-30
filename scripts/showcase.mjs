@@ -38,6 +38,10 @@ const GIVEN = ["src", "scripts", "test", "node_modules", "package.json"];
 const INSIDE = { work: "/tmp/showcase", to: "/to" };
 const imageOf = (version) => `mcr.microsoft.com/playwright:v${version}-noble`, BOUND = ["--rm", "--init", "--cap-drop=ALL", "--security-opt=no-new-privileges"];
 export const containerArgs = ({ version, file, to, net }) => ["run", ...BOUND, "--ipc=private", "--shm-size=1g", "--pids-limit=2048", `--network=${net}`,
+  // The network has no IPv6, and there Node looks "localhost" up as 127.0.0.1
+  // alone while Next listens on ::1: nobody would find it. With IPv6 off, both
+  // say 127.0.0.1
+  "--sysctl=net.ipv6.conf.all.disable_ipv6=1",
   // git reads another user's folders only when told to
   ...Object.entries({ VIBEGARDEN_PROMPTS: "0", HOME: "/tmp", GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "safe.directory", GIT_CONFIG_VALUE_0: "*", NODE_USE_ENV_PROXY: "1",
     ...Object.fromEntries(["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"].map((name) => [name, `http://gate:${PORT}`])), NO_PROXY: "localhost,127.0.0.1,::1", no_proxy: "localhost,127.0.0.1,::1" }).flatMap(([name, value]) => ["-e", `${name}=${value}`]),
@@ -108,8 +112,9 @@ async function main() {
   const work = resolve(OUT, ".work", place);
   await mkdir(to, { recursive: true });
   let taken = flag("--again") ? null : await json(join(to, "take.json"));
-  // Kept only for the version it was taken of
+  // Kept only for the version it was taken of, and where the app opened
   if (taken && (pull ? taken.pull !== pull.head : taken.want !== want || taken.head !== tip.head)) taken = null;
+  if (taken && !taken.seen.length && taken.failed.length) taken = null;
   if (!taken) {
     for (const file of await readdir(to)) if (/^[0-9a-f]{10}-\d-(?:before|after)\.png$|^(?:take|words)\.json$|^tree\.(?:html|png)$|^index\.html$|^comment\.md$|^morph\.gif$/.test(file)) await rm(join(to, file));
     await runTake({ source, pull, to, work, app: opt("--app"), want }, contained, flag);
