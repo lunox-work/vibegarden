@@ -477,3 +477,62 @@ test("one whose comparison came late goes round again after those not tried yet,
   assert.ok(log.indexOf("tree sha7") > log.lastIndexOf("look c7"));
   assert.deepEqual(states(), Object.fromEntries(FIVE.map((id) => [id, "ready"])));
 });
+
+const gapsIn = (stops) => (stops.list().gaps ?? []).map(({ older, newer, n }) => `${older}-${newer}: ${n}`);
+
+test("once the five are fixed the list says what stands between them, and one asked for is listed at once, built after what is under way, and splits its gap", async (t) => {
+  // c13 … c1: the five are c13, c10, c7, c4 and c1, two between each
+  const thirteen = Array.from({ length: 13 }, (_, i) => change(13 - i)), five = ["c13", "c10", "c7", "c4", "c1"];
+  const { stops, log, finish, states, rest } = build(await tempFolder(t, "stops-between", {}), { changes: thirteen });
+  t.after(() => stops.close());
+  stops.due();
+  assert.ok(await until(() => log.length));
+  assert.equal(stops.list().gaps, undefined, "none while the five are being made");
+  assert.equal(stops.add("c6"), false, "and nothing to ask for");
+  finish(...all(five));
+  rest();
+  assert.ok(await until(() => stops.done && stops.list().gaps));
+  assert.deepEqual(gapsIn(stops), ["c10-c13: 2", "c7-c10: 2", "c4-c7: 2", "c1-c4: 2"]);
+  assert.deepEqual(stops.between("c4", "c7").map((c) => [c.id, "recipe" in c]), [["c6", false], ["c5", false]]);
+  assert.equal(stops.between("c1", "c7"), null);
+  assert.equal(stops.add("nothing"), false);
+  const before = log.length;
+  for (const id of ["c5", "c12", "c6", "c5"]) assert.equal(stops.add(id), true);
+  assert.deepEqual(stops.ids, ["c13", "c12", "c10", "c7", "c6", "c5", "c4", "c1"]);
+  assert.deepEqual(gapsIn(stops), ["c10-c12: 1", "c7-c10: 2", "c1-c4: 2"], "a gap with nothing left in it is gone");
+  assert.deepEqual([states().c5, states().c12, states().c7], ["building", "building", "ready"]);
+  await tick();
+  assert.deepEqual(log.slice(before), ["look c5"], "another asked for doesn't push it out");
+  finish(...all(["c5", "c12", "c6"]));
+  assert.ok(await until(() => stops.done));
+  assert.deepEqual(log.slice(before).filter((l) => l.startsWith("look")), ["look c5", "look c12", "look c6"], "in the order asked for, each once");
+  assert.deepEqual(log.slice(before).filter((l) => l.startsWith("tree")), ["tree sha5", "tree sha12", "tree sha6"], "each with its tree");
+});
+
+test("one asked for stays though it looks the same, isn't looked at again with the next change, and is there at the next start", async (t) => {
+  const out = await tempFolder(t, "stops-between-kept", {}), { stops, garden, log, finish, alike, rest } = build(out);
+  finish(...all([...FIVE, "c4", "c10"]));
+  rest();
+  assert.ok(await until(() => stops.done && stops.list().gaps));
+  alike.add("c4");
+  assert.equal(stops.add("c4"), true);
+  assert.ok(await until(() => stops.done));
+  assert.deepEqual(stops.ids, ["c9", "c7", "c5", "c4", "c3", "c1"]);
+  garden.history = { ...garden.history, fresh: [change(10)] };
+  garden.changes = { ...garden.changes, key: "k2" };
+  stops.due();
+  assert.ok(await until(() => stops.done && stops.ids.length === 7));
+  assert.equal(log.filter((l) => l === "look c4").length, 1);
+  await stops.close();
+  assert.deepEqual(JSON.parse(await readFile(join(out, STOPS_FILE), "utf8")).added, ["c4"]);
+  const next = build(out);
+  t.after(() => next.stops.close());
+  next.stops.due();
+  assert.ok(await until(() => next.stops.ids.length));
+  assert.deepEqual(next.stops.ids, ["c9", "c7", "c5", "c4", "c3", "c1"]);
+  assert.deepEqual(gapsIn(next.stops), ["c7-c9: 1", "c5-c7: 1", "c1-c3: 1"]);
+  await next.stops.clear();
+  next.stops.due();
+  assert.ok(await until(() => next.stops.ids.length));
+  assert.deepEqual([next.stops.ids, next.stops.list().gaps], [FIVE, undefined], "started from zero, nothing is added");
+});

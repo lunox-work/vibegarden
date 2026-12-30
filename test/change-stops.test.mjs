@@ -1,7 +1,7 @@
 // The five changes a garden shows and builds (src/change-stops.mjs)
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { counts, fixedStops, pickStops, placesOf, stopCommit } from "../src/change-stops.mjs";
+import { counts, fixedStops, gapsOf, pickStops, placesOf, stopCommit } from "../src/change-stops.mjs";
 
 // n changes, newest first: #n is the newest and #1 the first
 const change = (i, more = {}) => ({ id: `#${i}`, kind: "commit", pages: ["/"], files: [{ path: "src/App.tsx" }], ...more });
@@ -110,4 +110,18 @@ test("a change that only took pages away counts, and a page of the app's own cal
   assert.equal(counts(change(1, { pages: [], gone: ["app/old/page.tsx"], files: [{ path: "app/old/page.tsx" }] })), true);
   assert.equal(counts(change(1, { pages: ["/tests"], files: [{ path: "app/tests/page.tsx" }] })), true);
   assert.equal(counts(change(1, { pages: ["/tests"], files: [{ path: "app/tests/page.test.tsx" }] })), false);
+});
+
+test("one a person asked for stands in its place among the five, whatever it shows; gone from the history it drops out", () => {
+  const five = ["#9", "#7", "#5", "#3", "#1"];
+  assert.deepEqual(fixedStops(history(9), five, new Set(["#4"]), null, ["#4", "#8", "#x"]), ["#9", "#8", "#7", "#5", "#4", "#3", "#1"]);
+  assert.deepEqual(fixedStops(history(11), five, new Set(["#10"]), null, ["#10"]), ["#11", "#10", ...five], "asked for among those made since, it stays too");
+  assert.equal(fixedStops(history(9), ["#x"], new Set(), null, ["#4"]), null, "none of the five left: picked afresh, with nothing added");
+});
+
+test("a gap holds what counts between two listed changes and isn't known to look the same; with nothing in it there is none", () => {
+  const list = history(9).map((c) => (c.id === "#8" ? change(8, { pages: [] }) : c));
+  assert.deepEqual(gapsOf(list, ["#9", "#7", "#3", "#1"], new Set(["#5"])), [{ older: "#3", newer: "#7", ids: ["#6", "#4"] }, { older: "#1", newer: "#3", ids: ["#2"] }]);
+  assert.deepEqual(gapsOf(list, ["#9"]), []);
+  assert.deepEqual(gapsOf(null, []), []);
 });

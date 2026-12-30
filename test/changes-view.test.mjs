@@ -980,3 +980,64 @@ test("a reload on a change older than the list's newest gets who, when and its w
   assert.equal(await page.locator(".changed-side figcaption .changed-of").first().innerText(), words, "and each side says which change");
   assert.deepEqual(errors, []);
 });
+
+// ---------- What stands between two of them ------------------------------------------------------
+test("a row between two changes opens to a line for each; one clicked becomes a card that is being built, and the gap splits round it", async (t) => {
+  const { page, errors } = await newPage(t), list = commits(41).map((c) => ({ ...c, pages: ["/pricing"] }));
+  // The host's part: the list with its stops and gaps, a gap's lines, and one added
+  let shown = [0, 10, 20, 30, 40], down = true;
+  const asked = [], headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" };
+  const head = () => said(`k${shown.length}`, shown.map((i) => list[i]), {
+    stops: shown.map((i) => ({ id: list[i].id, commit: list[i].id.slice(7), state: [0, 10, 20, 30, 40].includes(i) ? "ready" : "building", ...([0, 10, 20, 30, 40].includes(i) ? {} : { added: true }) })),
+    gaps: shown.slice(1).map((i, k) => ({ older: list[i].id, newer: list[shown[k]].id, n: i - shown[k] - 1 })).filter((gap) => gap.n),
+  });
+  await page.route(`${URL_CHANGES}*`, async (route) => {
+    const request = route.request(), search = new URL(request.url()).searchParams, at = (name) => list.findIndex((c) => c.id === search.get(name));
+    if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+    asked.push(`${request.method()} ${[...search.keys()]} ${request.headers()["x-vibegarden-visual"] ?? ""}`.trim());
+    if (request.method() === "POST" && down) return route.fulfill({ status: 500, headers, body: "{}" });
+    if (request.method() === "POST") shown = [...shown, at("add")].sort((a, b) => a - b);
+    return route.fulfill({ status: 200, headers, contentType: "application/json", body: JSON.stringify(request.method() === "POST" ? head() : { list: list.slice(at("newer") + 1, at("older")).map(({ id, kind, at, label, by }) => ({ id, kind, at, label, by })) }) });
+  });
+  const comparisons = { going: false, planned: [], pages: Object.fromEntries([0, 10, 20, 30, 40].map((i) => [list[i].id, { guest: { "/pricing": "ready" } }])), why: {}, words: {}, rules: {} };
+  await page.setContent(renderHtml(sampleGraph(), { testHooks: true, live: { changes: head(), changesUrl: URL_CHANGES, visual: { url: VISUAL_URL, token: "t0ken", comparisons } } }));
+  await grown(page);
+  const gaps = page.locator("#changesList .gap"), words = () => page.locator("#changesList .gap-head").allInnerTexts(), lines = gaps.nth(1).locator(".gap-line");
+  assert.deepEqual(await words(), Array(4).fill("9 changes between"));
+  assert.deepEqual(asked, [], "nothing is read until one is opened");
+  const top = () => gaps.nth(1).evaluate((li) => Math.round(li.getBoundingClientRect().top));
+  await gaps.nth(1).scrollIntoViewIfNeeded();
+  const stood = await top();
+  await gaps.nth(1).locator(".gap-head").click();
+  await lines.first().waitFor({ timeout: 5000 });
+  assert.ok(Math.abs(await top() - stood) <= 1, "it opens where it is");
+  assert.equal(await gaps.nth(1).locator(".gap-head").getAttribute("aria-expanded"), "true");
+  assert.deepEqual(await lines.locator(".gap-words").allInnerTexts(), [29, 28, 27, 26, 25, 24, 23, 22, 21].map((i) => `Change ${i}`), "the oldest at the top");
+  assert.match(await gaps.nth(1).locator(".gap-say").innerText(), /a minute or more/);
+  // Folded and opened again it isn't read again
+  await gaps.nth(1).locator(".gap-head").click();
+  assert.equal(await lines.count(), 0);
+  await gaps.nth(1).locator(".gap-head").click();
+  assert.deepEqual(asked, ["GET older,newer"]);
+  // One that couldn't be asked for says so, and is there to be asked for again
+  await lines.nth(3).click();
+  await gaps.nth(1).getByText("Couldn’t start. Try again.").waitFor({ timeout: 5000 });
+  assert.equal(await lines.count(), 9);
+  down = false;
+  await lines.nth(3).click();
+  const card = page.locator(`#changesList .change[data-id="${list[26].id}"]`);
+  await card.waitFor({ timeout: 5000 });
+  assert.match(await card.locator(".stop-say").innerText(), /^Building · /);
+  assert.equal(await card.locator(".change-head").evaluate((b) => b === document.activeElement), true);
+  assert.deepEqual(await words(), ["9 changes between", "3 changes between", "5 changes between", "9 changes between", "9 changes between"]);
+  assert.deepEqual([await gaps.nth(1).locator(".gap-line").count(), await gaps.nth(2).locator(".gap-line").count()], [3, 5], "both parts still open");
+  assert.deepEqual(asked, ["GET older,newer", "POST add t0ken", "POST add t0ken"], "with the lines in hand");
+  // No version of it could be opened: a person asked for it, so its card says so
+  const none = { ...comparisons, pages: { ...comparisons.pages, [list[26].id]: { member: { "/pricing": "none" }, guest: { "/pricing": "none" } } } };
+  await page.evaluate(([changes, comparisons]) => vibegardenTest.receive({ stage: null, notice: null, changes, comparisons }), [{ ...head(), key: "done", stops: head().stops.map((stop) => ({ ...stop, state: "ready" })) }, none]);
+  await card.getByText("There is no before and after of this change.").waitFor({ timeout: 5000 });
+  // An open page's own list has no gaps, and a garden that says nothing of any has none
+  await feed(page, said("plain", head().list, { stops: head().stops }));
+  assert.equal(await gaps.count(), 0);
+  assert.deepEqual(errors, []);
+});
