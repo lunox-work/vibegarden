@@ -421,8 +421,40 @@ test("the list of changes: on a stream as it opens and once for each new key, in
   assert.equal(at("GET", "localhost:5173", "127.0.0.1"), "changes");
   assert.equal(at("GET", "evil.example:5173", "127.0.0.1"), "refused");
   assert.equal(at("GET", "localhost:5173", "192.168.1.9"), "refused");
-  assert.equal(at("POST", "localhost:5173", "127.0.0.1"), "not-allowed");
+  assert.equal(at("PUT", "localhost:5173", "127.0.0.1"), "not-allowed");
   assert.equal((await get(`${base}/vibegarden/changes`, { host: "evil.example" })).status, 403);
+});
+
+test("what stands between two changes is asked for as it is opened, and one of them is built only for the garden's own page", async (t) => {
+  const root = await folder(t, APP), sha = (i) => String(i).padStart(40, "0"), { make: noted } = notedVisual();
+  const rows = Array.from({ length: 9 }, (_, i) => ({ id: `commit:${sha(9 - i)}`, kind: "commit", at: new Date(Date.UTC(2026, 0, 9 - i)).toISOString(), label: `Change ${9 - i}`, by: "Lovable", pages: ["/"], files: [] })), id = (i) => `commit:${sha(i)}`;
+  const make = (options) => Object.assign(noted(options), { looked: async () => true, comparisons: { going: false, pages: { [id(9)]: { guest: { "/": "ready" } } }, why: {}, words: {}, rules: {} } });
+  const garden = readingGarden({
+    changes: { key: "k1", list: [], more: false, reading: false, failed: null }, changesList: () => rows, historyDone: () => new Promise(() => {}), firstLeafed: true, leafed: true, lanesPending: false,
+    historySoFar: () => ({ changes: rows.map((row) => ({ ...row, recipe: { commit: row.id.slice(7) } })), full: true }),
+  });
+  const host = createHost({ repo: root, out: join(root, ".out-between"), garden, visualHistory: make, beatMs: 3600000 });
+  const server = createServer((req, res) => { if (!host.handleNode(req, res)) { res.writeHead(404); res.end(); } });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => { host.close(); server.close(); });
+  const url = `http://127.0.0.1:${server.address().port}/vibegarden/changes`, token = { "x-vibegarden-visual": "t0ken" };
+  const list = async () => (await fetch(url)).json();
+  garden.grow(grown());
+  let now = await list();
+  for (const end = Date.now() + 8000; !now.gaps && Date.now() < end; now = await list()) await tick();
+  assert.deepEqual(now.gaps.map((gap) => gap.n), [1, 1, 1, 1]);
+  const gap = await fetch(`${url}?${new URLSearchParams({ older: id(3), newer: id(5) })}`);
+  assert.deepEqual([gap.status, await gap.json()], [200, { list: [{ id: id(4), kind: "commit", at: rows[5].at, label: "Change 4", by: "Lovable" }] }]);
+  assert.equal((await fetch(`${url}?${new URLSearchParams({ older: id(1), newer: id(9) })}`)).status, 404);
+  const add = (which, headers = {}) => fetch(`${url}?${new URLSearchParams({ add: which })}`, { method: "POST", headers });
+  assert.deepEqual([(await add(id(4))).status, (await add(id(4), { "x-vibegarden-visual": "other" })).status], [403, 403], "no other page can start one");
+  assert.equal((await list()).stops.length, 5);
+  assert.equal((await add("commit:nothing", token)).status, 404);
+  const added = await add(id(4), token), body = await added.json();
+  assert.deepEqual([added.status, body.stops.map((stop) => stop.id)], [200, [9, 7, 5, 4, 3, 1].map(id)]);
+  const web = (query, init) => host.handleWeb(new Request(`http://localhost:5173/vibegarden/changes?${new URLSearchParams(query)}`, init), { address: "127.0.0.1" });
+  assert.deepEqual([(await web({ add: id(2) }, { method: "POST" })).status, (await web({ older: id(1), newer: id(3) })).status], [403, 200]);
+  assert.equal((await (await web({ add: id(2) }, { method: "POST", headers: token })).json()).stops.length, 7, "the Next route's too");
 });
 
 test("a real garden's changes reach the page off the graph, and no index of the whole history starts", async (t) => {

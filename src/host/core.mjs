@@ -9,7 +9,9 @@
 //   /vibegarden/signin/… this browser's own sign-in, taken with no click (take.mjs),
 //                        and the cookies it sends the app's origin, heard (F3)
 //   /vibegarden/seen    a page the person opened, from the bubble (seen.mjs)
-//   /vibegarden/changes the list of changes: the five the garden shows
+//   /vibegarden/changes the list of changes: the five the garden shows, those
+//                       made since and those a person asked for. With older and newer,
+//                       what stands between two of them; a POST with add builds one
 //   /vibegarden/shots   the before and after of the agent's last change, as files (shots.mjs)
 //
 // Dev only, and only to this machine: a request is answered when it comes
@@ -454,7 +456,7 @@ export function createHost({
     if (devAction) return { type: "dev", action: devAction, method };
     if (logic && rest === "/logic") return method === "POST" ? { type: "logic" } : { type: "not-allowed" };
     if (garden.pageHistories && rest === "/history") return method === "GET" ? { type: "history" } : { type: "not-allowed" };
-    if (garden.changes && rest === "/changes") return method === "GET" ? { type: "changes" } : { type: "not-allowed" };
+    if (garden.changes && rest === "/changes") return method === "GET" ? { type: "changes" } : stops && method === "POST" ? { type: "change-add" } : { type: "not-allowed" };
     if (garden.treeAt && rest === "/time") return method === "GET" ? { type: "time" } : { type: "not-allowed" };
     if (visual && rest === "/visual") return method === "POST" ? { type: "visual" } : { type: "not-allowed" };
     if (rest === "/parts" && frames) return method === "POST" ? { type: "parts" } : { type: "not-allowed" };
@@ -554,9 +556,23 @@ export function createHost({
     return JSON.stringify({ ...page, created: !!page?.created && !!changes.length && changes[0].id === page.changes?.[0]?.id, changes });
   };
   // The list of changes, as the stream sends it. A read that failed starts again
-  function changesBody() {
+  // older and newer: what stands between those two of the list, a line each,
+  // or 404 where the list has no such gap by now
+  function changesBody(search) {
+    if (search?.has("older")) {
+      const between = stops?.between(search.get("older"), search.get("newer")) ?? null;
+      return { status: between ? 200 : 404, body: JSON.stringify(between ? { list: between } : {}) };
+    }
     if (garden.changes?.failed) garden.changesAgain?.();
     return { status: 200, body: JSON.stringify(changesNow() ?? { key: null, list: [], reading: false, failed: null }) };
+  }
+
+  // One of those between, asked for from the garden's own page: the token says
+  // so, as for a comparison, since it starts versions of the app. The answer is
+  // the list, with it in its place
+  function addBody(header, search) {
+    if (!visual?.token || header !== visual.token) return { status: 403, body: "{}" };
+    return stops.add(search.get("add")) ? changesBody() : { status: 404, body: "{}" };
   }
 
   // The app as one commit had it (garden.treeAt): its graph with the pictures
@@ -598,7 +614,12 @@ export function createHost({
       return true;
     }
     if (decision.type === "changes") {
-      try { const { status, body } = changesBody(); send(status, "application/json; charset=utf-8", body); }
+      try { const { status, body } = changesBody(url.searchParams); send(status, "application/json; charset=utf-8", body); }
+      catch { send(500, "application/json; charset=utf-8", "{}"); }
+      return true;
+    }
+    if (decision.type === "change-add") {
+      try { const { status, body } = addBody(req.headers["x-vibegarden-visual"], url.searchParams); send(status, "application/json; charset=utf-8", body); }
       catch { send(500, "application/json; charset=utf-8", "{}"); }
       return true;
     }
@@ -728,9 +749,9 @@ export function createHost({
       const answer = await timeBody(url).catch(() => ({ status: 500, body: "{}" }));
       return new Response(head ? null : answer.body, { status: answer.status, headers: headers("application/json; charset=utf-8") });
     }
-    if (decision.type === "changes") {
+    if (decision.type === "changes" || decision.type === "change-add") {
       let answer;
-      try { answer = changesBody(); } catch { answer = { status: 500, body: "{}" }; }
+      try { answer = decision.type === "changes" ? changesBody(url.searchParams) : addBody(request.headers.get("x-vibegarden-visual"), url.searchParams); } catch { answer = { status: 500, body: "{}" }; }
       return new Response(head ? null : answer.body, { status: answer.status, headers: headers("application/json; charset=utf-8") });
     }
     if (decision.type === "dev") {

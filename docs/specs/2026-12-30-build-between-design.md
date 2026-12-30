@@ -1,6 +1,6 @@
 # Build a change in between, on demand
 
-Status: agreed in outline 30 December 2026, not built.
+Status: built 30 December 2026, not released.
 
 Adds to [fixed five](2026-12-24-fixed-five-design.md): the five still come by themselves, and once they are ready a person can have any change between them built too. [Five stops](2026-12-23-five-stops-design.md) left "choosing other stops, or more than five" out; this is that.
 
@@ -50,9 +50,9 @@ A garden that takes no pictures compares nothing ahead. There a line clicked joi
 **The addresses** (`src/host/core.mjs`).
 
 - `GET /vibegarden/changes?older=<id>&newer=<id>` answers with that gap's rows: id, kind, words, maker, time. Read when a gap is opened.
-- `POST /vibegarden/changes` with `{ add: <id> }` and the visual history's token header (`x-vibegarden-visual`) adds one. Without the token it is refused, so no other page the browser has open can start work on the machine. An id in no gap is answered 404.
+- `POST /vibegarden/changes?add=<id>` with the visual history's token header (`x-vibegarden-visual`) adds one. Without the token it is refused, so no other page the browser has open can start work on the machine. The answer is the whole list with it in its place. An id in no gap is answered 404.
 
-**The viewer** (`src/viewer/changes.js`, `ready.js`). `changesHeld` holds `gaps`. `renderChanges` puts a gap's row between two cards, and its lines while it is open. Which gaps are open is held in the page alone. The list keeps its place as a gap opens or splits (`keepChangesPlace`). The gap is a button with `aria-expanded`, and each line is a button. The cards, the line under the tree and the pages' own lists need no code of their own: they go by the stops.
+**The viewer** (`src/viewer/gaps.js`). `changesHeld` in `ready.js` holds `gaps`. `renderChanges` puts a gap's row between two cards, and its lines while it is open. The parts of one that was split are cut from the lines in hand. Which gaps are open is held in the page alone. The list keeps its place as a gap opens or splits (`keepChangesPlace`). The gap is a button with `aria-expanded`, and each line is a button. The cards, the line under the tree and the pages' own lists need no code of their own: they go by the stops. Only a card nobody could open a version for says something new, "There is no before and after of this change.", where the garden's own say nothing (`added` on its stop).
 
 A request that fails leaves the line where it was, with "Couldn’t start. Try again."
 
@@ -60,7 +60,7 @@ A request that fails leaves the line where it was, with "Couldn’t start. Try a
 
 ## Cost
 
-Nothing until a click: the gaps are counted from the history already in hand. In the [last timed run](../runs/2026-12-24-fixed-five.md), the second to fifth changes each took 38 to 80 seconds on a busy machine, one run. An added change is expected to take about as long, and is measured on the lab's garden before this is called built. Its versions' packages, copies and pictures are kept and cleared by the rules the five have.
+Nothing until a click: the gaps are counted from the history already in hand. In the [last timed run](../runs/2026-12-24-fixed-five.md), the second to fifth changes each took 38 to 80 seconds on a busy machine, one run. An added change was timed once on a real app of 22 pages (`npm run fresh -- --between`, load average 4 to 15): 88 s from the click to ready, one page before and after, where the five took 295 s from the dev server's start. About 40 changes stood in each gap. Its versions' packages, copies and pictures are kept and cleared by the rules the five have.
 
 ## Checks
 
@@ -68,7 +68,7 @@ Nothing until a click: the gaps are counted from the history already in hand. In
 - `test/stops.test.mjs`: no gaps before the five are fixed; one added is built after what is under way; several go in the order asked for; one that looks the same stays; `added` is read again at the next start; an id in no gap is refused.
 - A host test: the gap's rows, and a `POST` with no token refused.
 - A viewer test in a real browser: a gap opens and folds, a line clicked becomes a card that says Building, the gap splits, a failed request says so, and there are no gaps in a saved file or in an open page's list.
-- The sample preview at 1440, 1000 and 390 px, and the lab's garden with one change added, timed.
+- The sample preview at 1440, 1000 and 390 px, and `npm run fresh -- --between`, which has one built once the five are ready and times it.
 
 ## Not here
 
