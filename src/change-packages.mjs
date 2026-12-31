@@ -133,6 +133,32 @@ async function committed(dir) {
   };
 }
 
+// A pnpm lockfile without the dev tools no page loads (TOOLING), as each
+// folder of a workspace asks for them and as its catalogs list them. Two
+// lockfiles alike without them install the same packages for the app's pages:
+// one that brings in a package of its own differs further down, and isn't
+const pagesLocks = new WeakMap();
+export function pagesLock(lock) {
+  if (pagesLocks.has(lock)) return pagesLocks.get(lock);
+  const kept = [];
+  let part = "", group = "", left = null;
+  for (const line of String(lock).split(/\r?\n/)) {
+    const deep = line.length - line.trimStart().length, name = /^\s*(?:'([^']+)'|([^\s:'][^:]*)):\s*$/.exec(line)?.slice(1).find(Boolean);
+    if (line.trim() && deep === 0) part = line.trim();
+    if (line.trim() && deep <= 4) group = line.trim();
+    // An entry goes with the lines below it
+    if (left !== null && line.trim() && deep > left) continue;
+    if (line.trim()) left = null;
+    const lists = (part === "catalogs:" && deep === 4) || (part === "importers:" && deep === 6 && group === "devDependencies:");
+    if (lists && name && TOOLING.test(name)) { left = deep; continue; }
+    kept.push(line);
+  }
+  // A catalog or folder left with nothing in it, and the blank lines between
+  const text = kept.filter((line) => line.trim() && !/^ {4}devDependencies:\s*$/.test(line)).join("\n");
+  if (typeof lock === "object") pagesLocks.set(lock, text);
+  return text;
+}
+
 // Whether a folder of an old version can use what is installed there now. The
 // lockfile of the manager that installed it has to be the same as HEAD's or
 // as the working folder's; another manager's beside it (an app builder keeps
@@ -143,7 +169,8 @@ export async function samePackages(now, then) {
   const head = await committed(now) ?? (() => null);
   const locks = await Promise.all(LOCKFILES.map(async ([name, manager]) => {
     const [a, c, b] = await Promise.all([read(join(now, name)), head(name), old(name)]);
-    return { manager, has: !!(a || b || c), same: !!(b && ((c && c.equals(b)) || (a && a.equals(b)))) };
+    const alike = (now) => now && (now.equals(b) || (name === "pnpm-lock.yaml" && pagesLock(now) === pagesLock(b)));
+    return { manager, has: !!(a || b || c), same: !!(b && (alike(c) || alike(a))) };
   }));
   const used = locks.filter((l) => l.has);
   if (used.every((l) => l.same)) return true;
@@ -312,6 +339,23 @@ export function workspaceFolders(text) {
   return false;
 }
 
+// The package.json of every folder of a version, by its path from the top:
+// what a workspace is installed from beside its lockfile. Each manager takes
+// those its own globs name
+export async function manifestsUnder(dir) {
+  const found = [];
+  const look = async (folder) => {
+    for (const entry of await readdir(join(dir, folder), { withFileTypes: true }).catch(() => [])) {
+      if (entry.isDirectory() && entry.name !== "node_modules" && entry.name !== ".git") await look(join(folder, entry.name));
+      else if (entry.isFile() && entry.name === "package.json" && folder) found.push(join(folder, entry.name));
+    }
+  };
+  await look("");
+  return found.sort();
+}
+const LOCAL = /^(?:file|link|portal|workspace):/, APART = /^(?:file|portal):/;
+const asksBy = (pkg, kind) => wants(pkg).slice(0, 4).flat().some(([, v]) => kind.test(v));
+
 // start: what runs a manager (a test gives its own). installed(): the
 // node_modules the person installed, for what only a package's own script makes
 export function createPackages(out, { installed = async () => null, has = onPath, start = keptProcess, room = ROOM } = {}) {
@@ -457,13 +501,15 @@ export function createPackages(out, { installed = async () => null, has = onPath
   }
   // → whether they were installed from package.json, the lockfile being out
   // of step with it
-  async function install(dir, from, { name, manager, lock: text }, options) {
+  async function install(dir, from, { name, manager, lock: text, members = [] }, options) {
     await mkdir(dir, { recursive: true, mode: 0o700 });
     const disk = await statfs(dir).catch(() => null);
     if (disk && disk.bavail * disk.bsize < FREE) throw no("There is too little disk space to install this version’s packages.", true);
     for (const file of ["package.json", name, ...BESIDE]) {
       if (await stat(join(from, file)).catch(() => null)) await cp(join(from, file), join(dir, file), { recursive: true });
     }
+    // A workspace's other folders, each as its package.json alone
+    for (const file of members) { await mkdir(dirname(join(dir, file)), { recursive: true }); await cp(join(from, file), join(dir, file)); }
     const by = manager === "yarn" && /^__metadata:/m.test(String(text)) ? "berry" : manager;
     let command = [manager];
     let done = await run(dir, command, INSTALL[by], options), loose = false;
@@ -499,6 +545,7 @@ export function createPackages(out, { installed = async () => null, has = onPath
       const made = await readFile(mark, "utf8").then(JSON.parse).catch(() => null);
       if (made && typeof made === "object" && await stat(join(set.dir, "node_modules")).catch(() => null)) {
         set.loose = made.loose === true;
+        set.workspace = made.workspace === true;
         set.manager = made.manager ?? null;
       } else {
         // Taken up as near enough (near), never installed for
@@ -507,9 +554,10 @@ export function createPackages(out, { installed = async () => null, has = onPath
         try {
           set.loose = await install(set.dir, from, found, options);
           set.manager = found.manager;
+          set.workspace = !!found.members;
           // macOS checks each new program file as it is first loaded
           if (process.platform === "darwin") await shareNatives(join(set.dir, "node_modules"), join(out, "natives")).catch(() => {});
-          await writeFile(mark, JSON.stringify({ loose: set.loose, manager: found.manager }), { mode: 0o600 });
+          await writeFile(mark, JSON.stringify({ loose: set.loose, manager: found.manager, ...(set.workspace ? { workspace: true } : {}) }), { mode: 0o600 });
         } catch (error) {
           await rm(set.dir, { recursive: true, force: true }).catch(() => {});
           throw error;
@@ -528,12 +576,17 @@ export function createPackages(out, { installed = async () => null, has = onPath
   async function take(from, options) {
     const pkg = await manifest(read(join(from, "package.json")));
     const workspace = workspaceFolders(await read(join(from, "pnpm-workspace.yaml")));
-    const local = wants(pkg).slice(0, 4).flat().some(([, v]) => /^(?:file|link|portal|workspace):/.test(v));
-    if (pkg.workspaces || workspace || local) throw no("This version’s packages include folders of its own, which can’t be installed apart from it.");
+    // A workspace is installed whole, from the package.json of each of its
+    // folders: its own packages are links between those, which the version's
+    // copy leads to its own code (placeAll). A folder named by its path is
+    // copied in by the manager as it installs, code and all, so not that
+    const members = pkg.workspaces || workspace ? await manifestsUnder(from) : null;
+    const all = members ? [pkg, ...await Promise.all(members.map((file) => manifest(read(join(from, file))).catch(() => ({}))))] : [pkg];
+    if (all.some((one) => asksBy(one, members ? APART : LOCAL))) throw no("This version’s packages include folders of its own, which can’t be installed apart from it.");
     const locks = [];
     for (const [name, manager] of LOCKFILES) {
       const lock = await read(join(from, name));
-      if (lock) locks.push({ name, manager, lock });
+      if (lock) locks.push({ name, manager, lock, ...(members ? { members, asks: all.slice(1).map((one, i) => [members[i], one.name, wants(one)]) } : {}) });
     }
     if (!locks.length) throw no("This version has no lockfile to install its packages from.");
     const here = locks.filter((l) => has(l.manager));
@@ -553,7 +606,7 @@ export function createPackages(out, { installed = async () => null, has = onPath
   async function one(from, pkg, lock, options) {
     const beside = await Promise.all([".npmrc", "pnpm-workspace.yaml"].map((file) => read(join(from, file)).then((b) => String(b ?? ""))));
     // What decides the folder's contents, and nothing of who installs it
-    const key = digest(["2", lock.name, digest(lock.lock), wants(pkg), beside]).slice(0, 24);
+    const key = digest(["2", lock.name, digest(lock.lock), wants(pkg), beside, ...(lock.asks ? [lock.asks] : [])]).slice(0, 24);
     await recalled;
     const before = failed.get(key);
     // The index leaves one that failed for a while; a person asking doesn't wait
@@ -592,12 +645,14 @@ export function createPackages(out, { installed = async () => null, has = onPath
       if (sets.get(key) === set) sets.delete(key);
       throw error;
     }
-    return { modules: join(set.dir, "node_modules"), dir: set.dir, loose: set.loose, manager: set.manager, release };
+    return { modules: join(set.dir, "node_modules"), dir: set.dir, loose: set.loose, manager: set.manager, workspace: !!set.workspace, release };
   }
   // A set already installed here, the newest first, whose packages are in
   // every range the folder's package.json asks for (nearPackages): taken up
   // as take() gives one, loose, with nothing installed. null where none is
+  // A workspace's says nothing at its top of what its apps ask for: never near
   async function near(from, options = {}) {
+    if ((await manifest(read(join(from, "package.json"))).catch(() => ({}))).workspaces || workspaceFolders(await read(join(from, "pnpm-workspace.yaml")))) return null;
     const whole = [];
     for (const key of await readdir(root).catch(() => [])) {
       if (!/^[0-9a-f]{24}$/.test(key)) continue;
@@ -605,6 +660,7 @@ export function createPackages(out, { installed = async () => null, has = onPath
       if (at !== null) whole.push({ key, at });
     }
     for (const { key } of whole.sort((a, b) => b.at - a.at)) {
+      if ((await manifest(read(join(root, key, MARK))).catch(() => ({}))).workspace) continue;
       if (!await nearPackages(join(root, key), from)) continue;
       const taken = await hold(key, from, null, options).catch(() => null);
       if (taken) return { ...taken, loose: true };

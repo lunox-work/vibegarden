@@ -12,7 +12,7 @@ import { tempFolder } from "./fixtures/folder.mjs";
 const APP = 'import { Routes, Route } from "react-router-dom";\nexport const App = () => (<Routes><Route path="/" element={<a />} /><Route path="/login" element={<a />} /><Route path="/boards" element={<a />} /></Routes>);\n';
 const baseIn = async (t, files) => (await scanRepository(await tempFolder(t, "app-base", { "package.json": { name: "x", dependencies: { "react-router-dom": "6" } }, "src/App.tsx": APP, ...files }))).base ?? "";
 
-test("the base is read where the app writes it out: Vite's base, Next's basePath, a router's basename, a hash router", async (t) => {
+test("the base is read where the app writes it out: Vite's base, Next's basePath, Astro's base, a router's basename, a hash router", async (t) => {
   assert.equal(await baseIn(t, {}), "", "none");
   assert.equal(await baseIn(t, { "vite.config.ts": 'export default defineConfig({ plugins: [react()], base: "/app/" });\n' }), "/app/");
   assert.equal(await baseIn(t, { "vite.config.js": "export default { base: '/app' }\n" }), "/app/", "Vite serves it with its slash");
@@ -21,7 +21,14 @@ test("the base is read where the app writes it out: Vite's base, Next's basePath
   assert.equal(await baseIn(t, { "vite.config.ts": "export default { base: env.VITE_PUBLIC_PATH }\n" }), "", "a setting's value isn't read");
   assert.equal(await baseIn(t, { "vite.config.ts": '// base: "/old/",\nexport default { database: "/x" }\n' }), "", "a comment, or another key ending in base, isn't it");
   assert.equal(await baseIn(t, { "next.config.mjs": "const nextConfig = { basePath: '/docs', reactStrictMode: true };\nexport default nextConfig;\n" }), "/docs");
+  assert.equal(await baseIn(t, { "astro.config.mjs": "export default defineConfig({\n  site: 'https://a.test',\n  base: '/guide',\n});\n" }), "/guide", "Astro's own");
   assert.equal(await baseIn(t, { "src/main.tsx": 'root.render(<BrowserRouter basename="/portal"><App /></BrowserRouter>);\n' }), "/portal");
+  const own = { "src/route.ts": 'export const route = () => window.location.hash.slice(1) || "/";\n' };
+  const plain = { "package.json": { name: "x" }, "src/App.tsx": "export const App = () => null;\n" };
+  assert.equal(await baseIn(t, { ...plain, "vite.config.ts": 'export default { base: "/app/" }\n', ...own }), "/app/#", "a hash router of the app's own");
+  assert.equal(await baseIn(t, { ...own, "src/main.tsx": 'import { BrowserRouter } from "react-router-dom";\n' }), "", "not beside a router that says otherwise");
+  assert.equal(await baseIn(t, { ...plain, ...own, "next.config.mjs": "export default {};\n" }), "", "nor in an app its framework routes");
+  assert.equal(await baseIn(t, { ...plain, "src/open.ts": 'export const section = () => window.location.hash.slice(1) || "intro";\n' }), "", "a place on a page is no route");
   assert.equal(await baseIn(t, { "src/main.tsx": 'const router = createBrowserRouter(routes, { basename: "/portal" });\n' }), "/portal");
   assert.equal(await baseIn(t, { "src/main.tsx": "<BrowserRouter basename={import.meta.env.BASE_URL}><App /></BrowserRouter>\n", "vite.config.ts": 'export default { base: "/app/" }\n' }), "/app/", "a basename from Vite's own is Vite's");
   assert.equal(await baseIn(t, { "src/main.tsx": '<BrowserRouter basename="/app"><App /></BrowserRouter>\n', "vite.config.ts": 'export default { base: "/app/" }\n' }), "/app/", "the same as Vite's keeps Vite's slash");

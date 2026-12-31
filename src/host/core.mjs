@@ -112,6 +112,9 @@ export { appLocation, gardenId } from "../suite-paths.mjs";
 
 
 
+// In the footer of a garden in the app's own dev server, on a computer with no
+// browser it can take pictures with
+const NO_BROWSER_NOTICE = "No pictures yet: run npx vibegarden --no-init once, then restart your dev server";
 export function createHost({
   repo, app = null, out, garden = null, batchMs = 50, beatMs = BEAT_MS,
   agentOptions = process.env.VIBEGARDEN_AGENTS === "1" ? {} : null, appUrl, preview = false, openSignin = undefined, signinOpens = undefined,
@@ -235,7 +238,10 @@ export function createHost({
   // The line every open page shows in its footer. A start that failed, with
   // no tree to show, says so there: a page that opened on the shell hears
   // why nothing grew. It goes when a graph arrives
-  const said = () => (!garden.graph && garden.failure ? pageFailed() : notice);
+  // A garden in the app's own dev server never installs a browser. Without one
+  // it has no pictures, and says what brings them; the person's own command
+  // (fronts) installs one and says so itself
+  const said = () => (!garden.graph && garden.failure ? pageFailed() : notice ?? (garden.noBrowser && !fronts && !preview ? NO_BROWSER_NOTICE : null));
   // The line alone, to every open page: it keeps its tree
   const tell = () => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice: said(), ...appSaid() })}\n\n`); };
   // The garden is asked to start and never waited for: the page and the

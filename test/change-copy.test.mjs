@@ -67,6 +67,26 @@ test("a dev server is started once its port takes a connection, and its first pa
   assert.equal(await start({ lane: "c" }), "new 1 /");
 });
 
+// Astro takes connections, then reads the content files, then says it watches
+const ASTRO = `#!/usr/bin/env node
+const { createServer } = require("node:http");
+let articles = 0;
+createServer((req, res) => res.end(articles + " articles")).listen(Number(process.argv[process.argv.indexOf("--port") + 1]), "127.0.0.1", () => setTimeout(() => { articles = 3; console.log("\\x1b[32mwatching for file changes...\\x1b[39m"); }, 900));
+`;
+test("an Astro version with content files is asked for a page only once it has read them, and one without isn't waited for", async (t) => {
+  const { repo, start, git } = await app(t, NEXT, { scripts: { dev: "astro dev" } });
+  await writeFile(join(repo, "node_modules/.bin/astro"), ASTRO, { mode: 0o755 });
+  assert.equal(await start(), "0 articles", "no content config: nothing to wait for");
+  await mkdir(join(repo, "src/content"), { recursive: true });
+  await writeFile(join(repo, "src/content/config.ts"), "export const collections = {};");
+  git("add", "."); git("commit", "-qm", "Content");
+  assert.equal(await start({ lane: "b" }), "3 articles");
+  // One before 4 never says so, and isn't waited for
+  await mkdir(join(repo, "node_modules/astro"), { recursive: true });
+  await writeFile(join(repo, "node_modules/astro/package.json"), JSON.stringify({ version: "3.6.5" }));
+  assert.equal(await start({ lane: "c" }), "0 articles");
+});
+
 test("a Next version is served at localhost, the name Next asks itself by, whoever opens it", async (t) => {
   const { start } = await app(t);
   assert.equal(await start({}, async (url) => url.hostname), "localhost");
@@ -232,7 +252,7 @@ test("the first error line of what a dev server said", () => {
 test("a version that can't be run says so in plain words, with what follows", async (t) => {
   const { start, repo, git } = await app(t, NEXT, { scripts: { dev: "node server.js" } });
   await assert.rejects(start(), { message: NO_DEV });
-  assert.equal(NO_DEV, "This version of the app has no dev script that starts Vite, Next or Astro, so the garden can’t run it.");
+  assert.equal(NO_DEV, "This version of the app has no dev script that starts Vite, Next, Astro or Nuxt, so the garden can’t run it.");
   await assert.rejects(start({ version: { rev: "0".repeat(40) } }), { message: NO_FILES });
   await assert.rejects(start({ app: "web" }), { message: NO_APP_FOLDER });
   assert.deepEqual(await comparisonVersions(repo, {}), { before: { reason: NO_VERSIONS }, after: { reason: NO_VERSIONS } });
@@ -341,6 +361,30 @@ test("a dev server that says 503 until what makes the app's pages is up is waite
   // With "vite dev" for its script, which is Vite alone as well
   const said = await commit({ "package.json": JSON.stringify({ scripts: { dev: "vite dev" } }), "page.txt": "up" }, "Dev");
   assert.equal(await open(said), "up");
+});
+
+// Cloudflare's runtime under Vite: the first start answers one page, then the
+// runtime is loaded again and every page says it hung; the second never
+// answers one; what they bundled is kept, and the third is well
+const HANGS = `const starts = existsSync("bundled") ? Number(readFileSync("bundled", "utf8")) : 0;
+writeFileSync("bundled", String(starts + 1));
+let asked = 0;
+createServer((req, res) => {
+  if (starts < 2 && asked++ >= 1 - starts) { res.writeHead(500); res.end("Error: The Workers runtime canceled this request because it detected that your Worker's code had hung and would never generate a response."); return; }`;
+const HANGING = VITE.replace("{ appendFileSync, readFileSync }", "{ appendFileSync, existsSync, readFileSync, writeFileSync }").replace("createServer((req, res) => {", HANGS);
+test("an app in Cloudflare's runtime that hangs as Vite finds its packages is started again with what was bundled, and no other app is", async (t) => {
+  const workers = { scripts: { dev: "vite" }, devDependencies: { "@cloudflare/vite-plugin": "1.0.0" } };
+  const own = await app(t, HANGING, workers), starts = join(own.out, "starts.txt");
+  const count = async () => (await readFile(starts, "utf8")).trim().split("\n").length;
+  assert.equal(await withEnv({ STARTS: starts }, () => own.start()), "one", "a copy of its own");
+  assert.equal(await count(), 3);
+  const warm = createWarmCopies({ repo: own.repo, out: own.out, lanes: 1 });
+  t.after(() => warm.close());
+  const version = { rev: own.git("rev-parse", "HEAD") };
+  assert.equal(await withEnv({ STARTS: starts }, () => warm.with({ version, signal: new AbortController().signal }, async (url) => (await fetch(url)).text())), "one", "a warm copy");
+  assert.equal(await count(), 6);
+  const plain = await app(t, HANGING, { scripts: { dev: "vite" } });
+  assert.match(await plain.start(), /had hung/, "shown as it is");
 });
 
 test("a file of types alone, served as nothing before and after, isn't waited for: the others say the version was seen", async (t) => {

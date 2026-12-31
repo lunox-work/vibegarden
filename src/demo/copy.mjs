@@ -364,6 +364,7 @@ export const linkedArgs = async (dir, framework) => {
     const cli = await readFile(join(dir, "node_modules", "next", "dist", "bin", "next"), "utf8").catch(() => "");
     if (!/\.option\(\s*['"]--webpack['"]/.test(cli)) { if (await withoutTurbopack(dir)) await styledByWebpack(dir); return []; }
   }
+  await withoutTurbopack(dir); // Next refuses --webpack beside its script's own --turbopack
   await styledByWebpack(dir);
   return ["--webpack"];
 };

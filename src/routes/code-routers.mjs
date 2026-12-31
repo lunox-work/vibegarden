@@ -41,9 +41,11 @@ function handedOn(node, names) {
 // components among them (const About = lazy(() => import("./About"))), and
 // a const that is an import under another name (const Page = Imported).
 // as: the name each has in its module ("default", "*" for a namespace).
-// held: the consts that only hand an import on
+// held: the consts that only hand an import on. around: the components
+// written here round one lazy component (its Suspense and loading state),
+// with the name of the one each shows
 function importsOf(source) {
-  const names = new Map(), as = new Map(), held = new Set();
+  const names = new Map(), as = new Map(), held = new Set(), lazy = new Set();
   const set = (local, from, name) => { names.set(local, from); as.set(local, name); };
   for (const statement of source.statements) {
     if (ts.isVariableStatement(statement)) {
@@ -52,7 +54,7 @@ function importsOf(source) {
         // A wrapped one only under a component's name: const root = render(App) uses App
         const from = lazyModule(d.initializer), plain = d.initializer && !ts.isCallExpression(d.initializer) || /^[A-Z]/.test(d.name.text);
         const of = from || !plain ? null : handedOn(d.initializer, names);
-        if (from) set(d.name.text, from, "default");
+        if (from) { set(d.name.text, from, "default"); lazy.add(d.name.text); }
         else if (of) { set(d.name.text, names.get(of), as.get(of)); held.add(d); }
       }
       continue;
@@ -63,7 +65,25 @@ function importsOf(source) {
     if (clause.namedBindings && ts.isNamedImports(clause.namedBindings)) for (const el of clause.namedBindings.elements) set(el.name.text, from, (el.propertyName ?? el.name).text);
     if (clause.namedBindings && ts.isNamespaceImport(clause.namedBindings)) set(clause.namedBindings.name.text, from, "*");
   }
-  return Object.assign(names, { as, held });
+  return Object.assign(names, { as, held, around: lazy.size ? aroundLazy(source, lazy) : new Map() });
+}
+// One with two lazy components in it is a page of its own, and says neither
+function aroundLazy(source, lazy) {
+  const around = new Map();
+  const add = (name, fn) => {
+    if (!/^[A-Z]/.test(name)) return;
+    const shown = new Set();
+    (function visit(n) {
+      if ((ts.isJsxOpeningElement(n) || ts.isJsxSelfClosingElement(n)) && lazy.has(n.tagName.getText())) shown.add(n.tagName.getText());
+      ts.forEachChild(n, visit);
+    })(fn);
+    if (shown.size === 1) around.set(name, [...shown][0]);
+  };
+  for (const statement of source.statements) {
+    if (ts.isFunctionDeclaration(statement) && statement.name) add(statement.name.text, statement);
+    if (ts.isVariableStatement(statement)) for (const d of statement.declarationList.declarations) if (ts.isIdentifier(d.name) && d.initializer && (ts.isArrowFunction(d.initializer) || ts.isFunctionExpression(d.initializer))) add(d.name.text, d.initializer);
+  }
+  return around;
 }
 // The module and the name in it behind a name as the code writes it: Page,
 // or Pages.Home of import * as Pages
@@ -81,7 +101,7 @@ function importedAs(imports, written) {
 function componentOf(node, file, imports, has, aliases) {
   let found = null;
   const resolve = (spec, name = "default") => { const hit = spec ? resolveImport(file, spec, has, aliases) : null; return hit ? { file: hit, name } : null; };
-  const named = (written) => { const of = importedAs(imports, written); return of ? resolve(of.from, of.name) : null; };
+  const named = (written) => { const of = importedAs(imports, imports.around.get(written) ?? written); return of ? resolve(of.from, of.name) : null; };
   function visit(n) {
     if (ts.isJsxOpeningElement(n) || ts.isJsxSelfClosingElement(n)) {
       const hit = named(n.tagName.getText());

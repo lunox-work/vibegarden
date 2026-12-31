@@ -2398,7 +2398,7 @@ export function createGarden({
     // The bubble says where the browser is: under the app's base, the
     // app's own path is what follows it (src/app-base.mjs)
     const at = scan.base && !scan.base.endsWith("#") ? appPath(`http://localhost${path}`, scan.base) : path.replace(/\/+$/, "") || "/";
-    const route = routeResolver(scan.routes)(at);
+    const route = routeResolver(scan.routes, codeLocales)(at);
     if (route === at || !route.includes(":") || addresses.get(route) === at) return false;
     if (!pageNodes(graph).some((n) => n.path === route)) return false;
     if ([...pictures.values()].some((p) => p.path === route && p.status === "captured")) return false;
@@ -2509,6 +2509,8 @@ export function createGarden({
     // No picture will be taken (turned off, or no browser here): Visitor's
     // never come, so nothing waits on them (src/host/core.mjs)
     get picturesOff() { return !takeOwnPictures || noBrowser; },
+    // There is no browser here to take them with
+    get noBrowser() { return noBrowser; },
     // Whether its dev server can answer for a demo login, or why not
     standIn: () => (scan?.ctx ? planned() : Promise.resolve(null)),
     // What each page showed, by pictureKey and sketchKey, for the Dev panel

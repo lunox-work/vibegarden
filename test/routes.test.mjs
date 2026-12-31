@@ -370,6 +370,33 @@ test("React Router: a page loaded lazily in a const is its route's file", async 
   assert.deepEqual(files, { "/about": ["src/pages/About.tsx"], "/contact": ["src/pages/Contact.tsx"] });
 });
 
+test("React Router: a lazy page inside a component of the routes file is its route's file", async (t) => {
+  const root = await repo(t, {
+    "package.json": pkg("react-router-dom", "react", "vite"),
+    "src/App.tsx": [
+      'import * as React from "react";',
+      'import { Routes, Route } from "react-router-dom";',
+      'import { Loading } from "./Loading";',
+      'const Learn = React.lazy(() => import("./pages/Learn").then((m) => ({ default: m.Learn })));',
+      'const Play = React.lazy(() => import("./pages/Play"));',
+      "function LearnWithLoading() { return <React.Suspense fallback={<Loading />}><Learn /></React.Suspense>; }",
+      "const PlayWithLoading = () => <React.Suspense fallback={<Loading />}><Play /></React.Suspense>;",
+      "const Both = () => <React.Suspense><Learn /><Play /></React.Suspense>;",
+      "export const App = () => (",
+      "  <Routes>",
+      '    <Route path="learn" element={<LearnWithLoading />} />',
+      '    <Route path="play" element={<PlayWithLoading />} />',
+      '    <Route path="both" element={<Both />} />',
+      "  </Routes>",
+      ");",
+    ].join("\n"),
+    "src/Loading.tsx": "export const Loading = () => <p>Loading</p>;\n",
+    "src/pages/Learn.tsx": page, "src/pages/Play.tsx": page,
+  });
+  const files = Object.fromEntries((await readRoutes(root)).routes.map((r) => [r.path, r.files]));
+  assert.deepEqual(files, { "/learn": ["src/pages/Learn.tsx"], "/play": ["src/pages/Play.tsx"], "/both": [] });
+});
+
 test("React Router: JSX in plain .js files is read, as Create React App writes it", async (t) => {
   const dir = await repo(t, {
     "package.json": pkg("react-router-dom", "react-scripts"),

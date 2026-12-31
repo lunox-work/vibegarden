@@ -47,13 +47,17 @@ function askFrame() {
   }
   return liveFrame.info;
 }
-// Where the page is: its own path, under the app's base (underBase), or for
-// a pattern page the address its picture used; none for a pattern page
-// never opened
+// Where the page is: its own path, under the app's base (underBase), with the
+// slash at its end where its picture needed one, or for a pattern page the
+// address its picture used; none for a pattern page never opened
 function liveAddress(node) {
   if (node?.type !== "page") return null;
-  if (!/[:*[]/.test(node.path)) return underBase(node.path);
   const url = node.evidence?.find((e) => e.kind === "browser" && e.url)?.url;
+  if (!/[:*[]/.test(node.path)) {
+    const at = underBase(node.path);
+    // An app that serves its pages only with a slash at their end: as its picture found it
+    try { return at !== "/" && !at.includes("#") && new URL(url, location.href).pathname === `${at}/` ? `${at}/` : at; } catch { return at; }
+  }
   if (typeof url !== "string" || !url) return null;
   try { const u = new URL(url, location.href); return u.pathname + u.search + (graph?.base?.endsWith("#") ? u.hash : ""); } catch { return null; }
 }

@@ -326,9 +326,33 @@ test("a pnpm-workspace.yaml with an empty list of packages, or none, is no works
   assert.equal(await readFile(join(ran[0], "pnpm-workspace.yaml"), "utf8"), "packages: []\nonlyBuiltDependencies:\n  - esbuild\n", "the manager reads its settings there");
   await taken.release();
 
-  const many = await tempFolder(t, "packages-many", app("{}", { "pnpm-workspace.yaml": "packages:\n  - apps/*\n" }));
-  await assert.rejects(ask(packages, many), { message: OWN, why: { retry: false } });
-  assert.equal(ran.length, 1, "nothing is installed for a workspace");
+  await packages.clear();
+});
+
+test("a workspace is installed whole, from its lockfile and the package.json of each of its folders", async (t) => {
+  const out = await tempFolder(t, "packages-out"), { ran, options } = manager("ok"), packages = createPackages(out, options);
+  const files = (left) => app("{}", { "pnpm-workspace.yaml": "packages:\n  - apps/*\n", "apps/web/package.json": { name: "web", dependencies: { left, "@acme/ui": "workspace:*" } }, "apps/web/page.js": "code", "packages/ui/package.json": { name: "@acme/ui" }, "apps/web/node_modules/left/package.json": {} });
+  const taken = await ask(packages, await tempFolder(t, "packages-many", files("1")));
+  assert.equal(taken.workspace, true);
+  assert.deepEqual(JSON.parse(await readFile(join(taken.dir, "apps/web/package.json"), "utf8")).dependencies, { left: "1", "@acme/ui": "workspace:*" });
+  assert.ok(await exists(join(taken.dir, "packages/ui/package.json")));
+  assert.equal(await exists(join(taken.dir, "apps/web/page.js")), false, "its code is the version's own copy's");
+  assert.equal(await exists(join(taken.dir, "apps/web/node_modules")), false, "nor what is installed there now");
+  await taken.release();
+  const same = await ask(createPackages(out, options), await tempFolder(t, "packages-many", files("1")));
+  assert.equal(same.dir, taken.dir);
+  assert.equal(same.workspace, true, "the next garden knows it for one");
+  await same.release();
+  assert.equal(ran.length, 1);
+  const other = await ask(packages, await tempFolder(t, "packages-many", files("2")));
+  assert.notEqual(other.dir, taken.dir, "an app that asks for others has a set of its own");
+  await other.release();
+  const signal = new AbortController().signal;
+  assert.equal(await packages.near(await tempFolder(t, "packages-single", { "package.json": { dependencies: {} } }), { signal }), null, "never taken up for another version as near enough");
+
+  // A folder named by its path is copied in with its code, which isn't there
+  const byPath = await tempFolder(t, "packages-many", { ...files("1"), "apps/web/package.json": { dependencies: { kit: "file:../../kit" } } });
+  await assert.rejects(ask(packages, byPath), { message: OWN, why: { retry: false } });
   await packages.clear();
 });
 
@@ -535,4 +559,37 @@ test("a manager on PATH that won't start: the version the package.json pins runs
   // No pin: nothing to fall back on
   const bare = { ...pinned, "package.json": { dependencies: { left: "1" } } };
   await assert.rejects(ask(createPackages(await tempFolder(t, "packages-out"), broken(true).options), await tempFolder(t, "packages-bare", bare)), { message: FAILED, why: { retry: true, detail: "The package manager pnpm couldn’t start here: pnpm --version failed." } });
+});
+
+test("a pnpm lockfile that differs in the dev tools no page loads alone is the same, a workspace's folders and catalogs included", async (t) => {
+  const lock = ({ catalog = "", dev = "", dep = "", more = "" } = {}) => `lockfileVersion: '9.0'
+
+catalogs:
+  default:
+${catalog}    sharp:
+      specifier: ^0.35.4
+      version: 0.35.4
+
+importers:
+
+  .: {}
+
+  apps/web:
+    dependencies:
+      left:
+        specifier: ^1.2.0
+        version: 1.4.2
+${dep}${dev ? `    devDependencies:\n${dev}` : ""}
+packages:
+
+  left@1.4.2: {}
+${more}`;
+  const entry = (name, version) => `      ${name}:\n        specifier: ^${version}\n        version: ${version}\n`;
+  const at = (text) => tempFolder(t, "pages-lock", { "package.json": { private: true }, "pnpm-lock.yaml": text });
+  const now = await at(lock({ catalog: "    playwright:\n      specifier: ^1.62.1\n      version: 1.63.0\n", dev: entry("playwright", "1.63.0") }));
+  assert.equal(await samePackages(now, await at(lock())), true, "without the tool, in the folder or its catalog");
+  assert.equal(await samePackages(now, await at(lock({ dev: entry("'@types/node'", "26.0.0") }))), true, "with another tool");
+  assert.equal(await samePackages(now, await at(lock({ dev: entry("tailwindcss", "4.0.0") }))), false, "a dev dependency pages are made with counts");
+  assert.equal(await samePackages(now, await at(lock({ dep: entry("playwright", "1.63.0") }))), false, "and a tool asked for as a dependency");
+  assert.equal(await samePackages(now, await at(lock({ more: "\n  right@2.0.0: {}\n" }))), false, "and a package only one of them installs");
 });

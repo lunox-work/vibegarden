@@ -2355,3 +2355,32 @@ test("a TanStack app's root route loads the bubble too, where a builder's server
   assert.equal(on({ preview: true }, root, "/app/node_modules/@tanstack/react-router/dist/route.js"), null, "never a package's own file");
   assert.equal(on({ preview: true }, 'import { createFileRoute } from "@tanstack/react-router";\n', "/app/src/routes/index.tsx"), null, "no other route");
 });
+
+test("vite: a check a framework puts ahead of every plugin (Astro's trailing slashes) passes over the garden's own addresses, and Vite's check of the host doesn't", async (t) => {
+  const root = await tempFolder(t, "vite-ahead", { ".git/HEAD": "ref: refs/heads/main\n", "package.json": { name: "ahead", private: true, type: "module" }, "index.html": "<!doctype html><p>app</p>" });
+  // As Astro's own plugin does, once the others are in
+  const slashes = { name: "slashes", configureServer: (server) => () => { server.middlewares.stack.unshift({ route: "", handle: (req, res, next) => { if (new URL(req.url, "http://x").pathname.endsWith("/")) return next(); res.statusCode = 404; res.end("Add a slash"); } }); } };
+  const server = await createVite({ root, configFile: false, logLevel: "silent", plugins: [slashes, vibegarden({ out: await tempFolder(t, "vite-ahead-out", {}) })], server: { port: 0, host: "127.0.0.1", strictPort: false } });
+  await server.listen();
+  t.after(() => server.close());
+  const { port } = server.httpServer.address();
+  const status = (path, host = `127.0.0.1:${port}`) => new Promise((done, fail) => request({ host: "127.0.0.1", port, path, headers: { host } }, (res) => { res.destroy(); done(res.statusCode); }).on("error", fail).end());
+  assert.equal(await status("/vibegarden/events"), 200);
+  assert.equal(await status("/vibegarden/"), 200);
+  assert.equal(await status("/about"), 404, "the app's own keep the check");
+  assert.equal(await status("/vibegardening"), 404);
+  assert.equal(await status("/vibegarden/events", "evil.example"), 403);
+});
+
+test("a garden in the app's own dev server with no browser to take pictures with says what brings them, and the person's own command doesn't", async (t) => {
+  for (const [fronts, noBrowser, said] of [[false, true, /No pictures yet: run npx vibegarden --no-init once/], [true, true, null], [false, false, null]]) {
+    const root = await folder(t, APP), garden = readingGarden({ noBrowser });
+    const host = createHost({ repo: root, out: join(root, "..", "out-no-browser"), garden, fronts });
+    t.after(() => host.close());
+    const web = await host.handleWeb(new Request("http://localhost:5173/vibegarden/events"), { address: "127.0.0.1" }), reader = web.body.getReader();
+    let heard = "";
+    while (!/"notice":/.test(heard)) { const { value, done } = await reader.read(); if (done) break; heard += Buffer.from(value).toString("utf8"); }
+    await reader.cancel();
+    if (said) assert.match(heard, said); else assert.match(heard, /"notice":null/);
+  }
+});

@@ -10,7 +10,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { blobHash, readBlobBytes } from "./archive.mjs";
 import { NO_DEV, OTHER_PACKAGES, devOf } from "./change-fit.mjs";
-import { nearestModules, nearPackages, samePackages } from "./change-packages.mjs";
+import { nearestModules, nearPackages, samePackages, workspaceFolders } from "./change-packages.mjs";
 import { blobsOf } from "./change-tree.mjs";
 export { nearestModules };
 import { linkedArgs } from "./demo/copy.mjs";
@@ -156,21 +156,25 @@ const read = (file) => readFile(file).catch(() => null);
 async function linkDependencies({ repo, copy, app, packages, held, signal, quiet, prepared, mayNear = false }) {
   let loose = false;
   const nearAt = new Map(), placed = [];
+  // A workspace installed whole for this version: its apps' packages are in it too
+  let whole = null;
   for (const folder of new Set(["", app ?? ""])) {
     let from = await nearestModules(join(repo, folder));
     const same = await samePackages(join(repo, folder), join(copy, folder));
-    if (!same && mayNear && await nearPackages(join(repo, folder), join(copy, folder))) { loose = true; nearAt.set(folder, join(repo, folder)); }
+    if (same && whole) from = await nearestModules(join(whole, folder));
+    else if (!same && mayNear && await nearPackages(join(repo, folder), join(copy, folder))) { loose = true; nearAt.set(folder, join(repo, folder)); }
     else if (!same) {
       if (!packages) throw new Error(OTHER_PACKAGES);
       const kept = mayNear ? await packages.near?.(join(copy, folder), { signal, quiet }).catch(() => null) : null;
       const taken = kept ?? await packages.take(join(copy, folder), { signal, quiet });
       held.push(taken.release);
       from = taken.modules;
+      if (!folder && taken.workspace) whole = taken.dir;
       if (taken.loose) loose = true;
       if (kept) nearAt.set(folder, kept.dir);
     }
     const modules = await realpath(from).catch(() => null);
-    if (modules) placed.push([join(copy, folder, "node_modules"), modules]);
+    if (modules) placed.push([join(copy, folder, "node_modules"), modules, whole ?? repo]);
   }
   const own = await placeAll(placed, { repo, copy });
   for (const [target, modules] of placed) await prepared?.lay(dirname(target), modules);
@@ -374,7 +378,7 @@ async function pinnedStart(dir, manager, stopped, said) {
 // Astro's own command takes no strict port, and started from a coding agent's
 // shell it goes on in the background and leaves: not with its lock file left out
 function devArgs(manager, framework, host, port, more) {
-  const flags = framework === "next" ? ["--hostname", host, "--port", String(port), ...more] : [...more, "--host", host, "--port", String(port), ...(framework === "vite" ? ["--strictPort"] : ["--ignore-lock"])];
+  const flags = framework === "next" ? ["--hostname", host, "--port", String(port), ...more] : [...more, "--host", host, "--port", String(port), ...(framework === "vite" ? ["--strictPort"] : framework === "astro" ? ["--ignore-lock"] : [])];
   return ["run", "dev", ...(manager === "npm" ? ["--"] : []), ...flags];
 }
 
@@ -430,6 +434,32 @@ const accepts = (host, port) => new Promise((done) => {
 // One that goes on saying so means it, and its pages say what they are
 const UP_MS = 15_000;
 const stillStarting = (response, since) => response.status === 503 && Date.now() - since < UP_MS;
+// An app Vite runs in Cloudflare's own runtime (TanStack Start on its plugin)
+// is loaded again there each time Vite finds another package to bundle. A
+// request under way as it is leaves work nobody ends, and every page after
+// answers 500 for as long as the server runs. What Vite bundled is kept beside
+// the copy's packages, so the server is started again, so many times at most,
+// and finds fewer each time. Only such an app is asked a second time: its first
+// answer may come before the reload that breaks it
+const HUNG = /Workers runtime canceled this request because it detected that your Worker's code had hung/i, HUNG_STARTS = 3;
+const inWorkers = (pkg) => !!({ ...pkg?.dependencies, ...pkg?.devDependencies })["@cloudflare/vite-plugin"];
+async function hung(response, ask) {
+  const says = async (one) => {
+    if (one?.status >= 500) return HUNG.test(await one.text().catch(() => ""));
+    await one?.body?.cancel().catch(() => {});
+    return false;
+  };
+  return await says(response) || await says(await ask());
+}
+
+// Astro takes connections before it has read the app's content files, and a page
+// asked for until then is made with none of them ("0 articles"). It says when
+// it has, since version 4: one before that isn't waited for, and one that
+// doesn't say is waited for this long
+const CONTENT_READ = /watching for file changes/i, CONTENT_MS = 60_000;
+const CONTENT_CONFIG = ["content.config", join("content", "config")].flatMap((name) => ["ts", "mts", "js", "mjs"].map((end) => join("src", `${name}.${end}`)));
+const saysRead = async (dir) => readFile(join(dir, "node_modules", "astro", "package.json"), "utf8").then((text) => !(Number.parseInt(JSON.parse(text).version, 10) < 4)).catch(() => true);
+const hasContent = async (dir) => (await Promise.all(CONTENT_CONFIG.map((path) => stat(join(dir, path)).then(() => true, () => false)))).some(Boolean);
 
 // What a dev server said as it went wrong: the first line that names an
 // error (or its code, EADDRINUSE; "Environments: .env" is no error), the package manager's own report of it last. Without the colours, the
@@ -477,10 +507,11 @@ export async function withChangeCopy({ repo, app, out, version, signal, quiet = 
         furnished = await furnish?.({ dir, copy, home: dirname(copy), url: url.origin, framework }) ?? null;
         const own = furnished ? {} : await ownAddress(new Set([copy, dir]), appAt, url, process.env, { repo, copy });
         const asked = new URL(typeof first === "string" && first.startsWith("/") && !first.startsWith("//") ? first : "/", url);
+        const reads = framework === "astro" && await saysRead(dir) && await hasContent(dir);
         // Its predev may need what only its maker's machine has (a server key) and
         // stop the dev server before it starts: then once more without it
         const tries = pkg.scripts.predev ? [false, true] : [false];
-        for (let i = 0, through = null; i < tries.length; i++) {
+        starting: for (let i = 0, through = null, again = 0; i < tries.length; i++) {
           const bare = tries[i], [command, ...before] = through ?? [manager];
           row.phase(bare ? "its dev server, without its predev" : "starting its dev server", "app");
           server = keptProcess(command, [...before, ...devArgs(manager, framework, host, port, more)], {
@@ -502,15 +533,29 @@ export async function withChangeCopy({ repo, app, out, version, signal, quiet = 
             if (!listening) {
               if (!await accepts(host, port)) continue;
               listening = true;
+              if (reads) {
+                row.phase("its content files", "app");
+                const by = Date.now() + Math.min(CONTENT_MS, firstMs);
+                while (!CONTENT_READ.test(said) && Date.now() < by && !(stopped = await Promise.race([server.exited, delay(150, null, { signal })])));
+                if (stopped) break;
+              }
               until = Date.now() + firstMs;
               row.phase("its first page", "app");
             }
-            const response = await Promise.race([
+            const ask = () => Promise.race([
               fetch(asked, { redirect: "manual", signal: AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, until - Date.now()))]) }).catch(() => null),
               server.exited.then(() => null),
             ]);
+            const response = await ask();
             signal.throwIfAborted();
             if (response) {
+              if (again < HUNG_STARTS && inWorkers(pkg) && await hung(response, ask)) {
+                signal.throwIfAborted();
+                again++; i--;
+                server.end();
+                await Promise.race([server.exited, delay(5000, undefined, { ref: false })]);
+                continue starting;
+              }
               await response.body?.cancel().catch(() => {});
               if (stillStarting(response, until - firstMs)) continue;
               return await run(url, dir, framework, furnished, { loose });
@@ -738,8 +783,9 @@ export function createWarmCopies({ repo, app = null, out, taken = () => false, p
   }
   // Its dev server, started and answering its first page
   // through: what runs the version's own package manager, where the one on
-  // PATH won't start (pinnedStart)
-  async function start(lane, signal, row, first, through = null) {
+  // PATH won't start (pinnedStart); again: how often it was started for a
+  // runtime that hung
+  async function start(lane, signal, row, first, through = null, again = 0) {
     const next = lane.framework === "next", manager = await packageManager(lane.dir), more = await linkedArgs(lane.dir, lane.framework);
     // As a version's own copy is served (withChangeCopy)
     const port = await freePort(), host = next ? "localhost" : "127.0.0.1";
@@ -778,7 +824,7 @@ export function createWarmCopies({ repo, app = null, out, taken = () => false, p
         await Promise.race([Promise.all(closed), delay(500, undefined, { ref: false })]);
         const pinned = bin || through ? null : await pinnedStart(lane.dir, manager, ended, said);
         signal.throwIfAborted();
-        if (pinned) return start(lane, signal, row, first, pinned);
+        if (pinned) return start(lane, signal, row, first, pinned, again);
         throw stopped();
       }
       if (!listening) {
@@ -787,9 +833,16 @@ export function createWarmCopies({ repo, app = null, out, taken = () => false, p
         until = Date.now() + firstMs;
         row.phase("its first page", "app");
       }
-      const response = await fetch(asked, { redirect: "manual", signal: AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, until - Date.now()))]) }).catch(() => null);
+      const ask = () => fetch(asked, { redirect: "manual", signal: AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, until - Date.now()))]) }).catch(() => null);
+      const response = await ask();
       signal.throwIfAborted();
       if (!response) continue;
+      if (again < HUNG_STARTS && inWorkers(pkg) && await hung(response, ask)) {
+        signal.throwIfAborted();
+        lane.server.end();
+        await Promise.race([lane.server.exited, delay(5000, undefined, { ref: false })]);
+        return start(lane, signal, row, first, through, again + 1);
+      }
       await response.body?.cancel().catch(() => {});
       if (!stillStarting(response, until - firstMs)) {
         // Built while the first pages are opened, so the next version finds them so
@@ -1024,6 +1077,12 @@ export function createWarmCopies({ repo, app = null, out, taken = () => false, p
           const { stdout } = await git(repo, "ls-tree", "--name-only", version.rev, ...(prefix ? ["--", prefix] : []));
           const names = stdout.split("\n").filter((path) => PACKAGE_FILES.has(path.slice(prefix.length)));
           if (!names.includes(`${prefix}package.json`)) continue;
+          // A workspace is installed from the package.json of each of its folders
+          const then = at(version.rev)(folder), top = await then("package.json").then((bytes) => JSON.parse(String(bytes)), () => null);
+          if (top?.workspaces || workspaceFolders(await then("pnpm-workspace.yaml"))) {
+            const all = await git(repo, "ls-tree", "-r", "-z", "--name-only", version.rev, ...(prefix ? ["--", prefix] : []));
+            for (const path of all.stdout.split("\0")) if (path.endsWith("/package.json") && !names.includes(path)) names.push(path);
+          }
           await git(repo, "archive", "-o", join(scratch, "files.tar"), version.rev, "--", ...names);
           await mkdir(join(scratch, "version"));
           await exec("tar", ["-xf", join(scratch, "files.tar"), "-C", join(scratch, "version")]);

@@ -32,4 +32,4 @@ It downloads from the app's registry, takes disk space while it runs, and the ol
 - **It ends with the garden**, however that ends, and a set left behind goes at the next start. Under 2 GB of free disk, nothing is installed.
 - An install that failed for a passing reason (no network) is tried again at the next start, and at once by **Try again**. Meanwhile other versions with the same packages don't each wait for it: the index leaves that set alone for five minutes.
 
-Not installed: a version whose packages include folders of its own (`workspaces`, `file:`), which can't be had apart from the rest of it.
+A workspace is installed whole, from its lockfile and the `package.json` of each of its folders; its own packages lead to that version's code. That can be gigabytes, so it is done only for a comparison somebody opens, never beforehand (`whole` in `src/change-fit.mjs`). Not installed: a version that names a folder by its path (`file:`, `portal:`), or a folder of its own outside a workspace, which can't be had apart from the rest of it.

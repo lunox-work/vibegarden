@@ -918,3 +918,22 @@ test("a first run says nothing where init has nowhere to go, and a failed one is
   assert.equal(await readFile(join(dir, "vite.config.ts"), "utf8"), VITE);
   assert.equal((await first(dir)).changed, true, "the next run tries again");
 });
+
+test("a Next.js app with Cache Components gets a route without the line its build stops at, and one written before is mended", async (t) => {
+  const { cachesComponents } = await import("../src/init.mjs");
+  for (const text of ["export default { cacheComponents: true };", 'module.exports = { "cacheComponents": true };', "export default { cacheComponents: process.env.CC === '1' };"]) assert.equal(cachesComponents(text), true, text);
+  for (const text of [null, "export default {};", "export default { cacheComponents: false };", "// cacheComponents: true\nexport default {};", "/* cacheComponents: true */ export default {};"]) assert.equal(cachesComponents(text), false, String(text));
+  const route = (dir) => readFile(join(dir, "app", "vibegarden", "[[...path]]", "route.ts"), "utf8");
+  const off = 'const nextConfig = {\n  reactStrictMode: true,\n};\n\nexport default nextConfig;\n', on = off.replace("reactStrictMode", "cacheComponents");
+  const plain = await nextApp(t, off);
+  await initIn(plain);
+  assert.match(await route(plain), /force-dynamic/);
+  const config = join(plain, "next.config.ts");
+  await writeFile(config, (await readFile(config, "utf8")).replace("reactStrictMode", "cacheComponents"));
+  await initIn(plain);
+  assert.doesNotMatch(await route(plain), /force-dynamic/, "mended once the app turns it on");
+  const cached = await nextApp(t, on);
+  await initIn(cached);
+  assert.match(await route(cached), /^export async function GET/);
+  assert.deepEqual((await initIn(cached)).changed, [], "a second run changes nothing");
+});

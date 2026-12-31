@@ -47,7 +47,7 @@ import { DOOR_PAGE, ERROR_PAGE, SIGNIN_PATH, elsewhere } from "./signin-words.mj
 import { sameUnderLocale } from "./locale.mjs";
 import { firstLine, hasFile, shortHash, timeOf, writeWhole } from "./util.mjs";
 import { NO_LOG } from "./work-log.mjs";
-import { appPath, inPage, pageHref } from "./app-base.mjs";
+import { appPath, goSlashed, inPage, pageHref } from "./app-base.mjs";
 import { notAPage } from "./routes/paths.mjs";
 
 export const PICTURES_FILE = "pictures.json";
@@ -835,7 +835,7 @@ export async function takePictures({ baseUrl, base = "", targets, out, root = nu
   if (!targets.length || signal?.aborted) return [];
   const aborted = () => !!signal?.aborted, halted = () => aborted() || stopped();
   await mkdir(join(out, "shots"), { recursive: true });
-  const resolveRoute = routeResolver(routes.length ? routes : targets.map((t) => ({ path: t.path })));
+  const resolveRoute = routeResolver(routes.length ? routes : targets.map((t) => ({ path: t.path })), locales);
   // A link to an address that only leads to another page leads to that page
   const leads = new Map(redirects.filter((r) => r.to).map((r) => [r.path, r.to.split(/[?#]/)[0]]));
   const routeFor = (path) => { for (let i = 0; i < 5 && leads.has(path); i++) path = leads.get(path); return resolveRoute(path); };
@@ -853,7 +853,7 @@ export async function takePictures({ baseUrl, base = "", targets, out, root = nu
   // Opening a page and waiting for it to go quiet, said in its row
   const stepsOf = (page, quiet, row) => ({
     settle: async () => { row.phase("going quiet", "wait"); await quiet.settle(); row.note(quiet.waited); },
-    opening: async (url) => { row.phase("opening", "app"); quiet.begin(); await page.goto(url, { waitUntil: "domcontentloaded", timeout: 15000 }); row.note(quiet.loaded()); },
+    opening: async (url) => { row.phase("opening", "app"); await goSlashed(url, (href) => { quiet.begin(); return page.goto(href, { waitUntil: "domcontentloaded", timeout: 15000 }); }); row.note(quiet.loaded()); },
     reading: () => { row.phase("reading the screen"); return snapshot(page, base); },
     probed: (notFound) => { row.phase("the not-found screen, looked at once", "wait"); return notFound; },
   });

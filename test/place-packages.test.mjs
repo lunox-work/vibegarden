@@ -84,7 +84,7 @@ async function workspace(t, more = {}) {
   execFileSync("git", ["init", "-q", repo]);
   await symlink("../../packages/ui", join(modules, "@acme/ui"));
   await symlink("../apps/web", join(modules, "web"));
-  return { repo, copy, modules, own: await placeAll([[join(copy, "node_modules"), modules], [join(copy, "apps/web/node_modules"), modules]], { repo, copy }) };
+  return { root, repo, copy, modules, own: await placeAll([[join(copy, "node_modules"), modules], [join(copy, "apps/web/node_modules"), modules]], { repo, copy }) };
 }
 
 test("the app's own packages in a copy are the ones that version had, and what others installed stays a link to it", async (t) => {
@@ -94,6 +94,21 @@ test("the app's own packages in a copy are the ones that version had, and what o
   assert.equal(await realpath(join(copy, "node_modules/react")), join(modules, "react"));
   assert.equal(await realpath(join(copy, "packages/ui/node_modules/clsx")), join(repo, "packages/ui/node_modules/clsx"), "a package's own packages come with it");
   assert.equal(await realpath(join(modules, "@acme/ui")), join(repo, "packages/ui"), "the app's own links are left as they were");
+});
+
+test("a workspace installed for an older version gives its packages, and its own packages are that version's code", async (t) => {
+  const { repo, copy, root } = await workspace(t, {
+    "set/node_modules/react/package.json": { name: "react", version: "18.0.0" }, "set/packages/ui/package.json": { name: "@acme/ui" },
+    "set/packages/ui/node_modules/clsx/package.json": { name: "clsx", version: "1.0.0" }, "set/apps/web/node_modules/next/package.json": { name: "next" }, "older/packages/ui/package.json": { name: "@acme/ui" }, "older/packages/ui/button.js": "older", "older/apps/web/package.json": "{}",
+  }), set = join(root, "set"), older = join(root, "older");
+  await mkdir(join(set, "node_modules/@acme"));
+  await symlink("../../packages/ui", join(set, "node_modules/@acme/ui"));
+  await placeAll([[join(older, "node_modules"), join(set, "node_modules"), set], [join(older, "apps/web/node_modules"), join(set, "apps/web/node_modules"), set]], { repo, copy: older });
+  assert.equal(await readFile(join(older, "node_modules/@acme/ui/button.js"), "utf8"), "older");
+  assert.equal(await realpath(join(older, "node_modules/react")), join(set, "node_modules/react"));
+  assert.equal(await realpath(join(older, "apps/web/node_modules/next")), join(set, "apps/web/node_modules/next"));
+  assert.equal(await realpath(join(older, "packages/ui/node_modules/clsx")), join(set, "packages/ui/node_modules/clsx"), "with the packages it had then");
+  assert.equal(await readFile(join(copy, "packages/ui/button.js"), "utf8"), "then");
 });
 
 test("built and generated code git ignores is today's, and a package's keys and rows are not lent", async (t) => {

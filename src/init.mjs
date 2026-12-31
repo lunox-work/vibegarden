@@ -46,11 +46,11 @@ import { exists, firstLine } from "./util.mjs";
 
 const INIT_USAGE = "vibegarden init [<app folder>] [--preview] [--no-open] [--no-hook] [--once]";
 const IMPORT_LINE = 'import vibegarden from "vibegarden/vite";';
-function nextRoute(ext, { agent = true, preview = false } = {}) {
+// cached: the app turns on Next's Cache Components, whose build stops at any
+// file that says what is dynamic; a route that reads its request is, there
+function nextRoute(ext, { agent = true, preview = false, cached = false } = {}) {
   const param = ext === "ts" ? "request: Request" : "request";
-  return `export const dynamic = "force-dynamic";
-
-export async function GET(${param}) {
+  return `${cached ? "" : 'export const dynamic = "force-dynamic";\n\n'}export async function GET(${param}) {
   if (process.env.NODE_ENV !== "development") return new Response(null, { status: 404 });
   const handler = await import("vibegarden/next${preview ? "/preview" : ""}");
   return handler.GET(request);
@@ -62,7 +62,7 @@ ${agent && !preview ? "export const POST = GET;\n" : ""}`;
 // The route as init wrote it, in either mode or an older one, whatever a
 // formatter did to its spaces, quotes and semicolons
 const bare = (text) => text.replace(/[\s;'"]/g, "");
-const isOurRoute = (text) => ["ts", "js"].some((ext) => [{ agent: false }, {}, { preview: true }].some((mode) => bare(nextRoute(ext, mode)) === bare(text)));
+const isOurRoute = (text) => ["ts", "js"].some((ext) => [{ agent: false }, {}, { preview: true }, { cached: true }, { preview: true, cached: true }].some((mode) => bare(nextRoute(ext, mode)) === bare(text)));
 const pluginCall = (preview) => (preview ? "vibegarden({ preview: true })" : "vibegarden()");
 const NEXT_CONFIGS = ["next.config.js", "next.config.mjs", "next.config.ts"];
 const optionalText = (path) => readFile(path, "utf8").catch((error) => {
@@ -423,6 +423,8 @@ function nextConfigObject(source) {
   };
   return follow(exportedConfig(source));
 }
+// Whether a next.config turns on Cache Components, in a choice too
+export const cachesComponents = (text) => /\bcacheComponents["']?\s*:\s*(?!false\b)\S/.test(String(text ?? "").replace(/\/\*[\s\S]*?\*\/|(^|[^:])\/\/.*$/gm, "$1"));
 // Whether a next.config may make a static site: output: "export", in a choice
 // too (output: process.env.CI ? "export" : undefined), by a name the file
 // declares, or set afterwards (config.output = "export"). Such a build stops
@@ -871,11 +873,11 @@ async function setUp(argv, { say = console.log, cwd = process.cwd(), run = runQu
     const ext = (await exists(join(dir, "tsconfig.json"))) ? "ts" : "js";
     const route = join(dir, appDir, "vibegarden", "[[...path]]", `route.${ext}`);
     const current = await optionalText(route);
-    const wanted = nextRoute(ext, { preview });
-    const ours = [nextRoute(ext, { agent: false }), nextRoute(ext), nextRoute(ext, { preview: true })];
     const name = await configName(dir, NEXT_CONFIGS);
     const config = join(dir, name ?? "next.config.mjs");
     const text = name ? await readFile(config, "utf8") : null;
+    const wanted = nextRoute(ext, { preview, cached: cachesComponents(text) });
+    const ours = [{ agent: false }, {}, { preview: true }, { cached: true }, { preview: true, cached: true }].map((mode) => nextRoute(ext, mode));
     // A static site's build can't hold the route: none is written, and one
     // an earlier init wrote goes
     const fixed = text !== null && exportsStatic(text, name);
