@@ -293,6 +293,22 @@ export async function copyDatabases(repo, copy) {
   };
   await look("", 0);
 }
+// The SQLite files in a copy that its version (rev) doesn't hold: what another
+// version left there, with that one's rows and tables
+async function leftDatabases(repo, copy, rev) {
+  const found = [];
+  const look = async (folder, deep) => {
+    for (const entry of await readdir(join(copy, folder), { withFileTypes: true }).catch(() => [])) {
+      const path = join(folder, entry.name);
+      if (entry.isDirectory()) { if (deep < DATABASE_DEEP && !NO_DATABASES.test(entry.name)) await look(path, deep + 1); continue; }
+      if (entry.isFile() && DATABASE.test(entry.name) && await isSqlite(join(copy, path))) found.push(path);
+    }
+  };
+  await look("", 0);
+  if (!found.length) return found;
+  const { stdout } = await git(repo, "ls-tree", "-r", "-z", "--name-only", rev), held = new Set(stdout.split("\0"));
+  return found.filter((path) => !held.has(path.split(sep).join("/")));
+}
 async function isSqlite(file) {
   const handle = await open(file, "r").catch(() => null);
   if (!handle) return false;
@@ -942,11 +958,14 @@ export function createWarmCopies({ repo, app = null, out, taken = () => false, p
   }
   async function switchTo(lane, version, signal, row, first) {
     const files = version.files ?? {};
+    let theirs = [];
     const again = async () => {
       row.phase("starting its dev server again", "app");
       lane.server.end();
       await Promise.race([lane.server.exited, delay(2000, undefined, { ref: false })]);
       lane.server = null;
+      // Its rows and tables were another version's, which may refuse this one
+      for (const path of theirs) for (const more of ["", "-wal", "-shm", "-journal"]) await rm(join(lane.copy, path + more), { force: true });
       await linkEnv(repo, lane.copy, app);
       await start(lane, signal, row, first);
     };
@@ -961,7 +980,8 @@ export function createWarmCopies({ repo, app = null, out, taken = () => false, p
     const next = lane.framework === "next";
     // Before its files change: whether it answers the garden's two at all
     if (next && !await lane.asked) { unasked = true; throw NOT_WARM; }
-    const restart = await restarts(lane, changed, lane.rev, version.rev, { ...lane.files, ...files });
+    theirs = await leftDatabases(repo, lane.copy, version.rev);
+    const restart = !!theirs.length || await restarts(lane, changed, lane.rev, version.rev, { ...lane.files, ...files });
     // Its source files, at the paths the dev server serves them from
     const paths = restart || next ? [] : changed.filter((path) => path.startsWith(prefix) && (SERVED.test(path) || IMPORTED.test(path)) && !path.slice(prefix.length).startsWith("public/")).map((path) => `/${path.slice(prefix.length)}`);
     // And those of the packages it takes in, by their place on the disk

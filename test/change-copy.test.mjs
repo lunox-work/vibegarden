@@ -425,6 +425,32 @@ test("a warm copy starts its dev server again where a version changes what it re
   assert.equal(await started(), 2);
 });
 
+test("a warm copy never shows a version the rows another version wrote in its SQLite file", async (t) => {
+  // Writes its page's text in data/app.sqlite as it starts, and shows every row
+  const vite = VITE.replace("createServer((req, res) => {", `const { DatabaseSync } = require("node:sqlite");
+require("node:fs").mkdirSync("data", { recursive: true });
+const db = new DatabaseSync("data/app.sqlite");
+db.exec("pragma journal_mode = wal; create table if not exists t (says text)");
+db.prepare("insert into t values (?)").run(readFileSync("page.txt", "utf8"));
+createServer((req, res) => {
+  if (req.url === "/rows") { res.end(db.prepare("select says from t").all().map((r) => r.says).join()); return; }`);
+  const { repo, commit, open, started, first } = await viteApp(t, { vite });
+  const second = await commit({ ".gitignore": "node_modules\ndata\n", "page.txt": "two" }, "Two"), third = await commit({ "page.txt": "three" }, "Three");
+  assert.equal(await open(second, "/rows"), "two");
+  assert.equal(await open(third, "/rows"), "three", "not the rows of the version before");
+  assert.equal(await started(), 2);
+  assert.equal(await open(third, "/rows"), "three");
+  assert.equal(await started(), 2, "the same version again keeps its own");
+  // The app's own rows, where it has some, are what each version starts from
+  await mkdir(join(repo, "data"));
+  const db = new DatabaseSync(join(repo, "data/app.sqlite"));
+  db.exec("create table t (says text); insert into t values ('mine')");
+  db.close();
+  assert.equal(await open(second, "/rows"), "mine,two");
+  assert.equal(await open(third, "/rows"), "mine,three");
+  assert.equal(await open(first), "one");
+});
+
 test("a warm copy keeps its dev server across a dependency bump its packages suit, and starts it again where the package.json says something the server reads", async (t) => {
   const { commit, open, started, first } = await viteApp(t);
   const pkg = (more) => ({ "package.json": JSON.stringify({ scripts: { dev: "vite" }, ...more }) });
