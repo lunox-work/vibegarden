@@ -64,6 +64,23 @@ test("a concrete address belongs to its own route, else the first pattern it mat
   assert.deepEqual(["/profile/@ada", "/profile/ada"].map(profile), ["/profile/@:user", "/profile/ada"]);
 });
 
+test("only a language fills a language's place, where another page fits", () => {
+  // next-intl with the language hidden (localePrefix: "never")
+  const route = routeResolver([{ path: "/:locale" }, { path: "/:locale/calendar" }, { path: "/:locale/blog/:slug" }, { path: "/:locale/blog/new" }], ["en", "gb"]);
+  assert.equal(route("/calendar"), "/:locale/calendar", "not an address of the home page");
+  assert.equal(route("/en"), "/:locale");
+  assert.equal(route("/gb"), "/:locale", "one the code lists");
+  assert.equal(route("/en/calendar"), "/:locale/calendar");
+  assert.equal(route("/blog/first"), "/:locale/blog/:slug");
+  assert.equal(route("/blog/new"), "/:locale/blog/new");
+  assert.equal(route("/"), "/");
+  // A page of its own beside it comes first
+  assert.equal(routeResolver([{ path: "/:lang" }, { path: "/:slug" }])("/about"), "/:slug");
+  // A name that isn't about people's languages still has its pages
+  assert.equal(routeResolver([{ path: "/:language" }, { path: "/:language/:topic" }])("/rust"), "/:language");
+  assert.equal(routeResolver([{ path: "/:language" }, { path: "/:language/:topic" }])("/rust/traits"), "/:language/:topic");
+});
+
 test("a page in an account's area (/admin) is in that account's journey alone", () => {
   const areas = { ...scan, routes: [...scan.routes, { path: "/admin", evidence: ev("src/admin.tsx") }, { path: "/admin/posts/:id", evidence: ev("src/admin/post.tsx") }], roles: [...scan.roles, { name: "admin", kind: "account" }] };
   const g = buildGraph({ repoName: "sample", scan: areas });

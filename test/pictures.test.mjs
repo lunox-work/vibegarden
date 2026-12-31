@@ -2299,3 +2299,20 @@ test("in a real browser: a GraphQL address the settings say only reads takes its
   assert.deepEqual(heard, ["question"]);
   assert.deepEqual(blocked.map((b) => `${b.method} ${b.path}`), ["POST /graphql", "POST /graphql", "POST /graphql"]);
 });
+
+test("a page the app serves only with a slash at its end gets its picture, and one it doesn't have gets none", async (t) => {
+  const server = createServer((req, res) => {
+    const body = { "/": "<h1>Home</h1>", "/about/": "<h1>About us</h1><p>Who we are.</p>" }[req.url];
+    res.writeHead(body ? 200 : 404, { "content-type": "text/html" });
+    res.end(`<!doctype html><title>x</title>${body ?? "<h1>404</h1><p>Not found</p>"}`);
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  const out = await mkdtemp(join(tmpdir(), "vg-slashed-"));
+  t.after(async () => { server.close(); await rm(out, { recursive: true, force: true }); });
+  const paths = ["/", "/about", "/gone"];
+  const got = await takePictures({ baseUrl: `http://127.0.0.1:${server.address().port}`, targets: paths.map((path) => ({ role: "guest", path, url: path })), out, routes: paths.map((path) => ({ path })) });
+  const by = Object.fromEntries([...(got instanceof Map ? got.values() : got)].map((p) => [p.path, p]));
+  assert.equal(by["/about"].status, "captured");
+  assert.equal(by["/about"].heading, "About us");
+  assert.equal(by["/gone"].status, "failed");
+});

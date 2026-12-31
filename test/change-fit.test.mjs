@@ -14,10 +14,11 @@ test("a dev script is told by the command it runs, whatever it sets for it first
     ["dotenv -e .env.local -- next dev", "next"], ["dotenv -- vite", "vite"], ["dotenvx run -- next dev", "next"],
     // React Router's and Remix's own commands are Vite with its options
     ["react-router dev", "vite"], ["remix vite:dev", "vite"],
+    ["nuxt dev", "nuxt"], ["nuxi dev --port 4000", "nuxt"], ["PORT=3000 nuxt dev", "nuxt"],
   ]) assert.equal(of(dev), framework, dev);
 });
 
 test("a script that runs anything else first, or something else altogether, is none", () => {
-  for (const dev of ["prisma migrate deploy && next dev", "npm run seed; vite", "A=$(whoami) next dev", 'A="$(whoami)" next dev', "A=`whoami` next dev", "node server.js", "nextra dev", "react-router build", "tsx watch server.ts", ""]) assert.equal(of(dev), undefined, dev);
+  for (const dev of ["prisma migrate deploy && next dev", "npm run seed; vite", "A=$(whoami) next dev", 'A="$(whoami)" next dev', "A=`whoami` next dev", "node server.js", "nextra dev", "react-router build", "nuxt build", "nuxt", "tsx watch server.ts", ""]) assert.equal(of(dev), undefined, dev);
   for (const pkg of [null, {}, { scripts: {} }, { scripts: { dev: 1 } }]) assert.equal(devOf(pkg), undefined);
 });

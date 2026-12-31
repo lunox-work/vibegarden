@@ -265,6 +265,13 @@ test("a page its server wrote is frozen once the app has begun in it, however sl
   assert.doesNotMatch(said, /Replay tour/);
 });
 
+test("a page its server wrote that loads itself again as its app begins, as Vite asks once it has bundled a package, is waited for through it", async (t) => {
+  // The second time its head is slow, so for a while there is no body to look in
+  const page = `<!doctype html><html><head><title>App</title><script>self.$_TSR={}; if (sessionStorage.again) document.write('<script src="/head.js"></' + 'script>');</script></head><body><h1>Library</h1><script>
+if (sessionStorage.again) document.body["__reactFiber$x"] = {}; else (function wait() { if (performance.now() < 2500) return requestAnimationFrame(wait); sessionStorage.again = 1; location.reload(); })()</script></body></html>`;
+  assert.equal(await words(t, { "/": page, "/head.js": "" }, { "/head.js": 1500 }), "Library");
+});
+
 test("a page its server wrote is frozen with what its app asks for once it has begun, however long that takes to build", async (t) => {
   const page = '<!doctype html><html><head><title>App</title></head><body><h1>Orders</h1><p id="bell">No news</p><script>self.$_TSR={}</script><script type="module" src="/app.js"></script></body></html>';
   // Begun after the network went quiet; the second is asked for by the first
@@ -455,6 +462,40 @@ test("words no picture has are told apart, a chart that grows is drawn to its en
   assert.equal(filled, 255);
 });
 
+test("a font a dev server sends without saying what it is goes into the frozen page, and its toolbar doesn't", async (t) => {
+  // As Nuxt's does for its fonts, with a page in place of one it doesn't have
+  const server = createServer((req, res) => {
+    if (req.url === "/_fonts/site.woff2") return res.end(FONT);
+    if (req.url === "/_fonts/lost.woff2") return res.end("<!doctype html><p>Not here</p>");
+    res.writeHead(200, { "content-type": "text/html" });
+    res.end(`<!doctype html><style>@font-face{font-family:Site;src:url("/_fonts/site.woff2") format("woff2")}@font-face{font-family:Lost;src:url("/_fonts/lost.woff2") format("woff2")}h1{font-family:Site,serif}p{font-family:Lost,serif}</style><h1>Hello</h1><p>There</p><div id="nuxt-devtools-container"><button>12 ms</button></div>`);
+  }).listen(0, "127.0.0.1");
+  await new Promise((done) => server.once("listening", done));
+  const browser = await launchBrowser({ installs: false });
+  t.after(async () => { await browser.close(); server.close(); });
+  const side = await capture(browser, versionAt(new URL(`http://127.0.0.1:${server.address().port}/`), "/nowhere"), { address: "/", at: "2026-01-01T00:00:00Z", role: "guest", journeys: [] });
+  assert.equal(side.reason, undefined);
+  assert.deepEqual([...side.assets.values()].map((asset) => asset.type), ["font/woff2"]);
+  assert.match(side.html, /font-family: Site; src: url\("vibegarden-asset:/);
+  assert.doesNotMatch(side.html + side.parts, /12 ms/);
+});
+
+test("a link a script put in a link stays in it in the frozen page, and its card is one card", async (t) => {
+  const card = (n) => `const card${n} = document.createElement("a"), more${n} = document.createElement("a"); card${n}.href = "/${n}"; more${n}.href = "/code"; card${n}.innerHTML = "<div class=card><h3>Card ${n}</h3><div class=foot></div></div>"; more${n}.textContent = "Code"; card${n}.querySelector(".foot").append(more${n}); document.querySelector("main").append(card${n});`;
+  const server = createServer((req, res) => { res.writeHead(200, { "content-type": "text/html" }); res.end(`<!doctype html><meta charset="utf-8"><style>main{display:grid;grid-template-columns:repeat(3,1fr);gap:20px}.card{border:1px solid #999;padding:16px}</style><body><h1>Cards</h1><main></main><script>${[1, 2, 3, 4].map(card).join("\n")}</script></body>`); }).listen(0, "127.0.0.1");
+  await new Promise((done) => server.once("listening", done));
+  const browser = await launchBrowser({ installs: false }), base = new URL(`http://127.0.0.1:${server.address().port}/`);
+  t.after(async () => { await browser.close(); server.close(); });
+  const side = await capture(browser, versionAt(base, "/nowhere"), { address: "/", at: "2026-01-01T00:00:00Z", role: "guest", journeys: [] });
+  assert.equal(side.reason, undefined);
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } }), places = () => [...document.querySelectorAll("h3, .foot > *")].map((e) => { const r = e.getBoundingClientRect(); return [e.textContent, Math.round(r.x), Math.round(r.y)]; });
+  await page.goto(base.href);
+  const live = await page.evaluate(places);
+  await page.setContent(side.html);
+  assert.equal(await page.evaluate(() => document.querySelector("main").children.length), 4, "a card each, none twice");
+  assert.deepEqual(await page.evaluate(places), live);
+});
+
 // Web components, as libraries and apps make them: a button with its label in
 // a slot, one closed to the page, a card with slots in slots, a whole app in one
 const COMPONENTS = `const make = (name, mode, html, css) => customElements.define(name, class extends HTMLElement { constructor() { super(); const root = this.attachShadow({ mode }); root.innerHTML = html; if (css) { const sheet = new CSSStyleSheet(); sheet.replaceSync(css); root.adoptedStyleSheets = [sheet]; } } });
@@ -464,10 +505,11 @@ make("x-card", "open", "<style>:host{display:block;border:1px solid #999;padding
 make("x-draw", "open", "<canvas width=120 height=40></canvas>");
 make("x-shell", "open", "<style>:host{display:flex;height:100vh}nav{width:140px}main{flex:1;overflow:auto}</style><nav>Menu</nav><main><slot></slot></main>");
 make("nextjs-portal", "open", "<b>1 issue</b>");
+make("astro-dev-toolbar", "open", "<b>Inspect</b>");
 for (const one of document.querySelectorAll("x-draw")) { const c = one.shadowRoot.querySelector("canvas").getContext("2d"); c.fillStyle = "orange"; c.fillRect(0, 0, 100, 30); }`;
 const SHOP = (label) => `<h1>Shop</h1><p>In a line <x-button>${label}</x-button> and <a href="/z">a <x-button style="--back:crimson">Link</x-button></a></p>
 <x-card><b slot="title">Plan</b>Some <em>words</em><div>and a block</div><span slot="action">Choose</span><i slot="nowhere">In no slot</i></x-card><x-card>Plain</x-card>
-<ul><li>One <x-closed></x-closed></li><li>Two</li></ul><x-draw></x-draw><nextjs-portal></nextjs-portal>`;
+<ul><li>One <x-closed></x-closed></li><li>Two</li></ul><x-draw></x-draw><nextjs-portal></nextjs-portal><astro-dev-toolbar></astro-dev-toolbar>`;
 
 test("what a web component shows is in the frozen page as it is drawn, and its words in the parts", async (t) => {
   const pages = { "/shop": SHOP("Buy"), "/shop-2": SHOP("Pay now"), "/only": "<x-closed></x-closed>", "/app": `<x-shell>${"<p>A row</p>".repeat(40)}</x-shell>` };
@@ -482,10 +524,10 @@ test("what a web component shows is in the frozen page as it is drawn, and its w
     assert.equal(side.reason, undefined, address);
     return [address, { ...side, html: await store.html((await store.set(address, side)).html) }];
   })));
-  // Pixel for pixel, but for the dev tool's own badge, which is left out
+  // Pixel for pixel, but for the dev tools' own badges, which are left out
   const live = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   await live.goto(new URL("/shop", base).href);
-  await live.evaluate(() => document.querySelector("nextjs-portal").remove());
+  await live.evaluate(() => document.querySelectorAll("nextjs-portal,astro-dev-toolbar").forEach((e) => e.remove()));
   const shot = (await live.screenshot({ fullPage: true })).toString("base64"), frozen = (await shotOf(browser, all["/shop"].html)).toString("base64");
   const differ = await live.evaluate(async (both) => {
     const [a, b] = await Promise.all(both.map(async (url) => { const image = new Image(); image.src = `data:image/png;base64,${url}`; await image.decode(); const c = document.createElement("canvas"); [c.width, c.height] = [image.width, image.height]; const x = c.getContext("2d"); x.drawImage(image, 0, 0); return { size: `${image.width} ${image.height}`, data: x.getImageData(0, 0, image.width, image.height).data }; }));
@@ -495,11 +537,91 @@ test("what a web component shows is in the frozen page as it is drawn, and its w
   }, [shot, frozen]);
   // A few pixels of an edge, on another machine
   assert.ok(differ < 50, `${differ} pixels differ`);
-  assert.doesNotMatch(all["/shop"].html, /1 issue|In no slot/);
+  assert.doesNotMatch(all["/shop"].html, /1 issue|Inspect|In no slot/);
   assert.match(all["/only"].html, /Closed words/, "a page of nothing else is no blank page");
   assert.ok(all["/app"].height > 1200 && !all["/app"].cut, "an app that scrolls inside one is let out to its full height");
   // The label a page gives a button is the button's
   const [a, b] = ["/shop", "/shop-2"].map((address) => JSON.parse(all[address].parts));
   assert.deepEqual(a.parts.filter((part) => part.k === "button").map((part) => part.x), ["Buy", "Choose", "Go"]);
   assert.deepEqual(changesBetween(a, b).flatMap((group) => group.lines.map((line) => line.text)), ["“Buy” → “Pay now”"]);
+});
+
+test("a version's page is opened under the base the app's pages are served at", async (t) => {
+  const server = createServer((req, res) => {
+    const found = /^\/guide(?:\/lessons)?\/?$/.test(req.url);
+    res.writeHead(found ? 200 : 404, { "content-type": "text/html" });
+    res.end(`<!doctype html><title>App</title><h1>${found ? `At ${req.url}` : "404: Not Found"}</h1><p>With enough said for a page of its own.</p>`);
+  }).listen(0, "127.0.0.1");
+  await new Promise((done) => server.once("listening", done));
+  const browser = await launchBrowser({ installs: false });
+  t.after(async () => { await browser.close(); server.close(); });
+  const version = versionAt(new URL(`http://127.0.0.1:${server.address().port}/`), "/nowhere");
+  const at = (address) => capture(browser, version, { address, base: "/guide", at: "2026-01-01T00:00:00Z", role: "guest", journeys: [] });
+  for (const [address, asked] of [["/", "/guide"], ["/lessons", "/guide/lessons"]]) {
+    const side = await at(address);
+    assert.equal(side.reason, undefined, address);
+    assert.match(side.html, new RegExp(`At ${asked}<`));
+  }
+});
+
+test("a page the app serves only with a slash at its end is opened there, and one it doesn't have is still said not to open", async (t) => {
+  const asked = [];
+  const server = createServer((req, res) => {
+    asked.push(req.url);
+    // As Astro's dev server answers with trailingSlash: "always"
+    const body = { "/": "<h1>Home</h1>", "/about/": "<h1>About us</h1>", "/about/?tab=team": "<h1>The team</h1>" }[req.url];
+    res.writeHead(body ? 200 : 404, { "content-type": "text/html" });
+    res.end(`<!doctype html>${body ?? "<p>Not found</p>"}`);
+  }).listen(0, "127.0.0.1");
+  await new Promise((done) => server.once("listening", done));
+  const browser = await launchBrowser({ installs: false });
+  t.after(async () => { await browser.close(); server.close(); });
+  const version = versionAt(new URL(`http://127.0.0.1:${server.address().port}/`), "/nowhere");
+  const at = (address) => capture(browser, version, { address, at: "2026-01-01T00:00:00Z", role: "guest", journeys: [] });
+  const about = await at("/about");
+  assert.equal(about.reason, undefined);
+  assert.match(about.html, /About us/);
+  assert.match((await at("/about?tab=team")).html, /The team/);
+  assert.match((await at("/gone")).reason, /couldn’t open this page/);
+  asked.length = 0;
+  await at("/feed.xml");
+  assert.deepEqual(asked.filter((url) => url.startsWith("/feed")), ["/feed.xml"], "a file's address is asked for as it is");
+});
+
+test("an icon drawn again in another place has that place's colour in the frozen page, not the first one's", async (t) => {
+  const icon = (color, inside) => `<span style="color:${color}"><svg width="40" height="40" viewBox="0 0 10 10">${inside}</svg></span>`;
+  const page = `<!doctype html><style>body{margin:0}span,svg{display:block}.ink{fill:currentColor}</style>${[
+    icon("rgb(0,128,0)", '<symbol id="i" viewBox="0 0 10 10"><path fill="currentColor" d="M0 0h10v5H0z"/><path fill="rgb(0,0,255)" d="M0 5h5v5H0z"/><path class="ink" d="M5 5h5v5H5z"/></symbol><use href="#i"/>'),
+    icon("rgb(255,0,0)", '<use href="#i"/>'),
+    '<svg width="40" height="40" viewBox="0 0 10 10"><symbol id="k" viewBox="0 0 10 10"><path d="M0 0h10v10H0z"/></symbol><use href="#k" fill="rgb(0,200,200)"/></svg>',
+  ].join("")}`;
+  const server = createServer((req, res) => { res.writeHead(200, { "content-type": "text/html" }); res.end(page); }).listen(0, "127.0.0.1");
+  await new Promise((done) => server.once("listening", done));
+  const browser = await launchBrowser({ installs: false });
+  t.after(async () => { await browser.close(); server.close(); });
+  const side = await capture(browser, versionAt(new URL(`http://127.0.0.1:${server.address().port}/`), "/nowhere"), { address: "/", at: "2026-01-01T00:00:00Z", role: "guest", journeys: [] });
+  assert.equal(side.reason, undefined);
+  const shot = (await shotOf(browser, side.html)).toString("base64"), reader = await browser.newPage();
+  const at = (x, y) => reader.evaluate(async ([shot, x, y]) => {
+    const image = new Image(), canvas = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }), pen = canvas.getContext("2d");
+    image.src = `data:image/png;base64,${shot}`;
+    await image.decode();
+    pen.drawImage(image, -x, -y);
+    return [...pen.getImageData(0, 0, 1, 1).data].slice(0, 3);
+  }, [shot, x, y]);
+  assert.deepEqual([await at(20, 10), await at(10, 30), await at(30, 30)], [[0, 128, 0], [0, 0, 255], [0, 128, 0]], "the first");
+  assert.deepEqual([await at(20, 50), await at(10, 70), await at(30, 70)], [[255, 0, 0], [0, 0, 255], [255, 0, 0]], "again in red, its own blue kept");
+  assert.deepEqual(await at(20, 100), [0, 200, 200], "coloured where it is drawn");
+});
+
+test("a dialog drawn over the page is over it in the copy, whatever the page says is above it, with what is behind it", async (t) => {
+  const html = `<!doctype html><title>App</title><style>body { margin: 0 } #bar { position: relative; z-index: 9; height: 700px; background: rgb(200, 0, 0) } dialog { width: 300px; height: 200px; border: 0; padding: 0; background: rgb(0, 0, 200) } dialog::backdrop { background: rgb(0, 200, 0) }</style>
+<div style="position:relative;z-index:1"><dialog id="ask"><p>Choose a language</p></dialog></div><div id="bar">The editor</div>`;
+  const side = await sideOf(t, { "/": `${html}<script>document.getElementById("ask").showModal()</script>` }), browser = await launchBrowser();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  await page.setContent(side.html);
+  const over = (x, y) => page.evaluate(([x, y]) => getComputedStyle(document.elementFromPoint(x, y).closest("dialog, div")).backgroundColor, [x, y]);
+  assert.equal(await over(640, 400), "rgb(0, 0, 200)");
+  assert.equal(await over(40, 40), "rgb(0, 200, 0)");
 });

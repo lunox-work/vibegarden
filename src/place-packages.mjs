@@ -108,8 +108,10 @@ const NOT_CODE = /(?:^|\/)(?:node_modules|\.(?!generated)[^/]*|coverage|test-res
 const ignoredIn = (repo) => exec("git", ["-C", repo, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"], { maxBuffer: 64e6 })
   .then(({ stdout }) => stdout.split("\0").filter((path) => path && !NOT_CODE.test(path)).map((path) => path.replace(/\/$/, "")), () => []);
 
-// The packages of each folder of a copy: placed is [[target, modules]], the
-// repository's own folder first. Two folders that share one set (an app in a
+// The packages of each folder of a copy: placed is [[target, modules, home]],
+// the repository's own folder first. home: where the workspace they were
+// installed in is, the repository or a set installed for an older version
+// (change-packages.mjs), whose own packages are links to folders there. Two folders that share one set (an app in a
 // workspace, its packages at the root) share the copy's too: placed twice,
 // one package would be two to the app, and React's hooks fail between them.
 // of: { repo, copy }, for a copy of an older version: the app's own packages
@@ -123,17 +125,17 @@ const ignoredIn = (repo) => exec("git", ["-C", repo, "ls-files", "--others", "--
 export async function placeAll(placed, of = null) {
   let inside = false;
   for (const [, modules] of placed) inside ||= await needsInside(modules);
-  const at = new Map(), repo = of && await realpath(of.repo), links = [], given = new Set(), laid = [];
+  const at = new Map(), repo = of && await realpath(of.repo), homes = new Map(), links = [], given = new Set(), laid = [];
   // The app is linked as well (npm does). It runs here and may write what
   // git ignores, so none of today's is lent to it
   const runs = new Set(placed.map(([target]) => dirname(target)));
   let ignored = null;
   const lift = async () => { for (const path of laid.splice(0)) if ((await lstat(path).catch(() => null))?.isSymbolicLink()) await rm(path, { force: true }); };
-  const place = async (target, modules) => {
-    const own = of ? await ownLinks(modules, repo) : new Map();
+  const place = async (target, modules, home) => {
+    const own = of ? await ownLinks(modules, home) : new Map();
     await placePackages(at.get(modules) ?? modules, target, { inside: inside && !at.has(modules), apart: new Set(own.keys()) });
     if (inside && !at.has(modules)) at.set(modules, target);
-    for (const [name, folder] of own) links.push([join(target, name), folder]);
+    for (const [name, folder] of own) { links.push([join(target, name), folder]); homes.set(folder, home); }
   };
   const settle = async () => {
     const lent = new Set();
@@ -156,11 +158,11 @@ export async function placeAll(placed, of = null) {
       }
       if (given.has(folder)) continue;
       given.add(folder);
-      const modules = await realpath(join(repo, folder, "node_modules")).catch(() => null);
-      if (modules && !await exists(join(theirs, "node_modules"))) await place(join(theirs, "node_modules"), modules);
+      const modules = await realpath(join(homes.get(folder), folder, "node_modules")).catch(() => null);
+      if (modules && !await exists(join(theirs, "node_modules"))) await place(join(theirs, "node_modules"), modules, homes.get(folder));
     }
   };
-  for (const [target, modules] of placed) await place(target, modules);
+  for (const [target, modules, home] of placed) await place(target, modules, of && await realpath(home ?? of.repo));
   await settle();
   return links.length ? { lift, settle } : null;
 }

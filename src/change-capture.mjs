@@ -5,6 +5,7 @@
 // Specs: docs/specs/2026-12-15-changed-page-comparison-design.md,
 // docs/architecture.md (Decisions: a historical page should repeat)
 import { createHash } from "node:crypto";
+import { appPath, goSlashed, inPage, pageHref } from "./app-base.mjs";
 import { contextOptions } from "./browser.mjs";
 import { takeTab } from "./ready-tab.mjs";
 import { play } from "./change-replay.mjs";
@@ -78,9 +79,9 @@ function watched(ENDLESS) {
   const moving = new Map(), endless = (window.__vibegardenEndless = new Map()), seen = (window.__vibegardenSeen = { changed: performance.now(), frame: -Infinity });
   // What a web component shows is in a tree of its own, closed to the page's
   // where it says so: each is remembered as it is made. Not a dev tool's (Next's
-  // badge, Vite's error, the garden's bubble), which is none of the page
+  // badge, Vite's error, Astro's toolbar, the garden's bubble), which is none of the page
   const shadows = new WeakMap(), { attachShadow } = Element.prototype;
-  const shadowOf = (window.__vibegardenShadow = (e) => (/^(?:nextjs-portal|vite-error-overlay|vibegarden-bubble)$/.test(e.localName) ? null : e.shadowRoot ?? shadows.get(e) ?? null));
+  const shadowOf = (window.__vibegardenShadow = (e) => (/^(?:nextjs-portal|vite-error-overlay|astro-dev-toolbar|vibegarden-bubble)$/.test(e.localName) ? null : e.shadowRoot ?? shadows.get(e) ?? null));
   // Every element under one, those of the components among them, and the one
   // each stands in as it is drawn
   window.__vibegardenAll = (from) => { const out = []; (function under(root) { for (const e of root.querySelectorAll("*")) { out.push(e); const its = shadowOf(e); if (its) under(its); } })(from); return out; };
@@ -128,10 +129,11 @@ const settled = (page, calm) => page.evaluate(([STILL, DRAWING, calm]) => new Pr
 // stands still before the app's own code has begun in it. What that code does
 // first (a window that opens, a sign-in asked for) isn't there yet, and was
 // taken for a change where only one side had it. React marks each element as
-// it takes it over. False where it never did
+// it takes it over. A page that loads itself again meanwhile has no body for a
+// moment, and is looked at once it has. False where it never did
 const BEGIN_MS = 20_000;
 const WRITTEN = /\$_TSR\b|\b__next_f\b|id="__NEXT_DATA__"/;
-const begun = (page) => page.waitForFunction(() => [document.body, ...document.body.querySelectorAll("*")].slice(0, 400).some((e) => Object.keys(e).some((key) => /^__react(?:Fiber|Props)\$/.test(key))), null, { timeout: BEGIN_MS, polling: 100 }).then(() => true, () => false);
+const begun = (page) => page.waitForFunction(() => !!document.body && [document.body, ...document.body.querySelectorAll("*")].slice(0, 400).some((e) => Object.keys(e).some((key) => /^__react(?:Fiber|Props)\$/.test(key))), null, { timeout: BEGIN_MS, polling: 100 }).then(() => true, () => false);
 
 // Every animation that ends brought to its end, and what the page does then
 // done: one the browser runs changes nothing in the document while it goes,
@@ -214,6 +216,8 @@ const steady = (text) => text.replace(/\b[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f
 // (partsIn), all in one turn, with nothing of the page's between them
 function copyOf(partsOf) {
   // Nothing of the page's runs from here to the copy
+  // Nuxt's and Vue's own dev toolbar is on no page a person made
+  for (const bar of document.querySelectorAll("#nuxt-devtools-container, #__vue-devtools-container__")) bar.remove();
   for (const [element, keys] of window.__vibegardenEndless ?? []) for (const key of keys) element.style.removeProperty(key);
   // Laid out afresh: a line measured before its font came in keeps a width
   // some fraction of a pixel off
@@ -288,6 +292,24 @@ function copyOf(partsOf) {
     if (values[isDisplay] === "table-cell" && parseFloat(values[isMost]) < parseFloat(values[isWidth])) for (const at of [isMost, isMostInline]) if (at >= 0) values[at] = values[isWidth];
     return values;
   }
+  // A shape drawn again elsewhere (an icon's <symbol>, by <use>) takes its
+  // colours from where it is drawn: what it only passes on from round it is
+  // left to each place, or all of them would have the first one's
+  const again = new Set(), PASSED = ["color", "fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity", "stroke-linecap", "stroke-linejoin", "stroke-dasharray", "stroke-dashoffset", "stroke-miterlimit", "visibility"].filter((key) => names.includes(key));
+  for (const use of originals) {
+    const href = use.localName === "use" ? use.getAttribute("href") ?? use.getAttribute("xlink:href") : null;
+    const shape = href?.startsWith("#") ? use.getRootNode().getElementById(href.slice(1)) : null;
+    if (shape && !again.has(shape)) for (const e of [shape, ...shape.querySelectorAll("*")]) again.add(e);
+  }
+  function passOn(source, values) {
+    const round = source.parentElement && getComputedStyle(source.parentElement), color = values[names.indexOf("color")];
+    for (const key of PASSED) {
+      const at = names.indexOf(key), own = source.style.getPropertyValue(key) || source.getAttribute(key);
+      if (!own && values[at] === round?.getPropertyValue(key)) values[at] = "inherit";
+      // Read, it is a colour like any other: what the page wrote says so, or that it is the shape's own
+      else if (/^(?:fill|stroke)$/.test(key) && (own ? /^currentcolor$/i.test(own) : values[at] === color)) values[at] = "currentcolor";
+    }
+  }
   const ruled = (over, selector, values) => { (drawnBy.get(over) ?? drawnBy.set(over, []).get(over)).push({ selector, values }); };
   // Nearly every value is the same on nearly every element: what most have is
   // said once for all of them, ahead of what each has otherwise, which is a
@@ -308,7 +330,7 @@ function copyOf(partsOf) {
   // What is on the page and in no picture of it: what is further on in a box
   // that scrolls or cuts it off, what is hidden or folded away (a closed menu,
   // a question's answer, a list's choices), and what a frame or a video shows
-  const past = [], silent = "script,style,template,noscript,link,meta,title,next-route-announcer,nextjs-portal,vite-error-overlay,[aria-live]";
+  const past = [], silent = "script,style,template,noscript,link,meta,title,next-route-announcer,nextjs-portal,vite-error-overlay,astro-dev-toolbar,[aria-live]";
   const ownWords = (e) => (e.tagName === "IMG" ? e.currentSrc : [...e.childNodes].map((n) => (n.nodeType === 3 ? n.data.trim() : "")).filter(Boolean).join(" "));
   for (const e of unslotted) if (!near(e, silent) && ownWords(e)) past.push(`hidden ${ownWords(e).slice(0, 500)}`);
   const painted = (copy, i, url, size) => { copy.setAttribute("data-vg-drawn", String(i)); rules.push(`[data-vg-drawn="${i}"]{background-image:url("${url}")!important;background-size:${size}!important;background-position:center!important;background-repeat:no-repeat!important;background-origin:content-box!important}`); };
@@ -360,6 +382,7 @@ function copyOf(partsOf) {
     // Set on those there when the pictures were asked for, so not on one that came later
     if (source instanceof HTMLImageElement) copy.removeAttribute("loading");
     const values = styleOf(source);
+    if (again.has(source)) passOn(source, values);
     // A share of a column's height, where that is as tall as what is in it, is
     // no share of anything: the copy says how tall it came out, and each would
     // take all of it. Its own height is said too
@@ -400,10 +423,25 @@ function copyOf(partsOf) {
     }
   }
   shared();
+  // A modal dialog, or a popover that is open, is drawn over everything,
+  // wherever it stands in the page and whatever is said to be above it. The
+  // copy runs nothing that would lift it there, so it stands at the page's end
+  // with what the browser draws behind it
+  originals.forEach((source, i) => {
+    const copy = copies[i], body = root.querySelector("body");
+    if (!source.matches(":modal, :popover-open") || !body?.contains(copy)) return;
+    const behind = getComputedStyle(source, "::backdrop"), back = still.createElement("div");
+    back.setAttribute("data-vg-behind", String(i));
+    rules.push(`[data-vg-behind="${i}"]{position:fixed;inset:0;z-index:2147483647;${["background-color", "background-image", "backdrop-filter", "opacity"].map((key) => `${key}:${behind.getPropertyValue(key)};`).join("")}}`);
+    copy.setAttribute("data-vg-over", "");
+    body.append(back, copy);
+  });
+  rules.push("[data-vg-over]{z-index:2147483647!important}");
   // Read again from its text, a paragraph ends where a block begins, and a
   // link where another does: round what a component holds they are elements
-  // of no such kind, which look the same
-  for (const inner of opened) for (let at = inner; at; at = at.parentElement) {
+  // of no such kind, which look the same. A script can put a link in a link
+  // with no component too (a card that is one, with a button to elsewhere)
+  for (const inner of [...opened, ...[...root.querySelectorAll("a a")].map((link) => link.parentElement)]) for (let at = inner; at; at = at.parentElement) {
     if (!/^(?:p|a|form|li|dt|dd|h[1-6])$/.test(at.localName)) continue;
     const plain = still.createElement(`vg-${at.localName}`);
     for (const attribute of [...at.attributes]) { at.removeAttributeNode(attribute); plain.setAttributeNode(attribute); }
@@ -428,12 +466,15 @@ function copyOf(partsOf) {
 // How long after the last request began or ended a page's timers may go early
 const HEARD_MS = 150;
 
+// What a font's file begins with
+const FONTS = { wOF2: "font/woff2", wOFF: "font/woff", OTTO: "font/otf", "\0\x01\0\0": "font/ttf", true: "font/ttf" };
+
 // as: how the page is opened ("demo", "visitor", "signin"; null for a
 // visitor's own). away(): where the app tried to send the browser, off itself.
 // inside: reached from the app's start, as a click would. no: how the app
 // would say the page isn't this user's (refusalsTo). frozen(): called just
 // before what it shows is copied
-async function freeze(page, address, at, { as = null, act = null, dir = null, away = () => null, inside = false, no = null, row = NO_ROW, answerMs = ANSWER_MS, asking = () => false, frozen = () => {} } = {}) {
+async function freeze(page, address, at, { base = "", as = null, act = null, dir = null, away = () => null, inside = false, no = null, row = NO_ROW, answerMs = ANSWER_MS, asking = () => false, frozen = () => {} } = {}) {
   const assets = new Map(), kept = new Map(), receiving = [], asked = new Set(), fontsAsked = new Set(), own = new URL(address).origin;
   page.on("request", (request) => {
     if (request.url().startsWith(`${own}/`)) asked.add(request.url().split("?")[0]);
@@ -441,18 +482,21 @@ async function freeze(page, address, at, { as = null, act = null, dir = null, aw
   });
   const sheets = new Map();
   page.on("response", (response) => {
-    const type = response.headers()["content-type"]?.split(";")[0];
+    const type = response.headers()["content-type"]?.split(";")[0], font = response.request().resourceType() === "font" && response.ok() && (!type || type === "application/octet-stream");
     if (type === "text/css" && !response.url().startsWith(`${own}/`) && sheets.size < 50) {
       const text = response.text().catch(() => "");
       for (let from = response.request(); from; from = from.redirectedFrom()) sheets.set(from.url(), text);
     }
-    if (!/^(image\/|font\/|application\/(?:font|x-font))/.test(type ?? "") || receiving.length >= 1000) return;
+    // A dev server may not say what a font's file is (Nuxt's says nothing): the file does
+    if ((!font && !/^(image\/|font\/|application\/(?:font|x-font))/.test(type ?? "")) || receiving.length >= 1000) return;
     // Under the address the page names it by, where the app sent that on
     const named = [response.url()];
     for (let from = response.request().redirectedFrom(); from; from = from.redirectedFrom()) named.push(from.url());
     receiving.push(response.body().then((body) => {
       if (body.length > 2_000_000) return;
-      const asset = { name: digest(Buffer.concat([Buffer.from(`${type}\n`), body])), type, body };
+      const kind = font ? FONTS[body.toString("latin1", 0, 4)] : type;
+      if (!kind) return;
+      const asset = { name: digest(Buffer.concat([Buffer.from(`${kind}\n`), body])), type: kind, body };
       for (const url of named) assets.set(sameFile(url), asset);
     }).catch(() => {}));
   });
@@ -545,11 +589,11 @@ async function freeze(page, address, at, { as = null, act = null, dir = null, aw
     window.clearTimeout = (id) => { due.delete(id); forget.call(window, id); };
   }, Number.isFinite(Date.parse(at)) ? Date.parse(at) : Date.parse("2020-01-01T12:00:00Z"));
   row.phase("opening", "app");
-  const target = new URL(address), within = inside && target.pathname !== "/";
+  const within = inside && appPath(address, base) !== "/";
   // Its server may build the page as it is asked for it: the answer is waited
   // for apart from the page loading, for as long as it is worth, and one that
   // didn't come isn't asked for at once again
-  const response = await page.goto(within ? target.origin : address, { waitUntil: "commit", timeout: answerMs }).catch((error) => {
+  const response = await goSlashed(within ? pageHref("/", address, base) : address, (href) => page.goto(href, { waitUntil: "commit", timeout: answerMs })).catch((error) => {
     if (error?.name === "TimeoutError") throw stop("The browser couldn’t finish opening this page.", { retry: true, late: true });
     throw error;
   });
@@ -610,9 +654,9 @@ async function freeze(page, address, at, { as = null, act = null, dir = null, aw
     }
     if (pending) row.note(`its data still on its way after ${Math.round((Date.now() - began) / 1000)} s`);
   }
-  if (within && new URL(page.url()).pathname !== target.pathname) {
+  if (within && appPath(page.url(), base) !== appPath(address, base)) {
     const words = () => page.evaluate(() => document.body?.innerText ?? ""), start = await words();
-    await moveInside(page, target.pathname + target.search);
+    await moveInside(page, inPage(address));
     await quiet(4000).catch(() => {});
     await settled(page, !pending);
     // An app that doesn't move by its address still shows its start
@@ -808,9 +852,9 @@ export function versionAt(url, dir, framework = null, furnished = null) {
 // (change-outside.mjs). steps: an agent's, played once
 // the page is there (change-replay.mjs), and then unsaved: one of them would
 // have saved something and was stopped, or stuck: this version has nothing for
-// one. ahead: more pages are on their way, so a tab is
+// one. base: where the app's pages are served (app-base.mjs). ahead: more pages are on their way, so a tab is
 // opened for one of them now (ready-tab.mjs)
-export async function capture(browser, { url, dir, demo }, { address, at, role, journeys, held = null, way = null, steps = null, apart = false, reads = [], outside = async () => false, ahead = false, answerMs = ANSWER_MS, row = NO_ROW }) {
+export async function capture(browser, { url, dir, demo }, { address, at, role, journeys, held = null, way = null, steps = null, apart = false, reads = [], outside = async () => false, ahead = false, base = "", answerMs = ANSWER_MS, row = NO_ROW }) {
   const made = role === "guest" || held || !way ? null : await demo(), how = made && wayNamed(way);
   // How a signed-in user's page is opened: "demo", "visitor" or "signin"
   const as = role === "guest" ? null : held ? "signin" : how ? "demo" : "visitor";
@@ -853,7 +897,7 @@ export async function capture(browser, { url, dir, demo }, { address, at, role, 
     if (how) answering = await openDemo(context, made, role, how, { baseUrl: url.href, journeys, apart, onSample: () => { opened.samples = true; } });
     if (made?.sampled) opened.samples = true;
     const act = steps && ((tools) => { acting = true; left = null; return play(tab, steps, { ...tools, stop }); });
-    const side = await freeze(tab, new URL(address, url).href, at, { as, act, dir, away: () => left, row, answerMs, asking: () => [...unanswered].some((request) => new URL(request.url()).origin === url.origin), frozen: () => { if (unanswered.size) partial = true; }, ...(how ? { inside: !!how.inside, no: refusalsTo(role, journeys, made) } : {}) });
+    const side = await freeze(tab, pageHref(address, url, base), at, { base, as, act, dir, away: () => left, row, answerMs, asking: () => [...unanswered].some((request) => new URL(request.url()).origin === url.origin), frozen: () => { if (unanswered.size) partial = true; }, ...(how ? { inside: !!how.inside, no: refusalsTo(role, journeys, made) } : {}) });
     if (failed) return how?.rows ? { ...opened, reason: NO_DATA, signin: true } : { ...opened, reason: NO_DATA, retry: true };
     return { ...side, ...(partial ? { partial } : {}), ...(unsaved ? { unsaved } : {}), ...opened };
   } catch (error) {

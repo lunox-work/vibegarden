@@ -5,6 +5,7 @@
 import { createHash } from "node:crypto";
 import { areaOf, roleLabel, roleState, roleUser } from "./journeys.mjs";
 import { addView } from "./pages.mjs";
+import { LOCALE_PARAM, isLocale } from "./locale.mjs";
 import { paramIn, paramNames, routeMatcher } from "./routes/paths.mjs";
 
 // One id for a page, whoever looks at it: a graph before version 2 had
@@ -30,10 +31,21 @@ export function title(path) {
 }
 
 // A concrete path belongs to its own route, else to the first pattern it
-// matches, a catch-all last
-export function routeResolver(routes = []) {
-  const patterns = routes.filter((r) => r.path.includes(":")).sort((a, b) => Number(a.path.includes("*")) - Number(b.path.includes("*"))).map((r) => [r.path, routeMatcher(r.path)]);
-  return (path) => routes.find((r) => r.path === path)?.path ?? patterns.find(([, re]) => re.test(path))?.[0] ?? path;
+// matches, a catch-all last. Only a language fills a language's place
+// (/:locale) where another page fits: an app that hides the language in its
+// addresses (next-intl's localePrefix) has /:locale/calendar at /calendar,
+// which is no address of /:locale. listed: the languages the app's code lists
+export function routeResolver(routes = [], listed = []) {
+  const parts = (path) => path.split("/").filter(Boolean);
+  const patterns = routes.filter((r) => r.path.includes(":")).sort((a, b) => Number(a.path.includes("*")) - Number(b.path.includes("*"))).map((r) => [r.path, routeMatcher(r.path), LOCALE_PARAM.test(parts(r.path)[0] ?? "")]);
+  // Those with fixed text after the language, the most fixed first
+  const hidden = patterns.filter(([path, , local]) => local && parts(path)[1] && !paramIn(parts(path)[1])).sort(([a], [b]) => parts(a).filter(paramIn).length - parts(b).filter(paramIn).length);
+  return (path) => {
+    const own = routes.find((r) => r.path === path)?.path;
+    if (own) return own;
+    const language = isLocale(parts(path)[0], listed);
+    return (patterns.find(([, re, local]) => (!local || language) && re.test(path)) ?? (language ? null : hidden.find(([, re]) => re.test(`/en${path}`))) ?? patterns.find(([, re]) => re.test(path)))?.[0] ?? path;
+  };
 }
 
 export function buildGraph({ repoName, scan, configRoles = [], out = null, lastChanges = null, behindChanges = null }) {

@@ -2,6 +2,24 @@
 
 What changed in each release of the [`vibegarden`](https://www.npmjs.com/package/vibegarden) package, newest first. Dates are when the version reached npm. A release is a version bump merged to `main` ([how](docs/development.md#release)).
 
+## 0.6.22 (2026-12-31)
+
+- **Before and after opens in many more apps.** We ran it on about 30 open source projects and fixed what stopped it:
+  - Next.js 16 apps whose dev script has `--turbopack` or `--turbo`
+  - apps served under a path of their own (`/docs`), Astro's `base` among them, and sites that only answer with a slash at the end
+  - monorepos where a version had other packages. Its whole workspace is installed, only when you open that before and after
+  - Nuxt apps
+  - apps on Cloudflare's Vite plugin whose dev server got stuck
+- **Fixed: `vibegarden init` stopped `next build` in a Next.js app with `cacheComponents`.** If it set yours up, run `npx vibegarden@latest init` again: it mends the route.
+- **Fixed: pages were mixed up in an app that hides the language in its addresses** (next-intl's `localePrefix`). The home page could show the calendar.
+- **Fixed: a before and after could show another version's data** in an app that keeps it in a SQLite file git ignores, so pages looked changed that weren't. Each version starts from a copy of your data now, and yours is never touched.
+- **More pages are found:** React Router pages loaded lazily inside a loading wrapper, and those of an app that reads its route from the address's hash itself.
+- **Pictures are closer to the page.** An open dialog is on top, icons keep the colour of their place, a link inside a link stays where it is, and fonts are there in Nuxt. Astro's, Nuxt's and Vue's own dev toolbars are left out.
+- **See the before and after of a change between two of the newest five.** Once those are ready, a row between them in Changes says how many others there are: open it and click one.
+- With no browser on your computer to take pictures with, the garden says so, and which command brings one.
+- On a busy computer, a page is no longer pictured as if it had given up on a slow answer.
+- Before and afters you already have are made again, once.
+
 ## 0.6.21 (2026-12-30)
 
 - **Your coding agent shows you the before and after in its own chat.** Once it has changed how a page looks, it runs `npx vibegarden shots` and shows you up to three pages, as files or links to them. Your dev server has to be running, with the garden in it or beside it. Pages opened with your own sign-in are never among them ([how](docs/guide/changes.md#in-your-agents-chat)). `"shots": false` in your settings turns it off. Run `vibegarden init` once more in an app already set up to get it: it adds one rule to `.claude/settings.json`, so Claude Code can run that command without asking.

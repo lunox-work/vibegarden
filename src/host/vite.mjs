@@ -31,6 +31,8 @@ const VITE_CLIENT = /[\\/]vite[\\/]dist[\\/]client[\\/]client\.mjs$/;
 // has its own client in place of Vite's, but runs this plugin's transform on
 // the app's modules. The same module runs on the server, where it does nothing
 const ROOT_ROUTE = /\bcreateRootRoute(?:WithContext)?\b/;
+// An address of the garden's own
+const OWN = new RegExp(`^${BASE}(?:[/?]|$)`);
 const BUBBLE_LOADER = `
 ;(() => {
   if (typeof document === "undefined" || window.__vibegardenFrame) return;
@@ -71,6 +73,18 @@ export default function vibegarden({ out = null, preview = false, bubble = true,
         if (host.handleNode(req, res)) return;
         if (bubble !== false) injectBubble(req, res);
         next();
+      });
+      // What a framework puts ahead of the plugins once they are all in (Astro's
+      // trailingSlash: "always" answers 404 for any address without one) passes
+      // over the garden's own. What stood there before, as Vite's check of the
+      // host does, still sees them
+      const ahead = new Set(server.middlewares.stack);
+      server.httpServer?.once("listening", () => {
+        for (const layer of server.middlewares.stack) {
+          if (ahead.has(layer)) break;
+          const { handle } = layer;
+          layer.handle = (req, res, next) => (OWN.test(req.url) ? next() : handle(req, res, next));
+        }
       });
       server.watcher.on("all", (event, file) => host.changed(file));
       server.httpServer?.once("close", () => host.close());

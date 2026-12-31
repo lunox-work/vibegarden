@@ -6,17 +6,18 @@
 //   ""          none: /login is at /login
 //   "/app/"     Vite's base: /app/login, and Home at /app/ (Vite answers
 //               /app, without its slash, with its own 404)
-//   "/docs"     Next's basePath, or a router's basename: /docs/login, Home
-//               at /docs
+//   "/docs"     Next's basePath, Astro's base, or a router's basename:
+//               /docs/login, Home at /docs
 //   "/app/#"    a hash router: /app/#/login, Home at /app/#/
 // Read only where it is written out (a string, never a setting's value):
-// Vite's `base`, Next's `basePath`, React Router's `basename`, Vue Router's
+// Vite's `base`, Astro's `base`, Next's `basePath`, React Router's `basename`, Vue Router's
 // createWebHistory("/app/"), and a hash router (HashRouter,
 // createHashRouter, createWebHashHistory, createHashHistory).
 // Spec: docs/specs/2026-12-18-sign-in-that-holds-design.md (F8)
 
 const VITE_CONFIG = /^vite\.config\.[cm]?[jt]s$/;
 const NEXT_CONFIG = /^next\.config\.[cm]?[jt]s$/;
+const ASTRO_CONFIG = /^astro\.config\.[cm]?[jt]s$/;
 // Comments out of the way, so a base left in one isn't read
 const uncommented = (text) => text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`\\])\/\/.*$/gm, "$1");
 // A key's value where it is a string written out that starts with "/"
@@ -24,6 +25,12 @@ const literalOf = (text, key) => new RegExp(`(?:^|[\\s,{(])${key}\\s*:\\s*(["'\`
 const BASENAME = /\bbasename\s*(?:=\s*\{?\s*|:\s*)(["'`])(\/[^"'`$\s]*)\1/;
 const WEB_HISTORY = /\bcreateWebHistory\(\s*(["'`])(\/[^"'`$\s]*)\1/;
 const HASH_ROUTER = /<HashRouter\b|\bcreateHashRouter\(|\bcreateWebHashHistory\(|\bcreateHashHistory\(/;
+// A hash router of the app's own, which reads the route out of the hash with
+// Home where there is none: location.hash.slice(1) || "/". Taken only where
+// nothing else says how the app is routed, since a page may keep something
+// else there
+const OWN_HASH = /\blocation\.hash\s*\.\s*(?:slice|substring|substr)\(\s*1\s*\)\s*(?:\|\||\?\?)\s*(["'`])\/\1/;
+const OTHER_ROUTER = /\bfrom\s*["'](?:react-router(?:-dom)?|@tanstack\/[\w-]*router|vue-router|wouter|@remix-run\/[\w-]+|@reach\/router|next\/[\w-]+|preact-router|@solidjs\/router|svelte-routing)["'/]/;
 const clean = (path) => (path ? path.replace(/\/{2,}/g, "/") : null);
 const bare = (path) => (path ?? "").replace(/\/+$/, "");
 
@@ -31,17 +38,21 @@ const bare = (path) => (path ?? "").replace(/\/+$/, "");
 // sources: its own source files, where a router is
 export async function readAppBase(ctx, sources = []) {
   const top = (pattern) => ctx.files.filter((f) => pattern.test(f)).sort();
-  let vite = null, next = null, router = null, hash = false;
+  let vite = null, next = null, astro = null, router = null, hash = false, own = false, other = false;
   for (const file of top(VITE_CONFIG)) { const text = await ctx.read(file); vite ??= text ? literalOf(uncommented(text), "base") : null; }
   for (const file of top(NEXT_CONFIG)) { const text = await ctx.read(file); next ??= text ? literalOf(uncommented(text), "basePath") : null; }
+  for (const file of top(ASTRO_CONFIG)) { const text = await ctx.read(file); astro ??= text ? literalOf(uncommented(text), "base") : null; }
   for (const file of sources) {
     const raw = await ctx.read(file);
-    if (!raw || !/basename|createWebHistory|Hash(?:Router|History)/.test(raw)) continue;
+    if (raw) other ||= OTHER_ROUTER.test(raw);
+    if (!raw || !/basename|createWebHistory|Hash(?:Router|History)|location\.hash/.test(raw)) continue;
     const text = uncommented(raw);
     router ??= BASENAME.exec(text)?.[2] ?? WEB_HISTORY.exec(text)?.[2] ?? null;
     hash ||= HASH_ROUTER.test(text);
+    own ||= OWN_HASH.test(text);
   }
-  return baseOf({ vite: clean(vite), next: clean(next), router: clean(router), hash });
+  const framework = top(NEXT_CONFIG).length || top(ASTRO_CONFIG).length;
+  return baseOf({ vite: clean(vite), next: clean(next ?? astro), router: clean(router), hash: hash || (own && !other && !framework && !router) });
 }
 
 // The one string, from what each place says
@@ -62,6 +73,18 @@ export function pageHref(path, app, base = "") {
   const origin = new URL(app).origin, at = path.startsWith("/") ? path : `/${path}`;
   if (base.endsWith("#")) return `${origin}${base}${at}`;
   return `${origin}${at === "/" ? base : `${bare(base)}${at}`}`;
+}
+
+// Goes to href, and where the app has nothing there, to the same address with
+// a slash at its end: Astro's trailingSlash "always" answers /about with a
+// 404 and serves /about/ alone. go(href) opens an address and gives its
+// response; the last one asked for is given back. A name with a dot in it is
+// a file's, and Home and a hash router's page have nothing to add
+export async function goSlashed(href, go) {
+  const response = await go(href), url = new URL(href);
+  if (response?.status() !== 404 || url.hash.startsWith("#/") || url.pathname.endsWith("/") || /\.[^/]*$/.test(url.pathname)) return response;
+  url.pathname += "/";
+  return go(url.href);
 }
 
 // The route an address stands for: its path under the base, with no

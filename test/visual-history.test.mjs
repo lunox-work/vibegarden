@@ -274,6 +274,16 @@ test("an old version's own packages are installed unless turned off, once, with 
   assert.ok(ahead.api.comparisons.pages.c?.guest?.["/"], "its page has a before and after");
   assert.equal(await installed() - before, 1, "one install for both");
   await ahead.api.close();
+
+  // A workspace's are installed with every app in it: never beforehand, and
+  // its page is left to be compared once somebody opens it
+  const files = withVite("4", "4.1"), many = await make({ ...files, "package.json": JSON.stringify({ ...JSON.parse(files["package.json"]), workspaces: ["apps/*"] }) }, true), had = await installed();
+  await many.api.prefetch({ graph: { roles: [{ name: "guest" }], nodes: [{ type: "page", role: "guest", path: "/" }] }, changes: [many.entry], role: "guest", full: true });
+  assert.equal(await installed(), had, "nothing installed beforehand");
+  assert.deepEqual(many.api.comparisons.later, { c: { guest: ["/"] } });
+  await many.open("/", "guest");
+  assert.ok(await installed() > had, "installed for the comparison that was opened");
+  await many.api.close();
 });
 
 test("a change that left its packages alone runs on those installed here where they are in its ranges, said to be loose, with no install; one that changed them installs its own", async (t) => {

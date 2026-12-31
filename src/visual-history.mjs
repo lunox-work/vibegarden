@@ -35,6 +35,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { inPage, pageHref } from "./app-base.mjs";
 import { launchBrowser } from "./browser.mjs";
 import { NO_DATA, areasOf, capture, drawnAlike, pixelsBoth, shotOf, versionAt, viewport, whyNot } from "./change-capture.mjs";
 import { PERSON_ALONE, furnishWith, wayNamed } from "./change-demo.mjs";
@@ -303,7 +304,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   let prepared = null;
   // Whether each version looked at can be opened here, and with what (change-fit.mjs)
   const fits = new Map(), fitKey = (now, version) => `${now} ${version.key}${version.near ? " near" : ""}`, fitOf = (version) => fits.get(fitKey(setup, version));
-  const unfitOf = (version) => version.reason ?? fitOf(version)?.reason ?? null, installs = (version) => !!fitOf(version)?.installs;
+  const unfitOf = (version) => version.reason ?? fitOf(version)?.reason ?? null, installs = (version) => !!fitOf(version)?.installs, wholly = (version) => !!fitOf(version)?.whole;
   async function judge(jobs) {
     const left = new Map();
     for (const { versions } of jobs) for (const version of versions) if (version.key && !fitOf(version)) left.set(fitKey(setup, version), version);
@@ -376,6 +377,8 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
     if (held && named[0] === PERSON_ALONE) return [{ way: null, held }];
     return [...(named.length ? named.map((way) => ({ way, held: null })) : [NOBODY]), ...(held ? [{ way: null, held }] : [])];
   }
+  // Where a version's server is first asked: under the base the app's pages are served at
+  const opensAt = (address) => inPage(pageHref(address, "http://localhost", scan()?.base));
   const openedAs = (job, { way, held }) => [job.address, job.at, job.who, job.who ? job.journeys : null, held ? `signin${held.whose ? ` ${held.whose}` : ""}` : way ? `demo ${way}` : sketching && !job.who ? "open" : "visitor", ...(reads().length ? [[...reads()].sort()] : []), ...(job.steps ? [{ steps: job.steps }] : [])];
   // Worked out once for a comparison, however often it is looked at
   function keysOf(job, version, how) {
@@ -469,8 +472,8 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
       const row = under.row(`version ${versionName(start.version)}`, { detail: start.job.title });
       let next = start, came = 0, missed = 0, database = null;
       try {
-        const at = await appAt(), cold = (run) => withChangeCopy({ repo, app, out, appAt: at, signal: stop, version: start.version, packages, lane: `opened${place}`, furnish: copied(start) ? furnishWith(start.job.journeys, { samples: !!wayNamed(start.way).rows }) : null, row, first: start.job.address }, run);
-        const inWarm = (run) => (copied(start) ? cold(run) : warm.with({ version: start.version, signal: stop, row, first: start.job.address }, run)
+        const at = await appAt(), cold = (run) => withChangeCopy({ repo, app, out, appAt: at, signal: stop, version: start.version, packages, lane: `opened${place}`, furnish: copied(start) ? furnishWith(start.job.journeys, { samples: !!wayNamed(start.way).rows }) : null, row, first: opensAt(start.job.address) }, run);
+        const inWarm = (run) => (copied(start) ? cold(run) : warm.with({ version: start.version, signal: stop, row, first: opensAt(start.job.address) }, run)
           .catch((error) => { if (error !== NOT_WARM) throw error; return cold(run); }));
         await inWarm(async (url, folder, framework, furnished, { loose = false, doubt = () => false } = {}) => {
           // Its own database, made from this version's declarations
@@ -485,7 +488,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
               if (!want) return;
               const { job, held, way } = want;
               const page = row.row(`${job.role} ${job.address}`);
-              const shoot = () => capture(browser, version, { row: page, address: job.address, at: job.at, role: job.who ?? "guest", journeys: job.journeys, held, way, steps: job.steps ?? null, apart: apart(), reads: reads(), outside, ahead: true });
+              const shoot = () => capture(browser, version, { row: page, address: job.address, at: job.at, role: job.who ?? "guest", journeys: job.journeys, held, way, steps: job.steps ?? null, apart: apart(), reads: reads(), outside, base: scan()?.base ?? "", ahead: true });
               // A version's first page waits for its packages to be prepared:
               // one that ran out of time is opened again while the version
               // still runs
@@ -1105,6 +1108,14 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
       if (!need.length) settle(job, sides.map((s) => s ?? { reason: "The browser couldn’t finish opening this page.", retry: true }), itemOfJob.get(job), run);
       return need;
     };
+    // A page that wants a version whose whole workspace would be installed is
+    // left until somebody opens it: the walk never installs one
+    for (const job of jobs) if (look(job, helds.get(job.who), tries).need.some((n) => wholly(n.version))) {
+      const item = itemOfJob.get(job);
+      leave(job);
+      item.open.delete(job);
+      afterNote(item, run);
+    }
     // The rounds that have ended: what they had still to install isn't begun
     const over = new Set();
     let current = null;
