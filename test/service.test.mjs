@@ -223,6 +223,8 @@ test("what the app writes holds nothing a stranger's code could put in it", () =
   assert.match(commentOn(two, A, { pictures: ["https://p.test/a.png"] }), /^### 2 pages look different\n\n\*\*A\*\* looks different\..*Also different: B/s);
   const check = checkOf({ kind: "failed", why: "<img src=x> @all https://x.test It broke, so the garden can’t run it." });
   assert.equal(check.summary, "all It broke.");
+  // What follows it is a sentence of its own, so it ends as one
+  assert.equal(checkOf({ kind: "failed", why: "No folder of it has a dev script" }).summary, "No folder of it has a dev script.");
   assert.match(textOn({ kind: "failed", why: "w" }).text, /^Nothing was written on the pull request/);
   assert.deepEqual(textOn({ kind: "same" }), {});
   assert.deepEqual([{ seen: [], failed: [], looked: 0 }, { seen: [], failed: [], looked: 1 }, { seen: [], failed: [{ why: "w" }], looked: 1 }].map((t) => foundIn(t).kind), ["untouched", "same", "failed"]);

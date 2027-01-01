@@ -13,7 +13,7 @@ export function checkOf(found) {
     same: ["No page looks different", VISITOR, "success"],
     untouched: ["No page touched", "This pull request changes no page that can be opened.", "neutral"],
     // The engine's reasons end with what follows for a garden, which nobody here has
-    failed: ["Couldn’t open the app", clean(found.why).replace(/,? so the garden can[’']t run it/, "") || "It gave no reason.", "neutral"],
+    failed: ["Couldn’t open the app", clean(found.why).replace(/,? so the garden can[’']t run it/, "").replace(/[^.!?…]$/, "$&.") || "It gave no reason.", "neutral"],
     late: ["Stopped after 15 minutes", "Opening the app at both versions took too long.", "neutral"],
     full: ["Today’s 30 runs are used", "A push tomorrow is shown again.", "neutral"],
     closed: ["Not open to everyone yet", "Nothing of this repository’s code was read.", "neutral"],
