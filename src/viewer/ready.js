@@ -31,8 +31,8 @@ function changesFromGraph(g) {
 function changesEmpty() {
   Object.assign(changesHeld, { rows: [], all: [], stops: null, gaps: [], logic: [], key: null, reading: true, failed: null });
 }
-// One of those between that isn't built: a card of logic, or one in a gap read so far
-const foundOf = (id) => (stopOf({ id }) ? null : changesHeld.logic.find((c) => c.id === id) ?? [...gapLines.values()].flatMap((held) => held.rows ?? []).find((c) => c.id === id) ?? null);
+// One whose logic changed and whose pages nobody has looked at
+const foundOf = (id) => changesHeld.logic.find((c) => c.id === id) ?? null;
 // The stop a change is, with its number from the newest, 1; null for any other
 function stopOf(c) {
   const stops = changesHeld.stops ?? [], i = stops.findIndex((stop) => stop.id === c.id);
@@ -159,6 +159,11 @@ const changedRules = (c) => compared?.rules?.[c.id] ?? c.lines ?? [];
 const rulesLeft = (c) => (compared?.rules?.[c.id] ? 0 : c.linesLeft ?? 0);
 // Its pages are being looked at because a person asked for it: what comes of
 // that is in grey, and what its code says stands already
+const openOnes = (c) => openPages(c).length > 0 || understoodOf(c).length > 0 || !!c.pinned?.length;
+// Whether a click opens it. One a person had built does once it is in, and only
+// with something to show: its card says where there is nothing. One whose logic
+// stood there before opens to that meanwhile
+const opensNow = (c) => { const stop = stopOf(c); return !stop?.added || (stop.state === "building" ? !!c.lines?.length : changedRules(c).length > 0 || hasExample(c) || openOnes(c)); };
 const looksNow = (c) => { const stop = stopOf(c); return gapAsked.has(c.id) || (!!stop?.added && stop.state === "building" && !stop.why); };
 // Those of what the app does: all but what the agent's note says of a page's looks (src/change-notes.mjs)
 const logicRules = (c) => changedRules(c).filter((rule) => !(rule.kind === "agent" && rule.about === "visual"));

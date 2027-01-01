@@ -55,7 +55,7 @@ const timelineOfPage = () => (mode === "replay" && !inChange() && hasHistory() &
 // One of the app's changes: its words, who and the day, and how many pages.
 // A click opens the pages it changed, before and after
 function appNode(c) {
-  const pages = openPages(c), open = pages.length > 0;
+  const pages = openPages(c), open = pages.length > 0 && opensNow(c);
   const li = el("li", "story-row story-node"), item = el(open ? "button" : "div", open ? "story-item" : "story-item still"), dot = el("span", "story-dot"), meta = el("span", "story-meta");
   li.classList.toggle("prompt", c.kind === "prompt");
   li.dataset.id = c.id;
@@ -77,7 +77,7 @@ function renderTimeline() {
   const page = timelineOfPage(), list = $("timelineList");
   const changes = page ? storyChanges(pageStory().changes).filter((c) => storyState(c) !== "coming") : [...settledChanges()].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   $("timelineTitle").textContent = page ? SHELL_WORDS.timelineOf(replay.target.label ?? page.path) : SHELL_WORDS.timeline;
-  const key = JSON.stringify([page?.path ?? null, dayOf(Date.now()), changes.map((c) => [c.id, c.at, page ? storyState(c) : openPages(c).length])]);
+  const key = JSON.stringify([page?.path ?? null, dayOf(Date.now()), changes.map((c) => [c.id, c.at, page ? storyState(c) : [openPages(c).length, opensNow(c)]])]);
   if (key !== timelineDrawn) {
     timelineDrawn = key;
     list.classList.toggle("long", changes.length > 300);

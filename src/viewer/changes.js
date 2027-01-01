@@ -388,7 +388,7 @@ function markPageVersion() {
 function markChangeShown() {
   markPageVersion();
   const shown = mode === "replay" && LIVE?.visual ? replay?.change : null;
-  for (const li of $("changesList").querySelectorAll(".change")) {
+  for (const li of $("changesList").children) {
     const on = !!shown && li.dataset.id === shown.id;
     li.classList.toggle("on", on);
     li.querySelector(".change-picture")?.setAttribute("aria-pressed", String(on));
@@ -412,7 +412,7 @@ function renderChanges({ fly = true, place = true } = {}) {
   changesDay = dayOf(Date.now());
   const soFar = changesSoFar(list);
   const asked = (c) => { const stop = stopOf(c); return stop?.added ? stop.state : ""; };
-  const keyOf = (c) => changeComing(c) ? `${c.id}|coming` : `${asked(c)}|${c.id}|${c.at}|${c.label ?? c.text}|${c.landed ?? ""}|${c.uncommitted ?? ""}|${c.pages ?? ""}|${c.pagesBehind ?? ""}|${c.logic?.map((item) => item.key) ?? ""}|${changedPages(c).map((path) => `${changedPageState(c, path)} ${changedKind(c, path)} ${pageForChange(path)?.label}`)}|${changedLogic(c)}|${noPages(c)}|${changeLogic}|${c.url ?? ""}|${JSON.stringify([changeSaid(c), changedRules(c), visualWords(c), logicWords(c)])}`;
+  const keyOf = (c) => changeComing(c) ? `${c.id}|coming` : `${asked(c)}|${opensNow(c)}|${c.id}|${c.at}|${c.label ?? c.text}|${c.landed ?? ""}|${c.uncommitted ?? ""}|${c.pages ?? ""}|${c.pagesBehind ?? ""}|${c.logic?.map((item) => item.key) ?? ""}|${changedPages(c).map((path) => `${changedPageState(c, path)} ${changedKind(c, path)} ${pageForChange(path)?.label}`)}|${changedLogic(c)}|${noPages(c)}|${changeLogic}|${c.url ?? ""}|${JSON.stringify([changeSaid(c), changedRules(c), visualWords(c), logicWords(c)])}`;
   const keys = new Map(soFar.map((c) => [c, keyOf(c)]));
   const waits = !here && !!changesHeld.stops?.length && changesHeld.stops.every((stop) => stop.state === "building");
   const none = here ? noStoryWords() : null;
@@ -624,7 +624,7 @@ function logicCount(c, { both, face }) {
   if (!words) return null;
   const count = countOf("logic", words, both ? () => {
     // On a phone the pages would take the list's place, and the card with it
-    if (face === "visual" && LIVE?.visual && !narrow()) { openChange(c.id, true); openWhole(c); }
+    if (face === "visual" && LIVE?.visual && !narrow() && opensNow(c)) { openChange(c.id, true); openWhole(c); }
     turnChange(c.id, face === "logic" ? "visual" : "logic");
   } : null);
   if (both) { count.classList.add("change-turn"); count.setAttribute("aria-pressed", String(face === "logic")); }
@@ -801,7 +801,10 @@ function fillChange(li, c) {
   li.dataset.id = c.id;
   li.classList.toggle("open", open);
   li.classList.toggle("prompt", prompt);
-  const head = el("button", "change-head");
+  const head = el("button", "change-head"), still = !opensNow(c);
+  // Nothing of it to open, or not yet: it stays in the keyboard's way, and says so
+  li.classList.toggle("still", still);
+  if (still) head.setAttribute("aria-disabled", "true");
   head.type = "button";
   head.title = changeDate(c);
   head.setAttribute("aria-expanded", String(open));
@@ -851,8 +854,9 @@ function fillChange(li, c) {
 // let go of: its card folds and the tree is back. (Not on a phone, where the
 // list is over its pages and a click goes back to them.) With no host to compare
 // them the tree goes to that change, and clicked again there the card folds.
-// One that isn't built (gaps.js) opens the same way, before anything is compared
+// A card of logic (gaps.js) opens the same way, before anything is compared
 function pickRow(c) {
+  if (!opensNow(c)) return;
   if (LIVE?.visual) {
     if (!narrow() && inChange()?.id === c.id) { toTree(); openChange(null); changeRow(c.id)?.querySelector(".change-head").focus(); return; }
     // On a phone its pages take the list's place: with none, what it has is on its card, which opens and folds there

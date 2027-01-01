@@ -2118,6 +2118,9 @@ button.stop-on{padding:0;border:0;border-radius:999px;background:none;font-famil
 .change.unbuilt .change-card{border-style:dashed;border-color:var(--s-tick);background:transparent;cursor:pointer}
 .change.unbuilt .change-card > .change-head{margin-bottom:0}
 .change.unbuilt .change-time{line-height:20px}
+/* One that was built and has nothing to open, or isn't in yet */
+#changesList .change.still :is(.change-card,.change-head){cursor:default}
+@media(hover:hover){#changesList .change.still .change-card:hover{border-color:var(--s-line)}.change.still .change-card > .change-head:hover .change-label{text-decoration:none}}
 /* What builds: one look, wherever it stands */
 .build-b{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:28px;padding:0 11px 0 9px;border:0;border-radius:var(--r-chip);background:var(--s-sunken);color:var(--s-ink);font-family:inherit;font-size:12px;font-weight:550;line-height:1.3;white-space:nowrap;cursor:pointer;transition:background-color .15s ease,color .15s ease,opacity .14s ease}
 .build-b svg{flex:none;width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
@@ -2150,7 +2153,7 @@ button.stop-on{padding:0;border:0;border-radius:999px;background:none;font-famil
 /* The change shown before and after, in the column: ringed in the green of the version shown,
    under the pointer too */
 .changes > .change .change-card{transition:background-color .15s ease,border-color .15s ease,box-shadow .15s ease}
-#changesList > .change.on .change-card,#changesList .unbuilt.on .change-card,#changesList > .change.on:has(.stop-on) .change-card:hover{border-color:var(--green);background:color-mix(in srgb,var(--green) 10%,var(--s-raised));box-shadow:0 0 0 1px var(--green)}
+#changesList > .change.on .change-card,#changesList > .change.on:has(.stop-on) .change-card:hover{border-color:var(--green);background:color-mix(in srgb,var(--green) 10%,var(--s-raised));box-shadow:0 0 0 1px var(--green)}
 @media(hover:hover){.changes > .change.on .change-act:hover{background:var(--s-raised)}}
 @media(hover:hover) and (width > 680px){.sizes button:hover{background:var(--s-hover)}}
 /* The dev panel's states, filled, in DevTools' colours */
