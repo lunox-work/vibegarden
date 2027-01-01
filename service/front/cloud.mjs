@@ -22,6 +22,7 @@ export async function createCloud({ region, bucket, queue, site, cluster, task, 
   const write = (Key, Body, ContentType, more = {}) => files.send(new s3.PutObjectCommand({ Bucket: bucket, Key, Body, ContentType, ...more }));
   return {
     read,
+    bytes: (Key) => files.send(new s3.GetObjectCommand({ Bucket: bucket, Key })).then(async ({ Body }) => Buffer.from(await Body.transformToByteArray())),
     get: (key) => read(key).then(JSON.parse, (error) => { if (error.name === "NoSuchKey") return null; throw error; }),
     put: (key, value) => write(key, JSON.stringify(value), "application/json"),
     picture: async (key, bytes) => { await write(key, bytes, "image/png", { CacheControl: "public, max-age=31536000, immutable" }); return `${site}/${key}`; },

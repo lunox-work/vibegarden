@@ -20,10 +20,16 @@ const jobs = once(async () => {
   return createJobs({ github: createGitHub({ id, key }), cloud: await cloud(), app: Number(id), allowed: ALLOWED.toLowerCase().split(","), log: console.log });
 });
 
+const PICTURE = /^\/p\/[\w-][\w.-]*\/[\w.-]+\/[0-9a-z]+\/\d\.png$/;
 const say = (statusCode, body) => ({ statusCode, headers: { "content-type": "text/plain; charset=utf-8" }, body });
 export async function web({ rawPath, requestContext, headers, body = "", isBase64Encoded }) {
   const method = requestContext?.http?.method;
   if (rawPath === "/" && method === "GET") return say(200, "Vibegarden shows a pull request's pages before and after.\nhttps://github.com/lunox-work/vibegarden\n");
+  if (PICTURE.test(rawPath) && method === "GET") {
+    // It has no right to see whether a file is there: both are a no
+    const bytes = await (await cloud()).bytes(rawPath.slice(1)).catch((error) => { if (["NoSuchKey", "AccessDenied"].includes(error.name)) return null; throw error; });
+    return bytes ? { statusCode: 200, headers: { "content-type": "image/png", "cache-control": "public, max-age=31536000, immutable", "x-content-type-options": "nosniff" }, body: bytes.toString("base64"), isBase64Encoded: true } : say(404, "This picture isn't kept any more.\n");
+  }
   if (rawPath !== "/webhook" || method !== "POST") return say(404, "Nothing is here.\n");
   const raw = Buffer.from(body, isBase64Encoded ? "base64" : "utf8");
   if (!signed(raw, headers["x-hub-signature-256"], await hook())) return say(401, "Not signed by GitHub.\n");

@@ -161,11 +161,10 @@ Signed in to the AWS account that has `prod.site` (the script refuses any other)
 ```sh
 node service/deploy.mjs plan     # what would change; changes nothing
 node service/deploy.mjs apply    # does it
-node service/deploy.mjs image    # builds the worker's image from this commit, which must be on GitHub
 node service/register.mjs        # once: registers the app with GitHub and keeps its key in AWS
 ```
 
-After a change to the front, `plan` and `apply`. After a change to the engine or the worker, `image`; the front has a copy of the comment's words, so `plan` and `apply` too. To have a pull request shown again, push to it.
+After a change to the front, `plan` and `apply`. A change to the engine or the worker is built by GitHub when it reaches `main`; the front has a copy of the comment's words, so `plan` and `apply` too. To have a pull request shown again, push to it.
 
 ## Documents
 

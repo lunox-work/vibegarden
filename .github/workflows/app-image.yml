@@ -1,0 +1,43 @@
+# The machine the GitHub App opens a pull request on, built and handed to AWS
+# when something in it changed. Here and not on AWS, which lets this account
+# build nothing. No key is kept: AWS knows this repository's own branches
+# (service/infra/main.tf), and no pull request is one.
+# Spec: docs/specs/2027-01-01-github-app-design.md
+name: App image
+
+on:
+  push:
+    branches: [main, github-app-service]
+    paths: ["src/**", "scripts/showcase/**", "test/corpus/**", "service/worker/**", "package-lock.json", ".github/workflows/app-image.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: app-image
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  image:
+    # The same processor as the machine's
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ vars.APP_AWS_ROLE }}
+          aws-region: us-east-1
+          mask-aws-account-id: true
+      - name: Build and push
+        run: |
+          registry="$(aws sts get-caller-identity --query Account --output text).dkr.ecr.us-east-1.amazonaws.com"
+          image="$registry/vibegarden-app-worker:live"
+          version="$(node -p 'require("./package-lock.json").packages["node_modules/playwright"].version')"
+          aws ecr get-login-password | docker login --username AWS --password-stdin "$registry"
+          docker build -f service/worker/Dockerfile --build-arg PLAYWRIGHT="$version" -t "$image" .
+          docker push -q "$image"

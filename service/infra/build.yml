@@ -1,8 +1,0 @@
-# The worker's image, from the commit the build was started for
-version: 0.2
-phases:
-  build:
-    commands:
-      - aws ecr get-login-password | docker login --username AWS --password-stdin "${IMAGE%%/*}"
-      - docker build -f service/worker/Dockerfile --build-arg PLAYWRIGHT="$PLAYWRIGHT" -t "$IMAGE:live" .
-      - docker push "$IMAGE:live"

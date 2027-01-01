@@ -1,5 +1,5 @@
 # The machine a pull request is opened on. The browser's version is the one in
-# package-lock.json: service/infra/build.yml passes it.
+# package-lock.json: the workflow app-image.yml passes it.
 ARG PLAYWRIGHT
 FROM mcr.microsoft.com/playwright:v${PLAYWRIGHT}-noble
 WORKDIR /vibegarden

@@ -1,7 +1,7 @@
 # The GitHub App, hosted: app.vibegarden.prod.site
 #
-#   GitHub ─▶ CloudFront ─┬─▶ web (function: checks the signature) ─▶ queue ─▶ work (function: the app's key)
-#                         └─▶ /p/*: pictures, in the bucket                      │  ▲
+#   GitHub ─▶ API Gateway ─▶ web (function: checks the signature,  ─▶ queue ─▶ work (function: the app's key)
+#                                 and hands out the pictures)                    │  ▲
 #                                    a machine for each pull request (Fargate) ◀─┘  │
 #                                    └─▶ one file into the bucket ─▶ queue ─────────┘
 #
@@ -47,11 +47,6 @@ variable "allowed" {
   default     = ["lunox-work"]
 }
 
-variable "playwright" {
-  description = "The browser's version, from package-lock.json (deploy.mjs passes it)."
-  type        = string
-}
-
 variable "front" {
   description = "The folder with the front's files (deploy.mjs makes it)."
   type        = string
@@ -90,21 +85,6 @@ resource "aws_s3_bucket_lifecycle_configuration" "files" {
       expiration { days = rule.value }
     }
   }
-}
-
-# Only the pictures, and only by way of CloudFront
-resource "aws_s3_bucket_policy" "files" {
-  bucket = aws_s3_bucket.files.id
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [{
-      Effect    = "Allow"
-      Principal = { Service = "cloudfront.amazonaws.com" }
-      Action    = "s3:GetObject"
-      Resource  = "${aws_s3_bucket.files.arn}/p/*"
-      Condition = { StringEquals = { "AWS:SourceArn" = aws_cloudfront_distribution.app.arn } }
-    }]
-  })
 }
 
 resource "aws_s3_bucket_notification" "came" {
@@ -184,6 +164,7 @@ resource "aws_iam_role_policy" "web" {
       { Effect = "Allow", Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Resource = "${aws_cloudwatch_log_group.front["web"].arn}:*" },
       { Effect = "Allow", Action = "ssm:GetParameter", Resource = "${local.params}/webhook-secret" },
       { Effect = "Allow", Action = "sqs:SendMessage", Resource = aws_sqs_queue.work.arn },
+      { Effect = "Allow", Action = "s3:GetObject", Resource = "${aws_s3_bucket.files.arn}/p/*" },
     ]
   })
 }
@@ -236,12 +217,6 @@ resource "aws_lambda_event_source_mapping" "work" {
   function_name    = aws_lambda_function.front["work"].arn
   batch_size       = 1
   scaling_config { maximum_concurrency = 2 }
-}
-
-# Anybody can reach it: it answers only what GitHub signed
-resource "aws_lambda_function_url" "web" {
-  function_name      = aws_lambda_function.front["web"].function_name
-  authorization_type = "NONE"
 }
 
 # ---- the machine for each pull request ------------------------------------------------------
@@ -346,10 +321,15 @@ resource "aws_ecs_task_definition" "worker" {
   }
   ephemeral_storage { size_in_gib = 40 }
   container_definitions = jsonencode([{
-    name            = "worker"
-    image           = "${aws_ecr_repository.worker.repository_url}:live"
-    essential       = true
-    linuxParameters = { initProcessEnabled = true, capabilities = { drop = ["ALL"] } }
+    name      = "worker"
+    image     = "${aws_ecr_repository.worker.repository_url}:live"
+    essential = true
+    # As AWS gives them back, or each plan would make it anew
+    environment     = []
+    mountPoints     = []
+    portMappings    = []
+    volumesFrom     = []
+    linuxParameters = { initProcessEnabled = true, capabilities = { add = [], drop = ["ALL"] } }
     # There Node looks "localhost" up as 127.0.0.1 alone while Next listens on
     # ::1. With IPv6 off both say 127.0.0.1
     systemControls   = [{ namespace = "net.ipv6.conf.all.disable_ipv6", value = "1" }]
@@ -357,19 +337,35 @@ resource "aws_ecs_task_definition" "worker" {
   }])
 }
 
-# ---- its image, built on AWS from a commit on GitHub ------------------------------------------
+# ---- its image, built by .github/workflows/app-image.yml -----------------------------------------
+#
+# GitHub signs a token that says which branch a run is for, and AWS takes it
+# for this role. A pull request's says so, and is not taken. The branch's name
+# goes by the numbers of the owner and the repository, which nobody can reuse.
+
+data "aws_iam_openid_connect_provider" "github" { url = "https://token.actions.githubusercontent.com" }
+
+variable "builds" {
+  description = "The branches whose image is used."
+  type        = list(string)
+  # The second until it is merged
+  default = ["main", "github-app-service"]
+}
 
 resource "aws_iam_role" "build" {
   name = "${local.name}-build"
   assume_role_policy = jsonencode({
-    Version   = "2012-10-17"
-    Statement = [{ Effect = "Allow", Principal = { Service = "codebuild.amazonaws.com" }, Action = "sts:AssumeRole" }]
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Principal = { Federated = data.aws_iam_openid_connect_provider.github.arn }
+      Action    = "sts:AssumeRoleWithWebIdentity"
+      Condition = { StringEquals = {
+        "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
+        "token.actions.githubusercontent.com:sub" = [for branch in var.builds : "repo:lunox-work@329222439/vibegarden@1485466222:ref:refs/heads/${branch}"]
+      } }
+    }]
   })
-}
-
-resource "aws_cloudwatch_log_group" "build" {
-  name              = "/aws/codebuild/${local.name}"
-  retention_in_days = 14
 }
 
 resource "aws_iam_role_policy" "build" {
@@ -378,42 +374,13 @@ resource "aws_iam_role_policy" "build" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
-      { Effect = "Allow", Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Resource = "${aws_cloudwatch_log_group.build.arn}:*" },
       { Effect = "Allow", Action = "ecr:GetAuthorizationToken", Resource = "*" },
       { Effect = "Allow", Action = ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:BatchCheckLayerAvailability", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart", "ecr:CompleteLayerUpload", "ecr:PutImage"], Resource = aws_ecr_repository.worker.arn },
     ]
   })
 }
 
-resource "aws_codebuild_project" "worker" {
-  name          = local.name
-  service_role  = aws_iam_role.build.arn
-  build_timeout = 30
-  artifacts { type = "NO_ARTIFACTS" }
-  source {
-    type            = "GITHUB"
-    location        = "https://github.com/lunox-work/vibegarden.git"
-    git_clone_depth = 1
-    buildspec       = file("${path.module}/build.yml")
-  }
-  environment {
-    type            = "ARM_CONTAINER"
-    compute_type    = "BUILD_GENERAL1_SMALL"
-    image           = "aws/codebuild/amazonlinux-aarch64-standard:3.0"
-    privileged_mode = true
-    environment_variable {
-      name  = "IMAGE"
-      value = aws_ecr_repository.worker.repository_url
-    }
-    environment_variable {
-      name  = "PLAYWRIGHT"
-      value = var.playwright
-    }
-  }
-  logs_config {
-    cloudwatch_logs { group_name = aws_cloudwatch_log_group.build.name }
-  }
-}
+output "build_role" { value = aws_iam_role.build.arn }
 
 # ---- the address -------------------------------------------------------------------------------
 
@@ -437,79 +404,68 @@ resource "aws_acm_certificate_validation" "app" {
   validation_record_fqdns = [for r in aws_route53_record.proof : r.fqdn]
 }
 
-data "aws_cloudfront_cache_policy" "off" { name = "Managed-CachingDisabled" }
-data "aws_cloudfront_cache_policy" "on" { name = "Managed-CachingOptimized" }
-data "aws_cloudfront_origin_request_policy" "all" { name = "Managed-AllViewerExceptHostHeader" }
-data "aws_cloudfront_response_headers_policy" "safe" { name = "Managed-SecurityHeadersPolicy" }
-
-resource "aws_cloudfront_origin_access_control" "files" {
-  name                              = local.name
-  origin_access_control_origin_type = "s3"
-  signing_behavior                  = "always"
-  signing_protocol                  = "sigv4"
+# Not CloudFront: this account may not add to it until AWS has verified it.
+# What GitHub shows of a picture it keeps itself, so no cache is missed
+resource "aws_apigatewayv2_api" "app" {
+  name                         = local.name
+  protocol_type                = "HTTP"
+  disable_execute_api_endpoint = true
 }
 
-resource "aws_cloudfront_distribution" "app" {
-  enabled         = true
-  is_ipv6_enabled = true
-  http_version    = "http2and3"
-  price_class     = "PriceClass_100"
-  aliases         = [var.domain]
-  comment         = "${local.name}: GitHub's webhooks, and the pictures of comments"
+resource "aws_apigatewayv2_stage" "app" {
+  api_id      = aws_apigatewayv2_api.app.id
+  name        = "$default"
+  auto_deploy = true
+  default_route_settings {
+    throttling_burst_limit = 100
+    throttling_rate_limit  = 50
+  }
+}
 
-  origin {
-    origin_id   = "web"
-    domain_name = replace(replace(aws_lambda_function_url.web.function_url, "https://", ""), "/", "")
-    custom_origin_config {
-      http_port              = 80
-      https_port             = 443
-      origin_protocol_policy = "https-only"
-      origin_ssl_protocols   = ["TLSv1.2"]
-    }
-  }
-  origin {
-    origin_id                = "files"
-    domain_name              = aws_s3_bucket.files.bucket_regional_domain_name
-    origin_access_control_id = aws_cloudfront_origin_access_control.files.id
-  }
+# Anybody can reach it: a webhook is taken only where GitHub signed it
+resource "aws_apigatewayv2_integration" "web" {
+  api_id                 = aws_apigatewayv2_api.app.id
+  integration_type       = "AWS_PROXY"
+  integration_uri        = aws_lambda_function.front["web"].invoke_arn
+  payload_format_version = "2.0"
+}
 
-  default_cache_behavior {
-    target_origin_id           = "web"
-    viewer_protocol_policy     = "redirect-to-https"
-    allowed_methods            = ["GET", "HEAD", "OPTIONS", "PUT", "POST", "PATCH", "DELETE"]
-    cached_methods             = ["GET", "HEAD"]
-    cache_policy_id            = data.aws_cloudfront_cache_policy.off.id
-    origin_request_policy_id   = data.aws_cloudfront_origin_request_policy.all.id
-    response_headers_policy_id = data.aws_cloudfront_response_headers_policy.safe.id
-  }
-  ordered_cache_behavior {
-    path_pattern               = "/p/*"
-    target_origin_id           = "files"
-    viewer_protocol_policy     = "redirect-to-https"
-    allowed_methods            = ["GET", "HEAD"]
-    cached_methods             = ["GET", "HEAD"]
-    cache_policy_id            = data.aws_cloudfront_cache_policy.on.id
-    response_headers_policy_id = data.aws_cloudfront_response_headers_policy.safe.id
-  }
+resource "aws_apigatewayv2_route" "web" {
+  for_each  = toset(["POST /webhook", "GET /p/{name+}", "$default"])
+  api_id    = aws_apigatewayv2_api.app.id
+  route_key = each.key
+  target    = "integrations/${aws_apigatewayv2_integration.web.id}"
+}
 
-  restrictions {
-    geo_restriction { restriction_type = "none" }
+resource "aws_lambda_permission" "web" {
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.front["web"].function_name
+  principal     = "apigateway.amazonaws.com"
+  source_arn    = "${aws_apigatewayv2_api.app.execution_arn}/*"
+}
+
+resource "aws_apigatewayv2_domain_name" "app" {
+  domain_name = var.domain
+  domain_name_configuration {
+    certificate_arn = aws_acm_certificate_validation.app.certificate_arn
+    endpoint_type   = "REGIONAL"
+    security_policy = "TLS_1_2"
   }
-  viewer_certificate {
-    acm_certificate_arn      = aws_acm_certificate_validation.app.certificate_arn
-    minimum_protocol_version = "TLSv1.2_2021"
-    ssl_support_method       = "sni-only"
-  }
+}
+
+resource "aws_apigatewayv2_api_mapping" "app" {
+  api_id      = aws_apigatewayv2_api.app.id
+  domain_name = aws_apigatewayv2_domain_name.app.id
+  stage       = aws_apigatewayv2_stage.app.id
 }
 
 resource "aws_route53_record" "app" {
-  for_each = toset(["A", "AAAA"])
-  zone_id  = data.aws_route53_zone.site.zone_id
-  name     = var.domain
-  type     = each.key
+  zone_id = data.aws_route53_zone.site.zone_id
+  name    = var.domain
+  type    = "A"
   alias {
-    name                   = aws_cloudfront_distribution.app.domain_name
-    zone_id                = aws_cloudfront_distribution.app.hosted_zone_id
+    name                   = aws_apigatewayv2_domain_name.app.domain_name_configuration[0].target_domain_name
+    zone_id                = aws_apigatewayv2_domain_name.app.domain_name_configuration[0].hosted_zone_id
     evaluate_target_health = false
   }
 }
