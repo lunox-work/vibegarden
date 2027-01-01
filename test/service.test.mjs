@@ -1,19 +1,24 @@
 import assert from "node:assert/strict";
-import { createVerify, generateKeyPairSync } from "node:crypto";
+import { createHmac, createVerify, generateKeyPairSync } from "node:crypto";
+import { createServer } from "node:http";
 import { test } from "node:test";
 import { appFolder } from "../scripts/showcase/app-folder.mjs";
-import { appToken, createGitHub } from "../service/github.mjs";
-import { createKeep } from "../service/pictures.mjs";
-import { A_DAY, SETTLES, createMemory, due } from "../service/plan.mjs";
+import { createGitHub, appToken } from "../service/front/github.mjs";
+import { formOf } from "../service/front/cloud.mjs";
+import { messagesIn, web } from "../service/front/handler.mjs";
+import { A_DAY, createJobs } from "../service/front/jobs.mjs";
+import { resultOf } from "../service/front/result.mjs";
+import { checkOf, commentOn } from "../service/front/say.mjs";
+import { messageOf, signed } from "../service/front/webhook.mjs";
 import { createRegistrar, manifestOf } from "../service/register.mjs";
-import { checkOf, commentOn } from "../service/say.mjs";
-import { round } from "../service/serve.mjs";
-import { foundIn, show } from "../service/show.mjs";
+import { foundIn, look, send } from "../service/worker/run.mjs";
 import { putFiles, tempFolder } from "./fixtures/folder.mjs";
 
 const A = "a".repeat(40), B = "b".repeat(40), APP = 42;
 const pullOf = (more = {}) => ({ number: 7, state: "open", draft: false, title: "A change", user: { type: "User" }, head: { sha: A }, base: { ref: "main", repo: { full_name: "o/r", private: false } }, ...more });
-const page = { path: "/prices", kind: "changed", lines: [{ text: "a" }], opened: {} }, PAGES = { found: { kind: "pages", pages: [page], differ: ["/prices"] }, pictures: [["before-and-after.png", Buffer.from("png")]] };
+const page = { path: "/prices", kind: "changed", lines: [{ text: "a" }], opened: {} };
+const png = (width = 10, height = 10) => { const b = Buffer.alloc(40); Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).copy(b); b.writeUInt32BE(width, 16); b.writeUInt32BE(height, 20); return b.toString("base64"); };
+const PAGES = { found: { kind: "pages", pages: [page], differ: ["/prices"] }, pictures: [png()] };
 
 // A GitHub with one repository and one pull request, that remembers what is written
 function made({ pull = pullOf(), comments = [], checks = [] } = {}) {
@@ -30,15 +35,27 @@ function made({ pull = pullOf(), comments = [], checks = [] } = {}) {
   };
   ask.all = async (path) => {
     hub.calls.push(`ALL ${path}`);
-    if (path === "installation/repositories") return [{ full_name: "o/r", archived: false, open_issues_count: 1 }];
-    if (path.startsWith("repos/o/r/pulls")) return [structuredClone(hub.pull)];
-    if (path.includes("/check-runs")) return hub.checks.filter((c) => path.includes(c.head_sha));
     if (path.endsWith("/comments")) return hub.comments;
     throw new Error(`not made up: ${path}`);
   };
-  return Object.assign(hub, { ask, github: { app: { all: async () => [{ id: 1, suspended_at: null }] }, at: () => ask } });
+  return Object.assign(hub, { ask, github: { at: () => ask } });
 }
-const job = { repo: "o/r", pr: 7, head: A, full: false, private: false }, keep = async (_, name) => `https://pictures.test/${name}`;
+const first = { type: "start", installation: 1, repo: "o/r", pr: 7, head: A };
+// AWS made up: a bucket, a queue that is looked at by hand, and machines
+function set(hub = made(), more = {}) {
+  const files = new Map(), queue = [], started = [], stopped = [], at = { now: 1_800_000_000_000 };
+  let ids = 0;
+  const cloud = {
+    get: async (key) => structuredClone(files.get(key) ?? null), put: async (key, value) => { files.set(key, structuredClone(value)); }, read: async (key) => files.get(key),
+    picture: async (key, bytes) => { files.set(key, bytes); return `https://app.test/${key}`; }, count: async (prefix) => [...files.keys()].filter((k) => k.startsWith(prefix)).length,
+    drop: async (prefix) => { for (const key of [...files.keys()]) if (key.startsWith(prefix)) files.delete(key); }, form: async (key) => ({ key }), later: async (message, seconds) => { queue.push([message, seconds]); },
+    running: async () => started.length - stopped.length, run: async (job) => { started.push(job); return `task${started.length}`; }, stop: async (task) => { if (!stopped.includes(task)) stopped.push(task); },
+  };
+  const handle = createJobs({ github: hub.github, cloud, app: APP, allowed: ["o"], now: () => at.now, id: () => `id${++ids}`, ...more });
+  // The last run sends its result, and its machine is gone
+  const back = async (result) => { const { key } = started.at(-1).form; files.set(key, JSON.stringify(result)); stopped.push(`task${started.length}`); await handle({ type: "came", key }); return key; };
+  return { hub, files, queue, started, stopped, at, handle, back };
+}
 
 test("the app signs in with its key, and keeps an installation's token until it is nearly over", async () => {
   const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048, privateKeyEncoding: { type: "pkcs1", format: "pem" }, publicKeyEncoding: { type: "spki", format: "pem" } });
@@ -59,85 +76,142 @@ test("the app signs in with its key, and keeps an installation's token until it 
   assert.deepEqual(used, ["Bearer t1", "Bearer t1", "Bearer t2"]);
 });
 
-test("a pull request is shown once its newest commit has rested, and once for each", () => {
-  const memory = createMemory(), t = 1e12;
-  assert.deepEqual(due([pullOf()], memory, t), []);
-  // Another push in that time: the newer one alone, from when it came
-  const newer = pullOf({ head: { sha: B } });
-  assert.deepEqual(due([newer], memory, t + SETTLES), []);
-  assert.deepEqual(due([newer], memory, t + 2 * SETTLES).map((j) => j.head), [B]);
-  memory.done.set("o/r#7", { head: B });
-  assert.deepEqual(due([newer], memory, t + 3 * SETTLES), []);
-  for (const left of [pullOf({ draft: true }), pullOf({ user: { type: "Bot" } })]) { const m = createMemory(); due([left], m, t); assert.deepEqual(due([left], m, t + SETTLES), []); }
-});
-
-test("past its runs of the day a repository is told once, and goes on when there is room", () => {
-  const memory = createMemory(), t = 1e12, day = 24 * 60 * 60_000;
-  memory.runs = Array.from({ length: A_DAY }, () => ({ repo: "o/r", at: t }));
-  due([pullOf()], memory, t);
-  assert.equal(due([pullOf()], memory, t + SETTLES)[0].full, true);
-  memory.done.set("o/r#7", { head: A, full: true });
-  assert.deepEqual(due([pullOf()], memory, t + 2 * SETTLES), []);
-  assert.equal(due([pullOf()], memory, t + day + 1)[0].full, false);
+test("only what GitHub signed is taken, and only of pull requests to be shown", async () => {
+  const body = Buffer.from("{}"), right = `sha256=${createHmac("sha256", "s").update(body).digest("hex")}`;
+  assert.equal(signed(body, right, "s"), true);
+  for (const [signature, secret] of [[right, "other"], [right.slice(0, -1), "s"], [undefined, "s"], [right, ""], [right, undefined]]) assert.equal(signed(body, signature, secret), false);
+  const said = (more = {}, pull = {}) => ({ action: "synchronize", installation: { id: 1 }, repository: { full_name: "o/r" }, pull_request: pullOf(pull), ...more });
+  assert.deepEqual(messageOf("pull_request", said()), [first, 30]);
+  for (const [event, left] of [["pull_request", said({ action: "labeled" })], ["pull_request", said({}, { draft: true })], ["pull_request", said({}, { user: { type: "Bot" } })], ["pull_request", said({ repository: { full_name: "../x" } })], ["push", said()], ["ping", {}]]) assert.equal(messageOf(event, left), null);
+  assert.deepEqual(messageOf("installation_repositories", { action: "removed", repositories_removed: [{ full_name: "o/r" }] }), [{ type: "gone", repos: ["o/r"] }, 0]);
+  assert.equal((await web({ rawPath: "/webhook", requestContext: { http: { method: "GET" } }, headers: {} })).statusCode, 404);
 });
 
 test("a changed page gives one comment, brought up to date on the next commit, and a finished check", async () => {
-  const hub = made({ comments: [{ id: 1, body: "a person's" }] }), look = async () => PAGES;
-  assert.equal(await show(hub.ask, job, { app: APP, keep, look }), "pages");
-  assert.match(hub.comments[1].body, /\*\*Prices\*\* looks different.*https:\/\/pictures\.test\/before-and-after\.png.*at aaaaaaa/s);
+  const s = set(made({ comments: [{ id: 1, body: "a person's" }] })), { hub } = s;
+  await s.handle(first);
+  assert.equal(hub.checks[0].status, "in_progress");
+  assert.deepEqual(s.started[0].source, { owner: "o", repo: "r", pr: 7 });
+  const key = await s.back(PAGES);
+  assert.match(hub.comments[1].body, /\*\*Prices\*\* looks different.*https:\/\/app\.test\/p\/o\/r\/id1\/1\.png.*at aaaaaaa/s);
   assert.deepEqual([hub.checks[0].status, hub.checks[0].conclusion, hub.checks[0].output.title], ["completed", "success", "1 page looks different"]);
+  assert.equal(s.files.has(key), false);
+  // The same words of GitHub's and of S3's again: nothing more
+  await s.handle(first); await s.handle({ type: "came", key });
+  assert.deepEqual([s.started.length, hub.comments.length], [1, 2]);
   hub.pull.head.sha = B;
-  await show(hub.ask, { ...job, head: B }, { app: APP, keep, look });
+  await s.handle({ ...first, head: B });
+  await s.back(PAGES);
   assert.equal(hub.comments.length, 2);
-  assert.match(hub.comments[1].body, /at bbbbbbb/);
-  // Undone since: it isn't left saying what is no longer so
-  await show(hub.ask, { ...job, head: B }, { app: APP, keep, look: async () => ({ found: { kind: "same" }, pictures: [] }) });
-  assert.match(hub.comments[1].body, /^No page looks different any more\./);
+  assert.match(hub.comments[1].body, /id2\/1\.png.*at bbbbbbb/s);
+  assert.deepEqual([...s.files.keys()].filter((k) => k.startsWith("p/")), ["p/o/r/id2/1.png"], "the older picture, which nothing shows now, is gone");
   assert.equal(hub.comments[0].body, "a person's");
 });
 
+test("a comment isn't left saying what is no longer so", async () => {
+  const s = set();
+  await s.handle(first); await s.back(PAGES);
+  s.hub.pull.head.sha = B;
+  await s.handle({ ...first, head: B }); await s.back({ found: { kind: "same" }, pictures: [] });
+  assert.match(s.hub.comments[0].body, /^No page looks different any more\./);
+  assert.equal([...s.files.keys()].some((k) => k.startsWith("p/")), false);
+});
+
 test("with nothing to show there is a check and no comment", async () => {
-  for (const [kind, title] of [["same", "No page looks different"], ["untouched", "No page touched"], ["failed", "Couldn’t open the app"]]) {
-    const hub = made();
-    await show(hub.ask, job, { app: APP, keep, look: async () => ({ found: { kind, why: "x" }, pictures: [] }) });
-    assert.deepEqual([hub.comments.length, hub.checks[0].output.title, hub.checks[0].status], [0, title, "completed"]);
+  for (const [kind, title] of [["same", "No page looks different"], ["untouched", "No page touched"], ["failed", "Couldn’t open the app"], ["late", "Stopped after 15 minutes"]]) {
+    const s = set();
+    await s.handle(first); await s.back({ found: { kind, why: "x" }, pictures: [] });
+    assert.deepEqual([s.hub.comments.length, s.hub.checks[0].output.title, s.hub.checks[0].status], [0, title, "completed"]);
   }
 });
 
-test("a private repository, and one past its day, is told so and its code never read", async () => {
-  for (const more of [{ private: true }, { full: true }]) {
-    const hub = made();
-    await show(hub.ask, { ...job, ...more }, { app: APP, keep, look: () => assert.fail("looked") });
-    assert.equal(hub.checks[0].conclusion, "neutral");
+test("several pushes in a row are one run, and a newer commit stops the one under way", async () => {
+  const s = set();
+  s.hub.pull.head.sha = B;
+  await s.handle(first);
+  assert.equal(s.started.length, 0);
+  await s.handle({ ...first, head: B });
+  const C = "c".repeat(40);
+  s.hub.pull.head.sha = C;
+  await s.handle({ ...first, head: C });
+  assert.deepEqual(s.stopped, ["task1"]);
+  assert.deepEqual([s.hub.checks[0].output.title, s.started.length], ["Newer commits came in", 2]);
+  // What the stopped one had sent already is not used
+  s.files.set("in/o/r/7/id1.json", JSON.stringify(PAGES));
+  await s.handle({ type: "came", key: "in/o/r/7/id1.json" });
+  assert.equal(s.hub.comments.length, 0);
+  // Nor what comes once there is a newer commit still
+  s.hub.pull.head.sha = A;
+  await s.back(PAGES);
+  assert.equal(s.hub.comments.length, 0);
+});
+
+test("one that isn't ours to open is told so, and its code never read", async () => {
+  const hidden = set(made({ pull: pullOf({ base: { ref: "main", repo: { full_name: "o/r", private: true } } }) })), others = set(made(), { allowed: ["someone"] });
+  for (const [s, title] of [[hidden, "Only public repositories for now"], [others, "Not open to everyone yet"]]) {
+    await s.handle(first);
+    assert.deepEqual([s.started.length, s.hub.checks[0].output.title, s.hub.checks[0].conclusion], [0, title, "neutral"]);
   }
 });
 
-test("a run is stopped when it takes too long or a newer commit comes, and says nothing of pages", async () => {
-  const slow = (_, { signal }) => new Promise((_done, fail) => signal.addEventListener("abort", () => fail(signal.reason), { once: true }));
-  const late = made();
-  assert.equal(await show(late.ask, job, { app: APP, keep, look: slow, longest: 20 }), "late");
-  const moved = made(), going = show(moved.ask, job, { app: APP, keep, look: slow, looks: 5 });
-  setTimeout(() => { moved.pull.head.sha = B; }, 15);
-  assert.equal(await going, "newer");
-  assert.equal(late.comments.length + moved.comments.length, 0);
-  // It came as the run ended
-  const last = made();
-  assert.equal(await show(last.ask, job, { app: APP, keep, look: async () => { last.pull.head.sha = B; return PAGES; } }), "newer");
-  assert.equal(last.comments.length, 0);
+test("runs wait for one another, and a repository has so many in a day", async () => {
+  const other = set();
+  for (let i = 0; i < A_DAY; i++) other.files.set(`runs/${new Date(other.at.now).toISOString().slice(0, 10)}/o/r/${i}`, {});
+  await other.handle(first);
+  assert.deepEqual([other.started.length, other.hub.checks[0].output.title], [0, "Today’s 30 runs are used"]);
+  const busy = set();
+  busy.started.push({ form: {} });
+  await busy.handle(first);
+  assert.deepEqual([busy.started.length, busy.hub.checks.length, busy.queue], [1, 0, [[first, 60]]]);
 });
 
-test("a round shows what is due, leaves what was shown before it was started, and tries a failure twice", async () => {
-  const hub = made(), memory = createMemory();
-  let now = 1e12, runs = 0;
-  const go = (shown, m = memory) => { now += SETTLES; return round(hub.github, m, { app: APP, now: () => now, shown }); };
-  const fails = async () => { runs++; throw new Error("no"); };
-  assert.deepEqual(await go(fails), []);
-  await go(fails); await go(fails); await go(fails);
-  assert.equal(runs, 2);
-  hub.checks.push({ id: 1, head_sha: A, status: "completed", output: { title: "No page looks different" } });
-  const anew = createMemory();
-  await go(() => assert.fail("shown again"), anew);
-  assert.deepEqual(await go(() => assert.fail("shown again"), anew), []);
+test("a run that never answers is given up, and one that failed to start is tried again on the same check", async () => {
+  const s = set();
+  await s.handle(first);
+  const [late] = s.queue.at(-1);
+  s.at.now += 900_000;
+  await s.handle(late);
+  assert.deepEqual([s.stopped, s.queue.at(-1)], [[], [late, 300]]);
+  s.at.now += 300_000;
+  await s.handle(late);
+  assert.deepEqual([s.stopped, s.hub.checks[0].output.title], [["task1"], "Stopped after 15 minutes"]);
+  const broken = set(), real = broken.handle;
+  broken.started.push = () => { throw new Error("No machine was started"); };
+  await assert.rejects(real(first));
+  delete broken.started.push;
+  await real(first);
+  assert.deepEqual([broken.hub.checks.length, broken.started.length], [1, 1]);
+});
+
+test("a repository taken out has its pictures deleted", async () => {
+  const s = set();
+  await s.handle(first); await s.back(PAGES);
+  s.files.set("p/o/r2/id/1.png", "another's");
+  await s.handle({ type: "gone", repos: ["o/r"] });
+  assert.deepEqual([...s.files.keys()].filter((k) => !k.startsWith("runs/")), ["p/o/r2/id/1.png"]);
+});
+
+test("what a run sends back is plain pictures and a few words, or nothing", () => {
+  assert.equal(resultOf(JSON.stringify(PAGES)).found.kind, "pages");
+  const bad = [PAGES.found, "nonsense", { found: { kind: "full" }, pictures: [] }, { ...PAGES, pictures: [] }, { ...PAGES, pictures: [Buffer.from("<svg>").toString("base64")] }, { ...PAGES, pictures: [png(90000)] }, { found: { ...PAGES.found, pages: [{ ...page, path: {} }] }, pictures: [png()] }, { found: { ...PAGES.found, differ: Array(51).fill("/") }, pictures: [png()] }];
+  for (const one of bad) assert.deepEqual([resultOf(JSON.stringify(one)).found.kind, resultOf(JSON.stringify(one)).pictures.length], ["ours", 0]);
+  assert.deepEqual(messagesIn(JSON.stringify({ Records: [{ s3: { object: { key: "in/o/r/7/a.json" } } }] })), [{ type: "came", key: "in/o/r/7/a.json" }]);
+  assert.deepEqual(messagesIn(JSON.stringify({ Event: "s3:TestEvent" })), []);
+});
+
+test("a run that breaks or takes too long says so, and its file goes with the form it was given", async (t) => {
+  const job = { source: { owner: "o", repo: "r", pr: 7 }, pull: { title: "t", base: "main" } };
+  assert.deepEqual((await look(job, { take: async () => { throw new Error("its packages didn't install"); } })).found, { kind: "failed", why: "its packages didn't install" });
+  assert.equal((await look(job, { longest: 20, take: (_, { signal }) => new Promise((_done, fail) => { const open = setTimeout(() => {}, 5000); signal.addEventListener("abort", () => { clearTimeout(open); fail(signal.reason); }); }) })).found.kind, "late");
+  let got = "";
+  const server = createServer((req, res) => { req.on("data", (c) => { got += c; }).on("end", () => { res.writeHead(204); res.end(); }); }).listen(0, "127.0.0.1");
+  t.after(() => server.close());
+  await new Promise((done) => server.once("listening", done));
+  const form = formOf({ bucket: "b", key: "in/k.json", region: "us-east-1", credentials: { accessKeyId: "AK", secretAccessKey: "SK", sessionToken: "ST" }, most: 5, now: 1e12 });
+  const policy = JSON.parse(Buffer.from(form.fields.policy, "base64"));
+  assert.ok(policy.conditions.some((c) => c.key === "in/k.json") && policy.conditions.some((c) => c[0] === "content-length-range" && c[2] === 5));
+  await send({ ...form, url: `http://127.0.0.1:${server.address().port}/` }, PAGES);
+  assert.ok(got.indexOf('name="policy"') < got.indexOf('name="file"') && got.includes('"kind":"pages"'), "S3 reads no field after the file");
 });
 
 test("what the app writes holds nothing a stranger's code could put in it", () => {
@@ -146,12 +220,6 @@ test("what the app writes holds nothing a stranger's code could put in it", () =
   const check = checkOf({ kind: "failed", why: "<img src=x> @all https://x.test It broke, so the garden can’t run it." });
   assert.equal(check.summary, "all It broke.");
   assert.deepEqual([{ seen: [], failed: [], looked: 0 }, { seen: [], failed: [], looked: 1 }, { seen: [], failed: [{ why: "w" }], looked: 1 }].map((t) => foundIn(t).kind), ["untouched", "same", "failed"]);
-});
-
-test("a picture is kept under its pull request and commit, at an address that stays", async () => {
-  const sent = [], keeps = await createKeep({ repo: "o/p", login: "l" }, { token: async () => "k", fetch: async (url, { method = "GET", body }) => { sent.push(`${method} ${url}`); return method === "GET" ? new Response("", { status: 404 }) : Response.json({ commit: { sha: B }, body }); } });
-  assert.equal(await keeps(job, "x.png", Buffer.from("a")), `https://raw.githubusercontent.com/o/p/${B}/app/o/r/7-${A.slice(0, 12)}-x.png`);
-  assert.equal(sent.length, 2);
 });
 
 test("the app to open is the one the changed files are in, or that uses a changed package", async (t) => {
@@ -169,9 +237,9 @@ test("the app to open is the one the changed files are in, or that uses a change
 });
 
 test("registering asks for comments and checks alone, and takes a key only for its own form", async (t) => {
-  assert.deepEqual(manifestOf("n", "b").default_permissions, { pull_requests: "write", checks: "write" });
-  assert.equal(manifestOf("n", "b").public, false);
-  const saved = [], server = createRegistrar({ org: "o", name: "n", state: "mine", save: async (app) => saved.push(app), fetch: async () => Response.json({ id: 1, slug: "n", pem: "key", html_url: "https://github.com/apps/n" }) }).listen(0, "127.0.0.1");
+  assert.deepEqual(manifestOf("n", "b", "https://app.test").default_permissions, { pull_requests: "write", checks: "write" });
+  assert.equal(manifestOf("n", "b", "https://app.test").public, false);
+  const saved = [], server = createRegistrar({ org: "o", name: "n", site: "https://app.test", state: "mine", save: async (app) => saved.push(app), fetch: async () => Response.json({ id: 1, slug: "n", pem: "key", webhook_secret: "hook", html_url: "https://github.com/apps/n" }) }).listen(0, "127.0.0.1");
   t.after(() => server.close());
   await new Promise((done) => server.once("listening", done));
   const at = `http://127.0.0.1:${server.address().port}`;
@@ -179,5 +247,5 @@ test("registering asks for comments and checks alone, and takes a key only for i
   assert.equal((await fetch(`${at}/done?code=c&state=other`)).status, 404);
   assert.equal(saved.length, 0);
   assert.equal((await fetch(`${at}/done?code=c&state=mine`)).status, 200);
-  assert.deepEqual(saved, [{ id: 1, slug: "n", key: "key" }]);
+  assert.deepEqual(saved, [{ id: "1", key: "key", "webhook-secret": "hook" }]);
 });

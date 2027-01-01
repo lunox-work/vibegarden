@@ -2,7 +2,7 @@
 // repository with a token of its installation, which lasts an hour.
 // Spec: docs/specs/2027-01-01-github-app-design.md
 import { createSign } from "node:crypto";
-import { again } from "../scripts/showcase/source.mjs";
+import { again } from "../../scripts/showcase/source.mjs";
 
 const API = "https://api.github.com", part = (value) => Buffer.from(typeof value === "string" ? value : JSON.stringify(value)).toString("base64url");
 export function appToken({ id, key }, now = Date.now()) {

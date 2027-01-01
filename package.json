@@ -40,7 +40,6 @@
     "bench": "node scripts/bench-turns.mjs",
     "corpus": "node scripts/corpus.mjs",
     "showcase": "node scripts/showcase.mjs",
-    "app": "node service/serve.mjs",
     "signin-report": "node scripts/signin-report.mjs"
   },
   "engines": {

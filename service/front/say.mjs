@@ -2,8 +2,8 @@
 // checks. found: { kind: "pages", pages, differ }, or { kind, why } of those
 // named in checkOf.
 // Spec: docs/specs/2027-01-01-github-app-design.md
-import { bodyOf } from "../scripts/showcase/page.mjs";
-import { clean } from "../scripts/showcase/words.mjs";
+import { bodyOf } from "../../scripts/showcase/page.mjs";
+import { clean } from "../../scripts/showcase/words.mjs";
 
 export const NAME = "Vibegarden";
 const short = (head) => head.slice(0, 7), VISITOR = "Pages are opened as a visitor who clicks nothing sees them.";
@@ -15,7 +15,8 @@ export function checkOf(found) {
     // The engine's reasons end with what follows for a garden, which nobody here has
     failed: ["Couldn’t open the app", clean(found.why).replace(/,? so the garden can[’']t run it/, "") || "It gave no reason.", "neutral"],
     late: ["Stopped after 15 minutes", "Opening the app at both versions took too long.", "neutral"],
-    full: ["Resumes tomorrow", "This repository has had its 30 runs of the day.", "neutral"],
+    full: ["Today’s 30 runs are used", "A push tomorrow is shown again.", "neutral"],
+    closed: ["Not open to everyone yet", "Nothing of this repository’s code was read.", "neutral"],
     private: ["Only public repositories for now", "Nothing of this repository’s code was read.", "neutral"],
     newer: ["Newer commits came in", "The newest commit is shown instead.", "neutral"],
     ours: ["Couldn’t finish", "Something went wrong on our side, not in this pull request.", "neutral"],

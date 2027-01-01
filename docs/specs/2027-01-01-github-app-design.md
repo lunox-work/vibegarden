@@ -1,6 +1,6 @@
 # Before and after on pull requests
 
-Status: written 1 January 2027. The comment and its pictures (step 1 of the [order](#order)) are built, as part of `npm run showcase`, and so is the app for our own repositories (step 2), which waits to be registered. The front and worker of steps 3 and 4 are not.
+Status: written 1 January 2027. The comment and its pictures (step 1 of the [order](#order)) are built, as part of `npm run showcase`, and so is the app (step 2), which waits to be put on AWS and registered.
 
 Builds on [showing other projects their own changes](2026-12-29-showcase-design.md), whose script makes the pictures.
 
@@ -45,54 +45,31 @@ No comment. The app leaves one line among the pull request's checks, which never
 | It couldn't be opened | Couldn't open the app: and the engine's own reason |
 | It took too long | Stopped after 15 minutes |
 | A private repository | Only public repositories for now |
-| 30 runs in a day | Resumes tomorrow |
+| 30 runs in a day | Today's 30 runs are used |
+| Somebody not on the list yet | Not open to everyone yet |
 | New commits came while it ran | Newer commits came in |
 | Our own fault | Couldn't finish |
 
 "No page looks different" means what a visitor who clicks nothing can see, and the check's details say so.
 
-## The app on our own repositories
+## The app's parts
 
-One program on one computer, `npm run app`, in `service/`. **It asks GitHub once a minute** which pull requests are open, instead of being told by webhooks, so it needs no server, address or domain.
+At `app.vibegarden.prod.site`, on AWS, from this repository. In `service/`, outside the npm package, as `scripts/` is.
 
-- `plan.mjs` says what is next, `show.mjs` shows one pull request, `say.mjs` has the words, `github.mjs` signs in as the app.
-- One at a time, always in a container, whoever wrote the pull request.
-- Nothing is kept in a file: its own checks on GitHub say what was shown before.
-- The pictures go to a public repository of ours, written with `vibegarden-bot`'s sign-in, as the app has no right to write files. Taking a repository out doesn't delete them yet.
-- `node service/register.mjs` opens GitHub's form filled in, and keeps the key in `~/.config/vibegarden-app`, for this person alone to read.
+**The front** (`service/front/`), two functions that run only when something happens.
+1. `web` takes GitHub's webhooks, checks their signature and puts a message in a queue. It can read the webhook's secret and nothing else.
+2. `work` takes the messages: starts a run, stops one for a newer commit, checks what comes back (`result.mjs`), and writes the comment and the check. It alone can read the app's key. It never runs or reads a project's code.
 
-The key and strangers' code are on one computer here, apart only by the container. That is why it is for our own repositories, and why the next step splits it in two.
+**The worker** (`service/worker/`), a Fargate task for each pull request, which AWS runs in a virtual machine of its own and deletes after. It opens the app at both versions, draws the pictures and sends one file back.
 
-## Where it is hosted
+- It is given the pull request's address and a form that takes that one file, up to 24 MB, for 25 minutes. No role, no key, no token.
+- Its network holds nothing else of ours. Nothing comes in, and only web traffic goes out.
 
-Decided 2 January 2027: at `app.vibegarden.prod.site`, from this repository, on AWS. Not built yet.
+**The bucket** has the pictures, each at an address that can't be guessed; what is known of each pull request; and, for a day or two, what runs sent and how many there were. Every step may come twice and is done once.
 
-- **The front** is a function that runs when GitHub calls it, behind CloudFront: `/webhook` for GitHub, `/p/…` for the pictures, which are in a bucket. The queue is a small table.
-- **The worker** is one Fargate task for each pull request, which AWS runs in a virtual machine of its own and deletes after. So there is no server to rent or keep busy, and strangers' code is apart from the start, which step 4 asked for.
-- **What a task is given:** the pull request's address, and one link that lets it upload its result, for 20 minutes. No role, no key, no token. Its network holds nothing else of ours, and lets out only web traffic.
-- **The front checks what comes back** before it writes anything, as `readTaken` does now.
-- The app's key and the webhook's secret are in AWS's parameter store, written by hand. Terraform is in `service/infra/`, with no account's number or secret in it.
+**The address** is CloudFront's: `/webhook` for GitHub and `/p/…` for the pictures.
 
-This replaces the two servers below; their split of duties stays.
-
-## The app's parts, for other projects
-
-Three, each with one job. They live in `service/`, in this repository and outside the npm package, as `scripts/` does, and take over the files above.
-
-**The front** (`service/front/`), small and always on.
-1. Takes GitHub's webhooks, checks their signature, and answers at once. GitHub gives up after 10 seconds.
-2. Keeps the queue: one row for each pull request, with the commit to show. A newer commit replaces an older one, and a run under way for the older is stopped.
-3. Hands jobs to the worker, checks what comes back, and writes the comment and the check.
-4. Serves the pictures, each at an address that can't be guessed.
-
-It holds the app's private key. It never runs or reads a project's code.
-
-**The worker** (`service/worker/`), a bigger machine.
-1. Asks the front for a job, so nothing needs to reach it from outside.
-2. Runs `scripts/showcase/take.mjs` in a container behind the gate, always, whoever wrote the pull request.
-3. Draws the side-by-side picture outside the container and sends it back.
-
-It holds one token, which lets it take jobs and return their results and do nothing else on GitHub or here.
+The whole of it is in `service/infra/`, and `service/deploy.mjs` puts it there, only in the account that has `prod.site`. The worker's image is built on AWS, from a commit on GitHub.
 
 **The engine** is what the showcase uses: `scripts/showcase/run.mjs` runs the app in its container behind the gate, and `readTaken` checks what comes out. What `take.mjs` borrows from `test/corpus/` is still to move to `scripts/`.
 
@@ -106,17 +83,16 @@ On a pull request opened, reopened, marked ready or given new commits. Drafts wa
 
 ### Limits
 
-Two runs at a time, one for each repository, 15 minutes each, and 30 a day for each repository. Past that the check says "Resumes tomorrow". Runs that gave a picture have typically taken 4 to 6 minutes on a Mac, some far longer.
+One run at a time, as the AWS account's other apps share its allowance of 6 processors and a run takes 2. 15 minutes each, and 30 a day for each repository. Past that the check says so, and a push tomorrow is shown again. Runs that gave a picture have typically taken 4 to 6 minutes on a Mac, some far longer.
 
 ## Strangers' code
 
 Every job is code anybody could have written.
 
-- **The container** is the showcase's: no capabilities, no install scripts, no environment of ours, its only way out a gate that refuses private addresses, and gone when the job ends.
-- **Memory and processor are capped**, which the showcase doesn't do. One job can't starve the other.
-- **If something escapes**, it finds the worker's one token. It could spoil the pictures of jobs under way. It can't comment, and can't reach the app's key.
-- **What comes out is checked twice**, by the worker and again by the front: pictures are drawn anew, and names are held to a length and stripped.
-- **One server is for invited repositories only.** Containers share the machine's kernel. Before anyone may install the app, each job gets a virtual machine of its own that is deleted after it. The job going in and the pictures coming out stay the same, so only the step that starts it changes.
+- **Each runs on a machine of its own** that is gone after it. No job meets another's, and there is nothing there to take.
+- **If something gets out of the app**, it can spoil the picture of its own pull request, and no other. It can't comment, and can't reach the app's key.
+- **What comes back is checked** before anything is written: pictures must be plain PNGs of a sane size, and names are held to a length and stripped.
+- **By hand, on a person's computer**, the showcase keeps its container and gate.
 
 ## What the app may do
 
@@ -137,7 +113,7 @@ A wrong picture costs more than none: a maintainer would see a change nobody mad
 
 - **The old version is taken twice.** What differs between its own two pictures (a clock, a carousel, a chart still moving) isn't the pull request's, and is left out. So is the version or commit an app writes on its own pages.
 - **Known faults are mended first:** a page that grew stretching a fixed sidebar, and a tight line wrapping its last word.
-- **Opening the app is the weak point.** Of 51 public repositories tried, 17 ended with a picture, 9 looked the same, and 25 failed or couldn't be opened. Some of those were our own network. So on install the app opens the default branch once, and keeps the reason if it can't, for us to mend.
+- **Opening the app is the weak point.** Of 51 public repositories tried, 17 ended with a picture, 9 looked the same, and 25 failed or couldn't be opened. Some of those were our own network. The reason is in the check, and in the front's log for us to mend. (Opening the default branch once on install, to know before the first pull request, isn't built.)
 
 ## Names
 
@@ -150,14 +126,14 @@ Looked up on 1 January 2027:
 
 **Only a person can do these:**
 - register `vibegarden-app` under `lunox-work`, as one of its admins, "Only on this account" at first;
-- sign in to the AWS account that holds `prod.site`, and say yes to what Terraform plans there.
+- say yes to what `node service/deploy.mjs plan` lists, before it is applied.
 
 ## Order
 
 1. **The comment**, made by hand with `npm run showcase`, and the old version taken twice. Nothing hosted.
 2. **The app on our own repositories**, built, and to be registered. "Only on this account" allows no others.
 3. **Ten projects that agreed.** An app others can install can't be limited to some, so the front keeps a list of who is served and the rest get the check "Not open to everyone yet".
-4. **Everyone:** a virtual machine for each job, then the list goes, and the app gets a public page.
+4. **Everyone:** the list goes, a larger allowance from AWS, and the app gets a public page.
 
 **Ready for everyone when**, over at least 50 pull requests in those ten: none has a wrong picture, and 8 of 10 that visibly change a page a visitor can open get a right one. A person judges both against the real pages.
 
@@ -171,7 +147,7 @@ Looked up on 1 January 2027:
 ## Checks
 
 - **The front**, against a made-up GitHub: a wrong signature refused; the same delivery twice, one run; two pushes, one comment on the newer; an uninstall, its pictures gone; each line of the table above.
-- **The worker:** a job whose output holds a link, a huge file or a false name gives nothing. One that never ends is stopped, and leaves no container.
+- **The worker:** a result with anything but plain pictures and a few words gives nothing. A run that never ends is stopped.
 - **The gate**, as `test/showcase.test.mjs` has it now.
 - **The old version twice:** an app with a clock and a random picture gives "No page looks different".
 - **For real:** a pull request on a repository of ours, from a branch and from a stranger's fork, looked at on GitHub.
