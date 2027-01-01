@@ -41,6 +41,12 @@ Nothing is built to say what their code does. Once the five are ready the garden
 
 Changes to tests, docs or tooling alone aren't among them, nor any already found to look the same. A saved file has none: building one needs your dev server.
 
+### The branch you are on
+
+On a branch with two commits or more of its own, a card at the foot of the list shows all of it as one change: **This branch**, its name and how many commits it is. Before is where it left your main branch, after is its last commit, so something you changed three times is one change, and something put in and taken out again is none. It comes by itself and follows each new commit. What isn't committed yet isn't in it.
+
+Main is the branch `origin` calls its own, else `main` or `master`. It is taken as you last fetched it, so the card shows what a pull request would: commits on your own `main` that aren't pushed yet count as the branch's. The garden fetches nothing. A branch of more than 200 commits has no card.
+
 ## What changed, in lines
 
 Over the two pages the garden says what changed, in lines: “Button “Later” added”, “Title larger, 18 → 24 px”, “Start” → “Try it free”, each under the part of the page it is in. Click a line to go to it. The lines come from comparing the two pages, part by part; no model writes them.
@@ -68,7 +74,9 @@ The same note asks your agent, once it has changed how a page looks, to run `npx
 - **Nothing makes the agent do it.** Without it you still have the garden, and in Claude Code the link.
 - The files are in `~/.vibegarden/<repo>/shots-in-chat/`, for a week.
 
-`"shots": false` in your [settings](settings.md#the-settings-file) turns it off. Run `vibegarden init` again after that, and it takes the step and its rule out.
+If your agent opens a pull request, the note asks it to list in the description which pages look different and what the app does differently, in words.
+
+`"shots": false` in your [settings](settings.md#the-settings-file) turns the pictures off. Run `vibegarden init` again after that, and it takes that step and its rule out.
 
 ### What you asked for
 

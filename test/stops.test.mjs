@@ -600,3 +600,85 @@ test("a garden that takes no pictures has the rules of its changes read too", as
   assert.equal(stops.add("c4"), true);
   assert.deepEqual(read.slice(n), [["c9", "c7", "c5", "c4", "c3", "c1"]]);
 });
+
+test("the branch checked out is compared after the latest and before the others, again on each new commit, with no tree and none of the five", async (t) => {
+  const own = (sha) => ({ id: "branch:feat", kind: "branch", at: change(9).at, label: "feat", of: "main", ahead: 3, pages: ["/"], byPage: {}, recipe: { commit: sha, parent: "sha4" } });
+  const plans = [], { stops, garden, log, finish, rest } = build(await tempFolder(t, "stops-branch", {}), { visual: { plan: (ids) => plans.push(ids) } });
+  t.after(() => stops.close());
+  garden.history.branch = own("sha9");
+  garden.changes.branch = { ...own("sha9"), recipe: undefined };
+  finish("look c9", "tree sha9", "look branch:feat");
+  rest();
+  assert.ok(await until(() => log.includes("look c7")));
+  assert.deepEqual(log.filter((l) => l.startsWith("look")).slice(0, 3), ["look c9", "look branch:feat", "look c7"]);
+  assert.deepEqual(plans[0], [...FIVE, "branch:feat"]);
+  const { branch, list, stops: listed } = stops.list();
+  assert.deepEqual([branch.state, branch.row.label, branch.row.recipe], ["ready", "feat", undefined]);
+  assert.ok(![...list, ...listed].some((c) => c.id === "branch:feat"), "in none of the list");
+  finish(...all(FIVE));
+  assert.ok(await until(() => stops.done && stops.list().gaps));
+  assert.ok(!log.some((l) => l === "tree sha4"));
+  const looks = () => log.filter((l) => l === "look branch:feat").length;
+  assert.equal(looks(), 1);
+  // A commit more: brought up to date in its place
+  garden.history = { ...garden.history, fresh: [change(10)], branch: own("sha10") };
+  garden.changes = { ...garden.changes, key: "k2" };
+  stops.due();
+  assert.equal(stops.list().branch.state, "building");
+  finish(...all(["c10"]));
+  assert.ok(await until(() => stops.list().branch.state === "ready" && stops.done));
+  assert.equal(looks(), 2);
+  // Back on main
+  garden.history = { ...garden.history, branch: undefined };
+  garden.changes = { ...garden.changes, key: "k3", branch: undefined };
+  stops.due();
+  assert.equal(stops.list().branch, undefined);
+});
+
+test("a commit made while the branch is compared ends that: the newest goes first, and the branch is ready only once its last commit was looked at", async (t) => {
+  const own = (sha) => ({ id: "branch:feat", kind: "branch", at: change(9).at, label: "feat", of: "main", ahead: 3, pages: ["/"], byPage: {}, recipe: { commit: sha, parent: "sha4" } });
+  const { stops, garden, log, finish, rest } = build(await tempFolder(t, "stops-branch-moves", {}));
+  t.after(() => stops.close());
+  garden.history.branch = own("sha9");
+  finish("look c9", "look c10", "tree sha9");
+  rest();
+  assert.ok(await until(() => log.at(-1) === "look branch:feat"));
+  garden.history = { ...garden.history, fresh: [change(10)], branch: own("sha10") };
+  garden.changes = { ...garden.changes, key: "k2" };
+  stops.due();
+  assert.ok(await until(() => log.filter((l) => l === "look branch:feat").length === 2), "without the first one ending");
+  const looks = log.filter((l) => l.startsWith("look"));
+  assert.deepEqual(looks, ["look c9", "look branch:feat", "look c10", "look branch:feat"]);
+  assert.equal(stops.list().branch.state, "building");
+  finish("look branch:feat");
+  assert.ok(await until(() => stops.list().branch.state === "ready"));
+  // Another branch checked out as it is compared: nothing waits for the old one
+  garden.history = { ...garden.history, branch: { ...own("sha4"), id: "branch:other" } };
+  garden.changes = { ...garden.changes, key: "k3" };
+  const last = () => log.filter((l) => l.startsWith("look")).at(-1);
+  assert.ok(await until(() => /^look c/.test(last())), "the next of the five is under way: it ends first");
+  stops.due();
+  finish(last());
+  assert.ok(await until(() => last() === "look branch:other"));
+  garden.history = { ...garden.history, branch: undefined };
+  garden.changes = { ...garden.changes, key: "k4" };
+  stops.due();
+  assert.ok(await until(() => /^look c/.test(last())), "the five go on");
+  assert.equal(stops.list().branch, undefined);
+});
+
+test("with pictures off the branch has its rules read and nothing is compared, and it is found again after starting from nothing", async (t) => {
+  const own = { id: "branch:feat", kind: "branch", at: change(9).at, label: "feat", of: "main", ahead: 3, pages: ["/"], byPage: {}, recipe: { commit: "sha9", parent: "sha4" } };
+  const read = [], { stops, garden, log } = build(await tempFolder(t, "stops-branch-off", {}), { garden: { picturesOff: true, versionAhead: undefined }, visual: { readRules: async (entries) => { read.push(entries.map((c) => c.id)); } } });
+  t.after(() => stops.close());
+  garden.history.branch = own;
+  stops.due();
+  assert.ok(await until(() => stops.done && stops.list().branch.state === "ready"));
+  assert.deepEqual(read[0], [...FIVE, "branch:feat"]);
+  assert.deepEqual(log.filter((l) => l.startsWith("look")), []);
+  await stops.clear();
+  const n = read.length;
+  assert.ok(await until(() => stops.list().branch?.state === "ready"));
+  assert.ok(read.slice(n).some((ids) => ids.includes("branch:feat")), "read again, not kept from before");
+  assert.ok(!stops.ids.includes("branch:feat"), "and never one of the five");
+});

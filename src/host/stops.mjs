@@ -46,6 +46,11 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
   // What stands between the changes listed and could be asked for, once the five
   // are fixed: { older, newer, ids }
   let gaps = [];
+  // The branch checked out, as one change (docs/specs/2027-01-01-branch-card-design.md):
+  // built as a stop is, and none: it has no tree, is never fixed and never gives
+  // its place away. row: as the viewer lists it. Or null
+  let branch = null;
+  const every = () => (branch ? [...stops, branch] : stops);
   const added = () => held?.added ?? [];
   const findGaps = () => {
     gaps = full && held?.fixed ? gapsOf(entries, stops.map((stop) => stop.id), alike) : [];
@@ -68,7 +73,7 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
     logicRun = (async () => {
       const ends = new Set(gaps.map((gap) => gap.ids.at(-1)));
       for (const id of unread()) {
-        while (!closed && stops.some((stop) => stop.busy || open(stop))) await new Promise((go) => setTimeout(go, Math.min(lookMs, 200)));
+        while (!closed && every().some((stop) => stop.busy || open(stop))) await new Promise((go) => setTimeout(go, Math.min(lookMs, 200)));
         const now = inGaps.get(id);
         if (closed) return;
         // Built meanwhile, or started again from nothing
@@ -142,7 +147,9 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
     for (const stop of stops) if (treeWanted(stop)) stop.ready = false;
     rows = ids.map((id) => views.get(id) ?? stops.find((stop) => stop.id === id).entry);
     findGaps();
-    visual.plan?.(ids);
+    const own = h?.branch ?? null, was = branch?.id === own?.id ? branch : null;
+    branch = own && Object.assign(was ?? { id: own.id, look: true, tree: true, busy: false, ready: false, why: null }, { entry: own, commit: own.recipe.commit, row: garden.changes?.branch ?? own });
+    visual.plan?.(every().map((stop) => stop.id));
   }
   // How much of what is drawn these changes' code changed, where it isn't read yet
   async function read(ids) {
@@ -160,6 +167,7 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
   }
   // What a stop was looked at with: another says it is to be looked at again
   let lookers = { who: null, found: [] };
+  const heldBy = ({ entry }) => JSON.stringify([entry.recipe, entry.notes]);
   const printOf = ({ entry }) => JSON.stringify([lookers.who, entry.recipe, entry.pages, lookers.found.filter((path) => entry.pages?.includes(path))]);
   // Called on every snapshot of the garden. Looked at again when the history,
   // the journeys or whether Visitor's pictures are in says something else: what
@@ -179,10 +187,15 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
     lookers = { who, found };
     const key = JSON.stringify([garden.changes?.key ?? null, who, found]);
     if (key !== seen) {
-      const first = seen === null;
+      const first = seen === null, was = branch;
       seen = key;
       pick();
-      for (const stop of stops) {
+      // Another commit of it, or another branch: what is compared of the one
+      // before is for nothing, and the newest doesn't wait for it
+      if (was?.busy && (branch !== was || was.held !== heldBy(was))) overtake?.();
+      // Another commit of it: looked at again, and not ready till then
+      if (branch && branch.held !== heldBy(branch)) Object.assign(branch, { held: heldBy(branch), look: true, ready: false, compared: false, tries: 0 });
+      for (const stop of every()) {
         const print = printOf(stop);
         // One that was the newest and now waits for its tree alone was compared: not again
         if ((!stop.ready && !stop.compared) || print !== stop.print) stop.look = true;
@@ -196,7 +209,7 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
     readLogic();
   }
   // Nothing is compared there, so their rules are read by themselves
-  const readRules = () => { Promise.resolve(visual.readRules?.(stops.map((stop) => stop.entry))).catch(() => {}); };
+  const readRules = () => { Promise.resolve(visual.readRules?.(every().map((stop) => stop.entry))).catch(() => {}); };
   const treeWanted = (stop) => stops.indexOf(stop) > 0 && !stop.tree && !!garden.versionAhead && !!stop.commit;
   const open = (stop) => !stop.busy && (stop.look || treeWanted(stop));
   // The tree's pictures are in, every journey's, or have kept the rest long enough
@@ -225,8 +238,9 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
     if (asked) return asked;
     const [newest, ...rest] = stops, turn = (stop) => added().indexOf(stop.id);
     // Those asked for after the garden's own, in the order they were asked for
-    const others = rest.sort((a, b) => turn(a) - turn(b));
-    if (newest?.busy) return null;
+    // and the branch before them all
+    const others = [...(branch ? [branch] : []), ...rest.sort((a, b) => turn(a) - turn(b))];
+    if (newest?.busy || branch?.busy) return null;
     if (newest && open(newest) && (first(newest) || !others.some(first))) return newest;
     if (!others.some(open)) return null;
     if (weighing) return null;
@@ -249,6 +263,7 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
   // turn.lost: another was clicked since, and goes first (over settles then)
   async function build(stop, turn, over) {
     stop.busy = true;
+    const began = stop.held;
     let drawn = null;
     try {
       // A person who clicked it waits for its tree
@@ -256,6 +271,8 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
       if (await passes(stop, () => visual.still?.(stop.entry))) return;
       const looked = await look(stop, turn, over);
       if (closed || looked === "overtaken") return;
+      // The branch has another commit by now: looked at again
+      if (stop.held !== began) return;
       if (looked) stop.compared = true;
       // Its comparison came late or failed: it goes round again, after those
       // not tried yet, twice at most. Until then it is still being built
@@ -268,10 +285,10 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
       // Its tree beside the comparison of the next, and no further ahead than
       // that: one tree at a time
       if (treeWanted(stop)) await drawing;
-      if (closed || !stops.includes(stop)) return;
+      if (closed || !every().includes(stop)) return;
       const draws = treeWanted(stop);
       drawn = tree(stop).then(() => {
-        if (closed || !stops.includes(stop)) return;
+        if (closed || !every().includes(stop)) return;
         // The newest, looked at before the pictures were in, may have a page left.
         // A history that can't be read has nothing more to say of it
         if (looked || full || garden.changes?.failed) stop.ready = true;
@@ -284,7 +301,7 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
         if (closed) return;
         // The newest is said to be ready only now, where it shows nothing (waits)
         push();
-        if (stops.some(open)) Promise.resolve(working).then(work);
+        if (every().some(open)) Promise.resolve(working).then(work);
         else if (stops.length && stops.every((one) => one.ready && !one.busy)) {
           fix();
           push();
@@ -313,7 +330,7 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
   async function passes(stop, nothing) {
     // One of the five, once fixed, keeps its place whatever it shows, and so
     // does one a person asked for
-    if (held?.fixed?.includes(stop.id) || added().includes(stop.id)) return false;
+    if (stop === branch || held?.fixed?.includes(stop.id) || added().includes(stop.id)) return false;
     if (stop.entry.kind === "prompt" || alike.has(stop.id) || !stops.includes(stop) || behaves(rows.find((c) => c.id === stop.id)) || !await nothing() || closed) return false;
     // Which neighbour is likeliest to show something, read from their code.
     // One made since the five has none: it is left out
@@ -335,11 +352,11 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
   // Compared in every journey: whether all of them have looked
   async function look(stop, turn, over) {
     // Asked for now, it would push out the comparison of the one that goes first
-    if (turn.lost || !stops.includes(stop)) return "overtaken";
+    if (turn.lost || !every().includes(stop)) return "overtaken";
     if (!stop.look) return true;
     stop.look = false;
     if (garden.picturesOff || !visual.prefetch || !garden.graph) return true;
-    const run = visual.prefetch({ graph: garden.graph, changes: entries, ids: [stop.id], role: "guest", roles: journeysAhead(garden.graph), full, early: !garden.firstLeafed });
+    const run = visual.prefetch({ graph: garden.graph, changes: branch ? [branch.entry, ...entries] : entries, ids: [stop.id], role: "guest", roles: journeysAhead(garden.graph), full, early: !garden.firstLeafed });
     const how = await Promise.race([visual.looked ? visual.looked(stop.id) : Promise.resolve(run).then(() => true, () => true), over.then(() => "overtaken")]);
     if (how === "overtaken") stop.look = true;
     return how;
@@ -395,6 +412,7 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
       // Nothing is said of the changes before what was picked last is read
       // How many could be asked for in each gap: which ones is read as it is opened
       ...(gaps.length ? { gaps: gaps.map(({ older, newer, ids }) => ({ older, newer, n: ids.length, ...logicIn(ids) })) } : {}),
+      ...(branch ? { branch: { row: branch.row, state: branch.ready && !branch.look ? "ready" : "building" } } : {}),
       reading: !!reading || (!failed && !!garden.changes && (!known || (!full && !!more))), failed,
     };
     return { key: createHash("sha1").update(JSON.stringify([key, said])).digest("hex").slice(0, 16), ...said };
@@ -402,7 +420,7 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
   return {
     due, want, add, between, list,
     get ids() { return stops.map((stop) => stop.id); },
-    get building() { return stops.some((stop) => stop.busy); },
+    get building() { return every().some((stop) => stop.busy); },
     get done() { return stops.length > 0 && stops.every((stop) => stop.ready); },
     // What was made is gone (the Dev panel): picked and built again. run: what
     // clears it, with nothing picked or built meanwhile
@@ -413,6 +431,7 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
       const forget = () => { [held, alike, weights, stops, rows, gaps, seen, picked, wanted, restSince] = [null, new Set(), new Map(), [], [], [], null, null, null, null]; };
       logic.clear();
       inGaps = new Map();
+      branch = null;
       forget();
       await logicRun;
       logic.clear();

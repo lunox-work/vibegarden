@@ -1808,7 +1808,7 @@ test("init asks for no before and after in the chat, and allows no command for i
   // A builder's preview has no garden a command could ask
   const shown = await folder(t, { ...APP, ...INSTALLED, "vite.config.ts": "export default { plugins: [] };\n", "package.json": { name: "b", devDependencies: { vite: "6" } } });
   await init(["--preview"], { cwd: shown, say: () => {} });
-  assert.equal(await readFile(join(shown, "AGENTS.md"), "utf8"), `${instruction("", { shots: false })}\n`);
+  assert.equal(await readFile(join(shown, "AGENTS.md"), "utf8"), `${instruction("", { shots: false, pulls: false })}\n`);
 });
 
 test("the hook's command is silent and exits 0 where vibegarden isn't installed", async (t) => {

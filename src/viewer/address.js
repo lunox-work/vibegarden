@@ -11,6 +11,7 @@
 //                        commit's, as the line at the end of a Claude Code
 //                        turn names it (src/turn-end.mjs): its pages, before
 //                        and after (whole-change.js), else its card in Changes
+//   #change=<branch>     the branch checked out as one change, by its name
 // A move the person makes (a page opened, back to the tree,
 // another journey) pushes a step onto the browser's history; one
 // the viewer makes by itself (a live snapshot took the open page away)
@@ -32,7 +33,7 @@ let followingAddress = false;
 
 function addressOf() {
   const whole = wholeShown();
-  if (whole) return `#change=${encodeURIComponent(whole.id.slice(whole.id.indexOf(":") + 1).slice(0, 8))}`;
+  if (whole) { const id = whole.id.slice(whole.id.indexOf(":") + 1); return `#change=${encodeURIComponent(whole.id.startsWith("branch:") ? id : id.slice(0, 8))}`; }
   // A page in no tree has an address too, with the change it is open on
   const open = mode === "replay" && (selected ?? (replay?.target.removed ? replay.target.id : null));
   // With the change it is open on, before and after, where a host makes
@@ -137,7 +138,7 @@ const CHANGE_COMES_MS = 8000, CHANGE_WAIT_MS = 120000;
 function openNamedChange(want) {
   want.since ??= performance.now();
   const waited = performance.now() - want.since;
-  const c = allChanges().find((x) => [x.id.slice(x.id.indexOf(":") + 1), ...(x.landed ?? [])].some((id) => id.startsWith(want.value)));
+  const own = changesHeld.branch?.row, c = own?.id === `branch:${want.value}` ? own : allChanges().find((x) => [x.id.slice(x.id.indexOf(":") + 1), ...(x.landed ?? [])].some((id) => id.startsWith(want.value)));
   want.timers ??= [CHANGE_COMES_MS, CHANGE_WAIT_MS].map((ms) => setTimeout(() => { if (hashTarget === want) retryHashOpen(); }, ms + 50));
   if (!c) { if (waited > CHANGE_WAIT_MS) hashTarget = null; return; }
   const path = openPages(c)[0], n = path ? changedNode(c, path) ?? removedPage(c, path) : null;

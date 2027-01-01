@@ -8,6 +8,8 @@ Since then, too: before it writes the note, the agent is asked to read its whole
 
 Since then, a third step: before it says it is done, the agent is asked to run `vibegarden shots` and show the before and after in its chat ([spec](2026-12-30-shots-in-chat-design.md)).
 
+Since then (1 January 2027), a last step: where the agent opens a pull request, it is asked to list in the description which pages look different and what the app does differently, from the notes the branch adds. Words alone, so it stays where `"shots": false` takes the pictures out. Not in a builder's preview ([the branch as one change](2027-01-01-branch-card-design.md)). It hasn't been tried with an agent yet.
+
 ## Why
 
 Every change, past or new, is read by rules alone. Pictures catch most of what a page shows as it opens. Rules catch less of the logic: on 47 commits of twelve apps not seen before, a right line stood for 39% of what matters and none for 54% ([run](../runs/2026-12-26-logic-changes-on-real-commits.md)), and the last round of new rules moved that by a point. Nothing at all is seen of what shows only after a click: a dialog, an error, a second step.

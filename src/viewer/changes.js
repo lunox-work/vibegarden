@@ -20,11 +20,15 @@ const AGENTS = {
 };
 // Who made a change, and their mark: an agent's own, else a farmer of their
 // own: the same name always grows the same one (farmerOf)
-const makerOf = (c) => (c.kind === "prompt" ? AGENTS[c.agent]?.name : c.by) ?? "Someone";
+// The branch checked out is a card of its own, after the last
+const BRANCH_WORDS = { title: "This branch", commits: (n) => `${n} commits`, since: (of) => `Since ${of}` };
+const makerOf = (c) => (c.kind === "branch" ? BRANCH_WORDS.title : c.kind === "prompt" ? AGENTS[c.agent]?.name : c.by) ?? "Someone";
+const BRANCH_MARK = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="7" cy="6" r="2.2"/><circle cx="7" cy="18" r="2.2"/><circle cx="17" cy="8" r="2.2"/><path d="M7 8.2v7.6M17 10.2c0 3.6-10 2-10 5.6"/></svg>';
 function makerMark(name) {
   const mark = el("span", "maker"), known = Object.values(AGENTS).find((a) => a.name === name);
   mark.setAttribute("aria-hidden", "true");
-  if (known) { mark.classList.add("known"); mark.innerHTML = known.mark; }
+  if (name === BRANCH_WORDS.title) { mark.classList.add("known"); mark.innerHTML = BRANCH_MARK; }
+  else if (known) { mark.classList.add("known"); mark.innerHTML = known.mark; }
   else { mark.classList.add("farmer"); mark.innerHTML = farmerOf(name, mark); }
   return mark;
 }
@@ -183,6 +187,7 @@ function noPages(c) {
   if (!LIVE?.visual) return NO_PAGES;
   // The newest has looked with the addresses in hand: a journey still to come may find one
   const stop = stopOf(c), ended = compared?.prefetch?.[c.id]?.state;
+  if (c.kind === "branch" && changesHeld.branch?.state === "building") return NOT_YET;
   if (!compared || compared.planned?.includes(c.id) || (stop?.newest && stop.state === "building")) return NOT_YET;
   return ["late", "failed"].includes(ended) || (compared.asOpened && ended !== "done") ? NOT_COMPARED : NO_PAGES;
 }
@@ -210,6 +215,10 @@ function changesReceive(next, shell = false) {
   }
   changesReplace(next);
   renderChanges({ fly: false, place: false });
+  // Open on the branch, all its pages or one, and it isn't the one checked out
+  // any more: back to the tree, which takes the place of its address
+  const on = mode === "replay" ? replay?.change?.id : null;
+  if (on?.startsWith("branch:") && !changesHeld.reading && !changeById(on)) { noteAddress(); setMode("tree"); }
   wholeAgain();
   historyMoved();
 }
@@ -235,6 +244,11 @@ function drawReading() {
 // The day a change is under: "Today", "Yesterday", "Tuesday", "Oct 10"
 const dayOf = (at) => new Date(at).toDateString();
 // The day, at the right of the maker's name on the first change of each (li.dataset.day)
+function branchMark(c) {
+  const said = el("span", "change-on", [changesHeld.branch.state === "building" ? STOP_WORDS.building : null, BRANCH_WORDS.commits(c.ahead)].filter(Boolean).join(" · "));
+  said.title = BRANCH_WORDS.since(c.of);
+  return [said];
+}
 function dayMark(li) {
   if (!li.dataset.day) return [];
   const said = el("span", "change-on", li.dataset.day);
@@ -413,17 +427,19 @@ function renderChanges({ fly = true, place = true } = {}) {
   const soFar = changesSoFar(list);
   const keyOf = (c) => changeComing(c) ? `${c.id}|coming` : `${c.id}|${c.at}|${c.label ?? c.text}|${c.landed ?? ""}|${c.uncommitted ?? ""}|${c.pages ?? ""}|${c.pagesBehind ?? ""}|${c.logic?.map((item) => item.key) ?? ""}|${changedPages(c).map((path) => `${changedPageState(c, path)} ${changedKind(c, path)} ${pageForChange(path)?.label}`)}|${changedLogic(c)}|${noPages(c)}|${changeLogic}|${c.url ?? ""}|${JSON.stringify([changeSaid(c), changedRules(c), visualWords(c), logicWords(c)])}`;
   const keys = new Map(soFar.map((c) => [c, keyOf(c)]));
+  // The branch stands after the last, once there is one
+  const own = here || changeLogic || !soFar.length || devWantsGraph() ? null : changesHeld.branch?.row ?? null;
   const waits = !here && !!changesHeld.stops?.length && changesHeld.stops.every((stop) => stop.state === "building");
   const none = here ? noStoryWords() : null;
   // Not beside an open page, nor in a list filtered to one behaviour: neither has two changes side by side
   const gaps = new Map(here || changeLogic || !soFar.length ? [] : gapsListed().map((gap) => [gap.older, gap]));
-  const key = [changesDay, changeLogic, ...[...gaps.values()].map(gapSays), here ?? "", list.length ? "" : none, awaitsChanges(), waits, ...keys.values()].join("\n");
+  const key = [changesDay, changeLogic, ...[...gaps.values()].map(gapSays), here ?? "", list.length ? "" : none, awaitsChanges(), waits, own ? `${keyOf(own)}|${own.ahead}|${changesHeld.branch.state}` : "", ...keys.values()].join("\n");
   const moved = here !== changesHere;
   changesHere = here;
   if (key !== changesKey) {
     changesKey = key;
     // A card stays open while the list is filtered to a page it isn't on: back on the app's list it is as it was left
-    if (!here && !list.some((c) => c.id === changeOpen)) changeOpen = null;
+    if (!here && own?.id !== changeOpen && !list.some((c) => c.id === changeOpen)) changeOpen = null;
     $("changesHint").textContent = awaitsChanges() ? CHANGES_WORDS.reading : !soFar.length ? "" : waits || soFar.every(changeComing) ? CHANGES_WORDS.ready : changesHint(!!here);
     const rows = [], last = newestOpen();
     // A row that says the same stays the one on screen, with what is open
@@ -464,6 +480,7 @@ function renderChanges({ fly = true, place = true } = {}) {
       if (gap) row(`gap:${gap.older}`, gapSays(gap), () => gapRow(gap, was.get(`gap:${gap.older}`)?.li));
       before = c;
     }
+    if (own) row(own.id, `${keyOf(own)}|${own.ahead}|${changesHeld.branch.state}`, () => fillChange(el("li", "change branch"), own));
     if (here && !rows.length) row("none", none, () => el("li", "story-say", none));
     keepChangesPlace(() => {
       drawReading();
@@ -802,7 +819,7 @@ function fillChange(li, c) {
   head.onclick = () => pickRow(c);
   li.onclick = (e) => { if (!e.target.closest("button, a, .logic-panel") && !String(getSelection())) pickRow(c); };
   const from = el("p", "change-from"), card = el("div", "change-card");
-  from.append(makerMark(makerOf(c)), el("b", null, makerOf(c)), ...(stopOf(c) && !changesPage() ? stopMark(c) : dayMark(li)));
+  from.append(makerMark(makerOf(c)), el("b", null, makerOf(c)), ...(c.kind === "branch" ? branchMark(c) : stopOf(c) && !changesPage() ? stopMark(c) : dayMark(li)));
   const foot = el("div", "change-foot"), picture = li.classList.contains("last") ? lastPicture(c) : null;
   const { both, face } = changeFace(c), logic = face === "logic", example = logic && hasExample(c), runs = example && (open || both);
   const chips = el("div", "change-chips"), pages = visualPages(c).length > 0;
