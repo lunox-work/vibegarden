@@ -1022,6 +1022,44 @@ test("a reload on a change older than the list's newest gets who, when and its w
   assert.deepEqual(errors, []);
 });
 
+// ---------- What the code says of those between ------------------------------------------------
+test("a folded gap says how many of its changes have logic and who gets in by now; opened, each line says its own, and one with none says nothing", async (t) => {
+  const { page, errors } = await newPage(t, { reducedMotion: "reduce" }), list = commits(9).map((c) => ({ ...c, pages: ["/pricing"] })), shown = [0, 4, 8];
+  const role = { kind: "limit", name: "User role checked", before: "admin", after: "none", access: true }, size = { kind: "limit", name: "Max upload size", before: "10 MB", after: "100 MB" };
+  const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" }, said2 = (key, gap = {}) => said(key, shown.map((i) => list[i]), {
+    stops: shown.map((i) => ({ id: list[i].id, commit: list[i].id.slice(7), state: "ready" })),
+    gaps: [{ older: list[4].id, newer: list[0].id, n: 3, ...gap }, { older: list[8].id, newer: list[4].id, n: 3 }],
+  });
+  let logic = {};
+  await page.route(`${URL_CHANGES}*`, (route) => route.fulfill({ status: 200, headers, contentType: "application/json", body: JSON.stringify({ list: [1, 2, 3].map((i) => ({ id: list[i].id, kind: "commit", at: list[i].at, label: list[i].label, by: list[i].by, ...(logic[i] ?? {}) })) }) }));
+  const comparisons = { going: false, planned: [], pages: Object.fromEntries(shown.map((i) => [list[i].id, { guest: { "/pricing": "ready" } }])), why: {}, words: {}, rules: {} };
+  await page.setContent(renderHtml(sampleGraph(), { testHooks: true, live: { changes: said2("k0"), changesUrl: URL_CHANGES, visual: { url: VISUAL_URL, token: "t0ken", comparisons } } }));
+  await grown(page);
+  await opened(page);
+  const gap = page.locator(`#changesList .gap[data-gap="${list[4].id}"]`), head = gap.locator(".gap-head"), rules = gap.locator(".gap-rule"), lines = gap.locator(".gap-line");
+  assert.equal(await head.innerText(), "3 changes between", "nothing found is never said as nothing changed");
+  await head.click();
+  await lines.first().waitFor({ timeout: 5000 });
+  assert.equal(await rules.count(), 0);
+  assert.doesNotMatch(await gap.locator(".gap-say").innerText(), /missed/);
+  // Read by now: the open gap's lines are asked for again
+  // under the keyboard and the pointer, whose row stays the one it was
+  logic = { 1: { logic: [size, size, size], logicLeft: 2 }, 3: { logic: [role] } };
+  await lines.nth(1).focus();
+  const was = await lines.nth(1).elementHandle();
+  await feed(page, said2("k1", { logic: 2, who: [{ id: list[3].id, ...role }], whoLeft: 1 }));
+  await rules.first().waitFor({ timeout: 5000 });
+  assert.equal(await head.innerText(), "3 changes between · 2 changed logic");
+  assert.deepEqual([await was.evaluate((line) => line.isConnected && line === document.activeElement), await lines.count()], [true, 3]);
+  assert.match(await gap.locator(".gap-say").innerText(), /read from the code: some is missed, and a line can be wrong/);
+  assert.deepEqual(await lines.evaluateAll((all) => all.map((one) => [...one.querySelectorAll(".gap-rule")].map((rule) => rule.textContent))), [["User role checked: admin → none"], [], ["Max upload size: 10 MB → 100 MB", "Max upload size: 10 MB → 100 MB", "Max upload size: 10 MB → 100 MB", "and 2 more"]], "the oldest at the top");
+  // Folded, who gets in stays in sight, and the rest doesn't
+  await head.click();
+  assert.deepEqual(await rules.evaluateAll((all) => all.map((rule) => rule.textContent)), ["Who gets in, read from the code:", "User role checked: admin → none", "and 1 more"]);
+  assert.equal(await page.locator(`#changesList .gap[data-gap="${list[8].id}"]`).innerText(), "3 changes between");
+  assert.deepEqual(errors, []);
+});
+
 // ---------- What stands between two of them ------------------------------------------------------
 test("a row between two changes opens to a line for each; one clicked becomes a card that is being built, and the gap splits round it", async (t) => {
   const { page, errors } = await newPage(t), list = commits(41).map((c) => ({ ...c, pages: ["/pricing"] }));

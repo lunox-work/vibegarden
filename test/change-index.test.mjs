@@ -9,6 +9,7 @@ import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
+import { scanRepository } from "../src/scan.mjs";
 import { FIRST_PAGES, addressesIn, createVisualHistory, journeysAhead, journeysIn } from "../src/visual-history.mjs";
 import { PERSON_ALONE } from "../src/change-demo.mjs";
 import { main, onTop, pagesFor, site } from "./fixtures/change-site.mjs";
@@ -545,4 +546,23 @@ test("the newest change is compared once Visitor’s pictures are in; the others
     await late.prefetch({ graph, changes: [change, older], role: "guest", full: true });
     assert.deepEqual(late.comparisons.pages, { c: { guest: { "/": "ready" } }, d1: { guest: { "/": "ready" } } });
   }
+});
+
+test("the code alone says a change's logic, those of who gets in first, and the rules of changes nothing is compared of; one that can't be read says nothing", async (t) => {
+  const page = (role, max) => `import { createRoot } from "react-dom/client";\nconst canInvite = (user) => user.role === "${role}";\nfunction App({ user }) { return <form><input name="title" maxLength={${max}} />{canInvite(user) && <button>Invite</button>}</form>; }\ncreateRoot(document.body).render(<App user={{ role: "x" }} />);\n`;
+  const made = await site(t, { "src/main.jsx": page("admin", 40) }, { "src/main.jsx": page("owner", 80) }), { repo } = made, entry = { ...made.entry, files: [{ path: "src/main.jsx" }] }, scan = await scanRepository(repo);
+  const api = createVisualHistory({ repo, out: await tempFolder(t, "ahead-logic", {}), scan: () => scan, history: async () => ({ changes: [entry] }) });
+  t.after(() => api.close());
+  const lines = await api.logicOf(entry);
+  assert.deepEqual(lines.map(({ name, before, after, access }) => [name, before, after, !!access]), [["User role checked", "admin", "owner", true], ["Title max length", "40", "80", false]]);
+  assert.ok(lines.every((line) => !("code" in line) && !("file" in line)), "no code, and no file");
+  assert.deepEqual(api.comparisons.rules ?? {}, {}, "said of its gap alone");
+  assert.deepEqual(await api.logicOf({ id: "typed", kind: "prompt", recipe: null }), []);
+  await api.readRules([entry]);
+  for (const end = Date.now() + 5000; !api.comparisons.rules?.[entry.id] && Date.now() < end;) await new Promise((go) => setTimeout(go, 20));
+  assert.equal(api.comparisons.rules[entry.id].length, 2);
+  // A prompt that gained edits has its rules read again, where no comparison will
+  const typed = { ...entry, id: "prompt:p", kind: "prompt" }, ruled = async (of) => { await api.readRules([of]); for (const end = Date.now() + 3000; !api.comparisons.rules?.[of.id] && Date.now() < end;) await new Promise((go) => setTimeout(go, 20)); return api.comparisons.rules[of.id]?.length; };
+  assert.equal(await ruled(typed), 2);
+  assert.equal(await ruled({ ...typed, recipe: { ...typed.recipe, again: 1 } }), 2);
 });

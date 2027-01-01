@@ -37,6 +37,8 @@ A box at the foot takes your next prompt, and **Send** hands it to your coding a
 
 Once the five are ready, a row between two of them says how many others stand there: **12 changes between**. Click it for a line each, and **click a line to build that change**: its before and after, its logic and the tree as it left the app, the same as the five. It can take a minute or more, and says **Building** meanwhile; several are built one at a time, in the order you clicked them. It then stays in the list, also after a restart. One that looks the same before and after, or can't be opened, stays too and says so.
 
+Nothing is built to say what their code does. Once the five are ready the garden reads the code of every change in between and says what logic it changed: **12 changes between · 3 changed logic** on the row, and a few lines on each change once you open it, such as “Name max length: 40 → 80”. A change to who gets in (a sign-in, a role or a permission, or a database rule on who can read or change something) stands under the row without opening it: “User role checked: admin → none”. Some logic is missed, so a change with no such line may still have changed some.
+
 Changes to tests, docs or tooling alone aren't among them, nor any already found to look the same. A saved file has none: building one needs your dev server.
 
 ## What changed, in lines

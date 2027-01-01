@@ -461,7 +461,7 @@ function renderChanges({ fly = true, place = true } = {}) {
         return fillChange(li, c);
       });
       const gap = gaps.get(c.id);
-      if (gap) row(`gap:${gap.older}`, gapSays(gap), () => gapRow(gap));
+      if (gap) row(`gap:${gap.older}`, gapSays(gap), () => gapRow(gap, was.get(`gap:${gap.older}`)?.li));
       before = c;
     }
     if (here && !rows.length) row("none", none, () => el("li", "story-say", none));
