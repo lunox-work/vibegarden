@@ -81,7 +81,7 @@ node test/demo/inside-sessions.mjs [app…] [--src <checkout>]   # the person's 
 npm run test:apps   # the whole run on six apps, then their report (a few minutes); -- spa monorepo for some
 npm run preview     # the sample graph as out/preview/sample.html, for checking by eye the states a real app can't give
 npm run corpus -- read|open|signin [id…]   # the sign-in parts alone on open-source apps (below), --cell next:authjs and --reason ran-out for some alone; open --no-init; signin --hold 3h; signin --recording (whether a signed-in page opens from a recording of its own responses, with no live backend: a measurement, below); report [run] [--against <run>] [--check] [--accept]; find <library>
-npm run showcase -- <GitHub link>   # a project's newest visible changes as one page, or a pull request's before and after as a comment to paste (below)
+npm run showcase -- <GitHub link>   # a project's newest visible changes as one page, or a pull request's before and after as a comment (below)
 npm run signin-report -- [out…]   # what the sign-in logs of these output folders say, by way and by stack (below)
 node test/signin-matrix.mjs [--cells id,…] [--src <checkout>] [--json <file>]   # this browser's sign-in taken with no click, on the ways most sites keep one (below; some 10 minutes)
 ```
@@ -144,9 +144,11 @@ The tests in `stash/test/` belong to the work set aside on 2026-12-12 and don't 
 | Link | What it makes, in `out/showcase/<owner>-<repo>/` |
 |---|---|
 | `https://github.com/owner/repo`, or `/tree/<branch>` | `<branch>/index.html`: the 10 newest changes that look different (`--n`), and the app's tree, in one file that works offline. `tree.html` is the tree to explore |
-| `https://github.com/owner/repo/pull/123` | `pr-123/comment.md` and `morph.gif`. Paste the first, and drag the second over its picture line: GitHub takes a picture no other way |
+| `https://github.com/owner/repo/pull/123` | `pr-123/comment.md` and its pictures, `before-and-after.png` and up to two more |
 
-It needs `gh` signed in (pull requests), ffmpeg (the GIF) and Claude Code signed in: Opus 5.6 writes a sentence for each change from its pictures. That is why it is a script here and not in the package, which calls no model. Read each sentence against its pictures before sending anything: the comment says that you did.
+It needs `gh` signed in (pull requests). The page of a branch needs Claude Code signed in too: Opus 5.6 writes a sentence for each change from its pictures, which is why this is a script here and not in the package, which calls no model. Read each sentence against its pictures before sending anything.
+
+A comment has no word by a model ([design](specs/2027-01-01-github-app-design.md)). Both versions of a pull request are opened twice, and what differs between two looks at the same version is left out. Compare its pictures with the real page, since the comment says a person did.
 
 What was taken is used again while the branch or pull request stands at the same commit; `--again` starts over. `--app apps/web` names the app's folder in a repository of several. An open pull request by somebody outside the project runs in a container, so Docker must be running; `--trust` runs it on this computer, for one whose code you have read, and `--container` puts any other in one too. Clones and packages stay in `out/showcase/.work/`, up to some 4 GB an app: delete them when done. A container keeps its own and takes them with it, so it starts from nothing each time.
 

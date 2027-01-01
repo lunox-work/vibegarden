@@ -97,7 +97,10 @@ export async function readTaken(to) {
   if (!Array.isArray(taken.seen) || !Array.isArray(taken.failed) || !number(taken.looked)) wrong();
   for (const { commit, pages, paths, differ } of taken.seen) {
     if (!SHA.test(commit) || !Array.isArray(pages) || !pages.length || ![paths, differ].every((list) => Array.isArray(list) && list.every((path) => typeof path === "string"))) wrong();
-    for (const { files, box, moves } of pages) if (files?.length !== 2 || !files.every((file) => PICTURE.test(file)) || !["x", "y", "w", "h"].every((side) => number(box?.[side])) || !Array.isArray(moves)) wrong();
+    for (const { path, kind, files, box, was, moves, lines } of pages) {
+      if (typeof path !== "string" || !["changed", "new"].includes(kind) || files?.length !== (kind === "new" ? 1 : 2) || !files.every((file) => PICTURE.test(file)) || !["x", "y", "w", "h"].every((side) => number(box?.[side])) || !number(was) || !Array.isArray(moves) || !Array.isArray(lines)) wrong();
+      for (const { text, before, after } of lines) if (typeof text !== "string" || ![before, after].every((list) => Array.isArray(list) && list.every((b) => Array.isArray(b) && b.length === 4 && b.every(number)))) wrong();
+    }
   }
   if (taken.tree && (taken.tree.file !== "tree.png" || !number(taken.tree.width) || !number(taken.tree.height) || !Object.values(taken.tree.spots ?? {}).every(([x, y]) => number(x) && number(y)))) wrong();
   return taken;

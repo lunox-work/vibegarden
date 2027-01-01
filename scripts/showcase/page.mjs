@@ -3,6 +3,7 @@
 // reads before anybody else does.
 import { fontCss } from "../../src/font.mjs";
 import { SCENE, drawing } from "./morph.mjs";
+import { clean } from "./words.mjs";
 
 const HOME = "https://github.com/lunox-work/vibegarden";
 export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -143,12 +144,33 @@ ${cards}
 `;
 }
 
-// The comment, to be pasted by hand: GitHub takes the GIF only by dragging it in
-export function commentOf({ sentence, path, others = [] }) {
-  return `**${pageName(path)}:** ${sentence}
-
-![${pageName(path)}, before turning into after](morph.gif)
-${others.length ? `\nAlso looks different: ${others.slice(0, 5).map(pageName).join(", ")}${others.length > 5 ? ` and ${others.length - 5} more` : ""}.\n` : ""}
-<sub>Before and after by [Vibegarden](${HOME}), a tool I work on. An AI model wrote the sentence from the pictures, and I checked it.</sub>
+// A page's name as it may stand in a comment: its path is from a stranger's
+// code, so only what a name needs stays, and nothing GitHub makes a link of
+const named = (path) => clean(pageName(path)).replace(/https?:|www\./gi, "").replace(/[^\p{L}\p{N} ›&'’.,+-]/gu, "").trim().slice(0, 60) || "A page";
+const PICTURED = 3, NAMED = 5;
+// Which pages get a picture, the likeliest first: one that only shows again
+// what stands on one before it, as a menu does, is named and not pictured
+export function pictured(pages) {
+  const shown = [], said = new Set();
+  for (const page of pages) {
+    if (shown.length >= PICTURED) break;
+    if (shown.length && page.kind !== "new" && page.lines.every((l) => said.has(l.text))) continue;
+    for (const l of page.lines) said.add(l.text);
+    shown.push(page);
+  }
+  return shown;
+}
+// The comment: what is seen, and how to say no to another. No link, and no
+// word by a model. pages: as in take.json; differ: every path
+export function commentOf({ pages, differ }) {
+  const shown = pictured(pages), rest = [...new Set(differ.filter((path) => !shown.some((p) => p.path === path)).map(named))];
+  const blocks = shown.map((page, i) => {
+    const { demo, samples } = page.opened ?? {}, how = [demo && "a demo login", samples && "sample data"].filter(Boolean).join(" and ");
+    return `**${named(page.path)}** ${page.kind === "new" ? "is new" : "looks different"}${how ? `, opened with ${how}` : ""}.\n\n![${named(page.path)}, ${page.kind === "new" ? "a new page" : "before and after"}](${pictureName(i)})`;
+  });
+  return `${blocks.join("\n\n")}
+${rest.length ? `\nAlso different: ${rest.slice(0, NAMED).join(", ")}${rest.length > NAMED ? ` and ${rest.length - NAMED} more` : ""}\n` : ""}
+<sub>This is generated from the pull request's commits and checked by a person. It is free for selected open source repositories.<br>Not useful here? React with 👎 and we won't comment on this repository again.</sub>
 `;
 }
+export const pictureName = (i) => `before-and-after${i ? `-${i + 1}` : ""}.png`;

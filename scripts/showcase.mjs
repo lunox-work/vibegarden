@@ -3,7 +3,7 @@
 //
 //   npm run showcase -- https://github.com/owner/repo                 the 10 newest changes that can be seen, as one page
 //   npm run showcase -- https://github.com/owner/repo/tree/<branch>   the same, of a branch
-//   npm run showcase -- https://github.com/owner/repo/pull/123        comment.md and morph.gif, to paste by hand
+//   npm run showcase -- https://github.com/owner/repo/pull/123        comment.md and its pictures, for a person to check
 //
 //   --n 10             how many changes the page has
 //   --app apps/web     the app's folder, in a repository of several
@@ -11,9 +11,10 @@
 //   --container        runs the app in a container, whoever wrote it
 //   --trust            runs a stranger's open pull request here, not in a container
 //
-// Everything is written under out/showcase, which git ignores. The sentences
-// are written by Opus 5.6 through your own Claude Code sign-in.
-// Spec: docs/specs/2026-12-29-showcase-design.md
+// Everything is written under out/showcase, which git ignores. The page's
+// sentences are written by Opus 5.6 through your own Claude Code sign-in; a
+// comment has no word by a model.
+// Specs: docs/specs/2026-12-29-showcase-design.md, docs/specs/2027-01-01-github-app-design.md
 import { execFile, spawn } from "node:child_process";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
@@ -22,8 +23,9 @@ import { promisify } from "node:util";
 import { launchBrowser } from "../src/browser.mjs";
 import { options } from "./args.mjs";
 import { PORT } from "./showcase/gate.mjs";
-import { cut, gif, movesIn } from "./showcase/morph.mjs";
-import { commentOf, inOrder, pageOf } from "./showcase/page.mjs";
+import { cut, movesIn } from "./showcase/morph.mjs";
+import { commentOf, inOrder, pageOf, pictureName, pictured } from "./showcase/page.mjs";
+import { pairPicture, ringsOf } from "./showcase/pair.mjs";
 import { needsContainer, parseLink, readBranch, readPull, readTaken } from "./showcase/source.mjs";
 import { describe } from "./showcase/words.mjs";
 
@@ -102,6 +104,15 @@ async function tell(browser, taken, to) {
   return told.filter(Boolean);
 }
 
+// A pull request's comment, and a picture for each page it shows
+export async function comment(browser, { pages, differ }, to) {
+  for (const [i, page] of pictured(pages).entries()) {
+    const rings = ringsOf(page.lines, page), files = page.files.map((f) => join(to, f)), after = { name: page.kind === "new" ? "New page" : "After", file: files.at(-1), top: page.box.y, rings: rings.after };
+    await pairPicture(browser, { box: page.box, sides: page.kind === "new" ? [after] : [{ name: "Before", file: files[0], top: page.was, rings: rings.before }, after] }, join(to, pictureName(i)));
+  }
+  await writeFile(join(to, "comment.md"), commentOf({ pages, differ }));
+}
+
 async function main() {
   const argv = process.argv.slice(2), { opt, flag } = options(argv), link = argv.find((a) => /github\.com\//.test(a));
   if (!link || flag("--help")) { console.log((await readFile(fileURLToPath(import.meta.url), "utf8")).split("\n").slice(1).join("\n").match(/^(?:\/\/.*\n)+/)[0].replace(/^\/\/ ?/gm, "")); process.exitCode = link ? 0 : 1; return; }
@@ -114,9 +125,9 @@ async function main() {
   let taken = flag("--again") ? null : await json(join(to, "take.json"));
   // Kept only for the version it was taken of, and where the app opened
   if (taken && (pull ? taken.pull !== pull.head : taken.want !== want || taken.head !== tip.head)) taken = null;
-  if (taken && !taken.seen.length && taken.failed.length) taken = null;
+  if (taken && (taken.version !== 2 || (!taken.seen.length && taken.failed.length))) taken = null;
   if (!taken) {
-    for (const file of await readdir(to)) if (/^[0-9a-f]{10}-\d-(?:before|after)\.png$|^(?:take|words)\.json$|^tree\.(?:html|png)$|^index\.html$|^comment\.md$|^morph\.gif$/.test(file)) await rm(join(to, file));
+    for (const file of await readdir(to)) if (/^[0-9a-f]{10}-\d-(?:before|after)\.png$|^(?:take|words)\.json$|^tree\.(?:html|png)$|^index\.html$|^comment\.md$|^morph\.gif$|^pull\.json$|^before-and-after(?:-\d)?\.png$/.test(file)) await rm(join(to, file));
     await runTake({ source, pull, to, work, app: opt("--app"), want }, contained, flag);
     taken = await readTaken(to);
     if (pull) await writeFile(join(to, "take.json"), `${JSON.stringify({ ...taken, pull: pull.head }, null, 1)}\n`);
@@ -129,15 +140,15 @@ async function main() {
   }
   const browser = await launchBrowser({ installs: false });
   try {
+    if (pull) {
+      await comment(browser, taken.seen[0], to);
+      await writeFile(join(to, "pull.json"), `${JSON.stringify({ owner: source.owner, repo: source.repo, pr: source.pr, head: pull.head })}\n`);
+      console.log(`\n${await readFile(join(to, "comment.md"), "utf8")}\nCompare its pictures with the real page before you use it: ${relative(process.cwd(), to)}\n${pull.url}`);
+      return;
+    }
     console.error("Opus 5.6 is writing the sentences");
     const changes = await tell(browser, taken, to);
     if (!changes.length) { console.log("Nothing to show: the pictures differ, but not by the change."); return; }
-    if (pull) {
-      const [change] = changes, size = await gif(browser, { pictures: await cut(browser, change.files, change.box), moves: change.moves }, join(to, "morph.gif"));
-      await writeFile(join(to, "comment.md"), commentOf(change));
-      console.log(`\n${await readFile(join(to, "comment.md"), "utf8")}\nRead it, then paste ${at("comment.md")} and drag ${at("morph.gif")} (${(size / 1024).toFixed(0)} KB) over its picture line:\n${pull.url}`);
-      return;
-    }
     const ordered = inOrder(changes), shown = await Promise.all(ordered.map(async (c) => ({ ...c, size: [c.box.w, c.box.h], pictures: await cut(browser, c.files, c.box, { type: "image/webp" }) })));
     const treeImage = taken.tree ? (await cut(browser, [join(to, taken.tree.file)], { x: 0, y: 0, w: taken.tree.width * 2, h: taken.tree.height * 2 }, { type: "image/webp" }))[0] : null;
     await writeFile(join(to, "index.html"), pageOf({ ...source, changes: shown, looked: taken.looked, tree: taken.tree, treeImage }));

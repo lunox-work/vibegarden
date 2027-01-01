@@ -8,9 +8,9 @@ import { launchBrowser } from "../src/browser.mjs";
 import { containerArgs } from "../scripts/showcase.mjs";
 import { createGate, isPublic } from "../scripts/showcase/gate.mjs";
 import { SCENE, drawing, movesIn } from "../scripts/showcase/morph.mjs";
-import { commentOf, inOrder, pageName, pageOf } from "../scripts/showcase/page.mjs";
+import { commentOf, inOrder, pageName, pageOf, pictured } from "../scripts/showcase/page.mjs";
 import { needsContainer, parseLink, readTaken } from "../scripts/showcase/source.mjs";
-import { boxOf } from "../scripts/showcase/take.mjs";
+import { boxOf, frameOf, onlyBuild, pairPicture, ringsOf, steadyLines } from "../scripts/showcase/pair.mjs";
 import { clean } from "../scripts/showcase/words.mjs";
 import { tempFolder } from "./fixtures/folder.mjs";
 
@@ -54,7 +54,7 @@ test("what a stranger's code left is never followed out of its folder", async (t
   const root = await tempFolder(t, "showcase-left-"), to = join(root, "to"), mine = join(root, "mine");
   await mkdir(to);
   await writeFile(mine, "mine");
-  const page = { path: "/", files: ["aaaaaaaaaa-0-before.png", "aaaaaaaaaa-0-after.png"], box: { x: 0, y: 0, w: 1, h: 1 }, moves: [] }, taken = { looked: 1, failed: [], seen: [{ commit: "a".repeat(40), paths: ["/"], differ: ["/"], pages: [page] }], tree: null };
+  const page = { path: "/", kind: "changed", files: ["aaaaaaaaaa-0-before.png", "aaaaaaaaaa-0-after.png"], box: { x: 0, y: 0, w: 1, h: 1 }, was: 0, moves: [], lines: [{ text: "a", before: [], after: [[0, 0, 1, 1]] }] }, taken = { looked: 1, failed: [], seen: [{ commit: "a".repeat(40), paths: ["/"], differ: ["/"], pages: [page] }], tree: null };
   const put = (value) => writeFile(join(to, "take.json"), JSON.stringify(value));
   await put(taken);
   for (const name of ["comment.md", "morph.gif", "aaaaaaaaaa-0-before.png"]) await symlink(mine, join(to, name));
@@ -62,6 +62,7 @@ test("what a stranger's code left is never followed out of its folder", async (t
   assert.deepEqual(await readdir(to), ["take.json"], "the links are gone");
   assert.equal(await readFile(mine, "utf8"), "mine");
   for (const files of [["../../mine", "aaaaaaaaaa-0-after.png"], ["/etc/hosts", "/etc/hosts"], []]) { await put({ ...taken, seen: [{ ...taken.seen[0], pages: [{ ...page, files }] }] }); await assert.rejects(readTaken(to), /isn't what it should be/); }
+  for (const wrong of [{ kind: "new" }, { kind: "odd" }, { was: "0" }, { lines: [{ text: "a", before: [], after: [["0", 0, 1, 1]] }] }]) { await put({ ...taken, seen: [{ ...taken.seen[0], pages: [{ ...page, ...wrong }] }] }); await assert.rejects(readTaken(to), /isn't what it should be/); }
   await put({ ...taken, seen: [{ ...taken.seen[0], commit: '"><script>' }] });
   await assert.rejects(readTaken(to), /isn't what it should be/);
 });
@@ -73,6 +74,8 @@ test("the part shown holds what changed, never past the page", () => {
     assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.w <= page.width && box.y + box.h <= page.height, JSON.stringify(box));
     assert.ok(box.x <= area.x && box.y <= area.y && box.x + box.w >= area.x + area.w && box.y + box.h >= area.y + area.h, JSON.stringify(box));
   }
+  assert.equal(boxOf([{ x: 300, y: 190, w: 300, h: 120 }], page).x, 0, "a little in from the edge starts at it");
+  assert.equal(boxOf([{ x: 700, y: 190, w: 300, h: 120 }], page).x, page.width - 720, "on the right as well");
   const far = boxOf([{ x: 0, y: 10, w: 20, h: 20 }, { x: 100, y: 2000, w: 600, h: 200 }], page);
   assert.ok(far.h <= 860 && far.y <= 2000 && far.y + far.h >= 2200, "the stretch where the most changed");
   assert.equal(boxOf([], page), null);
@@ -97,14 +100,72 @@ test("the newest change that is plain to see comes first, else the clearest, the
   assert.deepEqual(inOrder([]), []);
 });
 
-test("the comment says who made it, and names the page as people do", () => {
+const line = (text, after = [[0, 0, 10, 10]], before = after) => ({ text, before, after });
+const found = (path, more = {}) => ({ path, kind: "changed", lines: [line(path)], ...more });
+
+test("the comment says what is seen and who made it, with no link and nothing a stranger's code could put in it", () => {
   assert.equal(pageName("/"), "Home");
   assert.equal(pageName("/orders/:id"), "Orders › Id");
-  const said = commentOf({ sentence: "The button is wider.", path: "/settings/display", others: ["/"] });
-  assert.match(said, /^\*\*Settings › Display:\*\* The button is wider\./);
-  assert.match(said, /morph\.gif/);
-  assert.match(said, /Also looks different: Home\./);
-  assert.match(said, /a tool I work on/);
+  const pages = [found("/settings/display"), found("/new", { kind: "new", lines: [], opened: { demo: true, samples: true } })];
+  assert.equal(commentOf({ pages, differ: ["/settings/display", "/", "/new"] }), `**Settings › Display** looks different.
+
+![Settings › Display, before and after](before-and-after.png)
+
+**New** is new, opened with a demo login and sample data.
+
+![New, a new page](before-and-after-2.png)
+
+Also different: Home
+
+<sub>This is generated from the pull request's commits and checked by a person. It is free for selected open source repositories.<br>Not useful here? React with 👎 and we won't comment on this repository again.</sub>
+`);
+  const bad = commentOf({ pages: [found("/@someone/](https:/evil.test)<img>")], differ: ["/`x`/@all", "/www.evil.test", "/a\n# b"] });
+  assert.doesNotMatch(bad, /@|evil\.test\)|<img|`|https:|www\.|^#/m);
+  assert.match(commentOf({ pages: [found("/")], differ: ["/", ..."abcdefg"].map((c) => (c === "/" ? c : `/${c}`)) }), /Also different: A, B, C, D, E and 2 more/);
+});
+
+test("a page that only shows what stands on one before it is named, not pictured", () => {
+  const menu = line("Menu: Link “Blog” added"), pages = [found("/", { lines: [menu] }), found("/a", { lines: [menu] }), found("/b", { lines: [menu, line("Title larger")] }), found("/c", { kind: "new", lines: [] }), found("/d")];
+  assert.deepEqual(pictured(pages).map((p) => p.path), ["/", "/b", "/c"]);
+});
+
+test("what differs between two looks at one version isn't the change's", () => {
+  const clock = line("Header: “10:01” → “10:02”", [[0, 0, 80, 20]]), chart = line("Chart: Picture changed", [[100, 100, 200, 100]]), button = line("Button “Save” added", [[500, 500, 90, 30]], []), whole = line("Page: Redesigned", [[0, 0, 1280, 2000]]);
+  const first = [clock, chart, button, whole], again = [line("Header: “10:03” → “10:04”"), chart, button, whole], moving = [{ x: 96, y: 96, w: 208, h: 108 }];
+  assert.deepEqual(steadyLines(first, again, [[], moving]), [button, whole], "other words, and a part still moving, go; a small part of a whole new page doesn't");
+  assert.deepEqual(steadyLines(first, again, [moving, []]), [button, whole], "on either side");
+  assert.deepEqual(steadyLines(first, [], [[], []]), []);
+});
+
+test("the version an app writes on its own pages is no change, and a price is", () => {
+  for (const text of ["Sidebar: “App BETA · v2.0.1664” → “App BETA · v2.0.1665”", "Footer: “Build 3a05143” → “Build 8c51b538”", "Footer: “1.2.3-beta.1” → “1.2.4”"]) assert.equal(onlyBuild(text), true, text);
+  for (const text of ["Plans: “$1.20” → “$1.30”", "Header: “Sale v1” → “Offer v2”", "Title larger, 18 → 24 px", "Button “v2” added", "List: “12 items” → “13 items”", "Menu: “facade” → “defaced”"]) assert.equal(onlyBuild(text), false, text);
+});
+
+test("the before is shown from where the same part stood, and what is gone is ringed there", () => {
+  const size = { width: 1280, height: 4000 }, moved = line("Title larger", [[400, 1500, 300, 60]], [[400, 1100, 300, 50]]), gone = line("Button “Old” removed", [], [[750, 1120, 80, 30]]);
+  const frame = frameOf([moved, gone], size);
+  assert.equal(frame.was, frame.box.y - 400);
+  const rings = ringsOf([moved, gone], frame);
+  assert.deepEqual(rings.after, [[400 - frame.box.x, 1500 - frame.box.y, 300, 60]]);
+  assert.deepEqual(rings.before, [[750 - frame.box.x, 1120 - frame.was, 80, 30]]);
+  assert.ok(frameOf([gone], size).box, "one where a thing only went is shown too");
+  assert.deepEqual(ringsOf([line("Page: Redesigned", [[0, 0, 1280, 4000]])], frame).after, [], "no ring round all of it");
+  assert.equal(frameOf([], size), null);
+});
+
+test("the comment's picture has both sides, and the ring on the part that changed", async (t) => {
+  const dir = await tempFolder(t, "showcase-pair-"), browser = await launchBrowser({ installs: false });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 600 } });
+    for (const [name, colour] of [["b", "#c00"], ["a", "#080"]]) { await page.setContent(`<body style="margin:0;background:#fff"><div style="position:absolute;left:300px;top:200px;width:100px;height:60px;background:${colour}"></div>`); await writeFile(join(dir, `${name}.png`), await page.screenshot()); }
+    const box = { x: 0, y: 0, w: 720, h: 420 }, sides = [{ name: "Before", file: join(dir, "b.png"), top: 0, rings: [] }, { name: "After", file: join(dir, "a.png"), top: 0, rings: [[300, 200, 100, 60]] }];
+    await pairPicture(browser, { box, sides }, join(dir, "pair.png"));
+    const src = `data:image/png;base64,${(await readFile(join(dir, "pair.png"))).toString("base64")}`;
+    const { width, blue } = await page.evaluate(async (src) => { const i = new Image(); i.src = src; await i.decode(); const c = Object.assign(document.createElement("canvas"), { width: i.width, height: i.height }), x = c.getContext("2d"); x.drawImage(i, 0, 0); const d = x.getImageData(0, 0, i.width, i.height).data, blue = []; for (let p = 0; p < d.length; p += 4) if (d[p] === 90 && d[p + 1] === 95 && d[p + 2] === 224) blue.push((p / 4) % i.width); return { width: i.width, blue: [blue.reduce((a, b) => Math.min(a, b), 1e9), blue.reduce((a, b) => Math.max(a, b), 0)] }; }, src);
+    assert.ok(width > 2 * 720 * 1.4, `both beside each other: ${width}`);
+    assert.ok(blue[0] > width / 2 && blue[1] < width, `the ring is on the after: ${blue}`);
+  } finally { await browser.close(); }
 });
 
 test("a pull request is one commit on the point it left from, the same each time", async (t) => {
