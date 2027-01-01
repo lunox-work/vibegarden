@@ -1,6 +1,6 @@
 # This branch, as one change
 
-Status: built, 1 January 2027. Not for the release of 4 January.
+Status: built, 1 January 2027, and in 0.6.24.
 
 Adds to [five stops](2026-12-23-five-stops-design.md) and [logic for all](2027-01-01-logic-for-all-design.md).
 
