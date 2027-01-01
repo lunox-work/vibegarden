@@ -559,7 +559,7 @@ test("once nothing is being built, what the code of each change in a gap says of
   // A count never grows under the person's eyes: a gap says nothing until all of it is read
   const firsts = said.map((list) => list.gaps?.[2].logic).filter((n) => n !== undefined);
   assert.deepEqual([...new Set(firsts)], [2]);
-  assert.deepEqual(stops.between("c10", "c13").map((c) => [c.id, c.logic?.map((l) => l.name), c.logicLeft]), [["c12", ["A", "B", "C"], 1], ["c11", undefined, undefined]]);
+  assert.deepEqual(stops.between("c10", "c13").map((c) => [c.id, c.logic?.map((l) => l.name), c.logicLeft]), [["c12", ["A", "B", "C", "D"], undefined], ["c11", undefined, undefined]]);
   // One built leaves its gap, with what was said of it. None is read twice
   stops.add("c6");
   assert.deepEqual(stops.list().gaps.map((gap) => gap.logic ?? 0), [1, 0, 1, 0]);

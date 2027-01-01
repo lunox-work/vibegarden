@@ -2,17 +2,21 @@
 // The garden makes five changes ready by itself. Once it has, a row between two
 // of them says how many others stand there; clicked, it opens to a line for
 // each, and a line clicked is built like the five: it leaves the gap for the
-// list, and says Building until it is in. A line never looks like a card: a card
-// opens at once, a line takes a minute
-// (docs/specs/2026-12-30-build-between-design.md; the host's side is
-// src/host/stops.mjs)
+// list, and says Building until it is in. One whose logic changed, as its code
+// says, is a card that opens to those lines, with a button that looks for what
+// changed on its pages: the same as a click on a line
+// (docs/specs/2026-12-30-build-between-design.md and
+// 2027-01-02-logic-cards-design.md; the host's side is src/host/stops.mjs)
 const GAP_WORDS = {
-  many: (n) => (n === 1 ? "1 change between" : `${n} changes between`), hint: "Click one to build its before and after. It can take a minute or more.",
+  many: (n) => (n === 1 ? "1 change between" : `${n} changes between`), hint: "Click a line to build its before and after. It can take a minute or more.",
+  find: "Find visual changes", takes: "It can take a minute or more.",
   logic: (n) => `${n} changed logic`, left: (n) => `and ${n} more`, read: "Logic is read from the code: some is missed, and a line can be wrong.", who: "Who gets in, read from the code:",
   wait: "Reading these changes…", unread: "Couldn’t read these changes.", unbuilt: "Couldn’t start. Try again.",
 };
 // Which are open, by the change at their older end. In this page alone
 const gapsOpen = new Set();
+// The cards in them that are, by their change
+const gapCardsOpen = new Set();
 // The lines read so far, by both ends: { older, newer, n, rows } newest first, with reading or failed
 const gapLines = new Map();
 // The lines asked for just now, and the last that couldn't be
@@ -25,22 +29,28 @@ const gapsListed = () => (LIVE?.changesUrl && LIVE.visual?.token ? changesHeld.g
 function gapSays(gap) {
   if (!gapsOpen.has(gap.older)) return JSON.stringify(gap);
   const held = gapLines.get(gapKey(gap)), has = (id) => held?.rows?.some((c) => c.id === id);
-  return JSON.stringify([gap, changesDay, !held?.rows && held?.reading, held?.failed, held?.rows?.map((c) => [c.id, c.logic, c.logicLeft]), held?.rows?.filter((c) => gapAsked.has(c.id)).map((c) => c.id), has(gapFailed) && gapFailed]);
+  return JSON.stringify([gap, changesDay, !held?.rows && held?.reading, held?.failed, held?.rows?.map((c) => [c.id, c.logic, c.logicLeft]), held?.rows?.filter((c) => gapAsked.has(c.id)).map((c) => c.id), has(gapFailed) && gapFailed, held?.rows?.filter((c) => gapCardsOpen.has(c.id)).map((c) => c.id)]);
 }
-// was: its row on screen. Where only what the code says came in, that goes into
-// it: a row replaced under the pointer or the keyboard loses the click or the place
+// was: its row on screen. Only what says something else goes into it: a row
+// replaced under the pointer or the keyboard loses the click or the place
 function gapRow(gap, was = null) {
-  const next = gapMade(gap), linesIn = (li) => [...li.querySelectorAll(".gap-line")], ids = (li) => linesIn(li).map((line) => `${line.dataset.line} ${line.disabled}`).join();
-  const says = (li) => li.querySelectorAll(".gap-say").length;
-  if (!was || was.className !== next.className || ids(was) !== ids(next) || says(was) !== says(next)) return next;
-  for (const of of [".gap-head > span", ":scope > .gap-say"]) {
-    const [old, now] = [was, next].map((li) => li.querySelector(of));
-    if (old && old.textContent !== now.textContent) old.textContent = now.textContent;
+  const next = gapMade(gap);
+  if (!was || was.className !== next.className) return next;
+  const [oldHead, head] = [was, next].map((li) => li.querySelector(".gap-head"));
+  if (oldHead.textContent !== head.textContent) oldHead.firstChild.textContent = head.textContent;
+  oldHead.onclick = head.onclick;
+  const held = was.querySelector(".gap-lines"), lines = next.querySelector(".gap-lines");
+  if (held && lines) {
+    const kept = new Map([...held.children].map((item) => [item.dataset.says, item])), at = held.contains(document.activeElement) ? document.activeElement : null, id = at?.closest("li").dataset.id;
+    placeRows(held, [...lines.children].map((item) => kept.get(item.dataset.says) ?? item));
+    // The one in focus says more now: the keyboard goes on from the same place in it
+    if (at && !at.isConnected) { const item = [...held.children].find((li) => li.dataset.id === id); (item?.querySelector(`.${at.classList[0]}:not(:disabled)`) ?? item?.querySelector("button"))?.focus({ preventScroll: true }); }
   }
-  was.querySelector(".gap-head").onclick = next.querySelector(".gap-head").onclick;
-  const rulesInto = (old, now) => { const rules = (at) => [...at.children].filter((child) => child.classList.contains("gap-rule")); for (const rule of rules(old)) rule.remove(); old.append(...rules(now)); };
-  rulesInto(was, next);
-  for (const [i, line] of linesIn(was).entries()) { const now = linesIn(next)[i]; line.onclick = now.onclick; rulesInto(line, now); }
+  // The list itself is never taken out: what is in focus or pointed at in it would be let go of
+  const stays = held && lines ? held : null;
+  for (const child of [...was.children]) if (child !== oldHead && child !== stays) child.remove();
+  const rest = [...next.children].filter((child) => child !== head && !(stays && child === lines));
+  if (stays) stays.before(...rest); else was.append(...rest);
   return was;
 }
 function gapMade(gap) {
@@ -68,13 +78,58 @@ function gapMade(gap) {
   if (!held.rows) { const say = el("p", "gap-say", held.failed ? GAP_WORDS.unread : GAP_WORDS.wait); say.setAttribute("role", "status"); li.append(say); return li; }
   const lines = el("ol", "gap-lines");
   // The oldest at the top, as the list
-  lines.append(...[...held.rows].reverse().map((c) => gapLine(gap, c)));
-  li.append(el("p", "gap-say", gap.logic ? `${GAP_WORDS.hint} ${GAP_WORDS.read}` : GAP_WORDS.hint), lines);
+  lines.append(...[...held.rows].reverse().map((c) => gapItem(gap, c)));
+  // What a click on a line costs, where there are any
+  const says = [held.rows.every((c) => c.logic) ? null : GAP_WORDS.hint, gap.logic ? GAP_WORDS.read : null].filter(Boolean);
+  if (says.length) li.append(el("p", "gap-say", says.join(" ")));
+  li.append(lines);
   return li;
 }
 // What the code says of a change, a line each, as its card would say it
 const gapLogic = (lines, left = 0) => [...lines.map((rule) => ruleWritten(el("span", "rule-line gap-rule"), rule)), ...(left ? [el("span", "gap-rule", GAP_WORDS.left(left))] : [])];
 const gapAt = (older) => [...$("changesList").children].find((li) => li.dataset.gap === older);
+function gapItem(gap, c) {
+  const item = c.logic ? gapCard(gap, c) : gapLine(gap, c);
+  item.dataset.id = c.id;
+  item.dataset.says = JSON.stringify([c, changesDay, gapAsked.has(c.id), gapFailed === c.id, gapCardsOpen.has(c.id)]);
+  if (gapFailed === c.id) { const say = el("p", "gap-say", GAP_WORDS.unbuilt); say.setAttribute("role", "status"); (item.querySelector(".gap-find") ?? item).append(say); }
+  return item;
+}
+// One whose logic changed: closed, its words, how many lines it has and those
+// of who gets in; open, every line, and what looks for a change on its pages
+function gapCard(gap, c) {
+  const item = el("li"), card = el("div", "change-card gap-card"), head = el("button", "change-head"), foot = el("div", "change-foot"), chips = el("div", "change-chips"), from = el("span", "gap-from"), open = gapCardsOpen.has(c.id);
+  const turn = () => { if (open) gapCardsOpen.delete(c.id); else gapCardsOpen.add(c.id); gapsAgain(gap.older); };
+  head.type = "button";
+  head.setAttribute("aria-expanded", String(open));
+  head.append(el("span", "change-label", c.kind === "prompt" ? c.text : c.label));
+  head.onclick = turn;
+  card.onclick = (e) => { if (!e.target.closest("button, .gap-logic, .gap-find") && !String(getSelection())) turn(); };
+  card.classList.toggle("open", open);
+  card.append(head);
+  const lines = open ? c.logic : c.logic.filter((rule) => rule.access);
+  if (lines.length) {
+    const box = el("div", "gap-logic"), made = lines.map((rule) => ruleWritten(el("p", "rule-line gap-rule"), rule));
+    if (open) { withMore(box, made, "more"); if (c.logicLeft) box.append(el("p", "gap-rule", GAP_WORDS.left(c.logicLeft))); } else box.append(...made.slice(0, 3));
+    card.append(box);
+  }
+  if (open) {
+    const find = el("div", "gap-find"), button = el("button", "copy mend-b gap-look", GAP_WORDS.find);
+    button.type = "button";
+    button.dataset.line = c.id;
+    button.disabled = gapAsked.has(c.id);
+    button.onclick = () => gapAsk(gap, c);
+    find.append(button, el("span", "gap-takes", GAP_WORDS.takes));
+    card.append(find);
+  }
+  chips.append(countOf("logic", `${c.logic.length + (c.logicLeft ?? 0)} logic`));
+  from.append(el("span", null, makerOf(c)), el("span", null, dayText(c.at)));
+  from.title = changeDate(c);
+  foot.append(chips, from);
+  card.append(foot);
+  item.append(card);
+  return item;
+}
 function gapLine(gap, c) {
   const item = el("li"), line = el("button", "gap-line"), from = el("span", "gap-from");
   line.type = "button";
@@ -82,10 +137,9 @@ function gapLine(gap, c) {
   line.disabled = gapAsked.has(c.id);
   from.append(el("span", null, makerOf(c)), el("span", null, dayText(c.at)));
   from.title = changeDate(c);
-  line.append(el("span", "gap-words", c.kind === "prompt" ? c.text : c.label), from, ...gapLogic(c.logic ?? [], c.logicLeft));
+  line.append(el("span", "gap-words", c.kind === "prompt" ? c.text : c.label), from);
   line.onclick = () => gapAsk(gap, c);
   item.append(line);
-  if (gapFailed === c.id) { const say = el("p", "gap-say", GAP_WORDS.unbuilt); say.setAttribute("role", "status"); item.append(say); }
   return item;
 }
 // The lines of one that is open, asked for once. Those in hand stand while the

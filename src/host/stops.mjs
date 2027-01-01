@@ -31,7 +31,7 @@ const NOT_BUILT = "This version couldn’t be built.";
 const TRIES_AGAIN = 2;
 // How many lines of who gets in a folded gap shows, and how many of its logic
 // one change in it
-const WHO_LINES = 3, LOGIC_LINES = 3;
+const WHO_LINES = 3, LOGIC_LINES = 40;
 // How often one whose code couldn't be read is read again
 const READ_TRIES = 3;
 

@@ -411,7 +411,8 @@ function renderChanges({ fly = true, place = true } = {}) {
   const list = (here ? pageChanges(here) : entries).filter((c) => !changeLogic || c.logic?.some((item) => item.id === changeLogic));
   changesDay = dayOf(Date.now());
   const soFar = changesSoFar(list);
-  const keyOf = (c) => changeComing(c) ? `${c.id}|coming` : `${c.id}|${c.at}|${c.label ?? c.text}|${c.landed ?? ""}|${c.uncommitted ?? ""}|${c.pages ?? ""}|${c.pagesBehind ?? ""}|${c.logic?.map((item) => item.key) ?? ""}|${changedPages(c).map((path) => `${changedPageState(c, path)} ${changedKind(c, path)} ${pageForChange(path)?.label}`)}|${changedLogic(c)}|${noPages(c)}|${changeLogic}|${c.url ?? ""}|${JSON.stringify([changeSaid(c), changedRules(c), visualWords(c), logicWords(c)])}`;
+  const asked = (c) => { const stop = stopOf(c); return stop?.added ? stop.state : ""; };
+  const keyOf = (c) => changeComing(c) ? `${c.id}|coming` : `${asked(c)}|${c.id}|${c.at}|${c.label ?? c.text}|${c.landed ?? ""}|${c.uncommitted ?? ""}|${c.pages ?? ""}|${c.pagesBehind ?? ""}|${c.logic?.map((item) => item.key) ?? ""}|${changedPages(c).map((path) => `${changedPageState(c, path)} ${changedKind(c, path)} ${pageForChange(path)?.label}`)}|${changedLogic(c)}|${noPages(c)}|${changeLogic}|${c.url ?? ""}|${JSON.stringify([changeSaid(c), changedRules(c), visualWords(c), logicWords(c)])}`;
   const keys = new Map(soFar.map((c) => [c, keyOf(c)]));
   const waits = !here && !!changesHeld.stops?.length && changesHeld.stops.every((stop) => stop.state === "building");
   const none = here ? noStoryWords() : null;
@@ -810,7 +811,12 @@ function fillChange(li, c) {
   if (pages && open && !logic && !LIVE?.visual) chips.append(...chipOrder(c).map((path) => pageChip(c, path)));
   else if (pages) chips.append(visualCount(c));
   const count = logicCount(c, { both, face });
-  if (count) chips.append(count);
+  if (count) {
+    chips.append(count);
+    // A person asked what it changed on its pages: where that is nothing, its card says so beside the logic
+    const stop = stopOf(c);
+    if (stop?.added && stop.state !== "building" && !stop.why && !pages) chips.append(el("span", "change-none", none ?? (touchedPages(c).length && !shownPages(c).length ? WHOLE_WORDS.none : unsurePages(c) ? "No visible changes seen" : "No visible changes")));
+  }
   // Nothing of it to count: said, where its counts would be (the head
   // says so to a screen reader)
   else if (none) { const said = el("span", "change-none", none); said.setAttribute("aria-hidden", "true"); chips.append(said); }
