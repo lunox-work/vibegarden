@@ -9,7 +9,8 @@
 // One a person clicks goes next. Once the five are fixed a person can have any
 // change between them built too (add), one at a time in the order asked for
 // (docs/specs/2026-12-30-build-between-design.md). Nothing else is built until
-// it is opened.
+// it is opened. What the code of those between says of their logic is read
+// without building any (docs/specs/2027-01-01-logic-for-all-design.md).
 import { createHash } from "node:crypto";
 import { mkdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -28,6 +29,11 @@ const REST_MS = 10 * 60_000, LOOK_MS = 1000;
 const NOT_BUILT = "This version couldn’t be built.";
 // How often a stop whose comparison came late or failed is compared again
 const TRIES_AGAIN = 2;
+// How many lines of who gets in a folded gap shows, and how many of its logic
+// one change in it
+const WHO_LINES = 3, LOGIC_LINES = 3;
+// How often one whose code couldn't be read is read again
+const READ_TRIES = 3;
 
 // behaves(row): whether a change's behaviour examples may still come out
 // otherwise. push(): the list says something else now
@@ -41,7 +47,54 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
   // are fixed: { older, newer, ids }
   let gaps = [];
   const added = () => held?.added ?? [];
-  const findGaps = () => { gaps = full && held?.fixed ? gapsOf(entries, stops.map((stop) => stop.id), alike) : []; };
+  const findGaps = () => {
+    gaps = full && held?.fixed ? gapsOf(entries, stops.map((stop) => stop.id), alike) : [];
+    const ids = new Set(gaps.flatMap((gap) => gap.ids));
+    inGaps = new Map(entries.filter((entry) => ids.has(entry.id)).map((entry) => [entry.id, { entry, of: JSON.stringify([entry.recipe ?? null, entry.notes ?? null]) }]));
+  };
+  // What the code says of each change in a gap: id → { of, lines }, none where
+  // nothing was found or it couldn't be read. of: what the change held then, as
+  // a prompt gains edits and uncommitted work changes with every save
+  const logic = new Map();
+  // Each of them as it is now: id → { entry, of }, with the gaps (findGaps)
+  let inGaps = new Map(), logicRun = null;
+  const isRead = (id) => { const kept = logic.get(id); return !!kept && kept.of === inGaps.get(id)?.of && (!!kept.lines || kept.tries >= READ_TRIES); };
+  const linesOf = (id) => (isRead(id) ? logic.get(id).lines ?? [] : []);
+  const unread = () => [...inGaps.keys()].filter((id) => !isRead(id));
+  // One after the other, the newest first, and not while a stop is built or
+  // waits its turn: it takes the same processor
+  function readLogic() {
+    if (!visual.logicOf || closed || logicRun || !unread().length) return;
+    logicRun = (async () => {
+      const ends = new Set(gaps.map((gap) => gap.ids.at(-1)));
+      for (const id of unread()) {
+        while (!closed && stops.some((stop) => stop.busy || open(stop))) await new Promise((go) => setTimeout(go, Math.min(lookMs, 200)));
+        const now = inGaps.get(id);
+        if (closed) return;
+        // Built meanwhile, or started again from nothing
+        if (!now) continue;
+        const lines = await Promise.resolve(visual.logicOf(now.entry)).catch(() => null), before = logic.get(id);
+        if (!inGaps.has(id)) continue;
+        logic.set(id, { of: now.of, lines, tries: (before?.of === now.of ? before.tries : 0) + 1 });
+        // A gap is told once it is whole
+        if (ends.has(id)) push();
+      }
+      push();
+    })().catch(() => {}).finally(() => {
+      logicRun = null;
+      // Those that came in meanwhile, and those that couldn't be read
+      readLogic();
+    });
+  }
+  // What a folded gap says of that, once all of it is read, so that a count
+  // never grows under the person's eyes: how many of its changes have logic, and
+  // the lines of who gets in, which nobody should have to open it for: the
+  // newest few, the oldest of them first, as the list goes
+  function logicIn(ids) {
+    if (!ids.every(isRead)) return {};
+    const n = ids.filter((id) => linesOf(id).length).length, who = ids.flatMap((id) => linesOf(id).filter((line) => line.access).map((line) => ({ id, ...line })));
+    return { ...(n ? { logic: n } : {}), ...(who.length ? { who: who.slice(0, WHO_LINES).reverse() } : {}), ...(who.length > WHO_LINES ? { whoLeft: who.length - WHO_LINES } : {}) };
+  }
   let seen = null, picked = null, wanted = null, working = null, overtake = null, timer = null, restSince = null, saving = Promise.resolve();
   // The tree being drawn, or the last that was
   let drawing = Promise.resolve();
@@ -135,12 +188,15 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
         if ((!stop.ready && !stop.compared) || print !== stop.print) stop.look = true;
         stop.print = print;
       }
-      if (garden.picturesOff && stops.length) visual.warmUp?.(stops.map((stop) => stop.id));
+      if (garden.picturesOff && stops.length) { visual.warmUp?.(stops.map((stop) => stop.id)); readRules(); }
       if (first) said = list().key;
     }
     push();
     work();
+    readLogic();
   }
+  // Nothing is compared there, so their rules are read by themselves
+  const readRules = () => { Promise.resolve(visual.readRules?.(stops.map((stop) => stop.entry))).catch(() => {}); };
   const treeWanted = (stop) => stops.indexOf(stop) > 0 && !stop.tree && !!garden.versionAhead && !!stop.commit;
   const open = (stop) => !stop.busy && (stop.look || treeWanted(stop));
   // The tree's pictures are in, every journey's, or have kept the rest long enough
@@ -245,6 +301,7 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
     held = { ...held, fixed: stops.map((stop) => stop.id), since: stops[0]?.entry?.at ?? null };
     save();
     findGaps();
+    readLogic();
   }
   async function tree(stop) {
     if (closed || !stops.includes(stop) || !treeWanted(stop)) return;
@@ -310,6 +367,7 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
     pick();
     const stop = stops.find((one) => one.id === id);
     stop.print = printOf(stop);
+    if (garden.picturesOff) readRules();
     push();
     work();
     return true;
@@ -320,7 +378,10 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
     const gap = gaps.find((one) => one.older === older && one.newer === newer);
     if (!gap) return null;
     const views = new Map((garden.changesList?.() ?? []).map((row) => [row.id, row]));
-    return gap.ids.map((id) => views.get(id) ?? entries.find((c) => c.id === id)).map(({ id, kind, at, text, label, agent, by }) => ({ id, kind, at, text, label, agent, by }));
+    return gap.ids.map((id) => views.get(id) ?? entries.find((c) => c.id === id)).map(({ id, kind, at, text, label, agent, by }) => {
+      const lines = linesOf(id);
+      return { id, kind, at, text, label, agent, by, ...(lines.length ? { logic: lines.slice(0, LOGIC_LINES) } : {}), ...(lines.length > LOGIC_LINES ? { logicLeft: lines.length - LOGIC_LINES } : {}) };
+    });
   }
   // What the viewer lists: the garden's own channel, cut to the stops.
   // state: "building" until its tree and its before and after are made. why:
@@ -333,7 +394,7 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
       list: rows, stops: stops.map((stop) => ({ id: stop.id, commit: stop.commit, state: stop.ready && !waits(stop) ? "ready" : "building", ...(stop.why ? { why: stop.why } : {}), ...(added().includes(stop.id) ? { added: true } : {}) })),
       // Nothing is said of the changes before what was picked last is read
       // How many could be asked for in each gap: which ones is read as it is opened
-      ...(gaps.length ? { gaps: gaps.map(({ older, newer, ids }) => ({ older, newer, n: ids.length })) } : {}),
+      ...(gaps.length ? { gaps: gaps.map(({ older, newer, ids }) => ({ older, newer, n: ids.length, ...logicIn(ids) })) } : {}),
       reading: !!reading || (!failed && !!garden.changes && (!known || (!full && !!more))), failed,
     };
     return { key: createHash("sha1").update(JSON.stringify([key, said])).digest("hex").slice(0, 16), ...said };
@@ -350,7 +411,11 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
       known = false;
       overtake?.();
       const forget = () => { [held, alike, weights, stops, rows, gaps, seen, picked, wanted, restSince] = [null, new Set(), new Map(), [], [], [], null, null, null, null]; };
+      logic.clear();
+      inGaps = new Map();
       forget();
+      await logicRun;
+      logic.clear();
       try { return await run(); } finally {
         await saving;
         forget();
@@ -358,6 +423,6 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
         known = true;
       }
     },
-    close() { closed = true; clearTimeout(timer); overtake?.(); return Promise.all([loaded, saving]); },
+    close() { closed = true; clearTimeout(timer); overtake?.(); return Promise.all([loaded, saving, logicRun]); },
   };
 }

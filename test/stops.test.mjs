@@ -536,3 +536,67 @@ test("one asked for stays though it looks the same, isn't looked at again with t
   assert.ok(await until(() => next.stops.ids.length));
   assert.deepEqual([next.stops.ids, next.stops.list().gaps], [FIVE, undefined], "started from zero, nothing is added");
 });
+
+test("once nothing is being built, what the code of each change in a gap says of its logic is read, the newest first: a gap says how many have any and who gets in, its lines say what", async (t) => {
+  const thirteen = Array.from({ length: 13 }, (_, i) => change(13 - i)), five = ["c13", "c10", "c7", "c4", "c1"];
+  const line = (name, more = {}) => ({ kind: "limit", name, before: "1", after: "2", ...more }), who = (name) => line(name, { access: true });
+  const says = { c12: [line("A"), line("B"), line("C"), line("D")], c6: [who("Layout sign-in")], c5: [who("User role checked"), line("E")], c3: null, c2: [] }, read = [];
+  let gate = null;
+  const logicOf = async (entry) => { read.push(entry.id); await gate; if (entry.id === "c11") throw new Error("git"); return entry.id in says ? says[entry.id] : []; };
+  const { stops, garden, finish, said, rest } = build(await tempFolder(t, "stops-logic", {}), { changes: thirteen, visual: { logicOf } });
+  t.after(() => stops.close());
+  stops.due();
+  await tick();
+  assert.deepEqual(read, [], "nothing while the five are being made");
+  finish(...all(five));
+  rest();
+  assert.ok(await until(() => read.length === 12 && stops.list().gaps?.some((gap) => gap.who)));
+  assert.deepEqual(read, ["c12", "c11", "c9", "c8", "c6", "c5", "c3", "c2", "c11", "c3", "c11", "c3"], "those that couldn't be read three times, and then no more");
+  const gaps = stops.list().gaps;
+  assert.deepEqual(gaps.map((gap) => [gap.n, gap.logic ?? 0]), [[2, 1], [2, 0], [2, 2], [2, 0]], "one that couldn't be read claims nothing");
+  assert.deepEqual(gaps.map((gap) => gap.who?.map(({ id, name }) => `${id} ${name}`)), [undefined, undefined, ["c5 User role checked", "c6 Layout sign-in"], undefined]);
+  assert.deepEqual(said.at(-1).gaps, gaps, "the pages that are open are told");
+  // A count never grows under the person's eyes: a gap says nothing until all of it is read
+  const firsts = said.map((list) => list.gaps?.[2].logic).filter((n) => n !== undefined);
+  assert.deepEqual([...new Set(firsts)], [2]);
+  assert.deepEqual(stops.between("c10", "c13").map((c) => [c.id, c.logic?.map((l) => l.name), c.logicLeft]), [["c12", ["A", "B", "C"], 1], ["c11", undefined, undefined]]);
+  // One built leaves its gap, with what was said of it. None is read twice
+  stops.add("c6");
+  assert.deepEqual(stops.list().gaps.map((gap) => gap.logic ?? 0), [1, 0, 1, 0]);
+  finish(...all(["c6"]));
+  assert.ok(await until(() => stops.done));
+  await tick();
+  assert.equal(read.length, 12);
+  // One that holds something else now (a prompt that gained edits) is read again, and its old lines aren't said
+  says.c5 = [];
+  garden.history = { ...garden.history, changes: thirteen.map((c) => (c.id === "c5" ? { ...c, recipe: { commit: "sha5", more: 1 } } : c)) };
+  garden.changes = { ...garden.changes, key: "k2" };
+  let go;
+  gate = new Promise((done) => { go = done; });
+  stops.due();
+  assert.ok(await until(() => read.length === 13));
+  assert.deepEqual(stops.list().gaps.map((gap) => gap.logic ?? 0), [1, 0, 0, 0]);
+  assert.equal(stops.between("c4", "c6")[0].logic, undefined);
+  // Started from zero as it is read: what comes in then is of nothing
+  const cleared = stops.clear();
+  await tick();
+  go();
+  await cleared;
+  assert.deepEqual([stops.list().gaps, read.length], [undefined, 13]);
+});
+
+test("a garden that takes no pictures has the rules of its changes read too", async (t) => {
+  const read = [], { stops, garden, finish } = build(await tempFolder(t, "stops-rules", {}), { visual: { readRules: async (entries) => { read.push(entries.map((c) => c.id)); } } });
+  t.after(() => stops.close());
+  garden.picturesOff = true;
+  stops.due();
+  assert.ok(await until(() => read.length));
+  assert.deepEqual(read, [FIVE]);
+  // And of one a person asked for
+  Object.assign(garden, { firstLeafed: true, leafed: true });
+  finish(...all([...FIVE, "c4"]));
+  assert.ok(await until(() => stops.list().gaps));
+  const n = read.length;
+  assert.equal(stops.add("c4"), true);
+  assert.deepEqual(read.slice(n), [["c9", "c7", "c5", "c4", "c3", "c1"]]);
+});

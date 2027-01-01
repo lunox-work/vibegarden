@@ -49,6 +49,7 @@ import { editsShown, foundOn } from "./change-asked.mjs";
 import { heldOnPage, understoodShown } from "./change-understood.mjs";
 import { pinsOf } from "./change-pins.mjs";
 import { drawnFrom, undrawn } from "./change-stops.mjs";
+import { whoFirst } from "./change-who.mjs";
 import { NOT_WARM, clearPrepared, comparisonVersions, createWarmCopies, packagesChanged, setupPrint, sweepCopies, withChangeCopy } from "./change-copy.mjs";
 import { createVersionFiles } from "./change-files.mjs";
 import { createFit } from "./change-fit.mjs";
@@ -1375,6 +1376,7 @@ export function createVisualHistory({ ownEnv = () => true, copiesAhead = () => n
       heldAs.set(entry.id, now);
       if (was === undefined || was === now) continue;
       finished.delete(entry.id);
+      ruleRead.delete(entry.id);
       for (const keys of [done, unopened]) for (const key of keys) if (key.startsWith(`${entry.id} `)) keys.delete(key);
       for (const said of [settled, why, whole, ahead, words, rules, later, frames, partly, understood, held]) delete said[entry.id];
     }
@@ -1492,6 +1494,28 @@ export function createVisualHistory({ ownEnv = () => true, copiesAhead = () => n
         if (ruled?.length) { noteRules(entry.id, ruled); say(); }
       }
     }).catch(() => {});
+  }
+  // The rules of changes nothing is compared of beforehand, as a garden that
+  // takes no pictures has: git and the code alone say them
+  async function readRules(entries) {
+    await prepare();
+    if (closed) return;
+    lookAgain(entries);
+    rulesAhead(entries.filter((entry) => entry.recipe));
+  }
+  // What the code alone says of a change that isn't listed
+  // (docs/specs/2027-01-01-logic-for-all-design.md): its lines, those of who
+  // gets in first; null where it couldn't be read. The agent's own lines are
+  // left to its card, which says whose word they are
+  async function logicOf(entry) {
+    if (closed || !entry?.recipe) return [];
+    try {
+      await prepare();
+      const ruled = await rulesOf.between(entry, await versionsOf(entry.recipe));
+      const lines = ruled.filter((rule) => rule.kind !== "agent" && !rule.also && !["sql-unread", "sql-missing"].includes(rule.kind))
+        .map(({ kind, name, before, after, plain }) => ({ kind, name, before, after, ...(plain === false ? { plain } : {}) }));
+      return whoFirst(ruled, lines);
+    } catch { return null; }
   }
   // What the list shows of a change: a prompt always, a commit with a page
   // that opens or a rule it changed (src/viewer/ready.js)
@@ -1638,7 +1662,7 @@ export function createVisualHistory({ ownEnv = () => true, copiesAhead = () => n
   let closing = null;
 
   return {
-    token, signedIn, prefetch, looked, pictured, pngsOf, alike: unmoved, plan, onlyAsOpened, warmUp, still, drawn, serve, tidy, clearWith,
+    token, signedIn, prefetch, looked, pictured, pngsOf, alike: unmoved, plan, onlyAsOpened, warmUp, readRules, logicOf, still, drawn, serve, tidy, clearWith,
     // The comparisons being opened again after a sign-in, or null: { done, total, opened, waiting }
     get state() { return reopening; },
     // What has been found of each comparison looked at (pages, why, words,
