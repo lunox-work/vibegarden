@@ -170,7 +170,7 @@ Google's client is a web application with `https://app.vibegarden.prod.site/api/
 
 The pages and the sign-in are in `service/app/`, with packages of their own (`npm ci` there first). `npm run dev` there shows the pages with made-up people, repositories and pull requests. `?as=out`, `new`, `connected` or `member` sets who is looking. `npm test` runs the sign-in on a Postgres in memory; what the pages ask for is tested with everything else, in `test/service-app.test.mjs`.
 
-After a change to the front or the app, `plan` and `apply`. A change to the engine or the worker is built by GitHub when it reaches `main`; the front has a copy of the comment's words, so `plan` and `apply` too. To have a pull request shown again, push to it.
+After a change to the front or the app, `plan` and `apply`. A change to the engine or the worker is built by GitHub when it reaches `main`; the front has a copy of the comment's words, so `plan` and `apply` too. To have a pull request shown again, push to it. The app's picture on GitHub is `service/app/icon.png`, drawn from `service/app/src/icon.svg` and set by hand in the app's settings there, with `f8ead0` as its badge's colour.
 
 ## Documents
 
