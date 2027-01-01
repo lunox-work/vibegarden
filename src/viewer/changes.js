@@ -388,7 +388,7 @@ function markPageVersion() {
 function markChangeShown() {
   markPageVersion();
   const shown = mode === "replay" && LIVE?.visual ? replay?.change : null;
-  for (const li of $("changesList").children) {
+  for (const li of $("changesList").querySelectorAll(".change")) {
     const on = !!shown && li.dataset.id === shown.id;
     li.classList.toggle("on", on);
     li.querySelector(".change-picture")?.setAttribute("aria-pressed", String(on));
@@ -399,7 +399,7 @@ function markChangeShown() {
 // page, no before and after of it among them, isn't in it, unless it is the
 // one open now
 function pageChanges(path) {
-  const read = historyShown?.path === path ? [...pageStory().changes].reverse().map((c) => changeById(c.id) ?? c) : null;
+  const read = historyShown?.path === path ? [...pageStory().changes].reverse().map((c) => everyChange().find((x) => x.id === c.id) ?? c) : null;
   return (read ?? everyChange()).filter((c) => changeOnPage(c, path) || (changeState(c) && shownPages(c).includes(path)));
 }
 function renderChanges({ fly = true, place = true } = {}) {
@@ -424,9 +424,9 @@ function renderChanges({ fly = true, place = true } = {}) {
   if (key !== changesKey) {
     changesKey = key;
     // A card stays open while the list is filtered to a page it isn't on: back on the app's list it is as it was left
-    if (!here && !list.some((c) => c.id === changeOpen)) changeOpen = null;
+    if (!here && !list.some((c) => c.id === changeOpen) && !foundOf(changeOpen)) changeOpen = null;
     $("changesHint").textContent = awaitsChanges() ? CHANGES_WORDS.reading : !soFar.length ? "" : waits || soFar.every(changeComing) ? CHANGES_WORDS.ready : changesHint(!!here);
-    const rows = [], last = newestOpen(), line = document.activeElement?.closest?.(".gap-line")?.dataset.line;
+    const rows = [], last = newestOpen(), line = document.activeElement?.closest?.(".gap-cards > li")?.dataset.id;
     // A row that says the same stays the one on screen, with what is open
     // or in focus in it
     const was = rowsDrawn;
@@ -466,8 +466,8 @@ function renderChanges({ fly = true, place = true } = {}) {
       for (let at = c.id, over = null; at;) {
         const gap = gaps.get(at), one = found.get(at);
         if (gap) { row(`gap:${gap.older}`, gapSays(gap), () => gapRow(gap, was.get(`gap:${gap.older}`)?.li)); over = null; }
-        const same = !!one && !!over && makerOf(over) === makerOf(one) && dayOf(over.at) === dayOf(one.at);
-        if (one) row(`logic:${one.id}`, `${logicSays(one)}${same}`, () => logicCard(one, same));
+        const same = !!one && sameMaker(over, one);
+        if (one) row(`logic:${one.id}`, `${logicSays(one)}${same}`, () => bareCard(one, "found", same));
         at = one?.id;
         over = one;
       }
@@ -508,7 +508,7 @@ function keepChangesPlace(draw) {
   const seen = (changesFoot?.at() ?? true) ? null : [...$("changesList").querySelectorAll(".change")].find((li) => li.getBoundingClientRect().bottom > top);
   const id = seen?.dataset.id, y = seen?.getBoundingClientRect().top;
   draw();
-  const now = id && changeRow(id), by = now ? now.getBoundingClientRect().top - y : 0;
+  const now = id && [...$("changesList").querySelectorAll(".change")].find((li) => li.dataset.id === id), by = now ? now.getBoundingClientRect().top - y : 0;
   // Only where it moved: setting a scroll, even where it is, stops one still on its way
   if (by) scroller.scrollTop += by;
   changesToFoot();
@@ -576,7 +576,7 @@ const changeFaces = new Map();
 // An example that came out the same is no logic change; the list filtered to its behaviour shows it all the same
 const hasExample = (c) => changedLogic(c) === "open" || (!!changeLogic && hasLogic(c));
 function changeFace(c) {
-  const logic = changedRules(c).length > 0 || hasExample(c), both = logic && visualPages(c).length > 0;
+  const logic = changedRules(c).length > 0 || hasExample(c), both = logic && (visualPages(c).length > 0 || looksNow(c));
   return { both, face: both ? changeFaces.get(c.id) ?? "visual" : logic ? "logic" : "visual" };
 }
 // Its pages that look different: one that looks the same and only follows
@@ -597,7 +597,7 @@ function visualWords(c) {
 function logicWords(c) {
   const states = compared?.logic?.states ?? {};
   const n = logicRules(c).filter((rule) => !rule.also && !["sql-unread", "sql-missing"].includes(rule.kind)).length + (hasLogic(c) ? c.logic.filter((item) => states[item.key] === "changed").length : 0);
-  return n ? `${n} logic` : logicRules(c).length ? FACE_WORDS.logic : hasExample(c) ? FACE_WORDS.example : changedRules(c).length ? FACE_WORDS.note : null;
+  return n ? `${n + rulesLeft(c)} logic` : logicRules(c).length ? FACE_WORDS.logic : hasExample(c) ? FACE_WORDS.example : changedRules(c).length ? FACE_WORDS.note : null;
 }
 function countOf(kind, words, onclick) {
   const count = el(onclick ? "button" : "span", `change-count ${kind}`);
@@ -815,7 +815,7 @@ function fillChange(li, c) {
   from.append(makerMark(makerOf(c)), el("b", null, makerOf(c)), ...(stopOf(c) && !changesPage() ? stopMark(c) : dayMark(li)));
   const foot = el("div", "change-foot"), picture = li.classList.contains("last") ? lastPicture(c) : null;
   const { both, face } = changeFace(c), logic = face === "logic", example = logic && hasExample(c), runs = example && (open || both);
-  const chips = el("div", "change-chips"), pages = visualPages(c).length > 0;
+  const chips = el("div", "change-chips"), pages = visualPages(c).length > 0 || looksNow(c);
   // With no host to show them together, an open card has its pages to open
   if (pages && open && !logic && !LIVE?.visual) chips.append(...chipOrder(c).map((path) => pageChip(c, path)));
   else if (pages) chips.append(visualCount(c));
@@ -850,12 +850,13 @@ function fillChange(li, c) {
 // before and after (whole-change.js). The one looked through, clicked again, is
 // let go of: its card folds and the tree is back. (Not on a phone, where the
 // list is over its pages and a click goes back to them.) With no host to compare
-// them the tree goes to that change, and clicked again there the card folds
+// them the tree goes to that change, and clicked again there the card folds.
+// One that isn't built (gaps.js) opens the same way, before anything is compared
 function pickRow(c) {
   if (LIVE?.visual) {
     if (!narrow() && inChange()?.id === c.id) { toTree(); openChange(null); changeRow(c.id)?.querySelector(".change-head").focus(); return; }
     // On a phone its pages take the list's place: with none, what it has is on its card, which opens and folds there
-    const stays = narrow() && !shownPages(c).length;
+    const stays = narrow() && !shownPages(c).length && !foundOf(c.id) && !stopOf(c)?.added;
     openChange(stays && changeOpen === c.id ? null : c.id, true);
     if (!stays) openWhole(c);
     return;

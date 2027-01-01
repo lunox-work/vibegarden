@@ -12,18 +12,27 @@ The changes between the five whose logic changed are the ones worth reading, and
 
 - A change whose logic changed is in no folded row. It stands in the list **as a card**, in its place by date, and the rest is folded on either side of it: "2 changes between", the card, "2 changes between". Where nothing is left beside it there is no row.
 - The card has who made it, its day, its words and "2 logic". A change to who gets in stands on it without opening it. Cards in a row by the same maker on the same day have one name over them, as commits always had.
-- **A click opens the card** to all of its logic, five lines and then "3 more", with "Logic is read from the code: some is missed, and a line can be wrong." Nothing is built.
-- On the open card, **Find visual changes**, with "It can take a minute or more." beside it. It does what a click on a folded line does: the change is compared in its turn, and its card says **Building** in the same place.
-- **The card says what came of it**: "1 visual" beside "2 logic", and a click opens the before and after. Where nothing is seen to change it says "No visible changes" ("No visible changes seen" where part of a page couldn't be seen), and "There is no before and after of this change." where no version could be opened. Until now a card with logic said nothing of its pages then.
+- **A click opens it in the tree's place**, as it does any other change: all of its logic, five lines and then "3 more", with "Logic is read from the code: some is missed, and a line can be wrong." Nothing is built, and the card stays as it is.
+- Over its logic, **Find visual changes**, with "It can take a minute or more." beside it: the change is compared in its turn.
+- **What isn't known yet is in grey, and what is stays.** The card says **Building** in the same place, a grey shape beside "2 logic". The open change has the shape of a page before and after where its pages will stand, over the same lines. So has any change opened while none of its pages is in.
+- **The card says what came of it**: "1 visual" beside "2 logic". Where nothing is seen to change it says "No visible changes" ("No visible changes seen" where part of a page couldn't be seen), and "There is no before and after of this change." where no version could be opened. Until now a card with logic said nothing of its pages then.
 
 Folded rows no longer say how many changed logic, nor who gets in: no change that is known to have either is in one.
 
-The user asked for the button, which is why it is there though features here add none.
+### The folded rows
+
+- Folded, a row looks like a few cards in a dotted line, one behind another. Open, **each change is the same card as any other, in a dotted outline**: nothing of it is built. Who made them and the day stand once over those of one maker and day, and stay in view while the list is scrolled through them.
+- A click on one opens it, with **Find visual changes** and nothing under it. Until now a click on a line built it.
+- **Only a button builds.** While a day is pointed at its date becomes **Build 3**, which builds every change of that day in this row, by whoever made it. Under a finger it stands beside the date. **Build all** builds all of the row and nothing of another. The same day past a card with logic is another row, and isn't built with it.
+- They are built one at a time, the newest first, after what was asked for before. There is no way to stop them but to start from zero.
+
+The user asked for each of these buttons, which is why they are there though features here add none.
 
 ## How
 
-- `parted` in `src/host/stops.mjs` parts each gap at the changes with logic, once all of the gap is read, so that cards don't come in one by one. `gaps` in the list are what is left, `{ older, newer, n }`, where either end may be such a card. `logic` has the cards, each with up to 40 lines and `after`, what stands right before it. `between` answers for the gaps as they are parted.
-- `renderChanges` in `src/viewer/changes.js` goes from one to the next by those. `src/viewer/gaps.js` draws the card (`logicCard`). One that comes in parts a gap the person has open: both parts stay open, with the lines in hand, and the keyboard goes on from the line it was on.
+- `parted` in `src/host/stops.mjs` parts each gap at the changes with logic, once all of the gap is read, so that cards don't come in one by one. `gaps` in the list are what is left, `{ older, newer, n }`, where either end may be such a card. `logic` has the cards, each with up to 40 `lines` (`linesLeft`: how many more) and `after`, what stands right before it. `between` answers for the gaps as they are parted. One asked for keeps its `lines` in the list, for until its comparison has read them. `add` takes several, all or none of them.
+- `renderChanges` in `src/viewer/changes.js` goes from one to the next by those. `src/viewer/gaps.js` draws the cards (`bareCard`), the days (`gapDay`) and what builds (`gapAskFor`). One that leaves a gap the person has open parts it: both parts stay open, with the lines in hand, and the keyboard goes on from the card it was on.
+- `foundOf` in `src/viewer/ready.js` is one that isn't built, and `looksNow` one being looked at because a person asked. `wholeAgain` in `src/viewer/whole-change.js` draws both: `wholeFind` the button, `wholeComing` the grey shape. Nothing of one that isn't built is compared as it is opened. Its address (`#change=…`) opens it again on a reload, which reads the gaps once to find it.
 - `fillChange` says how the pages came out on the card of a change a person asked for (`added`), once it is ready.
 
 ## Cost
@@ -33,6 +42,6 @@ The list is sent again only when it says something else. On an app of 339 commit
 ## Checks
 
 - `test/stops.test.mjs`: where each gap is parted, all at once; one built, one that holds something else now, and a start from zero.
-- `test/changes-view.test.mjs`: the cards and what is folded between them, one that comes in under the keyboard, one opened and folded, one that looks for visual changes, each of the ways that can come out, and one that couldn't be started.
+- `test/changes-view.test.mjs`: the cards and what is folded between them, one that comes in under the keyboard, one opened, one that looks for visual changes with what is in grey meanwhile, each of the ways that can come out, one that couldn't be started, and the changes of a day and of a whole row built.
 - On a small app, with the button clicked: one change came out as "1 visual" and the others as "No visible changes", in 5 to 16 s each.
 - By eye at 1440, 1000 and 390 px.

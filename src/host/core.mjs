@@ -580,12 +580,12 @@ export function createHost({
     return { status: 200, body: JSON.stringify(changesNow() ?? { key: null, list: [], reading: false, failed: null }) };
   }
 
-  // One of those between, asked for from the garden's own page: the token says
-  // so, as for a comparison, since it starts versions of the app. The answer is
-  // the list, with it in its place
+  // Some of those between (add, once for each), asked for from the garden's own
+  // page: the token says so, as for a comparison, since it starts versions of
+  // the app. The answer is the list, with them in their places
   function addBody(header, search) {
     if (!visual?.token || header !== visual.token) return { status: 403, body: "{}" };
-    return stops.add(search.get("add")) ? changesBody() : { status: 404, body: "{}" };
+    return stops.add(...search.getAll("add")) ? changesBody() : { status: 404, body: "{}" };
   }
 
   // The app as one commit had it (garden.treeAt): its graph with the pictures

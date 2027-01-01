@@ -1441,6 +1441,15 @@ button.dev-user-head{cursor:pointer}
 .changed-page > .changed-message{min-height:1lh}
 /* Every page of a change, one under another (whole-change.js) */
 .changed-note:empty,.changed-part > .changed-message:empty{display:none}
+.changed-note:focus{outline:none}
+/* Its logic is read, its pages are not looked at: what looks, where they will stand */
+.changed-find{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px}
+.changed-takes,.changed-read{margin:0;font-size:13px;line-height:1.45;color:var(--muted)}
+.changed-read{grid-column:1/-1}
+/* None of its pages in yet: one before and after, in grey */
+.changed-coming-name{width:150px;height:14px;margin:0 0 16px}
+.changed-coming-sides{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(12px,1.4vw,24px)}
+.changed-coming-page{aspect-ratio:1280/800}
 .changed-part + .changed-part{margin-top:28px;padding-top:24px;border-top:1px solid var(--line)}
 .changed-name{display:flex;align-items:baseline;gap:8px;margin:0 0 10px;font-size:15px;line-height:1.4}
 .changed-name[hidden]{display:none}
@@ -2090,37 +2099,58 @@ button.stop-on{padding:0;border:0;border-radius:999px;background:none;font-famil
 .tree-back{margin-left:auto;padding:4px 10px;border:0;border-radius:999px;background:color-mix(in srgb,var(--green) 16%,transparent);color:var(--ink);font:600 11.5px/1 var(--sans);cursor:pointer}
 .tree-back[hidden]{display:none}
 .changes > .change:first-child{margin-top:8px}
-/* What stands between two changes (gaps.js): a thread with a number on it, and
-   its lines on the thread when open. Never a card: none of it is built */
-.gap{margin:14px 0 -2px 30px}
-.gap-head{display:inline-flex;align-items:center;gap:8px;padding:4px 10px 4px 0;border:0;border-radius:6px;background:none;color:var(--muted);font-family:inherit;font-size:12px;font-weight:550;line-height:18px;text-align:left;cursor:pointer}
-.gap-head::before{content:"";flex:none;width:6px;height:6px;margin:0 3px 0 1px;border:solid currentColor;border-width:0 1.5px 1.5px 0;rotate:-45deg;transition:rotate .15s ease}
-.gap.open > .gap-head::before{rotate:45deg}
-.gap-say{margin:2px 0 6px;font-size:12px;line-height:1.45;color:var(--muted)}
-.gap-lines{list-style:none;margin:0;padding:0;border-left:1.5px dashed var(--line)}
-.gap-lines .gap-say{margin-left:12px}
-.gap-line{display:block;width:100%;padding:7px 8px 7px 12px;border:0;border-radius:0 8px 8px 0;background:none;font-family:inherit;text-align:left;cursor:pointer}
-.gap-line:disabled{opacity:.5;cursor:default}
-.gap-words{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;font-size:13px;line-height:1.4;color:var(--ink-2)}
-.gap-from{display:flex;gap:12px;justify-content:space-between;margin-top:1px;font-size:11.5px;line-height:1.4;color:var(--muted)}
-.gap-from > :first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.gap-from > :last-child{flex:none}
-/* One whose logic changed, not looked at yet: a card that opens where it is */
+/* What stands between two changes (gaps.js): folded, a few cards in a dotted
+   line one behind another; open, each of them under its day */
+.gap{position:relative;margin-top:14px}
+.gap-head{position:relative;display:flex;align-items:center;gap:10px;box-sizing:border-box;width:calc(100% - 30px);min-height:42px;margin:0 0 4px 30px;padding:8px 14px;border:1px dashed var(--s-tick);border-radius:var(--r-card);background:transparent;color:var(--s-ink-2);font-family:inherit;font-size:12.5px;font-weight:500;line-height:18px;text-align:left;cursor:pointer;transition:background-color .15s ease,border-color .15s ease,color .15s ease}
+.gap-head::before{content:"";flex:none;width:6px;height:6px;margin:0 1px 0 0;border:solid var(--s-muted);border-width:0 1.5px 1.5px 0;rotate:-45deg;transition:rotate .15s ease}
+.gap:not(.open,.one) > .gap-head::after{content:"";position:absolute;left:10px;right:10px;bottom:-5px;height:5px;box-sizing:border-box;border:1px dashed var(--s-tick);border-top:0;border-radius:0 0 var(--r-card) var(--r-card);pointer-events:none}
+.gap.open > .gap-head::before{rotate:45deg;translate:0 -2px}
+.gap.open > .gap-head{width:calc(100% - 14px);margin:0 0 0 14px;padding-left:4px;border-color:transparent}
+.gap > .build-b{position:absolute;right:0;top:7px}
+.gap-say{margin:2px 0 6px 30px;font-size:12px;line-height:1.45;color:var(--muted)}
+.gap-lines,.gap-cards{list-style:none;margin:0;padding:0}
+.gap-day{margin-top:14px}
+.gap-day:first-child{margin-top:2px}
+/* Who and when stay in view with the cards they are of */
+.gap-day > .change-from{position:sticky;top:0;z-index:2;margin:0;padding:4px 0 5px;background:var(--s-bg)}
+.gap-cards > .change:first-child{margin-top:0}
+.change.unbuilt .change-card{border-style:dashed;border-color:var(--s-tick);background:transparent;cursor:pointer}
+.change.unbuilt .change-card > .change-head{margin-bottom:0}
+.change.unbuilt .change-time{line-height:20px}
+/* What builds: one look, wherever it stands */
+.build-b{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:28px;padding:0 11px 0 9px;border:0;border-radius:var(--r-chip);background:var(--s-sunken);color:var(--s-ink);font-family:inherit;font-size:12px;font-weight:550;line-height:1.3;white-space:nowrap;cursor:pointer;transition:background-color .15s ease,color .15s ease,opacity .14s ease}
+.build-b svg{flex:none;width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.build-b svg .full{fill:currentColor}
+.build-b:disabled{opacity:.5;cursor:default}
+.build-b:not(:disabled):active{transform:scale(.97)}
+.build-b.go{min-height:36px;padding:0 16px 0 13px;border-radius:var(--r-ctl);background:var(--s-ink);color:var(--s-bg);font-size:13px}
+/* A day's, in its date's place while the day is pointed at; beside it under a finger */
+.day-swap{display:grid;flex:none;align-items:center;justify-items:end;margin-left:auto}
+.day-swap > *{grid-area:1/1}
+.day-swap .change-on{transition:opacity .14s ease;pointer-events:none}
+@media(hover:hover){
+  .gap-day:not(:hover,:has(:focus-visible)) .build-b{opacity:0}
+  .gap-day:is(:hover,:has(:focus-visible)) .day-swap .change-on{opacity:0}
+  .gap-head:hover{background:var(--s-hover);color:var(--s-ink)}
+  .gap.open > .gap-head:hover{background:transparent}
+  .build-b:not(:disabled):hover{background:var(--s-ink);color:var(--s-bg)}
+  .build-b.go:not(:disabled):hover{background:var(--s-ink-2)}
+}
+@media(hover:none){.day-swap{display:flex;gap:10px}}
+@media(max-width:680px){.gap-day > .change-from{background:var(--panel)}}
+/* One whose logic changed, not looked at yet: a card, and who gets in on it */
 .change.found .change-card{cursor:pointer}
-.found-logic{margin:0 0 8px;cursor:auto}
+.found-logic{margin:0 0 8px}
 .found-logic .rule-line{padding:3px 0;font-size:12.5px;line-height:1.45;color:var(--ink-2)}
-.found-read,.found-takes{margin:4px 0 0;font-size:12px;line-height:1.45;color:var(--muted)}
-.found-takes{margin:0}
-.found-look{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin:10px 0 6px;cursor:auto}
-.found-look .mend-b,.found-look .gap-say{margin:0}
 .change-count + .change-none{margin-left:7px}
-@media(hover:hover){.gap-head:hover{color:var(--ink)}.gap-line:not(:disabled):hover{background:var(--s-hover)}.gap-line:not(:disabled):hover .gap-words{color:var(--ink)}.change.found .change-card:hover{border-color:var(--s-tick)}}
-@media(pointer:coarse){.gap-head{min-height:44px}.gap-line{min-height:44px}}
-@media(prefers-reduced-motion:reduce){.gap-head::before{transition:none}}
+@media(hover:hover){.change.found .change-card:hover{border-color:var(--s-tick)}.change.unbuilt .change-card:hover{background:var(--s-hover)}}
+@media(pointer:coarse){.gap-head{min-height:44px}.build-b{min-height:36px}.gap > .build-b{top:4px}}
+@media(prefers-reduced-motion:reduce){.gap-head,.gap-head::before,.build-b,.day-swap .change-on{transition:none}}
 /* The change shown before and after, in the column: ringed in the green of the version shown,
    under the pointer too */
 .changes > .change .change-card{transition:background-color .15s ease,border-color .15s ease,box-shadow .15s ease}
-#changesList > .change.on .change-card,#changesList > .change.on:has(.stop-on) .change-card:hover{border-color:var(--green);background:color-mix(in srgb,var(--green) 10%,var(--s-raised));box-shadow:0 0 0 1px var(--green)}
+#changesList > .change.on .change-card,#changesList .unbuilt.on .change-card,#changesList > .change.on:has(.stop-on) .change-card:hover{border-color:var(--green);background:color-mix(in srgb,var(--green) 10%,var(--s-raised));box-shadow:0 0 0 1px var(--green)}
 @media(hover:hover){.changes > .change.on .change-act:hover{background:var(--s-raised)}}
 @media(hover:hover) and (width > 680px){.sizes button:hover{background:var(--s-hover)}}
 /* The dev panel's states, filled, in DevTools' colours */

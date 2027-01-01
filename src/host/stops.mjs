@@ -29,8 +29,7 @@ const REST_MS = 10 * 60_000, LOOK_MS = 1000;
 const NOT_BUILT = "This version couldn’t be built.";
 // How often a stop whose comparison came late or failed is compared again
 const TRIES_AGAIN = 2;
-// How many lines of who gets in a folded gap shows, and how many of its logic
-// one change in it
+// How many lines of its logic the list has of one change
 const LOGIC_LINES = 40;
 // How often one whose code couldn't be read is read again
 const READ_TRIES = 3;
@@ -47,10 +46,11 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
   // are fixed: { older, newer, ids }
   let gaps = [];
   const added = () => held?.added ?? [];
+  const holds = (entry) => JSON.stringify([entry?.recipe ?? null, entry?.notes ?? null]);
   const findGaps = () => {
     gaps = full && held?.fixed ? gapsOf(entries, stops.map((stop) => stop.id), alike) : [];
     const ids = new Set(gaps.flatMap((gap) => gap.ids));
-    inGaps = new Map(entries.filter((entry) => ids.has(entry.id)).map((entry) => [entry.id, { entry, of: JSON.stringify([entry.recipe ?? null, entry.notes ?? null]) }]));
+    inGaps = new Map(entries.filter((entry) => ids.has(entry.id)).map((entry) => [entry.id, { entry, of: holds(entry) }]));
   };
   // What the code says of each change in a gap: id → { of, lines }, none where
   // nothing was found or it couldn't be read. of: what the change held then, as
@@ -108,10 +108,11 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
   // One of them as the list says it, with nothing of how it is compared
   let views = new Map();
   const rowOf = (found) => { const { id, kind, at, text, label, agent, by } = views.get(found) ?? inGaps.get(found).entry; return { id, kind, at, text, label, agent, by }; };
-  const cardOf = ({ id, after }) => {
-    const lines = linesOf(id);
-    return { ...rowOf(id), after, logic: lines.slice(0, LOGIC_LINES), ...(lines.length > LOGIC_LINES ? { logicLeft: lines.length - LOGIC_LINES } : {}) };
-  };
+  const linesSaid = (lines) => (lines?.length ? { lines: lines.slice(0, LOGIC_LINES), ...(lines.length > LOGIC_LINES ? { linesLeft: lines.length - LOGIC_LINES } : {}) } : {});
+  const cardOf = ({ id, after }) => ({ ...rowOf(id), after, ...linesSaid(linesOf(id)) });
+  // One a person asked for keeps the lines it had as a card: its comparison
+  // reads them again, and until that is in they are all there is to say of it
+  const withLines = (row) => { const kept = added().includes(row.id) && logic.get(row.id); return kept && kept.of === holds(stops.find((stop) => stop.id === row.id)?.entry) ? { ...row, ...linesSaid(kept.lines) } : row; };
   let seen = null, picked = null, wanted = null, working = null, overtake = null, timer = null, restSince = null, saving = Promise.resolve();
   // The tree being drawn, or the last that was
   let drawing = Promise.resolve();
@@ -373,17 +374,19 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
     overtake?.();
     work();
   }
-  // A person asked for one between those listed: it is listed from now on, and
-  // built after what is under way. false: it stands in no gap
-  function add(id) {
+  // A person asked for some between those listed: they are listed from now on,
+  // and built after what is under way, in the order given. false: one of them
+  // stands in no gap
+  function add(...asked) {
     if (garden.changes?.key !== picked) due();
-    if (stops.some((stop) => stop.id === id)) return true;
-    if (closed || !known || !gaps.some((gap) => gap.ids.includes(id))) return false;
-    held = { ...held, added: [...added().filter((one) => one !== id), id] };
+    const listed = new Set(stops.map((stop) => stop.id)), between = new Set(gaps.flatMap((gap) => gap.ids)), ids = [...new Set(asked)].filter((id) => !listed.has(id));
+    if (!asked.length || !ids.every((id) => between.has(id))) return false;
+    if (!ids.length) return true;
+    if (closed || !known) return false;
+    held = { ...held, added: [...added().filter((one) => !ids.includes(one)), ...ids] };
     save();
     pick();
-    const stop = stops.find((one) => one.id === id);
-    stop.print = printOf(stop);
+    for (const stop of stops) if (ids.includes(stop.id)) stop.print = printOf(stop);
     if (garden.picturesOff) readRules();
     push();
     work();
@@ -403,7 +406,7 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
     const { key = null, reading = false, more = false, failed = null } = garden.changes ?? {};
     const { parts, cards } = parted();
     const said = {
-      list: rows, stops: stops.map((stop) => ({ id: stop.id, commit: stop.commit, state: stop.ready && !waits(stop) ? "ready" : "building", ...(stop.why ? { why: stop.why } : {}), ...(added().includes(stop.id) ? { added: true } : {}) })),
+      list: rows.map(withLines), stops: stops.map((stop) => ({ id: stop.id, commit: stop.commit, state: stop.ready && !waits(stop) ? "ready" : "building", ...(stop.why ? { why: stop.why } : {}), ...(added().includes(stop.id) ? { added: true } : {}) })),
       // Nothing is said of the changes before what was picked last is read
       // How many could be asked for in each gap: which ones is read as it is opened
       ...(parts.length ? { gaps: parts.map(({ older, newer, ids }) => ({ older, newer, n: ids.length })) } : {}),

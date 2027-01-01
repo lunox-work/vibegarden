@@ -509,6 +509,27 @@ test("once the five are fixed the list says what stands between them, and one as
   assert.deepEqual(log.slice(before).filter((l) => l.startsWith("tree")), ["tree sha5", "tree sha12", "tree sha6"], "each with its tree");
 });
 
+test("several asked for at once are listed at once and built in the order given, or none of them where one stands in no gap", async (t) => {
+  const thirteen = Array.from({ length: 13 }, (_, i) => change(13 - i));
+  const { stops, log, finish, states, rest } = build(await tempFolder(t, "stops-all", {}), { changes: thirteen });
+  t.after(() => stops.close());
+  stops.due();
+  finish(...all(["c13", "c10", "c7", "c4", "c1"]));
+  rest();
+  assert.ok(await until(() => stops.done && stops.list().gaps));
+  const before = log.length;
+  assert.deepEqual([stops.add(), stops.add("c6", "nothing"), stops.ids.length], [false, false, 5]);
+  assert.equal(stops.add("c6", "c5", "c7"), true, "one that is listed already is no reason to refuse the others");
+  assert.deepEqual(stops.ids, ["c13", "c10", "c7", "c6", "c5", "c4", "c1"]);
+  assert.deepEqual(gapsIn(stops), ["c10-c13: 2", "c7-c10: 2", "c1-c4: 2"]);
+  assert.deepEqual([states().c6, states().c5], ["building", "building"]);
+  finish(...all(["c6", "c5"]));
+  assert.ok(await until(() => stops.done));
+  assert.deepEqual(log.slice(before).filter((l) => l.startsWith("look")), ["look c6", "look c5"]);
+  assert.equal(stops.add("c6", "c5"), true);
+  assert.equal(log.filter((l) => l === "look c6").length, 1);
+});
+
 test("one asked for stays though it looks the same, isn't looked at again with the next change, and is there at the next start", async (t) => {
   const out = await tempFolder(t, "stops-between-kept", {}), { stops, garden, log, finish, alike, rest } = build(out);
   finish(...all([...FIVE, "c4", "c10"]));
@@ -553,7 +574,7 @@ test("once nothing is being built, what the code of each change in a gap says of
   assert.ok(await until(() => read.length === 12 && stops.list().logic?.length === 3));
   assert.deepEqual(read, ["c12", "c11", "c9", "c8", "c6", "c5", "c3", "c2", "c11", "c3", "c11", "c3"], "those that couldn't be read three times, and then no more");
   // Each stands in the list after the one before it, and what is left is folded beside it
-  const { gaps, logic } = stops.list(), cards = () => (stops.list().logic ?? []).map((c) => `${c.after} < ${c.id}: ${c.logic.map((line) => line.name)}`);
+  const { gaps, logic } = stops.list(), cards = () => (stops.list().logic ?? []).map((c) => `${c.after} < ${c.id}: ${c.lines.map((line) => line.name)}`);
   assert.deepEqual(gapsIn(stops), ["c10-c12: 1", "c7-c10: 2", "c1-c4: 2"], "one that couldn't be read claims nothing");
   assert.deepEqual(cards(), ["c10 < c12: A,B,C,D", "c5 < c6: Layout sign-in", "c4 < c5: User role checked"]);
   assert.ok(logic.every((c) => !("recipe" in c) && c.at));
@@ -562,8 +583,9 @@ test("once nothing is being built, what the code of each change in a gap says of
   const firsts = said.map((list) => (list.logic ?? []).filter((c) => ["c5", "c6"].includes(c.id)).length);
   assert.deepEqual([...new Set(firsts)], [0, 2]);
   assert.deepEqual([stops.between("c10", "c12").map((c) => c.id), stops.between("c10", "c13")], [["c11"], null], "a gap is asked for by what it is between now");
-  // One built leaves its gap, with what was said of it. None is read twice
+  // One built leaves its gap, and its lines go with it: its comparison has yet to read them. None is read twice
   stops.add("c6");
+  assert.deepEqual(stops.list().list.filter((c) => c.lines).map((c) => [c.id, c.lines.map((line) => line.name)]), [["c6", ["Layout sign-in"]]]);
   assert.deepEqual(cards(), ["c10 < c12: A,B,C,D", "c4 < c5: User role checked"]);
   finish(...all(["c6"]));
   assert.ok(await until(() => stops.done));

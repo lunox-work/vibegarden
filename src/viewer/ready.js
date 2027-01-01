@@ -15,7 +15,7 @@
 // order of the rows, or null where the list says nothing of stops: then every
 // change with something to show is a row. gaps: how many could be asked for
 // between two of them, { older, newer, n }, and logic: those of them whose logic
-// changed, each after the one it says (gaps.js)
+// changed, each after the one it says, with its lines (gaps.js)
 const changesHeld = { rows: [], all: [], stops: null, gaps: [], logic: [], key: null, reading: false, failed: null, loaded: false };
 const allChanges = () => changesHeld.rows;
 const everyChange = () => changesHeld.all;
@@ -31,6 +31,8 @@ function changesFromGraph(g) {
 function changesEmpty() {
   Object.assign(changesHeld, { rows: [], all: [], stops: null, gaps: [], logic: [], key: null, reading: true, failed: null });
 }
+// One of those between that isn't built: a card of logic, or one in a gap read so far
+const foundOf = (id) => (stopOf({ id }) ? null : changesHeld.logic.find((c) => c.id === id) ?? [...gapLines.values()].flatMap((held) => held.rows ?? []).find((c) => c.id === id) ?? null);
 // The stop a change is, with its number from the newest, 1; null for any other
 function stopOf(c) {
   const stops = changesHeld.stops ?? [], i = stops.findIndex((stop) => stop.id === c.id);
@@ -150,8 +152,14 @@ function storyState(c) {
 // what changed behind it and no pictures (behindAlone, visual.js)
 const ruledPage = (c, path) => { const n = changedNode(c, path); return !!n && compared?.pages[c.id]?.[n.role]?.[path] === "rule"; };
 const partlySeen = (c, path) => { const n = changedNode(c, path); return !!n && !!compared?.partly?.[c.id]?.[n.role]?.[path]; };
-// The rules a change made another, read from the code (src/change-rules.mjs)
-const changedRules = (c) => compared?.rules?.[c.id] ?? [];
+// The rules a change made another, read from the code (src/change-rules.mjs):
+// as its comparison has them, and before one is in, as the list does (lines,
+// src/host/stops.mjs), which has so many at most
+const changedRules = (c) => compared?.rules?.[c.id] ?? c.lines ?? [];
+const rulesLeft = (c) => (compared?.rules?.[c.id] ? 0 : c.linesLeft ?? 0);
+// Its pages are being looked at because a person asked for it: what comes of
+// that is in grey, and what its code says stands already
+const looksNow = (c) => { const stop = stopOf(c); return gapAsked.has(c.id) || (!!stop?.added && stop.state === "building" && !stop.why); };
 // Those of what the app does: all but what the agent's note says of a page's looks (src/change-notes.mjs)
 const logicRules = (c) => changedRules(c).filter((rule) => !(rule.kind === "agent" && rule.about === "visual"));
 // How the behaviour examples it matches came out: "open" where one comes out

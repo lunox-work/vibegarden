@@ -2,7 +2,7 @@
 
 Status: built 30 December 2026, not released.
 
-Since then (1 January 2027): the code of each change in a gap is read for its logic once the five are ready, and the row and its lines say what was found ([logic for all](2027-01-01-logic-for-all-design.md)). "No card, count or picture" and "Nothing until a click" below read differently now: still no card and no picture, and nothing is built. Since 2 January each of those with logic is a card between the gaps ([logic cards](2027-01-02-logic-cards-design.md)).
+Since then (1 January 2027): the code of each change in a gap is read for its logic once the five are ready, and the row and its lines say what was found ([logic for all](2027-01-01-logic-for-all-design.md)). "No card, count or picture" and "Nothing until a click" below read differently now: still no card and no picture, and nothing is built. Since 2 January each of those with logic is a card between the gaps, the lines of a gap are cards too, a click on one opens it, and buttons build one, a day or all of a gap ([logic cards](2027-01-02-logic-cards-design.md)).
 
 Adds to [fixed five](2026-12-24-fixed-five-design.md): the five still come by themselves, and once they are ready a person can have any change between them built too. [Five stops](2026-12-23-five-stops-design.md) left "choosing other stops, or more than five" out; this is that.
 

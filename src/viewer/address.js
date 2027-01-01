@@ -137,11 +137,14 @@ const CHANGE_COMES_MS = 8000, CHANGE_WAIT_MS = 120000;
 function openNamedChange(want) {
   want.since ??= performance.now();
   const waited = performance.now() - want.since;
-  const c = allChanges().find((x) => [x.id.slice(x.id.indexOf(":") + 1), ...(x.landed ?? [])].some((id) => id.startsWith(want.value)));
+  const c = [...allChanges(), ...changesHeld.logic, ...[...gapLines.values()].flatMap((held) => held.rows ?? [])].find((x) => [x.id.slice(x.id.indexOf(":") + 1), ...(x.landed ?? [])].some((id) => id.startsWith(want.value)));
   want.timers ??= [CHANGE_COMES_MS, CHANGE_WAIT_MS].map((ms) => setTimeout(() => { if (hashTarget === want) retryHashOpen(); }, ms + 50));
+  // One folded between two others: they are read, once, to find it
+  if (!c && !want.reads && gapsListed().length) { want.reads = true; for (const gap of gapsListed()) gapRead(gap); }
   if (!c) { if (waited > CHANGE_WAIT_MS) hashTarget = null; return; }
   const path = openPages(c)[0], n = path ? changedNode(c, path) ?? removedPage(c, path) : null;
-  if (n) {
+  // One that isn't built opens without any, and so does one whose pages a person asked for
+  if (n || (LIVE?.visual && (foundOf(c.id) || stopOf(c)?.added))) {
     hashTarget = null;
     if (LIVE?.visual) { openChange(c.id); openWhole(c); } else openChangedPage(n, c);
     return;
