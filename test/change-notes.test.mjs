@@ -138,6 +138,11 @@ test("init's lines for the agent: added once, updated in place, taken out whole,
   assert.equal(withoutInstruction(first), mine);
   assert.equal(withoutInstruction(mine), null);
   assert.ok(instruction("apps/web").includes("`apps/web/.vibegarden/changes/"));
+  // The steps are numbered as they come, with one left out or not
+  const steps = (...args) => [...instruction(...args).matchAll(/^\*\*(\d)\. ([^:]+):/gm)].map(([, n, words]) => `${n} ${words}`);
+  assert.deepEqual(steps(), ["1 Before you start", "2 When it is done, before you commit", "3 Before you say you are done", "4 If you open a pull request"]);
+  assert.deepEqual(steps("", { shots: false }).at(-1), "3 If you open a pull request", "words alone: also where no picture may leave");
+  assert.equal(steps("", { shots: false, pulls: false }).length, 2);
   // The example it gives, after that of what was asked, is a note this reads
   assert.equal(readNote([...instruction().matchAll(/```json\n([\s\S]*?)```/g)][1][1]).length, 2);
 

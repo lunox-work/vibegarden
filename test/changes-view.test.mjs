@@ -977,15 +977,17 @@ test("#change=<8 characters> opens the change the end of a Claude Code turn name
   await page.locator(".changed-page").waitFor({ timeout: 5000 });
   await page.locator(".changed-part").waitFor({ timeout: 5000 });
   assert.equal(new URL(page.url()).hash, "#change=4f1c2d3e", "the address is the change's own");
-  // One the garden has already opens at once; one by the commit it landed in too
+  // One the garden has already opens at once; one by the commit it landed in too, and the branch by its name
+  const branch = { id: "branch:feat/plans", kind: "branch", at: turn.at, label: "feat/plans", of: "main", ahead: 3, files: [], pages: [path], byPage: {} };
   list = [{ ...turn, landed: ["abcdef0123456789"] }, ...list];
-  await page.route("http://garden.test/vibegarden/", (route) => route.fulfill({ status: 200, contentType: "text/html", body: renderHtml(graph, { testHooks: true, live: { changes: said("k2", list), visual: { ...VISUAL, comparisons: states("ready") } } }) }));
-  for (const hash of ["#change=4f1c2d3e", "#change=abcdef01"]) {
+  await page.route("http://garden.test/vibegarden/", (route) => route.fulfill({ status: 200, contentType: "text/html", body: renderHtml(graph, { testHooks: true, live: { changes: said("k2", list, { branch: { row: branch, state: "ready" } }), visual: { ...VISUAL, comparisons: { ...states("ready"), pages: { ...states("ready").pages, [branch.id]: { [role]: { [path]: "ready" } } } } } } }) }));
+  for (const hash of ["#change=4f1c2d3e", "#change=abcdef01", "#change=feat%2Fplans"]) {
     await page.goto("about:blank");
     await page.goto(`http://garden.test/vibegarden/${hash}`);
     await modeIs(page, "replay");
     await page.locator(".changed-page").waitFor({ timeout: 5000 });
   }
+  assert.match(await page.locator(".changed-by").innerText(), /This branch/);
   // A page by its address, as it is now
   await page.goto("about:blank");
   await page.goto("http://garden.test/vibegarden/#open=/pricing");
@@ -1019,6 +1021,35 @@ test("a reload on a change older than the list's newest gets who, when and its w
   assert.ok((await page.locator(".changed-by").innerText()).includes(words), "who, when and its words");
   assert.equal(await page.locator(".changed-page > :first-child").evaluate((first) => first.className), "changed-by", "at the top, where it stands for any other change");
   assert.equal(await page.locator(".changed-side figcaption .changed-of").first().innerText(), words, "and each side says which change");
+  assert.deepEqual(errors, []);
+});
+
+// ---------- The branch checked out --------------------------------------------------------------
+test("the branch checked out is a card after the last, with how many commits it is, and opens before and after like a change", async (t) => {
+  const { page, errors } = await newPage(t, { reducedMotion: "reduce" }), list = commits(5).map((c) => ({ ...c, pages: ["/pricing"] }));
+  const row = { id: "branch:feat/plans", kind: "branch", at: list[0].at, label: "feat/plans", of: "main", ahead: 7, pages: [], pagesBehind: [], files: [], byPage: {} };
+  const compared = (more = {}) => ({ going: true, why: {}, words: {}, rules: {}, pages: {}, ...more }), told = (key, state, comparisons, more = {}) => page.evaluate(([changes, comparisons]) => vibegardenTest.receive({ stage: null, notice: null, changes, comparisons }), [said(key, list, { stops: five(list), ...(state ? { branch: { row: { ...row, ...more }, state } } : {}) }), comparisons]);
+  await page.setContent(renderHtml(sampleGraph(), { testHooks: true, live: { changes: said("k0", list, { stops: five(list), branch: { row, state: "building" } }), visual: { url: VISUAL_URL, token: "tok", comparisons: compared({ planned: [row.id] }) } } }));
+  await grown(page);
+  await opened(page);
+  const card = page.locator("#changesList > li.branch"), from = card.locator(".change-from");
+  assert.equal(await page.locator("#changesList > li").last().getAttribute("data-id"), row.id);
+  assert.deepEqual([await from.locator("b").innerText(), await from.locator(".change-on").innerText(), await card.locator(".change-label").innerText(), await card.locator(".change-none").innerText()], ["This branch", "Building · 7 commits", "feat/plans", "Not compared yet"]);
+  const roles = sampleGraph().roles, pages = { [row.id]: Object.fromEntries(roles.map((r) => [r.name, { "/pricing": "ready" }])) };
+  const rules = { [row.id]: [{ kind: "limit", name: "User role checked", before: "admin", after: "none", pages: ["/pricing"] }] };
+  await told("k1", "ready", compared({ pages, rules }), { ahead: 8 });
+  assert.deepEqual([await from.locator(".change-on").innerText(), ...await card.locator(".change-count").allInnerTexts()], ["8 commits", "1 visual", "1 logic"]);
+  await card.locator(".change-head").click();
+  await page.locator(".changed-by").waitFor({ timeout: 5000 });
+  assert.match(await page.locator(".changed-by").innerText(), /This branch[^]*feat\/plans/);
+  assert.equal(await page.locator("#timeline .branch, #changesList .stop-on").count(), 5, "no place on the line under the tree");
+  // A commit more, its results taken back and not planned again yet: nothing is said to have changed none
+  await told("k2", "building", compared({ planned: [] }));
+  assert.equal(await card.locator(".change-none").innerText(), "Not compared yet");
+  // Back on main with its pages open: they go with it
+  await told("k3", null, compared());
+  assert.equal(await card.count(), 0);
+  await modeIs(page, "tree");
   assert.deepEqual(errors, []);
 });
 

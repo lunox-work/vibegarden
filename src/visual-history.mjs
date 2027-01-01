@@ -143,7 +143,7 @@ const LIKELY = /\b(feat|feature|style|styles|ui|ux|layout|design|redesign|theme)
 const STYLED = /\.(css|scss|sass|less|styl|pcss)$/i;
 function likelihood(entry) {
   const words = entry?.subject ?? entry?.label ?? "";
-  if (entry?.kind === "prompt" || entry?.kind === "working" || LIKELY.test(words) || (entry?.files ?? []).some((f) => STYLED.test(f.path))) return 0;
+  if (["prompt", "working", "branch"].includes(entry?.kind) || LIKELY.test(words) || (entry?.files ?? []).some((f) => STYLED.test(f.path))) return 0;
   return UPKEEP.test(words) ? 2 : 1;
 }
 // A journey whose user has no saved sign-in and whose demo login doesn't get
@@ -1370,13 +1370,13 @@ export function createVisualHistory({ ownEnv = () => true, copiesAhead = () => n
   function lookAgain(changes) {
     for (const entry of changes ?? []) {
       // A prompt gains edits while its turn runs; what isn't committed yet
-      // changes with every save
-      if (entry.kind !== "prompt" && entry.kind !== "working") continue;
+      // changes with every save, and a branch with every commit
+      if (!["prompt", "working", "branch"].includes(entry.kind)) continue;
       const was = heldAs.get(entry.id), now = holds(entry);
       heldAs.set(entry.id, now);
       if (was === undefined || was === now) continue;
       finished.delete(entry.id);
-      ruleRead.delete(entry.id);
+      for (const kept of [ruleRead, reformatted, stills]) kept.delete(entry.id);
       for (const keys of [done, unopened]) for (const key of keys) if (key.startsWith(`${entry.id} `)) keys.delete(key);
       for (const said of [settled, why, whole, ahead, words, rules, later, frames, partly, understood, held]) delete said[entry.id];
     }
@@ -1650,6 +1650,8 @@ export function createVisualHistory({ ownEnv = () => true, copiesAhead = () => n
   // The change a comparison is asked of, as the history lists it: from what
   // is in hand where that can be trusted, else from the whole, waited for
   async function listedOf(id) {
+    // The branch stands beside the list
+    if (String(id).startsWith("branch:")) { const { branch } = soFar() ?? {}; return branch?.id === id ? branch : null; }
     const held = soFar(), known = held?.changes?.find((change) => change.id === id);
     if (held?.full || known?.recipe?.commit) return known ?? null;
     return (await history())?.changes.find((change) => change.id === id) ?? null;

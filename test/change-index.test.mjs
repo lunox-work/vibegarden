@@ -431,6 +431,19 @@ test("a commit that only reformats code is never opened, and leaves the list; th
   assert.equal(versionsOpened(log).length, 2);
 });
 
+test("a branch that only reformatted code is compared once a commit of it does more", async (t) => {
+  const { repo, entry } = await site(t, { "src/main.js": main("Old", false) }, { "src/main.js": main("New", false) });
+  const files = [{ path: "src/main.js", added: 1, removed: 1 }], tidied = main("New", false).replace(/"/g, "'");
+  const [real, tidy] = onTop(repo, { ...entry, files, byPage: { "/": [] } }, [{ "src/main.js": main("More", false) }, { "src/main.js": tidied }].reverse());
+  const graph = { roles: [{ name: "guest" }], nodes: pagesFor("guest", "/") }, branch = (recipe) => ({ ...entry, id: "branch:feat", kind: "branch", files, byPage: { "/": [] }, recipe });
+  const api = createVisualHistory({ repo, out: await tempFolder(t, "ahead-branch-format", {}), history: async () => ({ changes: [real, tidy] }) });
+  t.after(() => api.close());
+  await api.prefetch({ graph, changes: [branch(tidy.recipe)], role: "guest", full: true });
+  assert.deepEqual(api.comparisons.pages, {}, "nothing but how the code is written");
+  await api.prefetch({ graph, changes: [branch({ ...real.recipe, parent: tidy.recipe.parent })], role: "guest", full: true });
+  assert.equal(api.comparisons.pages["branch:feat"]?.guest["/"], "ready");
+});
+
 test("asked again while it runs, it goes on with the new list after the version in hand", async (t) => {
   const { repo, entry } = await site(t, { "src/main.js": main("Old", false) }, { "src/main.js": main("New", false) });
   const out = await tempFolder(t, "ahead-again", {}), graph = { roles: [{ name: "guest" }], nodes: pagesFor("guest", "/", "/orders") };

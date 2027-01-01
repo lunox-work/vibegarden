@@ -39,7 +39,7 @@ test("builders.md installs the version this package is", async () => {
 
 test("builders.md gives the note for the coding agent as init writes it", async () => {
   const { instruction } = await import("../src/agent-instruction.mjs");
-  assert.ok((await read("skills/vibegarden/builders.md")).includes(`\n${instruction("", { shots: false })}\n`));
+  assert.ok((await read("skills/vibegarden/builders.md")).includes(`\n${instruction("", { shots: false, pulls: false })}\n`));
 });
 
 test("the plugin manifests are the version this package is", async () => {

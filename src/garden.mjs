@@ -79,7 +79,7 @@ import { allow, allowedIn } from "./allowed.mjs";
 import { syncArchive } from "./archive.mjs";
 import { inboxIn } from "./inbox.mjs";
 import { saveWorking } from "./working-tree.mjs";
-import { buildChanges, changesForGraph, writeChanges } from "./changes.mjs";
+import { buildChanges, changesForGraph, mainsPrint, writeChanges } from "./changes.mjs";
 import { isNote } from "./change-notes.mjs";
 import { createPageHistories } from "./page-history.mjs";
 import { promptsPrint } from "./transcripts.mjs";
@@ -884,8 +884,10 @@ export function createGarden({
     const reading = !historyFailed && (unasked ? !head && !history : historyDue && ((!head && !history) || historyRetrying));
     const more = rows.length > list.length || (shown === head && !!head?.more) || (historyDue && !historyFailed && !history);
     const full = !!history && (historyDue || history.changes.length > 0);
-    const key = createHash("sha1").update(JSON.stringify([generation, list, commits, more, reading, historyFailed, full, fullSeq, (showLogic && settings.behavior) || null, scan?.app || null])).digest("hex").slice(0, 16);
-    return { key, list, more, reading, failed: historyFailed, commits };
+    // The branch as one change, beside the list
+    const branch = shown?.branch ? changesForGraph({ changes: [shown.branch] })[0] : null;
+    const key = createHash("sha1").update(JSON.stringify([generation, list, branch, commits, more, reading, historyFailed, full, fullSeq, (showLogic && settings.behavior) || null, scan?.app || null])).digest("hex").slice(0, 16);
+    return { key, list, more, reading, failed: historyFailed, commits, ...(branch ? { branch } : {}) };
   }
   // Whether it says something else now
   function setChanges() {
@@ -1272,7 +1274,9 @@ export function createGarden({
     const head = gitDir ? await stat(join(gitDir, "logs", "HEAD")).then((s) => `${s.mtimeMs}:${s.size}`, () => "") : "";
     // A turn the Claude Code hook kept (src/turn-end.mjs keepTurn) is written into its folder by a rename
     const kept = historyDir() ? await stat(join(historyDir(), "turns")).then((s) => `${s.mtimeMs}`, () => "") : "";
-    return `${head}#${allowed().prompts ? await promptsPrint(repo) : ""}#${kept}`;
+    // Main moved (a fetch after a merge): the branch checked out stands elsewhere from it
+    const mains = gitDir ? await mainsPrint(gitDir) : "";
+    return `${head}#${mains}#${allowed().prompts ? await promptsPrint(repo) : ""}#${kept}`;
   }
   // What isn't committed, saved into the archive (src/working-tree.mjs): one
   // save at a time, those asked for meanwhile one more after it, and whether
@@ -2573,7 +2577,11 @@ export function createGarden({
     // (full), else the newest changes, whose prompt recipes aren't to be
     // trusted, else null
     // fresh: with the whole one in hand, the newest changes read since
-    historySoFar: () => (history ? { changes: history.changes, full: true, ...(headFresh && head ? { fresh: head.changes } : {}) } : head ? { changes: head.changes, full: false } : null),
+    // branch: the one checked out as one change, as the newest read has it
+    historySoFar: () => {
+      const { branch = null } = (headFresh && head ? head : history ?? head) ?? {}, own = branch ? { branch } : {};
+      return history ? { changes: history.changes, full: true, ...(headFresh && head ? { fresh: head.changes } : {}), ...own } : head ? { changes: head.changes, full: false, ...own } : null;
+    },
     // Read again now, what isn't committed and the prompt being worked on with
     // it: settles once the list has them (src/host/shots.mjs)
     historyNow: () => readHistory(),
