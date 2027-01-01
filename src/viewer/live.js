@@ -190,6 +190,8 @@ function receive(snapshot) {
   if (Object.hasOwn(snapshot, "traffic") && JSON.stringify(snapshot.traffic) !== JSON.stringify(trafficData)) setTraffic(snapshot.traffic);
   // The sessions that can be sent to, and what was sent (send.js)
   if (snapshot.send) sendReceive(snapshot.send);
+  // What the garden may use of the person's own (allow.js)
+  if (snapshot.allow) allowReceive(snapshot.allow);
   // A sign-in from a page on the ground (mend.js)
   if (Object.hasOwn(snapshot, "mend")) { mendReceive(snapshot.mend); changedSay(); }
   // Changed pages opened again after a sign-in (visual.js)

@@ -60,6 +60,9 @@ const SEED = join(LAB, "seed");
 // written. The processes the lab starts inherit this
 const CLAUDE = join(LAB, "claude");
 process.env.VIBEGARDEN_CLAUDE_HOMES = CLAUDE;
+// The lab's app is one its person set up (src/allowed.mjs), unless said otherwise
+process.env.VIBEGARDEN_PROMPTS ??= "1";
+process.env.VIBEGARDEN_OLD_ENV ??= "1";
 // What lab init links: the package and its command (see linkCheckout)
 const LINKS = [[join(APP, "node_modules", "vibegarden"), root], [join(APP, "node_modules", ".bin", "vibegarden"), join(root, "bin", "vibegarden.mjs")]];
 

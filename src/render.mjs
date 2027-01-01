@@ -58,6 +58,7 @@ const PARTS = [
   "ready.js", // what has come in: pages pictured, and the list of changes, merged and never emptied
   "gaps.js", // what stands between two changes of the list, and one of them asked for
   "logic.js", // the replayable examples below a prompt or commit
+  "allow.js", // Privacy: what the garden may use of the person's own, under the head of Changes
   "changes.js", // the app's history down the left of the tree: changes, their prompts and pages
   "send.js", // the box under Changes: what is typed and the edits pinned on pages, sent to the person's agent
   "page-history.js", // an open page's timeline, down its left

@@ -81,7 +81,7 @@ export async function initClone(repo, appDir) {
 export const PICTURE_LIMIT = 12;
 export function insideEnv(env = process.env) {
   const browsers = env.PLAYWRIGHT_BROWSERS_PATH ?? [join(homedir(), "Library", "Caches", "ms-playwright"), join(homedir(), ".cache", "ms-playwright")].find(existsSync);
-  return { NODE_OPTIONS: `--import=${FENCE}`, VIBEGARDEN_PROMPTS: "0", VIBEGARDEN_PICTURE_LIMIT: String(PICTURE_LIMIT), ...(browsers ? { PLAYWRIGHT_BROWSERS_PATH: browsers } : {}) };
+  return { NODE_OPTIONS: `--import=${FENCE}`, VIBEGARDEN_PROMPTS: "0", VIBEGARDEN_OLD_ENV: "1", VIBEGARDEN_PICTURE_LIMIT: String(PICTURE_LIMIT), ...(browsers ? { PLAYWRIGHT_BROWSERS_PATH: browsers } : {}) };
 }
 
 // The garden's snapshots as they come: the latest graph, stage and pictures

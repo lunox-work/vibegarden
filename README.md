@@ -51,7 +51,7 @@ A change to one page can break another that nobody thought to open. Here euros o
 
 The first time you run it in a Vite or Next.js app, it also puts the garden in your app's own dev server, at `/vibegarden`, and lists the files it changed: your dev config and `package.json`, a Claude Code hook, a rule that lets Claude Code run `npx vibegarden shots`, and a note that asks your coding agent to write down what each change did and show you its before and after. It asks nothing first ([everything it changes](docs/guide/init.md#what-it-changes)). To leave your app as it is, run `npx vibegarden --no-init`.
 
-- **It runs on your computer**, never in a build, and the prompts it lists never leave it. A before and after your agent shows you in its chat may go through that agent's own service; pages opened with your sign-in are never among them.
+- **It runs on your computer**, never in a build, and the prompts it lists never leave it. Somebody who only gets your repository is [asked first](docs/guide/settings.md#what-is-yours-is-asked-for-first) before it saves their prompts or uses their `.env` files. A before and after your agent shows you in its chat may go through that agent's own service; pages opened with your sign-in are never among them.
 - **It only looks.** The browser that takes the pictures clicks nothing in your running app, and can't save to local addresses or your app's own Supabase. If your app saves to another hosted backend, [name it in the settings](docs/guide/settings.md#the-settings-file) so saves there are stopped too.
 - **Signed-in pages** are drawn with your own browser's sign-in or a made-up account. [How that works](docs/guide/sign-in.md), and what those pages can read.
 

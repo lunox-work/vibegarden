@@ -223,7 +223,7 @@ export const addressesIn = (graph) => [...new Set(everyView(graph).filter((n) =>
 // In the key of a version of an app in a folder: until 0.6.17 both sides ran
 // on today's packages of the repository, so what was kept of them is taken anew
 const OWN_PACKAGES = "its own packages";
-export function createVisualHistory({ copiesAhead = () => null, history, soFar = () => null, find = async () => null, repo, app, out, appAt = async () => null, compareMs = COMPARE_MS, signin = async () => null, ways = () => DEMO_WAYS, apart = () => false, reads = () => [], notes = () => false, push = () => {}, ready = () => true, busy = () => false, away = () => false, lanesMs = LANES_MS, lanes = LANES, scan = () => null, log = NO_LOG, launch = () => launchBrowser({ installs: false }), packages = process.env.VIBEGARDEN_OLD_PACKAGES === "0" ? null : createPackages(out, { installed: () => nearestModules(join(repo, app ?? "")) }) }) {
+export function createVisualHistory({ ownEnv = () => true, copiesAhead = () => null, history, soFar = () => null, find = async () => null, repo, app, out, appAt = async () => null, compareMs = COMPARE_MS, signin = async () => null, ways = () => DEMO_WAYS, apart = () => false, reads = () => [], notes = () => false, push = () => {}, ready = () => true, busy = () => false, away = () => false, lanesMs = LANES_MS, lanes = LANES, scan = () => null, log = NO_LOG, launch = () => launchBrowser({ installs: false }), packages = process.env.VIBEGARDEN_OLD_PACKAGES === "0" ? null : createPackages(out, { installed: () => nearestModules(join(repo, app ?? "")) }) }) {
   // compare/: the folder's name since 0.6.1, with every page taken so far
   const token = randomUUID(), dir = join(out, "compare"), store = createStore(dir), versionFiles = createVersionFiles(repo, app);
   const pagesOf = createRoutes({ repo, app, out, store }), rulesOf = createRules({ repo, app, out, store, scan, notes, left: (n) => log.count("lines of an agent’s note left out: the change doesn’t hold their code", n) });
@@ -242,7 +242,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   const places = new Set();
   // Copies of the app kept running and switched from version to version: a
   // version starts in one where it can, else in a folder of its own
-  let warm = createWarmCopies({ repo, app, out, taken: (path) => isTaken(scan(), path), packages, appAt, lanes });
+  let warm = createWarmCopies({ repo, app, out, taken: (path) => isTaken(scan(), path), packages, appAt, lanes, ownEnv });
   const placeOf = () => { let n = 0; while (places.has(n)) n++; places.add(n); return n; };
   // Comparisons the person opened that stopped at a sign-in
   const asked = new Map();
@@ -379,7 +379,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
   }
   // Where a version's server is first asked: under the base the app's pages are served at
   const opensAt = (address) => inPage(pageHref(address, "http://localhost", scan()?.base));
-  const openedAs = (job, { way, held }) => [job.address, job.at, job.who, job.who ? job.journeys : null, held ? `signin${held.whose ? ` ${held.whose}` : ""}` : way ? `demo ${way}` : sketching && !job.who ? "open" : "visitor", ...(reads().length ? [[...reads()].sort()] : []), ...(job.steps ? [{ steps: job.steps }] : [])];
+  const openedAs = (job, { way, held }) => [job.address, job.at, job.who, job.who ? job.journeys : null, held ? `signin${held.whose ? ` ${held.whose}` : ""}` : way ? `demo ${way}` : sketching && !job.who ? "open" : "visitor", ...(reads().length ? [[...reads()].sort()] : []), ...(job.steps ? [{ steps: job.steps }] : []), ...(ownEnv() ? [] : ["no .env files"])];
   // Worked out once for a comparison, however often it is looked at
   function keysOf(job, version, how) {
     const known = (job.keys ??= new Map()), as = openedAs(job, how), name = `${JSON.stringify(as.slice(4))} ${version.key}`;
@@ -472,7 +472,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
       const row = under.row(`version ${versionName(start.version)}`, { detail: start.job.title });
       let next = start, came = 0, missed = 0, database = null;
       try {
-        const at = await appAt(), cold = (run) => withChangeCopy({ repo, app, out, appAt: at, signal: stop, version: start.version, packages, lane: `opened${place}`, furnish: copied(start) ? furnishWith(start.job.journeys, { samples: !!wayNamed(start.way).rows }) : null, row, first: opensAt(start.job.address) }, run);
+        const at = await appAt(), cold = (run) => withChangeCopy({ repo, app, out, appAt: at, ownEnv: ownEnv(), signal: stop, version: start.version, packages, lane: `opened${place}`, furnish: copied(start) ? furnishWith(start.job.journeys, { samples: !!wayNamed(start.way).rows }) : null, row, first: opensAt(start.job.address) }, run);
         const inWarm = (run) => (copied(start) ? cold(run) : warm.with({ version: start.version, signal: stop, row, first: opensAt(start.job.address) }, run)
           .catch((error) => { if (error !== NOT_WARM) throw error; return cold(run); }));
         await inWarm(async (url, folder, framework, furnished, { loose = false, doubt = () => false } = {}) => {
@@ -504,6 +504,8 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
                   if (broke && doubt()) side.retry = true;
                   // Opened with packages that may not be the ones it ran with: said with it
                   if (loose && side.html) side = { ...side, loose: true };
+                  // Said on the page, and why one that didn't open may not have
+                  if (!ownEnv() && !furnished) side = { ...side, noEnv: true };
                   page.phase("keeping it");
                   await keep(want, side, version, twice);
                   if (side.html) came++; else missed++;
@@ -612,7 +614,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
     try {
       await prepare();
       stop.throwIfAborted();
-      setup = await setupPrint(repo, app, packages);
+      setup = await setupPrint(repo, app, packages, ownEnv());
       const helds = new Map(), start = new Map();
       for (const who of new Set(jobs.map((job) => job.who))) helds.set(who, await signinOf(who));
       // One that failed for a passing reason is tried once more each time
@@ -1094,7 +1096,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
     if (!jobs.length) return null;
     await prepare();
     signal.throwIfAborted();
-    setup = await setupPrint(repo, app, packages);
+    setup = await setupPrint(repo, app, packages, ownEnv());
     const helds = new Map(), takes = new Map();
     for (const who of new Set(jobs.map((job) => job.who))) helds.set(who, await signinOf(who));
     // One that failed for a passing reason is tried once more each time; one
@@ -1603,7 +1605,7 @@ export function createVisualHistory({ copiesAhead = () => null, history, soFar =
       wanted = null;
       await Promise.all([installing, ruling]);
       await warm.close();
-      warm = createWarmCopies({ repo, app, out, taken: (path) => isTaken(scan(), path), packages, appAt, lanes });
+      warm = createWarmCopies({ repo, app, out, taken: (path) => isTaken(scan(), path), packages, appAt, lanes, ownEnv });
       warming = null;
       return await clear();
     } finally {
