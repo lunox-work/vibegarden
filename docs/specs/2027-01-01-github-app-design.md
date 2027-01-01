@@ -2,6 +2,8 @@
 
 Status: written 1 January 2027. The comment and its pictures (step 1 of the [order](#order)) are built, as part of `npm run showcase`, and so is the app (step 2), with its pages and sign-in. It is on AWS and waits to be registered.
 
+Since then (2 January 2027): the comment is also to say [what the app does differently](#what-it-does-differently), read from the code by a model. The reading is built and [tried](../runs/2027-01-02-logic-by-a-model.md); nothing asks the model yet, and no comment shows it.
+
 Builds on [showing other projects their own changes](2026-12-29-showcase-design.md), whose script makes the pictures.
 
 ## Why
@@ -20,9 +22,14 @@ The app is hosted by us. It comments where a maintainer installed it, and nowher
 >
 > Also different: Team, Checkout
 >
-> <sub>Before and after at a1b2c3d, as a visitor who clicks nothing sees it. A new push updates this comment.</sub>
+> **What it does differently**, read from the code by AI
+>
+> - Free delivery starts at $50, was $75.
+> - A cart left for a week is now emptied.
+>
+> <sub>Before and after at a1b2c3d, as a visitor who clicks nothing sees it. The list can be wrong or miss something. A new push updates this comment.</sub>
 
-Where more than one page differs, a heading says how many. The check's own page has the same pictures, and leads to the app's Pull requests page.
+Where more than one page differs, a heading says how many. The check's own page has the same pictures and lines, and leads to the app's Pull requests page.
 
 - One comment for a pull request. New commits change that comment; they never add another.
 - The whole pull request is compared, from the point it left its base to its newest commit. So what others merged meanwhile isn't shown as its doing.
@@ -30,14 +37,26 @@ Where more than one page differs, a heading says how many. The check's own page 
 - A new page has only an after, and a removed one only a before. (Removed pages aren't looked at yet.)
 - A page that only shows again what stands on one before it, as a new link in the menu does, is named and not pictured.
 - A page opened with a demo login or sample rows says so beside its name.
-- No link, no advice, no score, and no text by a model. The words are Vibegarden's own and the pages' names, with links, mentions and markup taken out.
+- No link, no advice and no score. Links, mentions and markup are taken out of whatever comes from the pull request.
+- What was seen and what was read stay apart: the pictures and their words are the browser's, and only the lines under **What it does differently** are a model's, which that heading always says.
 - If a later push leaves nothing different, the comment says "No page looks different any more."
 
 Pull requests only. Commits pushed straight to a branch are left out at first.
 
+### What it does differently
+
+Pictures don't show a limit, a check or who may do what. The garden's own rules for that find little: on twenty pull requests they had a right line for 2 of 103 changes that matter, and a model for 71 ([run](../runs/2027-01-02-logic-by-a-model.md)). So here a model reads the pull request. This is the hosted app alone: the garden on a person's computer still calls none.
+
+- **What it is given:** the title, the description, the diff, and the changed files as they are after it, with keys blanked out. Locks and generated files are left out. A diff over 400,000 characters isn't read, rather than read in part.
+- **What it is:** Sonnet 5.6, one request, no tools. Letting it search the rest of the code was tried: twice the time, for no gain that could be told from chance.
+- **What may come of it:** eight lines at most, the most important first. The first five are shown and the rest folded. A line stands only if it copies code from a line the pull request changed (`service/reader/lines.mjs`); the code itself isn't shown.
+- **Where no page could be pictured, or none looks different,** the lines make the comment by themselves. Of 51 repositories tried, 25 couldn't be opened, and they can all be read.
+- **Where the reading fails or is late,** the comment goes out without it and says nothing of it. It never holds up the pictures.
+- **Only where a repository is served:** public ones on the list. A private one's code never reaches the model.
+
 ### When there is nothing to show
 
-No comment. The app leaves one line among the pull request's checks, which never blocks a merge (`neutral`, or `success` once it compared):
+Neither a picture nor a line: no comment. The app leaves one line among the pull request's checks, which never blocks a merge (`neutral`, or `success` once it compared):
 
 | Case | The line |
 |---|---|
@@ -81,6 +100,11 @@ At `app.vibegarden.prod.site`, on AWS, from this repository. In `service/`, outs
 **The front** (`service/front/`), two functions that run only when something happens.
 1. `web` takes GitHub's webhooks, checks their signature and puts a message in a queue. It can read the webhook's secret and nothing else.
 2. `work` takes the messages: starts a run, stops one for a newer commit, checks what comes back (`result.mjs`), and writes the comment and the check. It alone can read the app's key. It never runs or reads a project's code.
+
+**The reader** (`service/reader/`), a function of its own that `work` starts beside each run, since it reads what strangers wrote.
+- It gets the public diff and files from GitHub, asks the model, and leaves its lines in the bucket, where `work` finds them when the pictures come.
+- It may ask that one model and write that one file. It has no key of the app's, and can write nothing on GitHub. The worker, which runs the code, can't ask the model.
+- The model is to be asked through AWS (Bedrock), which knows the function by its role, so there is no model key to keep. The account has to accept the model's terms first, and its allowance is 0 until AWS raises it.
 
 **The app** (`service/app/`), a third function, with its own packages.
 - It has the pages (React, built by Vite), the sign-in (Better Auth) and what the pages ask for (`server/api.mjs`).
@@ -176,6 +200,7 @@ Looked up on 1 January 2027:
 
 - **The front**, against a made-up GitHub: a wrong signature refused; the same delivery twice, one run; two pushes, one comment on the newer; an uninstall, its pictures gone; each line of the table above.
 - **The worker:** a result with anything but plain pictures and a few words gives nothing. A run that never ends is stopped.
+- **The reader:** a line on code that wasn't changed, or of a file that wasn't, is left out; no link, mention or key gets through; a diff that is too long isn't read (`test/service-reader.test.mjs`).
 - **The sign-in**, on a real Postgres with Google and GitHub made up: GitHub alone lets nobody in, and a deleted account leaves nothing.
 - **What the pages ask for:** never a repository that isn't theirs, and no change from another site.
 - **The gate**, as `test/showcase.test.mjs` has it now.
