@@ -42,6 +42,21 @@ Where your app has a sign-in for development only (an address that signs in a te
 
 `open` is a path on your app, opened in the garden's own browser on this machine; `cookie` is set on your app's address. Never a password: the garden fills in no form and makes no account. It is tried after a saved sign-in and kept only when it shows that user more than a visitor sees, and the app doesn't say it is someone else; one that doesn't get in isn't tried again until you change it. Its pages count as seen, like any sign-in's. Only `tests.json` is read for it, never a file an agent wrote.
 
+## What is yours is asked for first
+
+Two things of yours make the garden better, and both stay on your computer:
+
+| | What it does |
+|---|---|
+| **Save my Claude Code prompts** | Copies your prompts, commands and edits for this app into the output folder, to show what you asked for beside each change |
+| **Use my .env files in older versions** | Before and after runs older versions of the app. Some of their pages don't open without your keys |
+
+If you ran `vibegarden init`, both are on, and `init` says so. If you have Vibegarden because the repository does, or you ran it with `--no-init`, both are off until you turn each one on: the garden asks once, over the list of changes. An older version run without your `.env` files says so under its before and after.
+
+To change either later: **Privacy**, in the menu under the app's name. Your answer is kept on your computer, never in the repository. Prompts saved before you turned it off stay in the output folder, unseen, until you delete it.
+
+Edits you haven't committed are saved to the output folder either way, so they can show in Changes.
+
 ## Switches
 
 | Variable | Effect |
@@ -53,4 +68,5 @@ Where your app has a sign-in for development only (an address that signs in a te
 | `VIBEGARDEN_SKETCH=0` | No demo logins ([sign-in](sign-in.md#a-demo-login)) |
 | `VIBEGARDEN_OLD_PACKAGES=0` | Never install an old version's own packages ([changes](changes.md#old-versions-packages)) |
 | `VIBEGARDEN_WARM_PICTURES=0` | Don't make the trees of the older changes ready by itself: one is made when you click its change ([changes](changes.md#the-app-at-a-change)) |
-| `VIBEGARDEN_PROMPTS=0` | Don't read Claude Code's prompts; the commits are still listed ([changes](changes.md#where-the-prompts-come-from)) |
+| `VIBEGARDEN_PROMPTS=0` or `1` | Never, or always, save Claude Code's prompts, whatever [Privacy](#what-is-yours-is-asked-for-first) says; the commits are listed either way |
+| `VIBEGARDEN_OLD_ENV=0` or `1` | Never, or always, run older versions with your `.env` files, whatever Privacy says |

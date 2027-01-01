@@ -493,7 +493,9 @@ function namedFiles(commands, suffixes) {
 // the full build replaces the list. And a prompt in the window whose base is
 // older than the window may get another recipe than the full build gives:
 // callers don't trust the prompt recipes of a limited build
-export async function buildChanges({ app, scan, dir, limit = MAX_STEPS }) {
+// prompts: whether the person lets their prompts be used (src/allowed.mjs):
+// where not, those copied before aren't shown either
+export async function buildChanges({ app, scan, dir, limit = MAX_STEPS, prompts = true }) {
   const empty = { version: CHANGES_VERSION, changes: [], more: false };
   const most = Math.max(1, Math.min(MAX_STEPS, Math.floor(Number(limit)) || MAX_STEPS));
   let steps, more, since, prefix, remote, head, headAt, working, person;
@@ -503,7 +505,7 @@ export async function buildChanges({ app, scan, dir, limit = MAX_STEPS }) {
   } catch {
     return empty;
   }
-  const [sessions, hooked] = await Promise.all([readArchive(dir), readHookTurns(dir, prefix)]);
+  const [sessions, hooked] = await Promise.all([prompts ? readArchive(dir) : [], readHookTurns(dir, prefix)]);
   // With older steps unread, a prompt from before the window has no step of
   // its own here: left in, it would land on the first step in the window
   // that touches its file and take that file off the commit's row

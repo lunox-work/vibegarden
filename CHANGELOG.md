@@ -2,6 +2,13 @@
 
 What changed in each release of the [`vibegarden`](https://www.npmjs.com/package/vibegarden) package, newest first. Dates are when the version reached npm. A release is a version bump merged to `main` ([how](docs/development.md#release)).
 
+## 0.6.23 (2027-01-01)
+
+- **Anyone who gets Vibegarden with a repository is asked before it uses what is theirs.** It no longer saves their Claude Code prompts, or runs older versions with their `.env` files, until they turn each one on. The same goes for `--no-init`. The garden asks once, and **Privacy**, in the menu under the app's name, changes it later.
+- **If you ran `vibegarden init`, nothing changes:** both stay on, and `init` now says so. If you set yours up before 0.6.13, you are asked once too.
+- A before and after made without your `.env` files says so.
+- `VIBEGARDEN_PROMPTS=1` and the new `VIBEGARDEN_OLD_ENV` (`1` or `0`) decide it for every app.
+
 ## 0.6.22 (2026-12-31)
 
 - **Before and after opens in many more apps.** We ran it on about 30 open source projects and fixed what stopped it:

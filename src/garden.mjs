@@ -75,6 +75,7 @@ import { planStandIn, previewTakes } from "./stand-in-plan.mjs";
 import { standInServer } from "./stand-in-server.mjs";
 import { PICTURES_STAGE, applyPictures, borrowAim, bossWanted, doors, dropShots, dropStrayShots, isSketch, keptFrom, keyOf, keyless, needsSignin, noAnswer, noneAsked, notInWith, pictureKey, readPictures, retryable, sentHome, shownNotFound, sketchKey, stoppedAtSignin, brokeOnRows, takePictures as takePicturesInBrowser, visitorAsked, wantedCopies, wantedPictures, wantedSketches, writePictures } from "./pictures.mjs";
 import { firstLine, isLocalUrl, listed, writeWhole } from "./util.mjs";
+import { allow, allowedIn } from "./allowed.mjs";
 import { syncArchive } from "./archive.mjs";
 import { inboxIn } from "./inbox.mjs";
 import { saveWorking } from "./working-tree.mjs";
@@ -220,8 +221,9 @@ export function createGarden({
   // What reads the app's code for a demo login: another in tests
   readDemoLogin = readDemo,
   // The history of changes, kept in the output folder; prompts: read Claude
-  // Code's transcripts for it (never in a builder's preview)
-  logic: showLogic = true, history: keepHistory = true, prompts: readTranscripts = process.env.VIBEGARDEN_PROMPTS !== "0", historyPollMs = HISTORY_POLL_MS,
+  // Code's transcripts for it (never in a builder's preview); ownEnv: versions
+  // are run with the app's .env files. Unset, as the person said (src/allowed.mjs)
+  logic: showLogic = true, history: keepHistory = true, prompts: promptsSet = null, ownEnv: ownEnvSet = null, historyPollMs = HISTORY_POLL_MS,
   // What reads when each page last changed (git): another in tests
   readDates = readChanges,
   // What builds the history of changes, and how long the whole of it may
@@ -915,6 +917,35 @@ export function createGarden({
       } while (headAgain && !closed);
     })().catch((error) => log(`history: the newest changes: ${firstLine(error)}`, "warn")).finally(() => { headRun = null; });
   }
+  // What the person lets it use of theirs, for the app the scan reads. Read
+  // once: only allowMore() changes it while the garden runs
+  let allowedNow = null, allowedFor = null;
+  const appFolder = () => join(repo, scan?.app || app || "");
+  function allowed() {
+    const at = appFolder();
+    if (allowedFor !== at) [allowedFor, allowedNow] = [at, allowedIn(at)];
+    return { ...allowedNow, prompts: promptsSet ?? allowedNow.prompts, ownEnv: ownEnvSet ?? allowedNow.ownEnv };
+  }
+  async function allowMore(next) {
+    const was = allowed();
+    allow(appFolder(), next);
+    allowedFor = null;
+    const now = allowed();
+    // A day's pictures too: what runs ends, and those taken without the
+    // files are taken again (wholeKept)
+    if (now.ownEnv !== was.ownEnv) {
+      await pastEnded();
+      pastStop = new AbortController();
+      pastShots.clear();
+    }
+    if (now.prompts !== was.prompts) readHistory();
+  }
+  // Whether the app has any .env file, and Claude Code any session of it
+  async function allowable() {
+    const folders = [...new Set([repo, appFolder()])];
+    const files = (await Promise.all(folders.map((folder) => listDir(folder).catch(() => [])))).flat();
+    return { prompts: !!(await promptsPrint(repo)), ownEnv: files.some((name) => /^\.env(?:\..+)?$/.test(name) && !/example|sample|template|dist$/i.test(name)) };
+  }
   function readHistory() {
     if (!keepHistory || !historyDir() || closed) return historyRun ?? Promise.resolve(history);
     if (historyRun) { historyAgain = true; return historyRun; }
@@ -929,8 +960,8 @@ export function createGarden({
           const parts = reading?.log() ?? null;
           const historyRead = (async () => {
             await timed(parts, "working", "saving what isn't committed", () => savedForRead());
-            if (readTranscripts) await timed(parts, "sessions", "copying Claude Code's sessions", () => syncArchive(repo, dir, { inbox: out ? inboxIn(out) : null })).catch((error) => log(`history: ${error.message}`, "warn"));
-            return timed(parts, "changes", "commits and prompts into changes", () => buildHistory({ app: repo, scan, dir }), (h) => `${h.changes.length} changes`);
+            if (allowed().prompts) await timed(parts, "sessions", "copying Claude Code's sessions", () => syncArchive(repo, dir, { inbox: out ? inboxIn(out) : null })).catch((error) => log(`history: ${error.message}`, "warn"));
+            return timed(parts, "changes", "commits and prompts into changes", () => buildHistory({ app: repo, scan, dir, prompts: allowed().prompts }), (h) => `${h.changes.length} changes`);
           })();
           historyRead.then((h) => reading?.done(`${h.changes.length} changes`), (error) => reading?.done(`failed: ${error.message}`));
           // A read that never ends is given up on: the list says so, with
@@ -1003,7 +1034,8 @@ export function createGarden({
   // that really is empty is not tried for ever; a blank one is never borrowed
   const blank = (entry) => entry?.status === "captured" && !String(entry.summary ?? "").trim();
   const needsAgain = (entry) => !!entry?.retry || (blank(entry) && !entry.again);
-  const wholeKept = (kept) => !!kept?.done && Array.isArray(kept.entries) && kept.entries.every(([, entry]) => !needsAgain(entry));
+  // own: false, taken without the app's .env files: again once a version may have them
+  const wholeKept = (kept) => !!kept?.done && !(kept.own === false && allowed().ownEnv) && Array.isArray(kept.entries) && kept.entries.every(([, entry]) => !needsAgain(entry));
   // A version whose pictures are all in hand: taken in this run, or kept from an earlier one
   async function readVersion(commit) {
     const now = pastShots.get(commit);
@@ -1083,7 +1115,7 @@ export function createGarden({
         log(`time machine: ${commit.slice(0, 7)}: ${job.entries.size} pictures from ${base.from.slice(0, 7)}, ${targets.length} to take`);
       }
       if (targets.length) {
-        const version = { rev: commit, near: true }, apart = async (run) => withChangeCopy({ repo, app, out, signal, quiet: true, lane: `time${lane}`, packages: pastPackages(), appAt: await appAddress().catch(() => null), version }, run);
+        const version = { rev: commit, near: true }, apart = async (run) => withChangeCopy({ repo, app, out, signal, quiet: true, ownEnv: allowed().ownEnv, lane: `time${lane}`, packages: pastPackages(), appAt: await appAddress().catch(() => null), version }, run);
         await (job.serve ? (run) => job.serve(version, signal, run).catch((error) => { if (error !== NOT_WARM) throw error; return apart(run); }) : apart)(async (url) => {
           // A page that timed out (an old version's first compile is slow) is tried once more
           let todo = targets;
@@ -1103,7 +1135,7 @@ export function createGarden({
       const seen = [...job.entries.values()].some((entry) => entry.status === "captured");
       if (!seen) { job.why = "None of this version’s pages opened."; log(`time machine: ${commit.slice(0, 7)}: ${job.why}`, "warn"); }
       // What was cut short is not kept, and is tried again when asked a minute on
-      if (job.entries.size && seen && [...job.entries.values()].every((entry) => !needsAgain(entry))) await keep(commit, "version.json", { done: true, entries: [...job.entries] }).then(() => { pastGrown = true; }, () => {});
+      if (job.entries.size && seen && [...job.entries.values()].every((entry) => !needsAgain(entry))) await keep(commit, "version.json", { done: true, ...(allowed().ownEnv ? {} : { own: false }), entries: [...job.entries] }).then(() => { pastGrown = true; }, () => {});
       else setTimeout(() => { if (pastShots.get(commit) === job) pastShots.delete(commit); }, 60_000).unref?.();
     } catch (error) {
       job.why = firstLine(error);
@@ -1240,7 +1272,7 @@ export function createGarden({
     const head = gitDir ? await stat(join(gitDir, "logs", "HEAD")).then((s) => `${s.mtimeMs}:${s.size}`, () => "") : "";
     // A turn the Claude Code hook kept (src/turn-end.mjs keepTurn) is written into its folder by a rename
     const kept = historyDir() ? await stat(join(historyDir(), "turns")).then((s) => `${s.mtimeMs}`, () => "") : "";
-    return `${head}#${readTranscripts ? await promptsPrint(repo) : ""}#${kept}`;
+    return `${head}#${allowed().prompts ? await promptsPrint(repo) : ""}#${kept}`;
   }
   // What isn't committed, saved into the archive (src/working-tree.mjs): one
   // save at a time, those asked for meanwhile one more after it, and whether
@@ -2533,6 +2565,10 @@ export function createGarden({
     // history when it is read, else its newest changes
     changesList: () => viewed(history ?? head),
     changesAgain,
+    // What the person lets it use of theirs, and what there is of it (src/host/allow.mjs)
+    get allowed() { return allowed(); },
+    allow: allowMore,
+    allowable,
     // The history in hand with its recipes, never waited for: the whole one
     // (full), else the newest changes, whose prompt recipes aren't to be
     // trusted, else null

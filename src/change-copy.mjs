@@ -225,8 +225,9 @@ export const clearPrepared = (out) => rm(join(out, "prepared"), { recursive: tru
 
 // The app's environment files git doesn't track (.env, .env.local): linked,
 // so no second copy of a key is written. One the version has is its own
-async function linkEnv(repo, copy, app, { databases = true } = {}) {
-  for (const folder of new Set(["", app ?? ""])) {
+// own: whether the person lets a version have them (src/allowed.mjs)
+async function linkEnv(repo, copy, app, { databases = true, own = true } = {}) {
+  for (const folder of own ? new Set(["", app ?? ""]) : []) {
     for (const entry of await readdir(join(repo, folder), { withFileTypes: true })) {
       if (!/^\.env(?:\..+)?$/.test(entry.name) || entry.isDirectory()) continue;
       await symlink(join(repo, folder, entry.name), join(copy, folder, entry.name), "file")
@@ -234,6 +235,22 @@ async function linkEnv(repo, copy, app, { databases = true } = {}) {
     }
   }
   if (databases) await copyDatabases(repo, copy);
+}
+
+// What a version's dev server starts with of this process's environment
+// (terminalEnv). own: whether it may have the app's .env files. Where it may
+// not, nor may it have what they set: a garden inside Next's dev server has
+// it all in its own environment, since Next reads the files into it
+const SHELL = /^(?:PATH|HOME|USER|LOGNAME|SHELL|LANG|LC_\w+|TMPDIR|TEMP|TMP|TERM|PWD|USERPROFILE|APPDATA|LOCALAPPDATA|SystemRoot|ComSpec|PATHEXT)$/i;
+export async function versionEnv(repo, app, own, env = process.env) {
+  const started = terminalEnv(env);
+  if (own) return started;
+  for (const folder of new Set(["", app ?? ""])) for (const name of await readdir(join(repo, folder)).catch(() => [])) {
+    if (!/^\.env(?:\..+)?$/.test(name)) continue;
+    const text = await readFile(join(repo, folder, name), "utf8").catch(() => "");
+    for (const [, key] of text.matchAll(/^\s*(?:export\s+)?([A-Za-z_][\w.-]*)\s*[=:]/gm)) if (!SHELL.test(key)) delete started[key];
+  }
+  return started;
 }
 
 // The settings that name the running app's own address (BETTER_AUTH_URL,
@@ -322,12 +339,13 @@ async function isSqlite(file) {
 // What a version that didn't open may have been missing: the packages
 // installed now, whether its own may be installed instead, and the .env
 // files, by name, size and time, never by content
-export async function setupPrint(repo, app, packages = null) {
-  const said = [packages ? "its own packages" : "the packages here"];
+// own: whether a version has those files. Without them it says so
+export async function setupPrint(repo, app, packages = null, own = true) {
+  const said = [packages ? "its own packages" : "the packages here", ...(own ? [] : ["no .env files"])];
   for (const folder of new Set(["", app ?? ""])) {
     for (const name of (await readdir(join(repo, folder)).catch(() => [])).sort()) {
       if (LOCKFILES.some(([file]) => file === name)) said.push([folder, name, blobHash(await read(join(repo, folder, name)) ?? "")]);
-      else if (/^\.env(?:\..+)?$/.test(name)) said.push([folder, name, await stat(join(repo, folder, name)).then((s) => `${s.size}:${s.mtimeMs}`, () => "")]);
+      else if (own && /^\.env(?:\..+)?$/.test(name)) said.push([folder, name, await stat(join(repo, folder, name)).then((s) => `${s.size}:${s.mtimeMs}`, () => "")]);
     }
   }
   return blobHash(JSON.stringify(said));
@@ -501,7 +519,7 @@ const HEARD = 64_000;
 // appAt: the running app's address, which its settings may name (ownAddress).
 // run(url, dir, framework, furnished, { loose }): loose, its packages were
 // installed from its package.json, its lockfile being out of step with it
-export async function withChangeCopy({ repo, app, out, version, signal, quiet = false, packages = null, lane = null, furnish = null, row = NO_ROW, first = "/", appAt = null, openMs = 45000, firstMs = 120000 }, run) {
+export async function withChangeCopy({ repo, app, out, version, signal, quiet = false, packages = null, lane = null, furnish = null, row = NO_ROW, first = "/", appAt = null, ownEnv = true, openMs = 45000, firstMs = 120000 }, run) {
   const held = [], prepared = preparedIn(out, lane);
   try {
     return await withChangeTree({ repo, app, out, version, signal, lane, row }, async (dir, copy) => {
@@ -514,14 +532,15 @@ export async function withChangeCopy({ repo, app, out, version, signal, quiet = 
         const { loose } = await linkDependencies({ repo, copy, app, packages, held, signal, quiet, prepared, mayNear: !!version.near });
         if (framework === "next") await prepared?.layBuilt(dir);
         // A demo login's copy is run without any of the app's databases
-        await linkEnv(repo, copy, app, { databases: !furnish });
+        await linkEnv(repo, copy, app, { databases: !furnish, own: ownEnv });
+        const started = await versionEnv(repo, app, ownEnv);
         const manager = await packageManager(dir), more = [...await linkedArgs(dir, framework), ...(framework === "vite" ? await configArgs(dir, dirname(copy), pkg.scripts.dev) : [])];
         // Next asks itself at localhost for what a middleware lets through, and
         // at another name sends a page in the language the address leaves out
         // (next-intl's "as-needed") back to itself without end
         const host = framework === "next" ? "localhost" : "127.0.0.1", port = await freePort(), url = new URL(`http://${host}:${port}/`);
         furnished = await furnish?.({ dir, copy, home: dirname(copy), url: url.origin, framework }) ?? null;
-        const own = furnished ? {} : await ownAddress(new Set([copy, dir]), appAt, url, process.env, { repo, copy });
+        const own = furnished ? {} : await ownAddress(new Set([copy, dir]), appAt, url, started, { repo, copy });
         const asked = new URL(typeof first === "string" && first.startsWith("/") && !first.startsWith("//") ? first : "/", url);
         const reads = framework === "astro" && await saysRead(dir) && await hasContent(dir);
         // Its predev may need what only its maker's machine has (a server key) and
@@ -532,7 +551,7 @@ export async function withChangeCopy({ repo, app, out, version, signal, quiet = 
           row.phase(bare ? "its dev server, without its predev" : "starting its dev server", "app");
           server = keptProcess(command, [...before, ...devArgs(manager, framework, host, port, more)], {
             cwd: dir, quiet, heard: true,
-            env: { ...(furnished?.env ?? { ...terminalEnv(process.env), ...own }), BROWSER: "none", PORT: String(port), VIBEGARDEN_HISTORICAL: "1", ...asPlaced(manager), ...(bare ? { npm_config_ignore_scripts: "true", npm_config_enable_pre_post_scripts: "false" } : {}) },
+            env: { ...(furnished?.env ?? { ...started, ...own }), BROWSER: "none", PORT: String(port), VIBEGARDEN_HISTORICAL: "1", ...asPlaced(manager), ...(bare ? { npm_config_ignore_scripts: "true", npm_config_enable_pre_post_scripts: "false" } : {}) },
           });
           let said = "";
           const closed = [server.child.stdout, server.child.stderr].map((stream) => new Promise((done) => {
@@ -707,7 +726,7 @@ export async function buildAhead(base, signal, { most = 3000, ms = 30_000, at = 
   until.removeEventListener("abort", end);
   return !until.aborted;
 }
-export function createWarmCopies({ repo, app = null, out, taken = () => false, packages = null, appAt = async () => null, lanes = 2, idleMs = WARM_IDLE_MS, quiet = false, openMs = 45000, firstMs = 120000, seenMs = SEEN_MS, askMs = 30_000 }) {
+export function createWarmCopies({ repo, app = null, out, taken = () => false, packages = null, appAt = async () => null, lanes = 2, idleMs = WARM_IDLE_MS, quiet = false, ownEnv = () => true, openMs = 45000, firstMs = 120000, seenMs = SEEN_MS, askMs = 30_000 }) {
   const all = [];
   // unasked: a Next app that doesn't answer the garden's two files (a base
   // path, a middleware that sends them away) has no warm copy
@@ -822,8 +841,9 @@ export function createWarmCopies({ repo, app = null, out, taken = () => false, p
     const [command, ...args] = bin
       ? [nodeBinary(), bin, ...own[1].split(/\s+/).filter(Boolean), ...config, "--host", "127.0.0.1", "--port", String(port), "--strictPort"]
       : [...(through ?? [manager]), ...devArgs(manager, lane.framework, host, port, [...more, ...config])];
+    const started = await versionEnv(repo, app, ownEnv());
     lane.server = keptProcess(command, args, {
-      cwd: lane.dir, quiet, heard: true, env: { ...terminalEnv(process.env), ...await ownAddress(new Set([lane.copy, lane.dir]), await appAt(), lane.url.href, process.env, { repo, copy: lane.copy }), BROWSER: "none", PORT: String(port), VIBEGARDEN_HISTORICAL: "1", ...asPlaced(manager) },
+      cwd: lane.dir, quiet, heard: true, env: { ...started, ...await ownAddress(new Set([lane.copy, lane.dir]), await appAt(), lane.url.href, started, { repo, copy: lane.copy }), BROWSER: "none", PORT: String(port), VIBEGARDEN_HISTORICAL: "1", ...asPlaced(manager) },
     });
     // Read to its end, or the server would wait to be heard; its first error
     // is told in the Dev panel where it stops
@@ -913,7 +933,7 @@ export function createWarmCopies({ repo, app = null, out, taken = () => false, p
     if (await realpath(lane.dir).catch(() => null) !== lane.dir) throw NOT_WARM;
     row.phase(packages ? "its packages" : "linking the packages");
     ({ loose: lane.loose, nearAt: lane.nearAt, own: lane.own } = await linkDependencies({ repo, copy: lane.copy, app, packages, held: lane.held, signal, quiet, prepared: null, mayNear: !!version.near }));
-    await linkEnv(repo, lane.copy, app);
+    await linkEnv(repo, lane.copy, app, { own: ownEnv() });
     [lane.rev, lane.files] = [version.rev, version.files ?? {}];
     await start(lane, signal, row, first);
   }
@@ -966,7 +986,7 @@ export function createWarmCopies({ repo, app = null, out, taken = () => false, p
       lane.server = null;
       // Its rows and tables were another version's, which may refuse this one
       for (const path of theirs) for (const more of ["", "-wal", "-shm", "-journal"]) await rm(join(lane.copy, path + more), { force: true });
-      await linkEnv(repo, lane.copy, app);
+      await linkEnv(repo, lane.copy, app, { own: ownEnv() });
       await start(lane, signal, row, first);
     };
     if (lane.rev === version.rev && JSON.stringify(lane.files) === JSON.stringify(files)) {

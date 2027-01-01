@@ -46,18 +46,26 @@ function nameFor(owners, base, real) {
 // Whether `vibegarden init` has run for an app on this computer, kept beside
 // the sign-ins and never in the app: a first run sets an app up by itself
 // (firstUse in src/init.mjs), and one whose person took Vibegarden out again
-// must not have it put back
-function setUpMark(dir) {
+// must not have it put back. One that says FOUND is of an app that had
+// Vibegarden already when this person first ran it, a colleague's repository
+// say: they didn't set it up, so what is theirs is asked for first
+// (src/allowed.mjs)
+export function appMark(folder, dir) {
   let real = resolve(dir);
   try { real = realpathSync(real); } catch {}
-  return join(sessionsRoot(), ".set-up", `${basename(real)}-${createHash("sha256").update(real).digest("hex").slice(0, 8)}`);
+  return join(sessionsRoot(), folder, `${basename(real)}-${createHash("sha256").update(real).digest("hex").slice(0, 8)}`);
 }
+const FOUND = "found\n";
+const setUpMark = (dir) => appMark(".set-up", dir);
 export const wasSetUp = (dir) => existsSync(setUpMark(dir));
-export function markSetUp(dir) {
+export const wasSetUpByPerson = (dir) => { try { return readFileSync(setUpMark(dir), "utf8") !== FOUND; } catch { return false; } };
+export function markSetUp(dir, { found = false } = {}) {
   const file = setUpMark(dir);
+  // Found again, it stays what it was: the person may have set it up themselves
+  if (found && existsSync(file)) return;
   try {
     mkdirSync(join(file, ".."), { recursive: true, mode: 0o700 });
-    writeFileSync(file, "", { mode: 0o600 });
+    writeFileSync(file, found ? FOUND : "", { mode: 0o600 });
   } catch { /* a home that can't be written: init may be offered again */ }
 }
 

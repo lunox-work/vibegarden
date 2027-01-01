@@ -39,6 +39,7 @@ import ts from "typescript";
 import { SHOTS_COMMAND, instructionWrites, withAskedIgnored } from "./agent-instruction.mjs";
 import { ASKED_FOLDER } from "./change-understood.mjs";
 import { NOTES_FOLDER } from "./change-notes.mjs";
+import { allowedIn } from "./allowed.mjs";
 import { findApp } from "./routes/detect.mjs";
 import { LOCKFILES, VITE_CONFIGS, appLocation, markSetUp, suitePaths, wasSetUp } from "./suite-paths.mjs";
 import { loadSettings } from "./settings.mjs";
@@ -791,6 +792,12 @@ async function gardenAnswers(origin, { ms = 10000 } = {}) {
 // when it did; running: the app's dev server when one answers; serves:
 // waits for that server to serve the garden; outside: says why an app has no
 // dev server to put the garden in
+// What the garden uses of the person's own, said as init ends. Nothing of
+// one they turned off
+export function allowedLines({ prompts, ownEnv }) {
+  const uses = [...(prompts ? ["saves your Claude Code prompts for this app on this computer"] : []), ...(ownEnv ? ["runs older versions with your .env files"] : [])];
+  return uses.length ? [`For you, the garden ${uses.join(", and ")}. Anyone else who gets this repository is asked first. To change it: Privacy, in the menu under the app's name.`] : [];
+}
 export async function init(argv, options = {}) {
   const { say = console.log, cwd = process.cwd() } = options;
   if (argv.includes("--help") || argv.includes("-h")) { say(INIT_USAGE); return { changed: [] }; }
@@ -798,7 +805,7 @@ export async function init(argv, options = {}) {
   if (argv.includes("--once")) {
     const { setUpInside } = await import("./host/app-ports.mjs");
     const inside = await setUpInside(dir);
-    if (inside) markSetUp(dir);
+    if (inside) markSetUp(dir, { found: true });
     if (inside || wasSetUp(dir)) {
       say(inside ? "Vibegarden is already set up here. Changed nothing." : "vibegarden init has run here before. Changed nothing. To run it again: vibegarden init");
       return { changed: [] };
@@ -824,7 +831,7 @@ export function setsUp(opt, { stdout = process.stdout, env = process.env, versio
 export async function firstUse(folder, { say = console.log, running = null, serves = gardenAnswers, ...options } = {}) {
   const { dir } = await findApp(folder).catch(() => ({ dir: folder }));
   const { setUpInside } = await import("./host/app-ports.mjs");
-  if (await setUpInside(dir)) { markSetUp(dir); return false; }
+  if (await setUpInside(dir)) { markSetUp(dir, { found: true }); return false; }
   if (wasSetUp(dir) || !(await exists(join(dir, "package.json")))) return false;
   let first = true;
   const tell = (line) => {
@@ -1076,6 +1083,9 @@ async function setUp(argv, { say = console.log, cwd = process.cwd(), run = runQu
     say("Restart the dev server, then open /vibegarden in your builder's preview. Anyone with the preview link can see it.");
     return { changed: done, address: null };
   }
+  // Whoever runs init has the garden use what is theirs, and is told so
+  markSetUp(dir);
+  for (const line of allowedLines(allowedIn(dir))) say(line);
   // The garden's address: where the app's dev server runs now, else the
   // port its setup names, else the framework's own
   const proxy = await import("./host/proxy.mjs");

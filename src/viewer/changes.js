@@ -895,4 +895,5 @@ function setupCompose() {
   changesFoot = keepFoot($("changesList"));
   changesToFoot();
   setupSend();
+  setupAllow();
 }

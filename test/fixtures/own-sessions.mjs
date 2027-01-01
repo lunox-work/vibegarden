@@ -13,6 +13,11 @@ if (!process.env.VIBEGARDEN_SESSIONS) {
   process.on("exit", () => rmSync(dir, { recursive: true, force: true }));
 }
 
+// An app in these tests is one its person set up: the garden has its prompts
+// and .env files (src/allowed.mjs). test/allowed.test.mjs is of the others
+process.env.VIBEGARDEN_PROMPTS ??= "1";
+process.env.VIBEGARDEN_OLD_ENV ??= "1";
+
 // The viewer's tests are of the ordinary tree, whatever the day they run
 // (src/viewer/festive.js); test/festive.test.mjs is Christmas's own
 process.env.VIBEGARDEN_CHRISTMAS ??= "0";

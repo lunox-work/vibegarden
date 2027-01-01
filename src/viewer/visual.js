@@ -225,6 +225,11 @@ function compareIn(change, frame, asking, { whole = false } = {}) {
         const note = el("p", "changed-message changed-loose", loose.length === 2 ? CHANGED_WORDS.loose : `${loose[0] === "before" ? "Before" : "After"}: ${CHANGED_WORDS.loose}`);
         grid.after(note);
       }
+      // Without the app's .env files: what is missing may be why, not the change
+      if (withoutEnv() && ["before", "after"].some((name) => !sides[name]?.absent && (sides[name]?.noEnv || !(sides[name]?.html || sides[name]?.shown)))) {
+        const shut = ["before", "after"].every((name) => sides[name]?.absent || !(sides[name]?.html || sides[name]?.shown));
+        grid.after(withoutEnvNote(shut));
+      }
       if (stepped) grid.after(el("p", "changed-message changed-steps", CHANGED_WORDS.steps(before.unsaved || after.unsaved)));
       // Nothing to outline, known only now that both are in: no before and
       // after, only the page

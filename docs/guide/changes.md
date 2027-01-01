@@ -128,7 +128,9 @@ A revision that used other packages than those installed now needs them to run.
 
 ## Where the prompts come from
 
-The prompts come from Claude Code's sessions on this computer (`~/.claude/projects/`). Claude Code deletes old sessions after a month, so Vibegarden keeps its own copy of what it uses in the output folder (`changes/`), and the history is built again the same way every time from that copy and git. Prompts never leave your computer, and a builder's preview reads none. `VIBEGARDEN_PROMPTS=0` turns reading them off; the commits are still listed.
+The prompts come from Claude Code's sessions on this computer (`~/.claude/projects/`). Claude Code deletes old sessions after a month, so Vibegarden keeps its own copy of what it uses in the output folder (`changes/`), and the history is built again the same way every time from that copy and git. Prompts never leave your computer, and a builder's preview reads none.
+
+It does this for whoever ran `vibegarden init`. Anyone else is [asked first](settings.md#what-is-yours-is-asked-for-first). With it off, the commits are still listed.
 
 ## Behaviour
 

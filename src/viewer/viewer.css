@@ -395,6 +395,27 @@ select,input{border:1px solid var(--line);background:var(--field);padding:7px 10
 .panel.left .close{display:block;margin:0}
 .changes-title{margin:0;font-size:15px;font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .changes-hint{margin:1px 0 0;font-size:12px;color:var(--muted)}
+/* Privacy (allow.js): its button beside the heading, and its box under it */
+.allow-toggle{flex:none;margin-left:auto;padding:4px 8px;border:0;border-radius:6px;background:none;color:var(--muted);font:inherit;font-size:12px;cursor:pointer}
+.allow-toggle[hidden]{display:none}
+.allow-toggle[aria-expanded=true]{background:var(--chip);color:var(--ink)}
+@media(hover:hover){.allow-toggle:hover{background:var(--hover);color:var(--ink)}}
+.allow{flex:none;padding:12px 16px;border-bottom:1px solid var(--line);font-size:13px;line-height:1.4}
+.allow[hidden]{display:none}
+.allow-head{margin:0 0 8px;font-size:13px;font-weight:650}
+.allow-row{display:flex;align-items:flex-start;gap:12px;padding:6px 0;cursor:pointer}
+.allow-words{flex:1;min-width:0}
+.allow-title{display:block}
+.allow-more{display:block;margin-top:2px;font-size:12px;color:var(--muted)}
+.allow-row input{appearance:none;flex:none;position:relative;width:32px;height:18px;margin:1px 0 0;border:1px solid var(--muted);border-radius:999px;background:transparent;cursor:pointer;transition:background .15s,border-color .15s}
+.allow-row input::before{content:"";position:absolute;left:2px;top:2px;width:12px;height:12px;border-radius:50%;background:var(--muted);transition:transform .15s,background .15s}
+.allow-row input:checked{border-color:var(--green);background:var(--green)}
+.allow-row input:checked::before{transform:translateX(14px);background:var(--panel)}
+.allow-row input:disabled{opacity:.5;cursor:default}
+.allow-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px}
+.allow-foot .copy.mend-b{margin:0}
+.allow-say{min-width:0;font-size:12px;color:var(--muted)}
+@media(prefers-reduced-motion:reduce){.allow-row input,.allow-row input::before{transition:none}}
 /* Over the list beside an open page: the page it is filtered to (changes.js),
    after the way back and the tree, which stand on it ("The shell") */
 .page-here{flex:none;display:flex;align-items:center;gap:7px;min-width:0;margin:4px 16px 8px 12px;padding:9px 12px 9px 42px;border:1px solid var(--line);border-radius:var(--r-card);font-size:13px;line-height:20px;color:var(--muted)}

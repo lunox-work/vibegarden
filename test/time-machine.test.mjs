@@ -205,7 +205,7 @@ test("a change whose version can't be built says why on its card, and the tree s
   await row(2).locator(".change-head").click();
   await row(2).locator(".change-why").waitFor({ timeout: 15000 });
   assert.equal(await row(2).locator(".change-why").innerText(), why);
-  assert.match(await p.locator("#timeSaid").innerText(), new RegExp(`^\\w+ \\d+: ${why}$`), "with its day, since the reel stays at the version on screen");
+  assert.match(await p.locator("#timeSaid").innerText(), new RegExp(`^\\w+ \\d+(?: \\d{4})?: ${why}$`), "with its day (and its year, once that is over), since the reel stays at the version on screen");
   assert.equal(await p.locator("#changesList .at-time .change-head").count(), 1);
   assert.equal(await row(2).evaluate((li) => li.classList.contains("at-time")), false);
   assert.equal(await row(2).locator(".change-head").getAttribute("aria-expanded"), "true", "its card opens all the same");

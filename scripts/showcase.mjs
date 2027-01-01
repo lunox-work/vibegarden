@@ -43,7 +43,7 @@ export const containerArgs = ({ version, file, to, net }) => ["run", ...BOUND, "
   // say 127.0.0.1
   "--sysctl=net.ipv6.conf.all.disable_ipv6=1",
   // git reads another user's folders only when told to
-  ...Object.entries({ VIBEGARDEN_PROMPTS: "0", HOME: "/tmp", GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "safe.directory", GIT_CONFIG_VALUE_0: "*", NODE_USE_ENV_PROXY: "1",
+  ...Object.entries({ VIBEGARDEN_PROMPTS: "0", VIBEGARDEN_OLD_ENV: "1", HOME: "/tmp", GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "safe.directory", GIT_CONFIG_VALUE_0: "*", NODE_USE_ENV_PROXY: "1",
     ...Object.fromEntries(["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"].map((name) => [name, `http://gate:${PORT}`])), NO_PROXY: "localhost,127.0.0.1,::1", no_proxy: "localhost,127.0.0.1,::1" }).flatMap(([name, value]) => ["-e", `${name}=${value}`]),
   ...GIVEN.flatMap((name) => ["-v", `${join(ROOT, name)}:/vibegarden/${name}:ro`]), "-v", `${file}:/job.json:ro`, "-v", `${to}:${INSIDE.to}`, "-w", "/tmp",
   imageOf(version), "node", "/vibegarden/scripts/showcase/take.mjs", "/job.json"];
@@ -74,7 +74,7 @@ async function runTake(job, contained, flag) {
   await writeFile(file, JSON.stringify(contained ? { ...job, ...INSIDE } : job));
   if (!contained) {
     const env = Object.fromEntries(["PATH", "HOME", "LANG", "TMPDIR", "PLAYWRIGHT_BROWSERS_PATH"].filter((name) => process.env[name]).map((name) => [name, process.env[name]]));
-    return started(process.execPath, [join(ROOT, "scripts", "showcase", "take.mjs"), file], { ...env, VIBEGARDEN_PROMPTS: "0" });
+    return started(process.execPath, [join(ROOT, "scripts", "showcase", "take.mjs"), file], { ...env, VIBEGARDEN_PROMPTS: "0", VIBEGARDEN_OLD_ENV: "1" });
   }
   await exec("docker", ["info"]).catch(() => { throw new Error(flag("--container") ? "Docker isn't running" : "this pull request is open and by somebody outside the project, so it runs in a container, and Docker isn't running. Start Docker, or read its code and add --trust"); });
   const { version } = await json(join(ROOT, "node_modules", "playwright", "package.json"));

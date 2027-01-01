@@ -52,6 +52,7 @@ import { createFrameProxy, frameSignin } from "./frame.mjs";
 import { createMend, MEND_HEADER } from "./mend.mjs";
 import { createTake, TAKE_HEADER, TAKE_MAX } from "./take.mjs";
 import { createSeen, SEEN_HEADER, SEEN_MAX } from "./seen.mjs";
+import { ALLOW_HEADER, ALLOW_MAX, createAllow } from "./allow.mjs";
 import { borrowOff, forgetSignins, savedRoles } from "../signin.mjs";
 import { LAST_WAYS, NO_LAST_WAYS, lastWays } from "../signin-ways.mjs";
 import { NO_SIGNIN_LOG, SIGNIN_LOG, appNames, createSigninLog, followSaved, signinReport } from "../signin-report.mjs";
@@ -143,11 +144,12 @@ export function createHost({
   const followSignins = out && !preview ? followSaved(signins, { busy: () => !!garden.picturing }) : null;
   // and the way that last opened each user's pages, tried first next time
   const ways = out && !preview ? lastWays(join(out, LAST_WAYS)) : NO_LAST_WAYS;
-  garden ??= createGarden({ repo, app, out, appUrl, timings: tooling, signinLog: signins, lastWays: ways, ...(preview ? { launch, sketches: process.env.VIBEGARDEN_SKETCH !== "0" && "browser", prompts: false, logic: false, versionsAhead: false } : {}) });
+  garden ??= createGarden({ repo, app, out, appUrl, timings: tooling, signinLog: signins, lastWays: ways, ...(preview ? { launch, sketches: process.env.VIBEGARDEN_SKETCH !== "0" && "browser", prompts: false, ownEnv: process.env.VIBEGARDEN_OLD_ENV !== "0", logic: false, versionsAhead: false } : {}) });
   // What the work after the tree does, for the Dev panel (work-log.mjs)
   const logs = tooling ? { visual: createWorkLog(), logic: createWorkLog() } : { visual: NO_LOG, logic: NO_LOG };
   if (followSignins) garden.subscribe((s) => followSignins(s.graph, garden.pictures ?? new Map()));
   const visual = out && garden.historyDone ? visualHistory({
+    ownEnv: () => garden.allowed?.ownEnv ?? true,
     repo, app, out, history: () => garden.historyDone(), ...(launch ? { launch } : {}),
     // The history in hand, never waited for: the newest changes before the
     // whole of it is read ({ changes, full })
@@ -348,7 +350,8 @@ export function createHost({
     followSignins?.clear();
     return n;
   }
-  const devTools = tooling && out ? createDevTools({ garden, out, work, app: appProfile, forgetSignins: forget, clearHistoryWith: async (clear) => {
+  // Every comparison stopped, clear() run, and all of it begun again
+  const startAgain = async (clear) => {
     const pages = () => (visual ? visual.clearWith(clear) : clear()), all = () => (logic ? logic.clearWith(pages) : pages());
     try { return await (stops ? stops.clear(all) : all()); } finally {
       // The logic examples start over on the garden that grows next: the
@@ -359,7 +362,8 @@ export function createHost({
       // where the tree stands (a reset of the history alone), else once it has grown
       stops?.due();
     }
-  } }) : null;
+  };
+  const devTools = tooling && out ? createDevTools({ garden, out, work, app: appProfile, forgetSignins: forget, clearHistoryWith: startAgain }) : null;
   // The live frame's proxy (frame.mjs), started the first time a page asks
   // for it: never in a builder's preview, whose garden isn't on this machine
   const frames = preview ? null : createFrameProxy({ repo, target: () => garden.appAddress?.() ?? null });
@@ -401,6 +405,8 @@ export function createHost({
   // The pages the person opens, from the bubble (seen.mjs): never in a
   // builder's preview either
   const seen = preview ? null : createSeen({ garden });
+  // What the garden may use of theirs (allow.mjs): never there either
+  const allowing = preview || !out || !garden.allowable ? null : createAllow({ garden, again: startAgain, push: () => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice: said(), allow: allowing.state })}\n\n`); } });
   // What the person sends to the Claude Code session they have open
   // (send.mjs): never in a builder's preview, whose visitors aren't them
   const sending = preview || !out ? null : createSend({ repo, out, garden, streams, push: () => { for (const s of streams) s.write(`data: ${JSON.stringify({ stage: garden.stage, notice: said(), send: sending.state })}\n\n`); } });
@@ -412,7 +418,7 @@ export function createHost({
   // stream it reconnects to (which a page on another site can't read), so
   // its Sign in and this browser's sign-in keep working without a reload
   const tokens = () => {
-    const t = { ...(take ? { take: take.token } : {}), ...(mend ? { mend: mend.token } : {}), ...(agents ? { agents: agents.token } : {}), ...(sending ? { send: sending.token } : {}), ...(visual ? { visual: visual.token } : {}), ...(logicEnabled() ? { logic: logic.token } : {}) };
+    const t = { ...(take ? { take: take.token } : {}), ...(mend ? { mend: mend.token } : {}), ...(agents ? { agents: agents.token } : {}), ...(sending ? { send: sending.token } : {}), ...(allowing ? { allow: allowing.token } : {}), ...(visual ? { visual: visual.token } : {}), ...(logicEnabled() ? { logic: logic.token } : {}) };
     return Object.keys(t).length ? { tokens: t } : {};
   };
   // The graph is the bulk of a snapshot, and most snapshots in a picture
@@ -472,6 +478,7 @@ export function createHost({
     if (takeAction) return { type: "take", action: takeAction, method };
     if (take && rest === "/signin/heard") return method === "GET" ? { type: "heard" } : { type: "not-allowed" };
     if (seen && rest === "/seen") return method === "POST" ? { type: "seen" } : { type: "not-allowed" };
+    if (allowing && rest === "/allow") return method === "POST" ? { type: "allow" } : { type: "not-allowed" };
     if (sending && rest === "/send") return method === "POST" ? { type: "send" } : { type: "not-allowed" };
     if (shooting && rest === "/shots") return method === "POST" ? { type: "shots" } : { type: "not-allowed" };
     if (method !== "GET" && method !== "HEAD") return { type: "not-allowed" };
@@ -510,8 +517,8 @@ export function createHost({
     begin();
     return shell;
   }
-  const page = async () => (await sending?.look(), renderHtml(await pageGraph(), {
-    traffic, live: { events: `${BASE}/events`, media: `${BASE}/media/`, ...appSaid(), ...(preview ? { preview: true } : {}), ...(garden.pageHistories ? { history: `${BASE}/history` } : {}), ...(garden.changes ? { changes: changesNow(), changesUrl: `${BASE}/changes` } : {}), ...(garden.treeAt ? { timeUrl: `${BASE}/time` } : {}), ...(logic ? { logic: { url: `${BASE}/logic`, ...(logicEnabled() ? { token: logic.token } : {}) } } : {}), ...(visual ? { visual: { url: `${BASE}/visual`, token: visual.token, comparisons: comparisons() } } : {}), ...(frames ? { frame: `${BASE}/frame`, parts: `${BASE}/parts` } : {}), ...(agents ? { agents: { url: `${BASE}/agent`, token: agents.token } } : {}), ...(sending ? { send: { url: `${BASE}/send`, token: sending.token, header: SEND_HEADER, cwd: repo, ...sending.state } } : {}), ...(mend ? { mend: { url: `${BASE}/mend/`, token: mend.token, header: MEND_HEADER } } : {}), ...(take ? { take: { url: `${BASE}/signin/`, token: take.token, header: TAKE_HEADER, appPort: await appPort() } } : {}), ...(dev ? { dev: dev.id } : {}), ...(devTools ? { devTools: { url: `${BASE}/dev/`, token: devTools.token, header: DEV_HEADER } } : {}) },
+  const page = async () => (await sending?.look(), await allowing?.look().catch(() => {}), renderHtml(await pageGraph(), {
+    traffic, live: { events: `${BASE}/events`, media: `${BASE}/media/`, ...appSaid(), ...(preview ? { preview: true } : {}), ...(garden.pageHistories ? { history: `${BASE}/history` } : {}), ...(garden.changes ? { changes: changesNow(), changesUrl: `${BASE}/changes` } : {}), ...(garden.treeAt ? { timeUrl: `${BASE}/time` } : {}), ...(logic ? { logic: { url: `${BASE}/logic`, ...(logicEnabled() ? { token: logic.token } : {}) } } : {}), ...(visual ? { visual: { url: `${BASE}/visual`, token: visual.token, comparisons: comparisons() } } : {}), ...(frames ? { frame: `${BASE}/frame`, parts: `${BASE}/parts` } : {}), ...(agents ? { agents: { url: `${BASE}/agent`, token: agents.token } } : {}), ...(sending ? { send: { url: `${BASE}/send`, token: sending.token, header: SEND_HEADER, cwd: repo, ...sending.state } } : {}), ...(allowing ? { allow: { url: `${BASE}/allow`, token: allowing.token, header: ALLOW_HEADER, ...allowing.state } } : {}), ...(mend ? { mend: { url: `${BASE}/mend/`, token: mend.token, header: MEND_HEADER } } : {}), ...(take ? { take: { url: `${BASE}/signin/`, token: take.token, header: TAKE_HEADER, appPort: await appPort() } } : {}), ...(dev ? { dev: dev.id } : {}), ...(devTools ? { devTools: { url: `${BASE}/dev/`, token: devTools.token, header: DEV_HEADER } } : {}) },
   }));
   // Answers at once, even while the garden is still growing
   // While a sign-in is wanted, where the bubble hands this browser's over:
@@ -665,6 +672,15 @@ export function createHost({
       })().then(({ status, body }) => send(status, "application/json; charset=utf-8", JSON.stringify(body)), () => send(500, "application/json; charset=utf-8", JSON.stringify({ ok: false })));
       return true;
     }
+    if (decision.type === "allow") {
+      (async () => {
+        let size = 0;
+        const chunks = [];
+        for await (const chunk of req) { size += chunk.length; if (size > ALLOW_MAX) return { status: 413, body: { ok: false } }; chunks.push(chunk); }
+        return allowing.respond({ method: req.method, header: (name) => req.headers[name], origin: `${req.socket?.encrypted ? "https" : "http"}://${req.headers.host}`, text: Buffer.concat(chunks).toString("utf8") });
+      })().then(({ status, body }) => send(status, "application/json; charset=utf-8", JSON.stringify(body)), () => send(500, "application/json; charset=utf-8", JSON.stringify({ ok: false })));
+      return true;
+    }
     if (decision.type === "send") {
       (async () => {
         let size = 0;
@@ -777,6 +793,11 @@ export function createHost({
     if (decision.type === "seen") {
       const text = await request.text().catch(() => "");
       const { status, body } = text.length > SEEN_MAX ? { status: 413, body: { ok: false } } : await seen.respond({ method: request.method, header: (name) => request.headers.get(name), origin: `${url.protocol}//${request.headers.get("host") ?? url.host}`, text }).catch(() => ({ status: 500, body: { ok: false } }));
+      return new Response(JSON.stringify(body), { status, headers: headers("application/json; charset=utf-8") });
+    }
+    if (decision.type === "allow") {
+      const text = await request.text().catch(() => "");
+      const { status, body } = text.length > ALLOW_MAX ? { status: 413, body: { ok: false } } : await allowing.respond({ method: request.method, header: (name) => request.headers.get(name), origin: `${url.protocol}//${request.headers.get("host") ?? url.host}`, text }).catch(() => ({ status: 500, body: { ok: false } }));
       return new Response(JSON.stringify(body), { status, headers: headers("application/json; charset=utf-8") });
     }
     if (decision.type === "send") {
