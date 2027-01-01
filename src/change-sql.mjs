@@ -454,7 +454,7 @@ export function sqlLines({ added, older }) {
         // A view asked as whoever opens it, not as who made it
         const asks = st.objtype === "OBJECT_VIEW" && cmdsOf(st).length === 1 && ["AT_SetRelOptions", "AT_ResetRelOptions"].includes(cmdsOf(st)[0].subtype) ? cmdsOf(st)[0].def?.List?.items?.map((o) => o.DefElem) : null;
         if (asks?.length === 1 && asks[0].defname === "security_invoker") {
-          const holds = cmdsOf(st)[0].subtype === "AT_SetRelOptions" && !/^(?:off|false|0|no)$/i.test(asks[0].arg?.String?.sval ?? String(asks[0].arg?.Boolean?.boolval ?? "on"));
+          const holds = cmdsOf(st)[0].subtype === "AT_SetRelOptions" && !/^(?:off|false|0|no)$/i.test(asks[0].arg?.String?.sval ?? asks[0].arg?.TypeName?.names?.at(-1)?.String?.sval ?? String(asks[0].arg?.Boolean?.boolval ?? "on"));
           out.push(line(item, `View ${table}: ${holds ? "shows each person only what the access rules let them read" : "shows everything, whatever the access rules say"}`, { on }));
           return;
         }

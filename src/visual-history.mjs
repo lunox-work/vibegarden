@@ -49,6 +49,7 @@ import { editsShown, foundOn } from "./change-asked.mjs";
 import { heldOnPage, understoodShown } from "./change-understood.mjs";
 import { pinsOf } from "./change-pins.mjs";
 import { drawnFrom, undrawn } from "./change-stops.mjs";
+import { whoFirst } from "./change-who.mjs";
 import { NOT_WARM, clearPrepared, comparisonVersions, createWarmCopies, packagesChanged, setupPrint, sweepCopies, withChangeCopy } from "./change-copy.mjs";
 import { createVersionFiles } from "./change-files.mjs";
 import { createFit } from "./change-fit.mjs";
@@ -142,7 +143,7 @@ const LIKELY = /\b(feat|feature|style|styles|ui|ux|layout|design|redesign|theme)
 const STYLED = /\.(css|scss|sass|less|styl|pcss)$/i;
 function likelihood(entry) {
   const words = entry?.subject ?? entry?.label ?? "";
-  if (entry?.kind === "prompt" || entry?.kind === "working" || LIKELY.test(words) || (entry?.files ?? []).some((f) => STYLED.test(f.path))) return 0;
+  if (["prompt", "working", "branch"].includes(entry?.kind) || LIKELY.test(words) || (entry?.files ?? []).some((f) => STYLED.test(f.path))) return 0;
   return UPKEEP.test(words) ? 2 : 1;
 }
 // A journey whose user has no saved sign-in and whose demo login doesn't get
@@ -342,6 +343,9 @@ export function createVisualHistory({ ownEnv = () => true, copiesAhead = () => n
     // The account that opens it: a context's is the user it belongs to
     const who = userOf(graph, role);
     const job = { id: entry.id, title: changeName(entry), path, role, who, address, at: clockOf(entry.at), journeys: (graph?.roles ?? []).map((x) => x.name).sort() };
+    // Whether the change holds something else since it was asked for (lookAgain)
+    const since = heldAs.get(entry.id);
+    job.stale = () => heldAs.get(entry.id) !== since && !isNow(entry);
     const pinned = (entry.pinned ?? []).filter((edit) => edit.path === path);
     if (pinned.length) job.pinned = pinned;
     job.kind = between?.get(shapeOf(page))?.kind ?? null;
@@ -727,7 +731,7 @@ export function createVisualHistory({ ownEnv = () => true, copiesAhead = () => n
       const lined = boxes?.length && groups?.length ? groups : null, on = job.pinned && opened(sides) === 2 ? foundOn(job.pinned, await Promise.all(sides.map(({ html }) => store.parts(html))), lined) : null;
       const asked = on && editsShown(job.pinned).map((edit, i) => ({ ...edit, found: on[i] }));
       const wants = job.asked.length ? wantedShown(await pageHeld(job, sides, lined)) : null;
-      if (!gone?.()) { note(job, sides); await noteHeld(job, sides); say(); }
+      if (!gone?.()) { await noted(job, sides); say(); }
       return { viewport, before, after, boxes, ...(lined ? { groups } : {}), ...(asked ? { asked } : {}), ...(wants ? { understood: wants } : {}), ...(rules ? { rules } : {}), ...(kind ? { kind } : {}), ...(alike ? { alike } : {}) };
     }
   }
@@ -864,11 +868,18 @@ export function createVisualHistory({ ownEnv = () => true, copiesAhead = () => n
     if (wants.length) understood[id] = wantedShown(wants); else delete understood[id];
   };
   // Of what was asked, how a page's looks came out: journey → path → its place among them → { state, … }
-  async function noteHeld(job, sides) {
+  async function noteHeld(job, sides, stale) {
     delete held[job.id]?.[job.role]?.[job.path];
     if (!job.asked.some((a) => a.kind === "visual")) return;
     const found = (await pageHeld(job, sides, opened(sides) === 2 ? store.groups(sides[0].html, sides[1].html) : null)).filter((a) => ["seen", "other", "same"].includes(a.state) && a.kind === "visual");
-    if (found.length) ((held[job.id] ??= {})[job.role] ??= {})[job.path] = Object.fromEntries(found.map(({ k, state, is, not, line }) => [k, { state, ...(is ? { is, not } : {}), ...(line ? { line } : {}) }]));
+    if (found.length && !stale()) ((held[job.id] ??= {})[job.role] ??= {})[job.path] = Object.fromEntries(found.map(({ k, state, is, not, line }) => [k, { state, ...(is ? { is, not } : {}), ...(line ? { line } : {}) }]));
+  }
+  // How a page came out. Nothing is said of a change as it was: a branch or a
+  // prompt may hold something else by the time a version in hand is through
+  async function noted(job, sides, stale = job.stale) {
+    if (stale()) return;
+    note(job, sides);
+    await noteHeld(job, sides, stale);
   }
   // Every open page hears of it, once
   let going = false;
@@ -940,7 +951,7 @@ export function createVisualHistory({ ownEnv = () => true, copiesAhead = () => n
         job.signed = signedFor(graph, role);
         if (!tried.has(triedKey(job))) jobs.push(job);
       }
-      noteRules(entry.id, ruled);
+      if (isNow(entry)) noteRules(entry.id, ruled);
       for (const job of jobs) tried.add(triedKey(job));
       // Those likeliest to show something first: a rule's, then the one
       // with the most of the change's files. The rest follow in a pass of
@@ -974,7 +985,7 @@ export function createVisualHistory({ ownEnv = () => true, copiesAhead = () => n
     if (item.ended) return;
     item.ended = true;
     const { entry, role } = item, outcome = item.outcome ?? (item.pages ? { state: "done", why: null } : null);
-    if (outcome && !signal.aborted) ahead[entry.id] = outcome;
+    if (outcome && !signal.aborted && isNow(entry)) ahead[entry.id] = outcome;
     debug(`prefetch: ${entry.id} “${changeName(entry) || entry.id}” as ${role}: ${item.pages} page${item.pages === 1 ? "" : "s"}, ${secs(item.began)}, ${outcome ? `${outcome.state}${outcome.why ? ` (${outcome.why})` : ""}` : "nothing left to compare"}${outcome?.state === "done" ? ` ${JSON.stringify(settled[entry.id]?.[role] ?? {})}` : ""}`);
     // One that has changed since is looked at again as it is now
     if (item.waits) run.waits.add(entry.id);
@@ -995,7 +1006,7 @@ export function createVisualHistory({ ownEnv = () => true, copiesAhead = () => n
       // But where none of the first few opened at all: the version is as shut
       // to the rest, and each is a page to wait for
       if (!(item.shut > 1 && !item.opens)) return;
-      for (const job of rest) if (!job.steps) ((later[item.entry.id] ??= {})[item.role] ??= []).push(job.path);
+      if (isNow(item.entry)) for (const job of rest) if (!job.steps) ((later[item.entry.id] ??= {})[item.role] ??= []).push(job.path);
     }
     conclude(item, run);
   }
@@ -1018,8 +1029,7 @@ export function createVisualHistory({ ownEnv = () => true, copiesAhead = () => n
       }
       if (signal.aborted || item.ended) return;
       remember(job, sides);
-      note(job, sides);
-      await noteHeld(job, sides);
+      await noted(job, sides, () => !isNow(item.entry));
       say();
     })().catch((error) => { if (!signal.aborted) log.say(`A page couldn’t be outlined: ${firstLine(error)}`); })
       .finally(() => { run.outlining.delete(work); item.settling.delete(job); item.open.delete(job); afterNote(item, run); });
@@ -1114,7 +1124,7 @@ export function createVisualHistory({ ownEnv = () => true, copiesAhead = () => n
     // left until somebody opens it: the walk never installs one
     for (const job of jobs) if (look(job, helds.get(job.who), tries).need.some((n) => wholly(n.version))) {
       const item = itemOfJob.get(job);
-      leave(job);
+      if (isNow(item.entry)) leave(job);
       item.open.delete(job);
       afterNote(item, run);
     }
@@ -1212,7 +1222,7 @@ export function createVisualHistory({ ownEnv = () => true, copiesAhead = () => n
       }
       // What still needs a side is given up for this run: it is compared
       // when it is opened
-      for (const job of jobs.filter(live)) { const item = itemOfJob.get(job); leave(job); item.open.delete(job); afterNote(item, run); }
+      for (const job of jobs.filter(live)) { const item = itemOfJob.get(job); if (isNow(item.entry)) leave(job); item.open.delete(job); afterNote(item, run); }
       return null;
     } finally {
       over.add(current);
@@ -1369,12 +1379,13 @@ export function createVisualHistory({ ownEnv = () => true, copiesAhead = () => n
   function lookAgain(changes) {
     for (const entry of changes ?? []) {
       // A prompt gains edits while its turn runs; what isn't committed yet
-      // changes with every save
-      if (entry.kind !== "prompt" && entry.kind !== "working") continue;
+      // changes with every save, and a branch with every commit
+      if (!["prompt", "working", "branch"].includes(entry.kind)) continue;
       const was = heldAs.get(entry.id), now = holds(entry);
       heldAs.set(entry.id, now);
       if (was === undefined || was === now) continue;
       finished.delete(entry.id);
+      for (const kept of [ruleRead, reformatted, stills]) kept.delete(entry.id);
       for (const keys of [done, unopened]) for (const key of keys) if (key.startsWith(`${entry.id} `)) keys.delete(key);
       for (const said of [settled, why, whole, ahead, words, rules, later, frames, partly, understood, held]) delete said[entry.id];
     }
@@ -1489,9 +1500,31 @@ export function createVisualHistory({ ownEnv = () => true, copiesAhead = () => n
         const ruled = await versionsOf(entry.recipe).then((versions) => rulesOf.between(entry, versions)).catch(() => null);
         if (run !== ruleRun || closed || signal.aborted) return;
         ruleRead.add(entry.id);
-        if (ruled?.length) { noteRules(entry.id, ruled); say(); }
+        if (ruled?.length && isNow(entry)) { noteRules(entry.id, ruled); say(); }
       }
     }).catch(() => {});
+  }
+  // The rules of changes nothing is compared of beforehand, as a garden that
+  // takes no pictures has: git and the code alone say them
+  async function readRules(entries) {
+    await prepare();
+    if (closed) return;
+    lookAgain(entries);
+    rulesAhead(entries.filter((entry) => entry.recipe));
+  }
+  // What the code alone says of a change that isn't listed
+  // (docs/specs/2027-01-01-logic-for-all-design.md): its lines, those of who
+  // gets in first; null where it couldn't be read. The agent's own lines are
+  // left to its card, which says whose word they are
+  async function logicOf(entry) {
+    if (closed || !entry?.recipe) return [];
+    try {
+      await prepare();
+      const ruled = await rulesOf.between(entry, await versionsOf(entry.recipe));
+      const lines = ruled.filter((rule) => rule.kind !== "agent" && !rule.also && !["sql-unread", "sql-missing"].includes(rule.kind))
+        .map(({ kind, name, before, after, plain }) => ({ kind, name, before, after, ...(plain === false ? { plain } : {}) }));
+      return whoFirst(ruled, lines);
+    } catch { return null; }
   }
   // What the list shows of a change: a prompt always, a commit with a page
   // that opens or a rule it changed (src/viewer/ready.js)
@@ -1573,7 +1606,7 @@ export function createVisualHistory({ ownEnv = () => true, copiesAhead = () => n
       pending.delete(key);
       all.set(key, job);
       const [found] = await open([job]).catch(() => []);
-      if (found && !signal.aborted) { note(job, found.sides); await noteHeld(job, found.sides); }
+      if (found && !signal.aborted) await noted(job, found.sides);
       done.push(job);
       say();
     }
@@ -1626,6 +1659,8 @@ export function createVisualHistory({ ownEnv = () => true, copiesAhead = () => n
   // The change a comparison is asked of, as the history lists it: from what
   // is in hand where that can be trusted, else from the whole, waited for
   async function listedOf(id) {
+    // The branch stands beside the list
+    if (String(id).startsWith("branch:")) { const { branch } = soFar() ?? {}; return branch?.id === id ? branch : null; }
     const held = soFar(), known = held?.changes?.find((change) => change.id === id);
     if (held?.full || known?.recipe?.commit) return known ?? null;
     return (await history())?.changes.find((change) => change.id === id) ?? null;
@@ -1638,7 +1673,7 @@ export function createVisualHistory({ ownEnv = () => true, copiesAhead = () => n
   let closing = null;
 
   return {
-    token, signedIn, prefetch, looked, pictured, pngsOf, alike: unmoved, plan, onlyAsOpened, warmUp, still, drawn, serve, tidy, clearWith,
+    token, signedIn, prefetch, looked, pictured, pngsOf, alike: unmoved, plan, onlyAsOpened, warmUp, readRules, logicOf, still, drawn, serve, tidy, clearWith,
     // The comparisons being opened again after a sign-in, or null: { done, total, opened, waiting }
     get state() { return reopening; },
     // What has been found of each comparison looked at (pages, why, words,

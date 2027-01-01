@@ -7,7 +7,7 @@ import { join, dirname } from "node:path";
 import { promisify } from "node:util";
 import { scanRepository } from "../src/scan.mjs";
 import { blobHash, readBlob, stableJson } from "../src/archive.mjs";
-import { buildChanges, writeChanges, labelOf, changesForGraph, PROMPT_SHOWN, whatChanged } from "../src/changes.mjs";
+import { branchOf, buildChanges, mainsPrint, writeChanges, labelOf, changesForGraph, PROMPT_SHOWN, whatChanged } from "../src/changes.mjs";
 import { originOf, pageFiles } from "../src/last-change.mjs";
 import { codeReach } from "../src/code-reach.mjs";
 import { appContext } from "../src/routes/files.mjs";
@@ -510,4 +510,104 @@ test("shared words, pictures and JSON change every page that shows them; a share
   const pages = (file) => whatChanged([file], { owned, parts: [], calls: new Map() }).pages;
   for (const file of ["data/plans.ts", "data/en.json", "public/hero.png", "public/data/faqs.json"]) assert.deepEqual(pages(file), ["/", "/plans"], file);
   assert.deepEqual(pages("data/money.ts"), []);
+});
+
+test("the branch checked out is one change, from where it left main to its last commit; none on main, for one commit, or where nothing differs", async (t) => {
+  const { app, dir, git, write, commit } = await setup(t), built = async (at = app) => (await buildChanges({ app: at, scan: await scanRepository(at), dir })).branch;
+  const sha = async (name) => (await git(["rev-parse", name])).stdout.trim();
+  await write("src/words.js", "export const a = 1;\n");
+  await commit("Start", "2026-12-01T09:00:00Z");
+  await git(["branch", "-M", "main"]);
+  const start = await sha("HEAD");
+  assert.equal(await built(), undefined, "on main");
+  await git(["switch", "-q", "-c", "feat/plans"]);
+  await write("src/words.js", "export const a = 2;\n");
+  await commit("Two", "2026-12-01T09:10:00Z");
+  assert.equal(await built(), undefined, "one commit is the latest change");
+  await write("src/words.js", "export const a = 3;\n");
+  await write("src/gone.js", "export const b = 1;\n");
+  await commit("Three", "2026-12-01T09:20:00Z");
+  await git(["rm", "-q", "src/gone.js"]);
+  await commit("Four", "2026-12-01T09:30:00Z");
+  const row = await built();
+  assert.deepEqual([row.id, row.kind, row.label, row.of, row.ahead, row.at], ["branch:feat/plans", "branch", "feat/plans", "main", 3, "2026-12-01T09:30:00.000Z"]);
+  assert.deepEqual(row.recipe, { commit: await sha("HEAD"), parent: start });
+  assert.deepEqual(row.files, [{ path: "src/words.js", added: 1, removed: 1 }], "what came and went is in none of it");
+  // Main goes on and is merged in: what came from it isn't the branch's. A main here that is behind doesn't count
+  await git(["switch", "-q", "main"]);
+  await write("src/other.js", "export const c = 1;\n");
+  await commit("On main", "2026-12-01T09:40:00Z");
+  const main = await sha("HEAD");
+  await git(["switch", "-q", "feat/plans"]);
+  await git(["merge", "-q", "--no-ff", "-m", "Merge main", "main"], "2026-12-01T09:50:00Z");
+  await git(["update-ref", "refs/remotes/origin/main", main]);
+  await git(["update-ref", "refs/heads/main", start]);
+  const merged = await built();
+  assert.deepEqual([merged.recipe.parent, merged.files.map((f) => f.path)], [main, ["src/words.js"]]);
+  // Another name for main, as origin says
+  await git(["update-ref", "refs/remotes/origin/feat/plans", "HEAD"]);
+  await git(["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/feat/plans"]);
+  assert.equal(await built(), undefined, "the branch everyone works on is the main one");
+  await git(["symbolic-ref", "-d", "refs/remotes/origin/HEAD"]);
+  await git(["checkout", "-q", "--detach"]);
+  assert.equal(await built(), undefined, "no branch checked out");
+  await git(["switch", "-q", "feat/plans"]);
+  await write("src/words.js", "export const a = 1;\n");
+  await commit("Back", "2026-12-01T10:00:00Z");
+  assert.equal(await built(), undefined, "nothing differs in the end");
+});
+
+test("where a branch left main is what a pull request would say, and the notes it has are its own", async (t) => {
+  const { app, dir, git, write, commit } = await setup(t), built = async () => (await buildChanges({ app, scan: await scanRepository(app), dir })).branch;
+  const note = (name) => `.vibegarden/changes/${name}.json`, sha = async (name) => (await git(["rev-parse", name])).stdout.trim();
+  await write("src/words.js", "export const a = 1;\n");
+  const start = await commit("Start", "2026-12-01T09:00:00Z");
+  await git(["update-ref", "refs/remotes/origin/main", start]);
+  // Two on main here that aren't pushed: a pull request would hold them
+  for (const n of [2, 3]) { await write("src/words.js", `export const a = ${n};\n`); await commit(`On main ${n}`, `2026-12-01T09:0${n}:00Z`); }
+  await git(["switch", "-q", "-c", "feat/notes"]);
+  await write(note("kept"), "{}\n");
+  await write(note("gone"), "{ }\n");
+  await write("src/words.js", "export const a = 4;\n");
+  await commit("With notes", "2026-12-01T09:10:00Z");
+  await git(["rm", "-q", note("gone")]);
+  await write("src/words.js", "export const a = 5;\n");
+  await commit("Without one", "2026-12-01T09:20:00Z");
+  const row = await built();
+  assert.deepEqual([row.ahead, row.recipe.parent, row.files.map((f) => f.path)], [4, start, ["src/words.js"]]);
+  assert.deepEqual(row.notes, [{ path: note("kept"), blob: blobHash("{}\n") }], "not one that is gone again");
+  // Main's own note comes in with main
+  await git(["switch", "-q", "main"]);
+  await write(note("of-main"), "{  }\n");
+  await write("src/other.js", "export const b = 1;\n");
+  const main = await commit("Main goes on", "2026-12-01T09:30:00Z"), before = await mainsPrint(join(app, ".git"));
+  await git(["update-ref", "--create-reflog", "refs/remotes/origin/main", main]);
+  assert.notEqual(await mainsPrint(join(app, ".git")), before, "a garden that is running sees main move");
+  await git(["switch", "-q", "feat/notes"]);
+  await git(["merge", "-q", "--no-ff", "-m", "Merge main", "main"], "2026-12-01T09:40:00Z");
+  assert.deepEqual((await built()).notes.map((n) => n.path), [note("kept")]);
+  // origin still names a main that went: main or master is, and has no card itself
+  await git(["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/old"]);
+  assert.equal((await branchOf(app)).of, "main");
+  await git(["switch", "-q", "main"]);
+  await git(["update-ref", "refs/remotes/origin/master", start]);
+  await git(["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/master"]);
+  assert.equal(await branchOf(app), null);
+  // Nobody else's copy of main: the one here
+  for (const ref of ["refs/remotes/origin/main", "refs/remotes/origin/master"]) await git(["update-ref", "-d", ref]);
+  await git(["symbolic-ref", "-d", "refs/remotes/origin/HEAD"]);
+  await git(["switch", "-q", "feat/notes"]);
+  const own = await branchOf(app);
+  assert.deepEqual([own.base, own.head], [await sha("main"), await sha("HEAD")]);
+  // That one moved on, as in another worktree: seen by a garden that is running
+  const still = await mainsPrint(join(app, ".git"));
+  await git(["update-ref", "--create-reflog", "refs/heads/main", "feat/notes~1"]);
+  assert.notEqual(await mainsPrint(join(app, ".git")), still);
+  await git(["update-ref", "refs/heads/main", main]);
+  // A tag of the same name changes nothing
+  await git(["tag", "feat/notes"]);
+  assert.equal((await branchOf(app)).name, "feat/notes");
+  await git(["tag", "main", start]);
+  await git(["symbolic-ref", "HEAD", "refs/heads/main"]);
+  assert.equal(await branchOf(app), null);
 });

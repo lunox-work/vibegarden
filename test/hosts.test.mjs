@@ -455,6 +455,9 @@ test("what stands between two changes is asked for as it is opened, and one of t
   const web = (query, init) => host.handleWeb(new Request(`http://localhost:5173/vibegarden/changes?${new URLSearchParams(query)}`, init), { address: "127.0.0.1" });
   assert.deepEqual([(await web({ add: id(2) }, { method: "POST" })).status, (await web({ older: id(1), newer: id(3) })).status], [403, 200]);
   assert.equal((await (await web({ add: id(2) }, { method: "POST", headers: token })).json()).stops.length, 7, "the Next route's too");
+  // Several at once
+  const both = (ids, headers) => fetch(`${url}?${new URLSearchParams(ids.map((i) => ["add", id(i)]))}`, { method: "POST", headers });
+  assert.deepEqual([(await both([8, 6])).status, (await both([8, 12], token)).status, (await (await both([8, 6], token)).json()).stops.length], [403, 404, 9]);
 });
 
 test("a real garden's changes reach the page off the graph, and no index of the whole history starts", async (t) => {
@@ -1808,7 +1811,7 @@ test("init asks for no before and after in the chat, and allows no command for i
   // A builder's preview has no garden a command could ask
   const shown = await folder(t, { ...APP, ...INSTALLED, "vite.config.ts": "export default { plugins: [] };\n", "package.json": { name: "b", devDependencies: { vite: "6" } } });
   await init(["--preview"], { cwd: shown, say: () => {} });
-  assert.equal(await readFile(join(shown, "AGENTS.md"), "utf8"), `${instruction("", { shots: false })}\n`);
+  assert.equal(await readFile(join(shown, "AGENTS.md"), "utf8"), `${instruction("", { shots: false, pulls: false })}\n`);
 });
 
 test("the hook's command is silent and exits 0 where vibegarden isn't installed", async (t) => {

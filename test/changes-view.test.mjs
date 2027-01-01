@@ -465,6 +465,47 @@ test("the history of changes: no rows without one, a later message fills the col
 });
 
 // ---------- As they come in ---------------------------------------------------------------------
+test("a change on no page that is known yet isn't said to have changed none until it is compared", async (t) => {
+  const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
+  // Code that pages only share: git names no page of it
+  const list = commits(5).map((c) => ({ ...c, pages: [] })), id = list[2].id;
+  const compared = (more = {}) => ({ going: true, why: {}, words: {}, rules: {}, pages: {}, ...more });
+  const building = (...ids) => five(list, (i) => ({ state: ids.includes(list[i].id) ? "building" : "ready" })), all = list.map((c) => c.id);
+  await page.setContent(renderHtml(sampleGraph(), { testHooks: true, live: { changes: said("k0", list, { stops: building(...all) }), visual: { url: VISUAL_URL, token: "tok", comparisons: compared({ planned: all }) } } }));
+  await grown(page);
+  await opened(page);
+  const card = (one = id) => page.locator(`#changesList .change[data-id="${one}"]`), none = (one) => card(one).locator(".change-none"), note = page.locator(".changed-note");
+  const receive = (key, stops, comparisons) => page.evaluate(([changes, comparisons]) => vibegardenTest.receive({ stage: null, notice: null, changes, comparisons }), [said(key, list, { stops }), comparisons]);
+  // Its card, and its before and after, open all along
+  const says = async (words) => assert.deepEqual([await none().innerText(), await note.textContent()], [words, words]);
+  assert.match(await card().locator(".change-head").textContent(), /Not compared yet/);
+  assert.equal(await page.locator("#changesList").getByText("No pages changed").count(), 0);
+  await card().locator(".change-head").click();
+  await note.waitFor({ state: "attached" });
+  await says("Not compared yet");
+  // Compared, with nothing found: only now is it said, also while its tree is still drawn
+  await receive("k1", building(...all), compared({ planned: [all[0]] }));
+  await says("No pages changed");
+  // Another journey may still find a page of the newest, until it is ready
+  await receive("k2", building(all[0]), compared());
+  assert.deepEqual([await none().innerText(), await none(all[0]).innerText()], ["No pages changed", "Not compared yet"]);
+  await card(all[0]).locator(".change-head").click();
+  await page.waitForFunction(() => document.querySelector(".changed-note")?.textContent === "Not compared yet");
+  await receive("k3", building(), compared());
+  assert.deepEqual([await none(all[0]).innerText(), await note.textContent()], ["No pages changed", "No pages changed"], "also where only the list says something new");
+  // Nothing compared it: late or failed, or a garden that compares nothing ahead
+  await receive("k3", building(), compared({ prefetch: { [id]: { state: "failed" }, [all[1]]: { state: "late" }, [all[3]]: { state: "done" } }, asOpened: false }));
+  assert.deepEqual(await Promise.all([id, all[1], all[3], all[4]].map((one) => none(one).innerText())), ["Not compared", "Not compared", "No pages changed", "No pages changed"]);
+  await receive("k3", building(), compared({ prefetch: { [all[3]]: { state: "done" } }, asOpened: true }));
+  assert.deepEqual(await Promise.all([id, all[3]].map((one) => none(one).innerText())), ["Not compared", "No pages changed"]);
+  // Compared, with a rule found on a page: its count stands there instead
+  const at = Object.fromEntries(sampleGraph().roles.map((r) => [r.name, { "/pricing": "rule" }]));
+  await receive("k4", building(), compared({ rules: { [id]: [{ kind: "limit", name: "Free shipping over", before: "50", after: "40", pages: ["/pricing"] }] }, pages: { [id]: at } }));
+  assert.equal(await none().count(), 0);
+  assert.deepEqual(await card().locator(".change-count").allInnerTexts(), ["1 logic"]);
+  assert.deepEqual(errors, []);
+});
+
 test("the five are the list: a new change takes the last place and moves nothing else, each says its number, which it is and where it stands", async (t) => {
   const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
   const list = commits(5).map((c) => ({ ...c, pages: ["/pricing"] })), next = commit(-1, { label: "The newest", pages: ["/pricing"] });
@@ -936,15 +977,17 @@ test("#change=<8 characters> opens the change the end of a Claude Code turn name
   await page.locator(".changed-page").waitFor({ timeout: 5000 });
   await page.locator(".changed-part").waitFor({ timeout: 5000 });
   assert.equal(new URL(page.url()).hash, "#change=4f1c2d3e", "the address is the change's own");
-  // One the garden has already opens at once; one by the commit it landed in too
+  // One the garden has already opens at once; one by the commit it landed in too, and the branch by its name
+  const branch = { id: "branch:feat/plans", kind: "branch", at: turn.at, label: "feat/plans", of: "main", ahead: 3, files: [], pages: [path], byPage: {} };
   list = [{ ...turn, landed: ["abcdef0123456789"] }, ...list];
-  await page.route("http://garden.test/vibegarden/", (route) => route.fulfill({ status: 200, contentType: "text/html", body: renderHtml(graph, { testHooks: true, live: { changes: said("k2", list), visual: { ...VISUAL, comparisons: states("ready") } } }) }));
-  for (const hash of ["#change=4f1c2d3e", "#change=abcdef01"]) {
+  await page.route("http://garden.test/vibegarden/", (route) => route.fulfill({ status: 200, contentType: "text/html", body: renderHtml(graph, { testHooks: true, live: { changes: said("k2", list, { branch: { row: branch, state: "ready" } }), visual: { ...VISUAL, comparisons: { ...states("ready"), pages: { ...states("ready").pages, [branch.id]: { [role]: { [path]: "ready" } } } } } } }) }));
+  for (const hash of ["#change=4f1c2d3e", "#change=abcdef01", "#change=feat%2Fplans"]) {
     await page.goto("about:blank");
     await page.goto(`http://garden.test/vibegarden/${hash}`);
     await modeIs(page, "replay");
     await page.locator(".changed-page").waitFor({ timeout: 5000 });
   }
+  assert.match(await page.locator(".changed-by").innerText(), /This branch/);
   // A page by its address, as it is now
   await page.goto("about:blank");
   await page.goto("http://garden.test/vibegarden/#open=/pricing");
@@ -981,13 +1024,175 @@ test("a reload on a change older than the list's newest gets who, when and its w
   assert.deepEqual(errors, []);
 });
 
+// ---------- The branch checked out --------------------------------------------------------------
+test("the branch checked out is a card after the last, with how many commits it is, and opens before and after like a change", async (t) => {
+  const { page, errors } = await newPage(t, { reducedMotion: "reduce" }), list = commits(5).map((c) => ({ ...c, pages: ["/pricing"] }));
+  const row = { id: "branch:feat/plans", kind: "branch", at: list[0].at, label: "feat/plans", of: "main", ahead: 7, pages: [], pagesBehind: [], files: [], byPage: {} };
+  const compared = (more = {}) => ({ going: true, why: {}, words: {}, rules: {}, pages: {}, ...more }), told = (key, state, comparisons, more = {}) => page.evaluate(([changes, comparisons]) => vibegardenTest.receive({ stage: null, notice: null, changes, comparisons }), [said(key, list, { stops: five(list), ...(state ? { branch: { row: { ...row, ...more }, state } } : {}) }), comparisons]);
+  await page.setContent(renderHtml(sampleGraph(), { testHooks: true, live: { changes: said("k0", list, { stops: five(list), branch: { row, state: "building" } }), visual: { url: VISUAL_URL, token: "tok", comparisons: compared({ planned: [row.id] }) } } }));
+  await grown(page);
+  await opened(page);
+  const card = page.locator("#changesList > li.branch"), from = card.locator(".change-from");
+  assert.equal(await page.locator("#changesList > li").last().getAttribute("data-id"), row.id);
+  assert.deepEqual([await from.locator("b").innerText(), await from.locator(".change-on").innerText(), await card.locator(".change-label").innerText(), await card.locator(".change-none").innerText()], ["This branch", "Building · 7 commits", "feat/plans", "Not compared yet"]);
+  const roles = sampleGraph().roles, pages = { [row.id]: Object.fromEntries(roles.map((r) => [r.name, { "/pricing": "ready" }])) };
+  const rules = { [row.id]: [{ kind: "limit", name: "User role checked", before: "admin", after: "none", pages: ["/pricing"] }] };
+  await told("k1", "ready", compared({ pages, rules }), { ahead: 8 });
+  assert.deepEqual([await from.locator(".change-on").innerText(), ...await card.locator(".change-count").allInnerTexts()], ["8 commits", "1 visual", "1 logic"]);
+  await card.locator(".change-head").click();
+  await page.locator(".changed-by").waitFor({ timeout: 5000 });
+  assert.match(await page.locator(".changed-by").innerText(), /This branch[^]*feat\/plans/);
+  assert.equal(await page.locator("#timeline .branch, #changesList .stop-on").count(), 5, "no place on the line under the tree");
+  // A commit more, its results taken back and not planned again yet: nothing is said to have changed none
+  await told("k2", "building", compared({ planned: [] }));
+  assert.equal(await card.locator(".change-none").innerText(), "Not compared yet");
+  // Back on main with its pages open: they go with it
+  await told("k3", null, compared());
+  assert.equal(await card.count(), 0);
+  await modeIs(page, "tree");
+  // And so does one page of it
+  await told("k4", "ready", compared({ pages, rules }));
+  await card.locator(".change-head").click();
+  await page.locator(".changed-part .changed-name button").first().click();
+  await page.waitForFunction(() => !document.querySelector(".changed-part"));
+  await told("k5", null, compared());
+  await modeIs(page, "tree");
+  assert.deepEqual(errors, []);
+});
+
+// ---------- What the code says of those between ------------------------------------------------
+test("a change between two others whose logic changed is a card in the list, with the rest folded on either side; one that comes in under the keyboard parts the gap that is open", async (t) => {
+  const { page, errors } = await newPage(t, { reducedMotion: "reduce" }), list = commits(12).map((c) => ({ ...c, pages: ["/pricing"] })), shown = [0, 6, 11];
+  const role = { kind: "limit", name: "User role checked", before: "admin", after: "none", access: true }, size = { kind: "limit", name: "Max upload size", before: "10 MB", after: "100 MB" };
+  const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" }, row = (i) => ({ id: list[i].id, kind: "commit", at: list[i].at, label: list[i].label, by: list[i].by });
+  // logic: { place: { lines, linesLeft } }
+  const host = (key, logic = {}) => {
+    const ends = [...shown, ...Object.keys(logic).map(Number)].sort((a, b) => a - b);
+    return said(key, shown.map((i) => list[i]), {
+      stops: shown.map((i) => ({ id: list[i].id, commit: list[i].id.slice(7), state: "ready" })),
+      gaps: ends.slice(1).map((i, k) => ({ older: list[i].id, newer: list[ends[k]].id, n: i - ends[k] - 1, ...(i - ends[k] === 2 ? { rows: [row(i - 1)] } : {}) })).filter((gap) => gap.n),
+      logic: Object.entries(logic).map(([i, lines]) => ({ ...row(i), after: list[ends[ends.indexOf(Number(i)) + 1]].id, ...lines })),
+    });
+  };
+  const asked = [];
+  await page.route(`${URL_CHANGES}*`, (route) => {
+    const search = new URL(route.request().url()).searchParams, at = (name) => list.findIndex((c) => c.id === search.get(name));
+    asked.push([at("newer"), at("older")]);
+    return route.fulfill({ status: 200, headers, contentType: "application/json", body: JSON.stringify({ list: list.slice(at("newer") + 1, at("older")).map((_, k) => row(at("newer") + 1 + k)) }) });
+  });
+  const comparisons = { going: false, planned: [], pages: Object.fromEntries(shown.map((i) => [list[i].id, { guest: { "/pricing": "ready" } }])), why: {}, words: {}, rules: {} };
+  await page.setContent(renderHtml(sampleGraph(), { testHooks: true, live: { changes: host("k0"), changesUrl: URL_CHANGES, visual: { url: VISUAL_URL, token: "t0ken", comparisons } } }));
+  await grown(page);
+  await opened(page);
+  // The list as it stands, oldest at the top: a change by its number, a gap by its words
+  const stands = () => page.locator("#changesList > li").evaluateAll((all) => all.map((li) => (li.querySelector(".gap-head")?.textContent ?? `${li.classList.contains("lone") ? "alone" : li.classList.contains("found") ? "card" : "change"} ${li.querySelector(".change-label").textContent.replace(/\D/g, "")}`)));
+  const number = (i) => list[i].label.replace(/\D/g, "");
+  assert.deepEqual(await stands(), [`change ${number(11)}`, "4 changes between", `change ${number(6)}`, "5 changes between", `change ${number(0)}`], "nothing found is never said as nothing changed");
+  const head = page.locator("#changesList .gap-head").nth(1), lines = page.locator("#changesList .gap.open .gap-cards > li"), line = (i) => page.locator(`.gap-cards > li[data-id="${list[i].id}"] .change-head`);
+  await head.click();
+  await lines.first().waitFor({ timeout: 5000 });
+  assert.equal(await lines.count(), 5);
+  // Read by now. The line in focus stays the one it was, and both parts stay open with the lines in hand
+  await line(5).focus();
+  await feed(page, host("k1", { 3: { lines: [size, size, size, size, size, size, size, role], linesLeft: 2 }, 9: { lines: [size] }, 8: { lines: [role] } }));
+  assert.deepEqual(await stands(), [`change ${number(11)}`, `alone ${number(10)}`, `card ${number(9)}`, `card ${number(8)}`, `alone ${number(7)}`, `change ${number(6)}`, "2 changes between", `card ${number(3)}`, "2 changes between", `change ${number(0)}`], "one alone has no row to open");
+  assert.deepEqual([await lines.count(), asked], [4, [[0, 6]]]);
+  assert.equal(await page.evaluate(() => document.activeElement.closest("li.change").dataset.id), list[5].id);
+  // Two in a row by one maker on one day: one name over them
+  const card = (i) => page.locator(`#changesList > .found[data-id="${list[i].id}"]`), rules = (i) => card(i).locator(".rule-line").allInnerTexts();
+  const sameDay = new Date(list[9].at).toDateString() === new Date(list[8].at).toDateString();
+  assert.deepEqual(await Promise.all([9, 8].map((i) => card(i).evaluate((li) => li.classList.contains("follows")))), [false, sameDay]);
+  // Closed it says how many, and who gets in
+  assert.deepEqual([await card(3).locator(".change-count").innerText(), await rules(3), await rules(9)], ["10 logic", ["User role checked: admin → none"], []]);
+  await card(3).locator(".change-head").scrollIntoViewIfNeeded();
+  // A click opens it in the tree's place, to all of its lines: the card itself stays as it is
+  const whole = page.locator(".changed-page").last();
+  await card(3).locator(".change-head").click();
+  await whole.locator(".rule-line").first().waitFor({ timeout: 5000 });
+  assert.deepEqual([await whole.locator(".rule-line").count(), await whole.locator(".changed-more").innerText(), await rules(3)], [5, "3 more rules", ["User role checked: admin → none"]]);
+  assert.match(await whole.innerText(), /and 2 more[^]*read from the code: some is missed, and a line can be wrong/);
+  assert.equal(await card(3).evaluate((li) => li.classList.contains("on")), true);
+  // Another, and the same one again: back on the tree
+  await card(9).locator(".change-foot").click({ position: { x: 4, y: 4 } });
+  await page.waitForFunction(() => document.querySelectorAll(".changed-page .rule-line").length === 1);
+  assert.equal(await card(3).evaluate((li) => li.classList.contains("on")), false);
+  await card(9).locator(".change-head").click();
+  await modeIs(page, "tree");
+  // One whose line is in focus becomes a card: the keyboard goes on from that
+  await line(5).focus();
+  await feed(page, host("k2", { 3: { lines: [size] }, 5: { lines: [size] } }));
+  assert.equal(await card(5).locator(".change-head").evaluate((b) => b === document.activeElement), true);
+  assert.deepEqual(errors, []);
+});
+
+test("a card whose logic changed looks for visual changes when it is asked to, and says so where there are none", async (t) => {
+  const { page, errors } = await newPage(t, { reducedMotion: "reduce" }), list = commits(5).map((c) => ({ ...c, pages: ["/pricing"] })), size = { kind: "limit", name: "Max upload size", before: "10 MB", after: "100 MB" };
+  let shown = [0, 4], down = true;
+  const asked = [], headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" };
+  // All three between have logic: nothing is left to fold
+  const head = (key, state = "building") => said(key, shown.map((i) => ([0, 4].includes(i) ? list[i] : { ...list[i], lines: [size] })), {
+    stops: shown.map((i) => ({ id: list[i].id, commit: list[i].id.slice(7), ...([0, 4].includes(i) ? { state: "ready" } : { state, added: true }) })),
+    logic: [1, 2, 3].filter((i) => !shown.includes(i)).map((i) => ({ id: list[i].id, kind: "commit", at: list[i].at, label: list[i].label, by: list[i].by, after: list[i + 1].id, lines: [size] })),
+  });
+  await page.route(`${URL_CHANGES}*`, async (route) => {
+    const request = route.request(), search = new URL(request.url()).searchParams;
+    if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+    asked.push(`${request.method()} ${search.get("add")}`);
+    if (down) return route.fulfill({ status: 500, headers, body: "{}" });
+    shown = [...shown, list.findIndex((c) => c.id === search.get("add"))].sort((a, b) => a - b);
+    return route.fulfill({ status: 200, headers, contentType: "application/json", body: JSON.stringify(head(`k${shown.length}`)) });
+  });
+  const seen = (pages = {}, rules = {}) => ({ going: false, planned: [], pages: { ...Object.fromEntries([0, 4].map((i) => [list[i].id, { guest: { "/pricing": "ready" } }])), ...pages }, why: {}, words: {}, rules });
+  await page.setContent(renderHtml(sampleGraph(), { testHooks: true, live: { changes: head("k0"), changesUrl: URL_CHANGES, visual: { url: VISUAL_URL, token: "t0ken", comparisons: seen() } } }));
+  await grown(page);
+  await opened(page);
+  const found = page.locator("#changesList > .found"), find = page.getByRole("button", { name: "Find visual changes" }), card = page.locator(`#changesList > .change[data-id="${list[2].id}"]`);
+  assert.deepEqual([await found.count(), await page.locator("#changesList .gap").count(), await find.count()], [3, 0, 0]);
+  const whole = page.locator(".changed-page"), note = page.locator(".changed-note"), shape = page.locator(".changed-coming");
+  await card.locator(".change-head").click();
+  await find.waitFor({ timeout: 5000 });
+  assert.match(await whole.innerText(), /It can take a minute or more[^]*10 MB → 100 MB/);
+  assert.deepEqual([asked, await shape.count()], [[], 0], "opening it starts nothing");
+  // One that couldn't be asked for stays open and says so
+  await find.click();
+  await whole.getByText("Couldn’t start. Try again.").waitFor({ timeout: 5000 });
+  assert.equal(await find.evaluate((b) => b === document.activeElement), true);
+  down = false;
+  await find.click();
+  const done = (states, rules, state = "ready") => page.evaluate(([changes, comparisons]) => vibegardenTest.receive({ stage: null, notice: null, changes, comparisons }), [head(`${state}${JSON.stringify(states)}`, state), seen({ [list[2].id]: states }, rules)]);
+  await page.locator(`#changesList > .change:not(.found)[data-id="${list[2].id}"] .stop-say`).waitFor({ timeout: 5000 });
+  // What comes of it is in grey, on the card and where it is open. Its logic stays
+  assert.deepEqual([await shape.count(), await find.count(), await note.innerText(), await note.evaluate((p) => p === document.activeElement)], [1, 0, "Looking for visual changes… It can take a minute or more.", true]);
+  assert.deepEqual([await whole.locator(".rule-line").count(), await card.locator(".change-chips .coming").count(), await card.locator(".change-count").innerText()], [1, 1, "1 logic"]);
+  assert.deepEqual(asked, Array(2).fill(`POST ${list[2].id}`));
+  assert.match(await card.locator(".stop-say").innerText(), /^Building · /);
+  assert.deepEqual([await found.count(), await page.locator("#changesList > li").count()], [2, 5], "in the same place");
+  assert.equal(await card.locator(".change-none").count(), 0, "nothing is said before it has looked");
+  const rules = { [list[2].id]: [{ ...size, pages: [] }] }, every = (state) => Object.fromEntries(sampleGraph().roles.map((r) => [r.name, { "/pricing": state }]));
+  const foot = () => card.locator(".change-chips").first().innerText().then((text) => text.split("\n").map((one) => one.trim()).filter(Boolean));
+  // All of it is in, and only then is it said to be ready: nothing else changes with that
+  await done(every("same"), rules, "building");
+  assert.deepEqual([await foot(), await shape.count()], [["1 logic"], 1]);
+  await done(every("same"), rules);
+  assert.deepEqual([await foot(), await shape.count(), await note.innerText()], [["1 logic", "No visible changes"], 0, "No visible changes"]);
+  await done(every("unsure"), rules);
+  assert.deepEqual(await foot(), ["1 logic", "No visible changes seen"]);
+  await done(every("none"), rules);
+  assert.deepEqual(await foot(), ["1 logic", "There is no before and after of this change."]);
+  await done(every("ready"), rules);
+  assert.deepEqual([await foot(), await shape.count(), await whole.locator(".changed-part").count()], [["1 visual", "1 logic"], 0, 1]);
+  assert.deepEqual(errors, []);
+});
+
 // ---------- What stands between two of them ------------------------------------------------------
-test("a row between two changes opens to a line for each; one clicked becomes a card that is being built, and the gap splits round it", async (t) => {
-  const { page, errors } = await newPage(t), list = commits(41).map((c) => ({ ...c, pages: ["/pricing"] }));
+test("a row between two changes opens to a card for each; a click builds its day, a button a day or all of the row, and each opens once it is in, where anything changed", async (t) => {
+  const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
+  // Three a day, at noon
+  const noon = new Date().setHours(12, 0, 0, 0) - 2 * 864e5, list = commits(41).map((c, i) => ({ ...c, at: new Date(noon - Math.floor(i / 3) * 864e5 - i * 1000).toISOString(), pages: ["/pricing"] }));
   // The host's part: the list with its stops and gaps, a gap's lines, and one added
   let shown = [0, 10, 20, 30, 40], down = true;
   const asked = [], headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" };
-  const head = () => said(`k${shown.length}`, shown.map((i) => list[i]), {
+  const listed = () => said(`k${shown.length}`, shown.map((i) => list[i]), {
     stops: shown.map((i) => ({ id: list[i].id, commit: list[i].id.slice(7), state: [0, 10, 20, 30, 40].includes(i) ? "ready" : "building", ...([0, 10, 20, 30, 40].includes(i) ? {} : { added: true }) })),
     gaps: shown.slice(1).map((i, k) => ({ older: list[i].id, newer: list[shown[k]].id, n: i - shown[k] - 1 })).filter((gap) => gap.n),
   });
@@ -996,13 +1201,13 @@ test("a row between two changes opens to a line for each; one clicked becomes a 
     if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers });
     asked.push(`${request.method()} ${[...search.keys()]} ${request.headers()["x-vibegarden-visual"] ?? ""}`.trim());
     if (request.method() === "POST" && down) return route.fulfill({ status: 500, headers, body: "{}" });
-    if (request.method() === "POST") shown = [...shown, at("add")].sort((a, b) => a - b);
-    return route.fulfill({ status: 200, headers, contentType: "application/json", body: JSON.stringify(request.method() === "POST" ? head() : { list: list.slice(at("newer") + 1, at("older")).map(({ id, kind, at, label, by }) => ({ id, kind, at, label, by })) }) });
+    if (request.method() === "POST") shown = [...shown, ...search.getAll("add").map((id) => list.findIndex((c) => c.id === id))].sort((a, b) => a - b);
+    return route.fulfill({ status: 200, headers, contentType: "application/json", body: JSON.stringify(request.method() === "POST" ? listed() : { list: list.slice(at("newer") + 1, at("older")).map(({ id, kind, at, label, by }) => ({ id, kind, at, label, by })) }) });
   });
   const comparisons = { going: false, planned: [], pages: Object.fromEntries([0, 10, 20, 30, 40].map((i) => [list[i].id, { guest: { "/pricing": "ready" } }])), why: {}, words: {}, rules: {} };
-  await page.setContent(renderHtml(sampleGraph(), { testHooks: true, live: { changes: head(), changesUrl: URL_CHANGES, visual: { url: VISUAL_URL, token: "t0ken", comparisons } } }));
+  await page.setContent(renderHtml(sampleGraph(), { testHooks: true, live: { changes: listed(), changesUrl: URL_CHANGES, visual: { url: VISUAL_URL, token: "t0ken", comparisons } } }));
   await grown(page);
-  const gaps = page.locator("#changesList .gap"), words = () => page.locator("#changesList .gap-head").allInnerTexts(), lines = gaps.nth(1).locator(".gap-line");
+  const gaps = page.locator("#changesList .gap"), words = () => page.locator("#changesList .gap-head").allInnerTexts(), lines = gaps.nth(1).locator(".gap-cards > li");
   assert.deepEqual(await words(), Array(4).fill("9 changes between"));
   assert.deepEqual(asked, [], "nothing is read until one is opened");
   const top = () => gaps.nth(1).evaluate((li) => Math.round(li.getBoundingClientRect().top));
@@ -1012,32 +1217,73 @@ test("a row between two changes opens to a line for each; one clicked becomes a 
   await lines.first().waitFor({ timeout: 5000 });
   assert.ok(Math.abs(await top() - stood) <= 1, "it opens where it is");
   assert.equal(await gaps.nth(1).locator(".gap-head").getAttribute("aria-expanded"), "true");
-  assert.deepEqual(await lines.locator(".gap-words").allInnerTexts(), [29, 28, 27, 26, 25, 24, 23, 22, 21].map((i) => `Change ${i}`), "the oldest at the top");
-  assert.match(await gaps.nth(1).locator(".gap-say").innerText(), /a minute or more/);
+  assert.deepEqual(await lines.locator(".change-label").allInnerTexts(), [29, 28, 27, 26, 25, 24, 23, 22, 21].map((i) => `Change ${i}`), "the oldest at the top");
+  // The same card as any other, in a dotted line
+  assert.deepEqual(await Promise.all([lines.first(), page.locator("#changesList > .change").first()].map((li) => li.locator(".change-card").evaluate((card) => [getComputedStyle(card).borderStyle, card.getBoundingClientRect().width, card.getBoundingClientRect().left]))).then(([a, b]) => [a[0], b[0], a[1] - b[1], a[2] - b[2]]), ["dashed", "solid", 0, 0]);
   // Folded and opened again it isn't read again
   await gaps.nth(1).locator(".gap-head").click();
   assert.equal(await lines.count(), 0);
   await gaps.nth(1).locator(".gap-head").click();
   assert.deepEqual(asked, ["GET older,newer"]);
-  // One that couldn't be asked for says so, and is there to be asked for again
-  await lines.nth(3).click();
-  await gaps.nth(1).getByText("Couldn’t start. Try again.").waitFor({ timeout: 5000 });
-  assert.equal(await lines.count(), 9);
+  // A click on one builds its day, and opens nothing. One that couldn't be asked for says so, and is there to be asked for again
+  const line = lines.nth(3), nothing = () => page.locator(".changed-page").count();
+  await line.locator(".change-head").click();
+  await gaps.nth(1).locator(".gap-day").nth(1).getByText("Couldn’t start. Try again.").waitFor({ timeout: 5000 });
+  assert.deepEqual([await lines.count(), await nothing()], [9, 0]);
   down = false;
-  await lines.nth(3).click();
-  const card = page.locator(`#changesList .change[data-id="${list[26].id}"]`);
+  await line.locator(".change-card").click({ position: { x: 4, y: 4 } });
+  const card = page.locator(`#changesList > .change[data-id="${list[26].id}"]`), head = card.locator(".change-head");
   await card.waitFor({ timeout: 5000 });
   assert.match(await card.locator(".stop-say").innerText(), /^Building · /);
-  assert.equal(await card.locator(".change-head").evaluate((b) => b === document.activeElement), true);
-  assert.deepEqual(await words(), ["9 changes between", "3 changes between", "5 changes between", "9 changes between", "9 changes between"]);
-  assert.deepEqual([await gaps.nth(1).locator(".gap-line").count(), await gaps.nth(2).locator(".gap-line").count()], [3, 5], "both parts still open");
-  assert.deepEqual(asked, ["GET older,newer", "POST add t0ken", "POST add t0ken"], "with the lines in hand");
+  assert.equal(await head.evaluate((b) => b === document.activeElement), true);
+  assert.deepEqual([shown, asked], [[0, 10, 20, 24, 25, 26, 30, 40], ["GET older,newer", "POST add,add,add t0ken", "POST add,add,add t0ken"]], "its day, with the lines in hand");
+  assert.deepEqual(await words(), ["9 changes between", "3 changes between", "3 changes between", "9 changes between", "9 changes between"]);
+  assert.deepEqual([await gaps.nth(1).locator(".gap-cards > li").count(), await gaps.nth(2).locator(".gap-cards > li").count()], [3, 3], "both parts still open");
+  // Until it is in there is nothing to open
+  const click = async () => { await head.click({ force: true }); await card.locator(".change-foot").click({ position: { x: 4, y: 4 } }); return [await nothing(), await head.getAttribute("aria-disabled"), await card.locator(".change-card").evaluate((one) => getComputedStyle(one).cursor)]; };
+  assert.equal(await card.locator(".change-chips .coming").count(), 1);
+  assert.deepEqual(await click(), [0, "true", "default"]);
+  const settle = (state, key, built = "ready") => page.evaluate(([changes, comparisons]) => vibegardenTest.receive({ stage: null, notice: null, changes, comparisons }), [{ ...listed(), key, stops: listed().stops.map((stop) => ({ ...stop, state: built })) }, { ...comparisons, pages: { ...comparisons.pages, [list[26].id]: { member: { "/pricing": state }, guest: { "/pricing": state } } } }]);
+  await settle("ready", "part", "building");
+  assert.deepEqual(await click(), [0, "true", "default"], "nor while the rest of it is being built");
+  await settle("same", "same");
+  await card.getByText("No visible changes").waitFor({ timeout: 5000 });
+  assert.deepEqual(await click(), [0, "true", "default"], "nor where nothing changed");
+  await settle("ready", "ready");
+  await card.getByText("1 visual").waitFor({ timeout: 5000 });
+  assert.deepEqual([await head.getAttribute("aria-disabled"), await card.locator(".change-card").evaluate((one) => getComputedStyle(one).cursor)], [null, "pointer"]);
+  await head.click();
+  await page.locator(".changed-page .changed-part").waitFor({ timeout: 5000 });
+  await head.click();
+  await modeIs(page, "tree");
+  // All of the gap it is pressed in, and of no other
+  const every = page.locator(".gap > .build-b");
+  assert.deepEqual(await every.allInnerTexts(), ["Build all", "Build all"]);
+  down = true;
+  await every.first().click();
+  await gaps.nth(1).locator(":scope > .gap-say", { hasText: "Couldn’t start. Try again." }).waitFor({ timeout: 5000 });
+  assert.equal(await every.first().evaluate((b) => b === document.activeElement), true);
+  down = false;
+  await every.first().click();
+  await page.waitForFunction(() => document.querySelectorAll("#changesList > .change").length === 11);
+  assert.deepEqual([await words(), shown], [["9 changes between", "3 changes between", "9 changes between", "9 changes between"], [0, 10, 20, 24, 25, 26, 27, 28, 29, 30, 40]]);
+  // Where the date of a day is, while the day is pointed at, what builds that day
+  const day = gaps.nth(1).locator(".gap-day"), seen = () => day.evaluate((li) => [".change-on", ".build-b"].map((one) => getComputedStyle(li.querySelector(one)).opacity));
+  await page.mouse.move(700, 20);
+  await page.evaluate(() => document.activeElement.blur());
+  assert.deepEqual(await seen(), ["1", "0"]);
+  await day.locator(".change-card").last().hover();
+  assert.deepEqual(await seen(), ["0", "1"]);
+  assert.equal(await day.locator(".build-b").innerText(), "Build 3");
+  await day.locator(".build-b").click();
+  await page.waitForFunction(() => document.querySelectorAll("#changesList > .change").length === 14);
+  assert.deepEqual(await words(), Array(3).fill("9 changes between"));
   // No version of it could be opened: a person asked for it, so its card says so
   const none = { ...comparisons, pages: { ...comparisons.pages, [list[26].id]: { member: { "/pricing": "none" }, guest: { "/pricing": "none" } } } };
-  await page.evaluate(([changes, comparisons]) => vibegardenTest.receive({ stage: null, notice: null, changes, comparisons }), [{ ...head(), key: "done", stops: head().stops.map((stop) => ({ ...stop, state: "ready" })) }, none]);
+  await page.evaluate(([changes, comparisons]) => vibegardenTest.receive({ stage: null, notice: null, changes, comparisons }), [{ ...listed(), key: "done", stops: listed().stops.map((stop) => ({ ...stop, state: "ready" })) }, none]);
   await card.getByText("There is no before and after of this change.").waitFor({ timeout: 5000 });
   // An open page's own list has no gaps, and a garden that says nothing of any has none
-  await feed(page, said("plain", head().list, { stops: head().stops }));
+  await feed(page, said("plain", listed().list, { stops: listed().stops }));
   assert.equal(await gaps.count(), 0);
   assert.deepEqual(errors, []);
 });
