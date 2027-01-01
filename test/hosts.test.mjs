@@ -455,6 +455,9 @@ test("what stands between two changes is asked for as it is opened, and one of t
   const web = (query, init) => host.handleWeb(new Request(`http://localhost:5173/vibegarden/changes?${new URLSearchParams(query)}`, init), { address: "127.0.0.1" });
   assert.deepEqual([(await web({ add: id(2) }, { method: "POST" })).status, (await web({ older: id(1), newer: id(3) })).status], [403, 200]);
   assert.equal((await (await web({ add: id(2) }, { method: "POST", headers: token })).json()).stops.length, 7, "the Next route's too");
+  // Several at once
+  const both = (ids, headers) => fetch(`${url}?${new URLSearchParams(ids.map((i) => ["add", id(i)]))}`, { method: "POST", headers });
+  assert.deepEqual([(await both([8, 6])).status, (await both([8, 12], token)).status, (await (await both([8, 6], token)).json()).stops.length], [403, 404, 9]);
 });
 
 test("a real garden's changes reach the page off the graph, and no index of the whole history starts", async (t) => {

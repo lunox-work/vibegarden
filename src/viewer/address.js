@@ -138,11 +138,12 @@ const CHANGE_COMES_MS = 8000, CHANGE_WAIT_MS = 120000;
 function openNamedChange(want) {
   want.since ??= performance.now();
   const waited = performance.now() - want.since;
-  const own = changesHeld.branch?.row, c = own?.id === `branch:${want.value}` ? own : allChanges().find((x) => [x.id.slice(x.id.indexOf(":") + 1), ...(x.landed ?? [])].some((id) => id.startsWith(want.value)));
+  const own = changesHeld.branch?.row, c = own?.id === `branch:${want.value}` ? own : [...allChanges(), ...changesHeld.logic].find((x) => [x.id.slice(x.id.indexOf(":") + 1), ...(x.landed ?? [])].some((id) => id.startsWith(want.value)));
   want.timers ??= [CHANGE_COMES_MS, CHANGE_WAIT_MS].map((ms) => setTimeout(() => { if (hashTarget === want) retryHashOpen(); }, ms + 50));
   if (!c) { if (waited > CHANGE_WAIT_MS) hashTarget = null; return; }
   const path = openPages(c)[0], n = path ? changedNode(c, path) ?? removedPage(c, path) : null;
-  if (n) {
+  // One opens to its logic without any
+  if (n ? opensNow(c) : LIVE?.visual && (foundOf(c.id) || (stopOf(c)?.added && opensNow(c)))) {
     hashTarget = null;
     if (LIVE?.visual) { openChange(c.id); openWhole(c); } else openChangedPage(n, c);
     return;

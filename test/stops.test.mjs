@@ -500,6 +500,7 @@ test("once the five are fixed the list says what stands between them, and one as
   for (const id of ["c5", "c12", "c6", "c5"]) assert.equal(stops.add(id), true);
   assert.deepEqual(stops.ids, ["c13", "c12", "c10", "c7", "c6", "c5", "c4", "c1"]);
   assert.deepEqual(gapsIn(stops), ["c10-c12: 1", "c7-c10: 2", "c1-c4: 2"], "a gap with nothing left in it is gone");
+  assert.deepEqual(stops.list().gaps.map((gap) => gap.rows?.map((c) => [c.id, "recipe" in c])), [[["c11", false]], undefined, undefined], "one alone is there with no row to open");
   assert.deepEqual([states().c5, states().c12, states().c7], ["building", "building", "ready"]);
   await tick();
   assert.deepEqual(log.slice(before), ["look c5"], "another asked for doesn't push it out");
@@ -507,6 +508,27 @@ test("once the five are fixed the list says what stands between them, and one as
   assert.ok(await until(() => stops.done));
   assert.deepEqual(log.slice(before).filter((l) => l.startsWith("look")), ["look c5", "look c12", "look c6"], "in the order asked for, each once");
   assert.deepEqual(log.slice(before).filter((l) => l.startsWith("tree")), ["tree sha5", "tree sha12", "tree sha6"], "each with its tree");
+});
+
+test("several asked for at once are listed at once and built in the order given, or none of them where one stands in no gap", async (t) => {
+  const thirteen = Array.from({ length: 13 }, (_, i) => change(13 - i));
+  const { stops, log, finish, states, rest } = build(await tempFolder(t, "stops-all", {}), { changes: thirteen });
+  t.after(() => stops.close());
+  stops.due();
+  finish(...all(["c13", "c10", "c7", "c4", "c1"]));
+  rest();
+  assert.ok(await until(() => stops.done && stops.list().gaps));
+  const before = log.length;
+  assert.deepEqual([stops.add(), stops.add("c6", "nothing"), stops.ids.length], [false, false, 5]);
+  assert.equal(stops.add("c6", "c5", "c7"), true, "one that is listed already is no reason to refuse the others");
+  assert.deepEqual(stops.ids, ["c13", "c10", "c7", "c6", "c5", "c4", "c1"]);
+  assert.deepEqual(gapsIn(stops), ["c10-c13: 2", "c7-c10: 2", "c1-c4: 2"]);
+  assert.deepEqual([states().c6, states().c5], ["building", "building"]);
+  finish(...all(["c6", "c5"]));
+  assert.ok(await until(() => stops.done));
+  assert.deepEqual(log.slice(before).filter((l) => l.startsWith("look")), ["look c6", "look c5"]);
+  assert.equal(stops.add("c6", "c5"), true);
+  assert.equal(log.filter((l) => l === "look c6").length, 1);
 });
 
 test("one asked for stays though it looks the same, isn't looked at again with the next change, and is there at the next start", async (t) => {
@@ -537,10 +559,10 @@ test("one asked for stays though it looks the same, isn't looked at again with t
   assert.deepEqual([next.stops.ids, next.stops.list().gaps], [FIVE, undefined], "started from zero, nothing is added");
 });
 
-test("once nothing is being built, what the code of each change in a gap says of its logic is read, the newest first: a gap says how many have any and who gets in, its lines say what", async (t) => {
+test("once nothing is being built, what the code of each change in a gap says of its logic is read, the newest first: each that has any stands in the list, and its gap is parted round it", async (t) => {
   const thirteen = Array.from({ length: 13 }, (_, i) => change(13 - i)), five = ["c13", "c10", "c7", "c4", "c1"];
   const line = (name, more = {}) => ({ kind: "limit", name, before: "1", after: "2", ...more }), who = (name) => line(name, { access: true });
-  const says = { c12: [line("A"), line("B"), line("C"), line("D")], c6: [who("Layout sign-in")], c5: [who("User role checked"), line("E")], c3: null, c2: [] }, read = [];
+  const says = { c12: [line("A"), line("B"), line("C"), line("D")], c6: [who("Layout sign-in")], c5: [who("User role checked")], c3: null, c2: [] }, read = [];
   let gate = null;
   const logicOf = async (entry) => { read.push(entry.id); await gate; if (entry.id === "c11") throw new Error("git"); return entry.id in says ? says[entry.id] : []; };
   const { stops, garden, finish, said, rest } = build(await tempFolder(t, "stops-logic", {}), { changes: thirteen, visual: { logicOf } });
@@ -550,19 +572,22 @@ test("once nothing is being built, what the code of each change in a gap says of
   assert.deepEqual(read, [], "nothing while the five are being made");
   finish(...all(five));
   rest();
-  assert.ok(await until(() => read.length === 12 && stops.list().gaps?.some((gap) => gap.who)));
+  assert.ok(await until(() => read.length === 12 && stops.list().logic?.length === 3));
   assert.deepEqual(read, ["c12", "c11", "c9", "c8", "c6", "c5", "c3", "c2", "c11", "c3", "c11", "c3"], "those that couldn't be read three times, and then no more");
-  const gaps = stops.list().gaps;
-  assert.deepEqual(gaps.map((gap) => [gap.n, gap.logic ?? 0]), [[2, 1], [2, 0], [2, 2], [2, 0]], "one that couldn't be read claims nothing");
-  assert.deepEqual(gaps.map((gap) => gap.who?.map(({ id, name }) => `${id} ${name}`)), [undefined, undefined, ["c5 User role checked", "c6 Layout sign-in"], undefined]);
-  assert.deepEqual(said.at(-1).gaps, gaps, "the pages that are open are told");
-  // A count never grows under the person's eyes: a gap says nothing until all of it is read
-  const firsts = said.map((list) => list.gaps?.[2].logic).filter((n) => n !== undefined);
-  assert.deepEqual([...new Set(firsts)], [2]);
-  assert.deepEqual(stops.between("c10", "c13").map((c) => [c.id, c.logic?.map((l) => l.name), c.logicLeft]), [["c12", ["A", "B", "C"], 1], ["c11", undefined, undefined]]);
-  // One built leaves its gap, with what was said of it. None is read twice
+  // Each stands in the list after the one before it, and what is left is folded beside it
+  const { gaps, logic } = stops.list(), cards = () => (stops.list().logic ?? []).map((c) => `${c.after} < ${c.id}: ${c.lines.map((line) => line.name)}`);
+  assert.deepEqual(gapsIn(stops), ["c10-c12: 1", "c7-c10: 2", "c1-c4: 2"], "one that couldn't be read claims nothing");
+  assert.deepEqual(cards(), ["c10 < c12: A,B,C,D", "c5 < c6: Layout sign-in", "c4 < c5: User role checked"]);
+  assert.ok(logic.every((c) => !("recipe" in c) && c.at));
+  assert.deepEqual([said.at(-1).gaps, said.at(-1).logic], [gaps, logic], "the pages that are open are told");
+  // They never come in one by one under the person's eyes: all of a gap, once it is read
+  const firsts = said.map((list) => (list.logic ?? []).filter((c) => ["c5", "c6"].includes(c.id)).length);
+  assert.deepEqual([...new Set(firsts)], [0, 2]);
+  assert.deepEqual([stops.between("c10", "c12").map((c) => c.id), stops.between("c10", "c13")], [["c11"], null], "a gap is asked for by what it is between now");
+  // One built leaves its gap, and its lines go with it: its comparison has yet to read them. None is read twice
   stops.add("c6");
-  assert.deepEqual(stops.list().gaps.map((gap) => gap.logic ?? 0), [1, 0, 1, 0]);
+  assert.deepEqual(stops.list().list.filter((c) => c.lines).map((c) => [c.id, c.lines.map((line) => line.name)]), [["c6", ["Layout sign-in"]]]);
+  assert.deepEqual(cards(), ["c10 < c12: A,B,C,D", "c4 < c5: User role checked"]);
   finish(...all(["c6"]));
   assert.ok(await until(() => stops.done));
   await tick();
@@ -575,14 +600,14 @@ test("once nothing is being built, what the code of each change in a gap says of
   gate = new Promise((done) => { go = done; });
   stops.due();
   assert.ok(await until(() => read.length === 13));
-  assert.deepEqual(stops.list().gaps.map((gap) => gap.logic ?? 0), [1, 0, 0, 0]);
-  assert.equal(stops.between("c4", "c6")[0].logic, undefined);
+  assert.deepEqual(cards(), ["c10 < c12: A,B,C,D"]);
+  assert.deepEqual(stops.between("c4", "c6").map((c) => c.id), ["c5"]);
   // Started from zero as it is read: what comes in then is of nothing
   const cleared = stops.clear();
   await tick();
   go();
   await cleared;
-  assert.deepEqual([stops.list().gaps, read.length], [undefined, 13]);
+  assert.deepEqual([stops.list().gaps, stops.list().logic, read.length], [undefined, undefined, 13]);
 });
 
 test("a garden that takes no pictures has the rules of its changes read too", async (t) => {

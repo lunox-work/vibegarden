@@ -14,14 +14,15 @@
 // beside them. stops: { id, commit, state: "building" or "ready", why }, in the
 // order of the rows, or null where the list says nothing of stops: then every
 // change with something to show is a row. gaps: how many could be asked for
-// between two of them, { older, newer, n } (gaps.js). branch: the one checked
+// between two of them, { older, newer, n }, one alone as it is (rows), and logic: those of them whose logic
+// changed, each after the one it says, with its lines (gaps.js). branch: the one checked
 // out as one change, { row, state }, in none of these lists
-const changesHeld = { rows: [], all: [], stops: null, gaps: [], branch: null, key: null, reading: false, failed: null, loaded: false };
+const changesHeld = { rows: [], all: [], stops: null, gaps: [], logic: [], branch: null, key: null, reading: false, failed: null, loaded: false };
 const allChanges = () => changesHeld.rows;
 const everyChange = () => changesHeld.all;
-function changesReplace({ list = [], stops = null, gaps = [], branch = null, key = null, reading = false, failed = null }) {
+function changesReplace({ list = [], stops = null, gaps = [], logic = [], branch = null, key = null, reading = false, failed = null }) {
   const rows = stops ? stops.map((stop) => list.find((c) => c.id === stop.id)).filter(Boolean) : [...list];
-  Object.assign(changesHeld, { rows, all: list, stops: stops?.filter((stop) => rows.some((c) => c.id === stop.id)) ?? null, gaps, branch, key, reading: !!reading, failed: failed ?? null, loaded: true });
+  Object.assign(changesHeld, { rows, all: list, stops: stops?.filter((stop) => rows.some((c) => c.id === stop.id)) ?? null, gaps, logic, branch, key, reading: !!reading, failed: failed ?? null, loaded: true });
 }
 // A graph that carries its changes: they are the list. Its stops are ids
 function changesFromGraph(g) {
@@ -29,8 +30,10 @@ function changesFromGraph(g) {
 }
 // A fresh run (clearChanges, changes.js): none, and being read again
 function changesEmpty() {
-  Object.assign(changesHeld, { rows: [], all: [], stops: null, gaps: [], branch: null, key: null, reading: true, failed: null });
+  Object.assign(changesHeld, { rows: [], all: [], stops: null, gaps: [], logic: [], branch: null, key: null, reading: true, failed: null });
 }
+// One whose logic changed and whose pages nobody has looked at
+const foundOf = (id) => changesHeld.logic.find((c) => c.id === id) ?? null;
 // The stop a change is, with its number from the newest, 1; null for any other
 function stopOf(c) {
   const stops = changesHeld.stops ?? [], i = stops.findIndex((stop) => stop.id === c.id);
@@ -150,8 +153,19 @@ function storyState(c) {
 // what changed behind it and no pictures (behindAlone, visual.js)
 const ruledPage = (c, path) => { const n = changedNode(c, path); return !!n && compared?.pages[c.id]?.[n.role]?.[path] === "rule"; };
 const partlySeen = (c, path) => { const n = changedNode(c, path); return !!n && !!compared?.partly?.[c.id]?.[n.role]?.[path]; };
-// The rules a change made another, read from the code (src/change-rules.mjs)
-const changedRules = (c) => compared?.rules?.[c.id] ?? [];
+// The rules a change made another, read from the code (src/change-rules.mjs):
+// as its comparison has them, and before one is in, as the list does (lines,
+// src/host/stops.mjs), which has so many at most
+const changedRules = (c) => compared?.rules?.[c.id] ?? c.lines ?? [];
+const rulesLeft = (c) => (compared?.rules?.[c.id] ? 0 : c.linesLeft ?? 0);
+// Its pages are being looked at because a person asked for it: what comes of
+// that is in grey, and what its code says stands already
+const openOnes = (c) => openPages(c).length > 0 || understoodOf(c).length > 0 || !!c.pinned?.length;
+// Whether a click opens it. One a person had built does once it is in, and only
+// with something to show: its card says where there is nothing. One whose logic
+// stood there before opens to that meanwhile
+const opensNow = (c) => { const stop = stopOf(c); return !stop?.added || (stop.state === "building" ? !!c.lines?.length : changedRules(c).length > 0 || hasExample(c) || openOnes(c)); };
+const looksNow = (c) => { const stop = stopOf(c); return gapAsked.has(c.id) || (!!stop?.added && stop.state === "building" && !stop.why); };
 // Those of what the app does: all but what the agent's note says of a page's looks (src/change-notes.mjs)
 const logicRules = (c) => changedRules(c).filter((rule) => !(rule.kind === "agent" && rule.about === "visual"));
 // How the behaviour examples it matches came out: "open" where one comes out

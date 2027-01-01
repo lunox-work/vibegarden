@@ -29,9 +29,8 @@ const REST_MS = 10 * 60_000, LOOK_MS = 1000;
 const NOT_BUILT = "This version couldn’t be built.";
 // How often a stop whose comparison came late or failed is compared again
 const TRIES_AGAIN = 2;
-// How many lines of who gets in a folded gap shows, and how many of its logic
-// one change in it
-const WHO_LINES = 3, LOGIC_LINES = 3;
+// How many lines of its logic the list has of one change
+const LOGIC_LINES = 40;
 // How often one whose code couldn't be read is read again
 const READ_TRIES = 3;
 
@@ -52,10 +51,11 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
   let branch = null;
   const every = () => (branch ? [...stops, branch] : stops);
   const added = () => held?.added ?? [];
+  const holds = (entry) => JSON.stringify([entry?.recipe ?? null, entry?.notes ?? null]);
   const findGaps = () => {
     gaps = full && held?.fixed ? gapsOf(entries, stops.map((stop) => stop.id), alike) : [];
     const ids = new Set(gaps.flatMap((gap) => gap.ids));
-    inGaps = new Map(entries.filter((entry) => ids.has(entry.id)).map((entry) => [entry.id, { entry, of: JSON.stringify([entry.recipe ?? null, entry.notes ?? null]) }]));
+    inGaps = new Map(entries.filter((entry) => ids.has(entry.id)).map((entry) => [entry.id, { entry, of: holds(entry) }]));
   };
   // What the code says of each change in a gap: id → { of, lines }, none where
   // nothing was found or it couldn't be read. of: what the change held then, as
@@ -91,15 +91,33 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
       readLogic();
     });
   }
-  // What a folded gap says of that, once all of it is read, so that a count
-  // never grows under the person's eyes: how many of its changes have logic, and
-  // the lines of who gets in, which nobody should have to open it for: the
-  // newest few, the oldest of them first, as the list goes
-  function logicIn(ids) {
-    if (!ids.every(isRead)) return {};
-    const n = ids.filter((id) => linesOf(id).length).length, who = ids.flatMap((id) => linesOf(id).filter((line) => line.access).map((line) => ({ id, ...line })));
-    return { ...(n ? { logic: n } : {}), ...(who.length ? { who: who.slice(0, WHO_LINES).reverse() } : {}), ...(who.length > WHO_LINES ? { whoLeft: who.length - WHO_LINES } : {}) };
+  // The gaps as the list has them: a change whose logic changed stands in the
+  // open, as a card, and what is left on either side of it is a gap of its own.
+  // Once all of a gap is read, so that cards don't come in one by one under the
+  // person's eyes. after: what stands right before a card, the older of the two
+  function parted() {
+    const parts = [], cards = [];
+    for (const gap of gaps) {
+      if (!gap.ids.some((id) => linesOf(id).length) || !gap.ids.every(isRead)) { parts.push(gap); continue; }
+      let { newer } = gap, ids = [];
+      const end = (older) => { if (ids.length) parts.push({ older, newer, ids }); newer = older; ids = []; };
+      for (const [i, id] of gap.ids.entries()) {
+        if (!linesOf(id).length) { ids.push(id); continue; }
+        end(id);
+        cards.push({ id, after: gap.ids.slice(i + 1).find((one) => linesOf(one).length) ?? gap.older });
+      }
+      end(gap.older);
+    }
+    return { parts, cards };
   }
+  // One of them as the list says it, with nothing of how it is compared
+  let views = new Map();
+  const rowOf = (found) => { const { id, kind, at, text, label, agent, by } = views.get(found) ?? inGaps.get(found).entry; return { id, kind, at, text, label, agent, by }; };
+  const linesSaid = (lines) => (lines?.length ? { lines: lines.slice(0, LOGIC_LINES), ...(lines.length > LOGIC_LINES ? { linesLeft: lines.length - LOGIC_LINES } : {}) } : {});
+  const cardOf = ({ id, after }) => ({ ...rowOf(id), after, ...linesSaid(linesOf(id)) });
+  // One a person asked for keeps the lines it had as a card: its comparison
+  // reads them again, and until that is in they are all there is to say of it
+  const withLines = (row) => { const kept = added().includes(row.id) && logic.get(row.id); return kept && kept.of === holds(stops.find((stop) => stop.id === row.id)?.entry) ? { ...row, ...linesSaid(kept.lines) } : row; };
   let seen = null, picked = null, wanted = null, working = null, overtake = null, timer = null, restSince = null, saving = Promise.resolve();
   // The tree being drawn, or the last that was
   let drawing = Promise.resolve();
@@ -124,7 +142,7 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
     const h = garden.historySoFar?.() ?? null, listed = new Set((h?.changes ?? []).map((c) => c.id));
     // Commits made since the whole was read. A prompt's recipe waits for it
     // logic: the behaviour examples a change's code is of, which the garden's rows alone say
-    const views = new Map([...(garden.changesList?.() ?? []), ...(garden.changes?.list ?? [])].map((row) => [row.id, row]));
+    views = new Map([...(garden.changesList?.() ?? []), ...(garden.changes?.list ?? [])].map((row) => [row.id, row]));
     entries = [...(h?.fresh ?? []).filter((c) => c.kind === "commit" && !listed.has(c.id)), ...(h?.changes ?? [])]
       .map((c) => (views.get(c.id)?.logic?.length ? { ...c, logic: views.get(c.id).logic } : c));
     full = !!h?.full;
@@ -373,17 +391,19 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
     overtake?.();
     work();
   }
-  // A person asked for one between those listed: it is listed from now on, and
-  // built after what is under way. false: it stands in no gap
-  function add(id) {
+  // A person asked for some between those listed: they are listed from now on,
+  // and built after what is under way, in the order given. false: one of them
+  // stands in no gap
+  function add(...asked) {
     if (garden.changes?.key !== picked) due();
-    if (stops.some((stop) => stop.id === id)) return true;
-    if (closed || !known || !gaps.some((gap) => gap.ids.includes(id))) return false;
-    held = { ...held, added: [...added().filter((one) => one !== id), id] };
+    const listed = new Set(stops.map((stop) => stop.id)), between = new Set(gaps.flatMap((gap) => gap.ids)), ids = [...new Set(asked)].filter((id) => !listed.has(id));
+    if (!asked.length || !ids.every((id) => between.has(id))) return false;
+    if (!ids.length) return true;
+    if (closed || !known) return false;
+    held = { ...held, added: [...added().filter((one) => !ids.includes(one)), ...ids] };
     save();
     pick();
-    const stop = stops.find((one) => one.id === id);
-    stop.print = printOf(stop);
+    for (const stop of stops) if (ids.includes(stop.id)) stop.print = printOf(stop);
     if (garden.picturesOff) readRules();
     push();
     work();
@@ -392,13 +412,7 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
   // The changes in one gap, newest first, as a line says each: null where the
   // list has no such gap now
   function between(older, newer) {
-    const gap = gaps.find((one) => one.older === older && one.newer === newer);
-    if (!gap) return null;
-    const views = new Map((garden.changesList?.() ?? []).map((row) => [row.id, row]));
-    return gap.ids.map((id) => views.get(id) ?? entries.find((c) => c.id === id)).map(({ id, kind, at, text, label, agent, by }) => {
-      const lines = linesOf(id);
-      return { id, kind, at, text, label, agent, by, ...(lines.length ? { logic: lines.slice(0, LOGIC_LINES) } : {}), ...(lines.length > LOGIC_LINES ? { logicLeft: lines.length - LOGIC_LINES } : {}) };
-    });
+    return parted().parts.find((one) => one.older === older && one.newer === newer)?.ids.map(rowOf) ?? null;
   }
   // What the viewer lists: the garden's own channel, cut to the stops.
   // state: "building" until its tree and its before and after are made. why:
@@ -407,11 +421,14 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
     // A page loaded between the history's end and the next snapshot has them too
     if ((garden.changes?.key ?? null) !== picked) due();
     const { key = null, reading = false, more = false, failed = null } = garden.changes ?? {};
+    const { parts, cards } = parted();
     const said = {
-      list: rows, stops: stops.map((stop) => ({ id: stop.id, commit: stop.commit, state: stop.ready && !waits(stop) ? "ready" : "building", ...(stop.why ? { why: stop.why } : {}), ...(added().includes(stop.id) ? { added: true } : {}) })),
+      list: rows.map(withLines), stops: stops.map((stop) => ({ id: stop.id, commit: stop.commit, state: stop.ready && !waits(stop) ? "ready" : "building", ...(stop.why ? { why: stop.why } : {}), ...(added().includes(stop.id) ? { added: true } : {}) })),
       // Nothing is said of the changes before what was picked last is read
-      // How many could be asked for in each gap: which ones is read as it is opened
-      ...(gaps.length ? { gaps: gaps.map(({ older, newer, ids }) => ({ older, newer, n: ids.length, ...logicIn(ids) })) } : {}),
+      // How many could be asked for in each gap: which ones is read as it is opened. One alone is there already
+      ...(parts.length ? { gaps: parts.map(({ older, newer, ids }) => ({ older, newer, n: ids.length, ...(ids.length === 1 ? { rows: ids.map(rowOf) } : {}) })) } : {}),
+      // Those of them whose logic changed, as their code says
+      ...(cards.length ? { logic: cards.map(cardOf) } : {}),
       ...(branch ? { branch: { row: branch.row, state: branch.ready && !branch.look ? "ready" : "building" } } : {}),
       reading: !!reading || (!failed && !!garden.changes && (!known || (!full && !!more))), failed,
     };
