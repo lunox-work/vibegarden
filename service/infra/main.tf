@@ -274,6 +274,8 @@ resource "aws_lambda_function" "app" {
     variables = { QUEUE = aws_sqs_queue.work.url, SECRETS = local.secrets, BUCKET = aws_s3_bucket.files.id, SITE = "https://${var.domain}", ALLOWED = join(",", var.allowed) }
   }
   depends_on = [aws_cloudwatch_log_group.app]
+  # Set to start it anew once a secret changed (service/aws.mjs)
+  lifecycle { ignore_changes = [description] }
 }
 
 resource "aws_lambda_event_source_mapping" "work" {

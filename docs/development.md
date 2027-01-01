@@ -166,7 +166,7 @@ node service/aws.mjs <name>      # once each: asks for database-url, google-clie
 node service/deploy.mjs tables   # once those are there, and after a new Better Auth: the sign-in's tables
 ```
 
-Google's client is a web application with `https://app.vibegarden.prod.site/api/auth/callback/google` to come back to. The function reads its secrets when it starts, so `plan` and `apply` after changing one.
+Google's client is a web application with `https://app.vibegarden.prod.site/api/auth/callback/google` to come back to. The database's user should be one made with SQL that can use this database alone: one made in Neon's console can read every database beside it.
 
 The pages and the sign-in are in `service/app/`, with packages of their own (`npm ci` there first). `npm run dev` there shows the pages with made-up people, repositories and pull requests. `?as=out`, `new`, `connected` or `member` sets who is looking. `npm test` runs the sign-in on a Postgres in memory; what the pages ask for is tested with everything else, in `test/service-app.test.mjs`.
 

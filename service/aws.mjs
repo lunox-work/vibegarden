@@ -32,6 +32,9 @@ export function keep(name, value, { over = false } = {}) {
   } finally { rmSync(folder, { recursive: true, force: true }); }
 }
 
+// The app reads its secrets as it starts: this starts it anew
+export const reread = () => aws("lambda", "update-function-configuration", "--function-name", "vibegarden-app-app", "--description", `Secrets of ${new Date().toISOString()}`);
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [name] = process.argv.slice(2);
   if (!["database-url", "google-client-id", "google-client-secret"].includes(name)) { console.error("node service/aws.mjs database-url | google-client-id | google-client-secret"); process.exit(1); }
@@ -39,5 +42,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const value = execFileSync("sh", ["-c", 'printf "%s (not shown): " "$1" >&2; stty -echo 2>/dev/null; IFS= read -r v; stty echo 2>/dev/null; echo >&2; printf %s "$v"', "sh", name], { stdio: ["inherit", "pipe", "inherit"], encoding: "utf8" }).trim();
   if (!value) { console.error("Nothing was given, and nothing is changed."); process.exit(1); }
   keep(`app/${name}`, value, { over: true });
-  console.log(`Kept as ${SECRETS}/app/${name}.`);
+  reread();
+  console.log(`Kept as ${SECRETS}/app/${name}, and the app reads it from now.`);
 }
