@@ -465,6 +465,47 @@ test("the history of changes: no rows without one, a later message fills the col
 });
 
 // ---------- As they come in ---------------------------------------------------------------------
+test("a change on no page that is known yet isn't said to have changed none until it is compared", async (t) => {
+  const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
+  // Code that pages only share: git names no page of it
+  const list = commits(5).map((c) => ({ ...c, pages: [] })), id = list[2].id;
+  const compared = (more = {}) => ({ going: true, why: {}, words: {}, rules: {}, pages: {}, ...more });
+  const building = (...ids) => five(list, (i) => ({ state: ids.includes(list[i].id) ? "building" : "ready" })), all = list.map((c) => c.id);
+  await page.setContent(renderHtml(sampleGraph(), { testHooks: true, live: { changes: said("k0", list, { stops: building(...all) }), visual: { url: VISUAL_URL, token: "tok", comparisons: compared({ planned: all }) } } }));
+  await grown(page);
+  await opened(page);
+  const card = (one = id) => page.locator(`#changesList .change[data-id="${one}"]`), none = (one) => card(one).locator(".change-none"), note = page.locator(".changed-note");
+  const receive = (key, stops, comparisons) => page.evaluate(([changes, comparisons]) => vibegardenTest.receive({ stage: null, notice: null, changes, comparisons }), [said(key, list, { stops }), comparisons]);
+  // Its card, and its before and after, open all along
+  const says = async (words) => assert.deepEqual([await none().innerText(), await note.textContent()], [words, words]);
+  assert.match(await card().locator(".change-head").textContent(), /Not compared yet/);
+  assert.equal(await page.locator("#changesList").getByText("No pages changed").count(), 0);
+  await card().locator(".change-head").click();
+  await note.waitFor({ state: "attached" });
+  await says("Not compared yet");
+  // Compared, with nothing found: only now is it said, also while its tree is still drawn
+  await receive("k1", building(...all), compared({ planned: [all[0]] }));
+  await says("No pages changed");
+  // Another journey may still find a page of the newest, until it is ready
+  await receive("k2", building(all[0]), compared());
+  assert.deepEqual([await none().innerText(), await none(all[0]).innerText()], ["No pages changed", "Not compared yet"]);
+  await card(all[0]).locator(".change-head").click();
+  await page.waitForFunction(() => document.querySelector(".changed-note")?.textContent === "Not compared yet");
+  await receive("k3", building(), compared());
+  assert.deepEqual([await none(all[0]).innerText(), await note.textContent()], ["No pages changed", "No pages changed"], "also where only the list says something new");
+  // Nothing compared it: late or failed, or a garden that compares nothing ahead
+  await receive("k3", building(), compared({ prefetch: { [id]: { state: "failed" }, [all[1]]: { state: "late" }, [all[3]]: { state: "done" } }, asOpened: false }));
+  assert.deepEqual(await Promise.all([id, all[1], all[3], all[4]].map((one) => none(one).innerText())), ["Not compared", "Not compared", "No pages changed", "No pages changed"]);
+  await receive("k3", building(), compared({ prefetch: { [all[3]]: { state: "done" } }, asOpened: true }));
+  assert.deepEqual(await Promise.all([id, all[3]].map((one) => none(one).innerText())), ["Not compared", "No pages changed"]);
+  // Compared, with a rule found on a page: its count stands there instead
+  const at = Object.fromEntries(sampleGraph().roles.map((r) => [r.name, { "/pricing": "rule" }]));
+  await receive("k4", building(), compared({ rules: { [id]: [{ kind: "limit", name: "Free shipping over", before: "50", after: "40", pages: ["/pricing"] }] }, pages: { [id]: at } }));
+  assert.equal(await none().count(), 0);
+  assert.deepEqual(await card().locator(".change-count").allInnerTexts(), ["1 logic"]);
+  assert.deepEqual(errors, []);
+});
+
 test("the five are the list: a new change takes the last place and moves nothing else, each says its number, which it is and where it stands", async (t) => {
   const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
   const list = commits(5).map((c) => ({ ...c, pages: ["/pricing"] })), next = commit(-1, { label: "The newest", pages: ["/pricing"] });
