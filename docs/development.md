@@ -161,10 +161,16 @@ Signed in to the AWS account that has `prod.site` (the script refuses any other)
 ```sh
 node service/deploy.mjs plan     # what would change; changes nothing
 node service/deploy.mjs apply    # does it
-node service/register.mjs        # once: registers the app with GitHub and keeps its key in AWS
+node service/register.mjs        # once: registers the app with GitHub and keeps its keys in AWS
+node service/aws.mjs <name>      # once each: asks for database-url, google-client-id or google-client-secret, and keeps it in AWS
+node service/deploy.mjs tables   # once those are there, and after a new Better Auth: the sign-in's tables
 ```
 
-After a change to the front, `plan` and `apply`. A change to the engine or the worker is built by GitHub when it reaches `main`; the front has a copy of the comment's words, so `plan` and `apply` too. To have a pull request shown again, push to it.
+Google's client is a web application with `https://app.vibegarden.prod.site/api/auth/callback/google` to come back to. The function reads its secrets when it starts, so `plan` and `apply` after changing one.
+
+The pages and the sign-in are in `service/app/`, with packages of their own (`npm ci` there first). `npm run dev` there shows the pages with made-up people, repositories and pull requests. `?as=out`, `new`, `connected` or `member` sets who is looking. `npm test` runs the sign-in on a Postgres in memory; what the pages ask for is tested with everything else, in `test/service-app.test.mjs`.
+
+After a change to the front or the app, `plan` and `apply`. A change to the engine or the worker is built by GitHub when it reaches `main`; the front has a copy of the comment's words, so `plan` and `apply` too. To have a pull request shown again, push to it.
 
 ## Documents
 

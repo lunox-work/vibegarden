@@ -4,6 +4,7 @@
 // (cloud.mjs, or a made-up one in the tests). allowed: whose repositories.
 // Spec: docs/specs/2027-01-01-github-app-design.md
 import { randomBytes } from "node:crypto";
+import { named, pictured } from "../../scripts/showcase/page.mjs";
 import { NAME, checkOf, commentOn } from "./say.mjs";
 import { resultOf } from "./result.mjs";
 
@@ -18,11 +19,18 @@ export function createJobs({ github, cloud, app, allowed, now = Date.now, id = (
     await ask(`repos/${job.repo}/check-runs/${job.check}`, { method: "PATCH", body: { status: "completed", conclusion, output: { title, summary } } });
     log(`${job.repo}#${job.pr} at ${job.head.slice(0, 7)}: ${found.kind}${found.why ? `, ${found.why}` : ""}`);
   };
-  const close = async (ask, job, found) => { await finish(ask, job, found); await cloud.put(openKey(job), { ...job, done: true }); };
+  // result: what the app's pages say of it, in the check's own words
+  const close = async (ask, job, found, places = []) => {
+    await finish(ask, job, found);
+    const { title, summary } = checkOf(found), shown = found.kind === "pages" ? pictured(found.pages) : [];
+    await cloud.put(openKey(job), { ...job, done: true, ended: now(), result: { kind: found.kind, title, summary, pages: shown.map((page, i) => ({ name: named(page.path), isNew: page.kind === "new", picture: places[i] })), also: (found.differ ?? []).filter((path) => !shown.some((p) => p.path === path)).map(named) } });
+  };
 
   async function start(message) {
     const { installation, repo, pr, head } = message, ask = github.at(installation), pull = await ask(`repos/${repo}/pulls/${pr}`);
     if (gone(pull, head) || pull.draft) return;
+    // Switched off in the app. Somebody who asks there for one gets it
+    if (!message.asked && (await cloud.get(`settings/${repo}.json`))?.off) return;
     const before = await cloud.get(openKey(message));
     if (before?.head === head && (before.done || before.task)) return;
     if (before && !before.done && before.head !== head) {
@@ -35,7 +43,7 @@ export function createJobs({ github, cloud, app, allowed, now = Date.now, id = (
     let job = before?.head === head ? before : null;
     if (!job) {
       const { id: check } = await ask(`repos/${repo}/check-runs`, { method: "POST", body: { name: NAME, head_sha: head, status: "in_progress" } });
-      job = { id: id(), installation, repo, pr, head, check, at: now(), shown: before?.shown ?? [] };
+      job = { id: id(), installation, repo, pr, head, check, title: String(pull.title).slice(0, 200), by: pull.user?.login ?? "somebody", at: now(), shown: before?.shown ?? [] };
       await cloud.put(openKey(job), job);
     }
     if (why || full) return close(ask, job, { kind: why ?? "full" });
@@ -69,7 +77,7 @@ export function createJobs({ github, cloud, app, allowed, now = Date.now, id = (
     if (body) await (earlier ? ask(`${at}/issues/comments/${earlier.id}`, { method: "PATCH", body: { body } }) : ask(`${at}/issues/${pr}/comments`, { method: "POST", body: { body } }));
     // The pictures a comment had until now, once nothing shows them
     const old = body ? job.shown.filter((run) => run !== job.id) : [];
-    await close(ask, { ...job, shown: body ? (places.length ? [job.id] : []) : job.shown }, found);
+    await close(ask, { ...job, shown: body ? (places.length ? [job.id] : []) : job.shown }, found, places);
     for (const run of old) await cloud.drop(`p/${repo}/${run}/`);
     await cloud.drop(key);
   }

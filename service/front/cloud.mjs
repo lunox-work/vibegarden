@@ -18,7 +18,8 @@ export async function createCloud({ region, bucket, queue, site, cluster, task, 
   const [s3, sqs, ecs] = await Promise.all(["s3", "sqs", "ecs"].map((name) => import(`@aws-sdk/client-${name}`)));
   const files = new s3.S3Client({ region }), messages = new sqs.SQSClient({ region }), machines = new ecs.ECSClient({ region });
   const read = (Key) => files.send(new s3.GetObjectCommand({ Bucket: bucket, Key })).then(({ Body }) => Body.transformToString());
-  const keys = async (Prefix) => { const all = []; for (let token; ;) { const page = await files.send(new s3.ListObjectsV2Command({ Bucket: bucket, Prefix, ContinuationToken: token })); all.push(...(page.Contents ?? []).map((c) => c.Key)); if (!(token = page.NextContinuationToken)) return all; } };
+  const listed = async (Prefix) => { const all = []; for (let token; ;) { const page = await files.send(new s3.ListObjectsV2Command({ Bucket: bucket, Prefix, ContinuationToken: token })); all.push(...(page.Contents ?? [])); if (!(token = page.NextContinuationToken)) return all; } };
+  const keys = async (prefix) => (await listed(prefix)).map((c) => c.Key);
   const write = (Key, Body, ContentType, more = {}) => files.send(new s3.PutObjectCommand({ Bucket: bucket, Key, Body, ContentType, ...more }));
   return {
     read,
@@ -26,6 +27,7 @@ export async function createCloud({ region, bucket, queue, site, cluster, task, 
     get: (key) => read(key).then(JSON.parse, (error) => { if (error.name === "NoSuchKey") return null; throw error; }),
     put: (key, value) => write(key, JSON.stringify(value), "application/json"),
     picture: async (key, bytes) => { await write(key, bytes, "image/png", { CacheControl: "public, max-age=31536000, immutable" }); return `${site}/${key}`; },
+    newest: async (prefix, most) => (await listed(prefix)).map((c) => ({ key: c.Key, at: +c.LastModified })).sort((a, b) => b.at - a.at).slice(0, most),
     count: async (prefix) => (await keys(prefix)).length,
     drop: async (prefix) => { const all = await keys(prefix); for (let i = 0; i < all.length; i += 1000) await files.send(new s3.DeleteObjectsCommand({ Bucket: bucket, Delete: { Objects: all.slice(i, i + 1000).map((Key) => ({ Key })), Quiet: true } })); },
     form: async (key) => formOf({ bucket, key, region, credentials: await files.config.credentials() }),

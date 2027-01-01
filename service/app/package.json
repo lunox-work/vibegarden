@@ -1,0 +1,23 @@
+{
+  "name": "vibegarden-app",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "scripts": {
+    "dev": "node server/dev.mjs",
+    "test": "node --test --test-timeout=60000 test/*.test.mjs",
+    "build": "vite build && vite build --ssr server/lambda.mjs --outDir dist/server"
+  },
+  "dependencies": {
+    "better-auth": "^1.7.32",
+    "pg": "^8.23.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.4",
+    "@electric-sql/pglite-socket": "^0.3.5",
+    "@vitejs/plugin-react": "^6.4.0",
+    "vite": "^8.4.6"
+  }
+}

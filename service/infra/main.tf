@@ -4,9 +4,10 @@
 #                                 and hands out the pictures)                    │  ▲
 #                                    a machine for each pull request (Fargate) ◀─┘  │
 #                                    └─▶ one file into the bucket ─▶ queue ─────────┘
+#   a person ─▶ API Gateway ─▶ app (function: the pages, signing in, and what the pages ask)
 #
 # Run through service/deploy.mjs. No account's number and no secret is in here:
-# the app's id, key and webhook secret are written to SSM by service/register.mjs.
+# they are in SSM, written by service/register.mjs, deploy.mjs and a person.
 # Spec: docs/specs/2027-01-01-github-app-design.md
 
 terraform {
@@ -49,6 +50,11 @@ variable "allowed" {
 
 variable "front" {
   description = "The folder with the front's files (deploy.mjs makes it)."
+  type        = string
+}
+
+variable "app" {
+  description = "The folder with the app's pages and its function (deploy.mjs makes it)."
   type        = string
 }
 
@@ -210,6 +216,64 @@ resource "aws_lambda_function" "front" {
     })
   }
   depends_on = [aws_cloudwatch_log_group.front]
+}
+
+# ---- the app: pages, sign-in, and what the pages ask -----------------------------------
+#
+# It reads its own secrets (under app/) and what is known of each pull request,
+# keeps whether a repository is on, and asks for one to be shown. The app's key
+# is not among them, so it can write nothing on GitHub.
+
+data "archive_file" "app" {
+  type        = "zip"
+  source_dir  = var.app
+  output_path = "${var.app}.zip"
+}
+
+resource "aws_iam_role" "app" {
+  name = "${local.name}-app"
+  assume_role_policy = jsonencode({
+    Version   = "2012-10-17"
+    Statement = [{ Effect = "Allow", Principal = { Service = "lambda.amazonaws.com" }, Action = "sts:AssumeRole" }]
+  })
+}
+
+resource "aws_cloudwatch_log_group" "app" {
+  name              = "/aws/lambda/${local.name}-app"
+  retention_in_days = 30
+}
+
+resource "aws_iam_role_policy" "app" {
+  name = "app"
+  role = aws_iam_role.app.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      { Effect = "Allow", Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Resource = "${aws_cloudwatch_log_group.app.arn}:*" },
+      { Effect = "Allow", Action = "ssm:GetParametersByPath", Resource = ["${local.params}/app", "${local.params}/app/*"] },
+      { Effect = "Allow", Action = "sqs:SendMessage", Resource = aws_sqs_queue.work.arn },
+      { Effect = "Allow", Action = "s3:GetObject", Resource = ["${aws_s3_bucket.files.arn}/open/*", "${aws_s3_bucket.files.arn}/settings/*"] },
+      { Effect = "Allow", Action = "s3:PutObject", Resource = "${aws_s3_bucket.files.arn}/settings/*" },
+      # Without it a file that isn't there reads as one it may not see
+      { Effect = "Allow", Action = "s3:ListBucket", Resource = aws_s3_bucket.files.arn },
+    ]
+  })
+}
+
+resource "aws_lambda_function" "app" {
+  function_name    = "${local.name}-app"
+  role             = aws_iam_role.app.arn
+  runtime          = "nodejs22.x"
+  architectures    = ["arm64"]
+  handler          = "server/index.handler"
+  filename         = data.archive_file.app.output_path
+  source_code_hash = data.archive_file.app.output_base64sha256
+  memory_size      = 1024
+  timeout          = 25
+  environment {
+    variables = { QUEUE = aws_sqs_queue.work.url, SECRETS = local.secrets, BUCKET = aws_s3_bucket.files.id, SITE = "https://${var.domain}", ALLOWED = join(",", var.allowed) }
+  }
+  depends_on = [aws_cloudwatch_log_group.app]
 }
 
 resource "aws_lambda_event_source_mapping" "work" {
@@ -431,10 +495,30 @@ resource "aws_apigatewayv2_integration" "web" {
 }
 
 resource "aws_apigatewayv2_route" "web" {
-  for_each  = toset(["POST /webhook", "GET /p/{name+}", "$default"])
+  for_each  = toset(["POST /webhook", "GET /p/{name+}"])
   api_id    = aws_apigatewayv2_api.app.id
   route_key = each.key
   target    = "integrations/${aws_apigatewayv2_integration.web.id}"
+}
+
+resource "aws_apigatewayv2_integration" "app" {
+  api_id                 = aws_apigatewayv2_api.app.id
+  integration_type       = "AWS_PROXY"
+  integration_uri        = aws_lambda_function.app.invoke_arn
+  payload_format_version = "2.0"
+}
+
+resource "aws_apigatewayv2_route" "app" {
+  api_id    = aws_apigatewayv2_api.app.id
+  route_key = "$default"
+  target    = "integrations/${aws_apigatewayv2_integration.app.id}"
+}
+
+resource "aws_lambda_permission" "app" {
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.app.function_name
+  principal     = "apigateway.amazonaws.com"
+  source_arn    = "${aws_apigatewayv2_api.app.execution_arn}/*"
 }
 
 resource "aws_lambda_permission" "web" {
@@ -482,4 +566,10 @@ resource "aws_budgets_budget" "app" {
     name   = "TagKeyValue"
     values = ["user:Project$vibegarden-app"]
   }
+}
+
+# The route was the web function's until the app had pages
+moved {
+  from = aws_apigatewayv2_route.web["$default"]
+  to   = aws_apigatewayv2_route.app
 }

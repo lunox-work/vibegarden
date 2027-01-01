@@ -1,6 +1,6 @@
 # Before and after on pull requests
 
-Status: written 1 January 2027. The comment and its pictures (step 1 of the [order](#order)) are built, as part of `npm run showcase`, and so is the app (step 2), which waits to be put on AWS and registered.
+Status: written 1 January 2027. The comment and its pictures (step 1 of the [order](#order)) are built, as part of `npm run showcase`, and so is the app (step 2), with its pages and sign-in. It is on AWS and waits to be registered.
 
 Builds on [showing other projects their own changes](2026-12-29-showcase-design.md), whose script makes the pictures.
 
@@ -52,6 +52,24 @@ No comment. The app leaves one line among the pull request's checks, which never
 
 "No page looks different" means what a visitor who clicks nothing can see, and the check's details say so.
 
+## The app's pages
+
+For whoever installed it, at `app.vibegarden.prod.site`. The order is the one people know from CodeRabbit, and there is as little of it as works.
+
+1. **Continue with Google.** The only way in. Anybody can sign in, and Google must have verified the address.
+2. **Connect GitHub.** It says which repositories are theirs to see. Connecting lets nobody in by itself, and asks for no right of its own.
+3. **Choose repositories**, on GitHub's own page for the app.
+4. **Try one:** an open pull request, or skip.
+
+Inside are three pages:
+- **Repositories:** each with its last pull request, and a switch. Off, its new pull requests are passed over; one asked for by hand is still shown. One that isn't served says why: private, or not open to everyone yet.
+- **Pull requests:** the newest 50, each in the check's own words, with its pictures.
+- **Account:** sign out, disconnect GitHub, delete the account.
+
+**GitHub decides who sees what.** Each request asks GitHub, as that person, which of the app's repositories they can open, and remembers it for a minute. Only somebody who can push to a repository can switch it or ask for one. A repository that isn't theirs is answered like one that doesn't exist.
+
+Left out: teams, billing, reports, and settings beyond the switch.
+
 ## The app's parts
 
 At `app.vibegarden.prod.site`, on AWS, from this repository. In `service/`, outside the npm package, as `scripts/` is.
@@ -60,6 +78,11 @@ At `app.vibegarden.prod.site`, on AWS, from this repository. In `service/`, outs
 1. `web` takes GitHub's webhooks, checks their signature and puts a message in a queue. It can read the webhook's secret and nothing else.
 2. `work` takes the messages: starts a run, stops one for a newer commit, checks what comes back (`result.mjs`), and writes the comment and the check. It alone can read the app's key. It never runs or reads a project's code.
 
+**The app** (`service/app/`), a third function, with its own packages.
+- It has the pages (React, built by Vite), the sign-in (Better Auth) and what the pages ask for (`server/api.mjs`).
+- People and their sessions are in a Postgres database of its own. Tokens from Google and GitHub are encrypted there.
+- It can't read the app's key, so it can write nothing on GitHub. What it may change is a repository's switch and the queue.
+
 **The worker** (`service/worker/`), a Fargate task for each pull request, which AWS runs in a virtual machine of its own and deletes after. It opens the app at both versions, draws the pictures and sends one file back.
 
 - It is given the pull request's address and a form that takes that one file, up to 24 MB, for 25 minutes. No role, no key, no token.
@@ -67,7 +90,7 @@ At `app.vibegarden.prod.site`, on AWS, from this repository. In `service/`, outs
 
 **The bucket** has the pictures, each at an address that can't be guessed; what is known of each pull request; and, for a day or two, what runs sent and how many there were. Every step may come twice and is done once.
 
-**The address** is API Gateway's: `/webhook` for GitHub and `/p/…` for the pictures, which `web` hands out. (Not CloudFront's: this account may not add to it until AWS has verified it.)
+**The address** is API Gateway's: `/webhook` for GitHub and `/p/…` for the pictures, which `web` hands out, and everything else for the app. (Not CloudFront's: this account may not add to it until AWS has verified it.)
 
 The whole of it is in `service/infra/`, and `service/deploy.mjs` puts it there, only in the account that has `prod.site`. The worker's image is built by GitHub when `main` changes, and handed to AWS with no key kept anywhere.
 
@@ -126,7 +149,8 @@ Looked up on 1 January 2027:
 
 **Only a person can do these:**
 - register `vibegarden-app` under `lunox-work`, as one of its admins, "Only on this account" at first;
-- say yes to what `node service/deploy.mjs plan` lists, before it is applied.
+- say yes to what `node service/deploy.mjs plan` lists, before it is applied;
+- make the client Google signs people in with, and the database, and put both in AWS ([Development](../development.md)).
 
 ## Order
 
@@ -141,13 +165,15 @@ Looked up on 1 January 2027:
 
 - **A GitHub Action.** It needs a workflow file in the project and looks like nobody's. Worth adding later for private repositories, whose code would then never leave them.
 - **Comparing preview deployments** (Vercel, Netlify). Quick, with no code to run, but not every project has public ones, and the browser would open sites that aren't on localhost, which Vibegarden's rules forbid.
-- **Private repositories, settings, commands in comments, and a price.**
+- **Private repositories, settings beyond the switch, commands in comments, and a price.**
 - **Comments on lines of code.** That is a review, and others do it.
 
 ## Checks
 
 - **The front**, against a made-up GitHub: a wrong signature refused; the same delivery twice, one run; two pushes, one comment on the newer; an uninstall, its pictures gone; each line of the table above.
 - **The worker:** a result with anything but plain pictures and a few words gives nothing. A run that never ends is stopped.
+- **The sign-in**, on a real Postgres with Google and GitHub made up: GitHub alone lets nobody in, and a deleted account leaves nothing.
+- **What the pages ask for:** never a repository that isn't theirs, and no change from another site.
 - **The gate**, as `test/showcase.test.mjs` has it now.
 - **The old version twice:** an app with a clock and a random picture gives "No page looks different".
 - **For real:** a pull request on a repository of ours, from a branch and from a stranger's fork, looked at on GitHub.

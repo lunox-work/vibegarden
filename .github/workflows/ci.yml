@@ -75,17 +75,36 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: node --test --test-timeout=180000 test/logic.test.mjs test/logic-view.test.mjs
 
+  # The pages and sign-in of the GitHub App, which has its own packages
+  # (service/app), on a real Postgres in memory
+  app:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: service/app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: service/app/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+
   # The one check main's protection asks for. It always runs and fails unless
   # all of them passed: a check that is skipped counts as passed on GitHub
   test:
     if: always()
-    needs: [suite, oldest, logic]
+    needs: [suite, oldest, logic, app]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
-        run: echo "suite, oldest and logic - $RESULTS" && test "$RESULTS" = "success success success"
+        run: echo "suite, oldest, logic and app - $RESULTS" && test "$RESULTS" = "success success success success"
 
   # On main only. Five apps, simplest first: the rules each must pass, and what each
   # journey ends up as (opened, pending, fallen, in a pot), in the job's

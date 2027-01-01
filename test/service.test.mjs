@@ -239,7 +239,7 @@ test("the app to open is the one the changed files are in, or that uses a change
 test("registering asks for comments and checks alone, and takes a key only for its own form", async (t) => {
   assert.deepEqual(manifestOf("n", "b", "https://app.test").default_permissions, { pull_requests: "write", checks: "write" });
   assert.equal(manifestOf("n", "b", "https://app.test").public, false);
-  const saved = [], server = createRegistrar({ org: "o", name: "n", site: "https://app.test", state: "mine", save: async (app) => saved.push(app), fetch: async () => Response.json({ id: 1, slug: "n", pem: "key", webhook_secret: "hook", html_url: "https://github.com/apps/n" }) }).listen(0, "127.0.0.1");
+  const saved = [], server = createRegistrar({ org: "o", name: "n", site: "https://app.test", state: "mine", save: async (app) => saved.push(app), fetch: async () => Response.json({ id: 1, slug: "n", pem: "key", webhook_secret: "hook", client_id: "client", client_secret: "hidden", html_url: "https://github.com/apps/n" }) }).listen(0, "127.0.0.1");
   t.after(() => server.close());
   await new Promise((done) => server.once("listening", done));
   const at = `http://127.0.0.1:${server.address().port}`;
@@ -247,5 +247,5 @@ test("registering asks for comments and checks alone, and takes a key only for i
   assert.equal((await fetch(`${at}/done?code=c&state=other`)).status, 404);
   assert.equal(saved.length, 0);
   assert.equal((await fetch(`${at}/done?code=c&state=mine`)).status, 200);
-  assert.deepEqual(saved, [{ id: "1", key: "key", "webhook-secret": "hook" }]);
+  assert.deepEqual(saved, [{ id: "1", key: "key", "webhook-secret": "hook", "app/slug": "n", "app/github-client-id": "client", "app/github-client-secret": "hidden" }]);
 });

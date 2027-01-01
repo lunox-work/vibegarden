@@ -24,7 +24,6 @@ const PICTURE = /^\/p\/[\w-][\w.-]*\/[\w.-]+\/[0-9a-z]+\/\d\.png$/;
 const say = (statusCode, body) => ({ statusCode, headers: { "content-type": "text/plain; charset=utf-8" }, body });
 export async function web({ rawPath, requestContext, headers, body = "", isBase64Encoded }) {
   const method = requestContext?.http?.method;
-  if (rawPath === "/" && method === "GET") return say(200, "Vibegarden shows a pull request's pages before and after.\nhttps://github.com/lunox-work/vibegarden\n");
   if (PICTURE.test(rawPath) && method === "GET") {
     // It has no right to see whether a file is there: both are a no
     const bytes = await (await cloud()).bytes(rawPath.slice(1)).catch((error) => { if (["NoSuchKey", "AccessDenied"].includes(error.name)) return null; throw error; });

@@ -146,7 +146,7 @@ ${cards}
 
 // A page's name as it may stand in a comment: its path is from a stranger's
 // code, so only what a name needs stays, and nothing GitHub makes a link of
-const named = (path) => clean(pageName(path)).replace(/https?:|www\./gi, "").replace(/[^\p{L}\p{N} ›&'’.,+-]/gu, "").trim().slice(0, 60) || "A page";
+export const named = (path) => clean(pageName(path)).replace(/https?:|www\./gi, "").replace(/[^\p{L}\p{N} ›&'’.,+-]/gu, "").trim().slice(0, 60) || "A page";
 const PICTURED = 3, NAMED = 5;
 // Which pages get a picture, the likeliest first: one that only shows again
 // what stands on one before it, as a menu does, is named and not pictured

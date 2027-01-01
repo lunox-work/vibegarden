@@ -1,21 +1,19 @@
 #!/usr/bin/env node
 // Registers the GitHub App, once: opens GitHub's own form with everything
-// filled in, and puts the key GitHub answers with where the front reads it, in
-// AWS. A person signed in as an admin of the organisation presses the button.
+// filled in, and puts the keys GitHub answers with where the front and the app
+// (under app/) read them, in AWS. A person signed in as an admin of the organisation presses the button.
 //
 //   node service/register.mjs [organisation] [the app's name] [its address]
 //
 // Spec: docs/specs/2027-01-01-github-app-design.md
-import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
+import { SECRETS, aws, has, keep, ours } from "./aws.mjs";
 
-export const SECRETS = "/vibegarden-app";
 const HOME = "https://github.com/lunox-work/vibegarden", esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 // Not public: only the account that owns it can install it
-export const manifestOf = (name, back, site) => ({ name, url: HOME, hook_attributes: { url: `${site}/webhook`, active: true }, redirect_url: back, public: false, description: "Shows a pull request's pages before and after.", default_permissions: { pull_requests: "write", checks: "write" }, default_events: ["pull_request"] });
+export const manifestOf = (name, back, site) => ({ name, url: HOME, hook_attributes: { url: `${site}/webhook`, active: true }, redirect_url: back, callback_urls: [`${site}/api/auth/callback/github`], setup_url: `${site}/start`, setup_on_update: true, public: false, description: "Shows a pull request's pages before and after.", default_permissions: { pull_requests: "write", checks: "write" }, default_events: ["pull_request"] });
 
 export function createRegistrar({ org, name, site, save, fetch = globalThis.fetch, state = randomBytes(16).toString("hex") }) {
   return createServer(async (req, res) => {
@@ -27,21 +25,21 @@ export function createRegistrar({ org, name, site, save, fetch = globalThis.fetc
       const answer = await fetch(`https://api.github.com/app-manifests/${url.searchParams.get("code")}/conversions`, { method: "POST", headers: { accept: "application/vnd.github+json", "user-agent": "vibegarden-app" } });
       if (!answer.ok) throw new Error(`GitHub said ${answer.status}`);
       const made = await answer.json();
-      await save({ id: String(made.id), key: made.pem, "webhook-secret": made.webhook_secret });
+      await save({ id: String(made.id), key: made.pem, "webhook-secret": made.webhook_secret, "app/slug": made.slug, "app/github-client-id": made.client_id, "app/github-client-secret": made.client_secret });
       page(200, `<p><b>${esc(made.slug)}</b> is registered. Now <a href="${esc(made.html_url)}/installations/new">choose the repositories it is for</a>.</p>`);
     } catch (error) { page(500, `<p>It wasn't registered: ${esc(error.message)}</p>`); }
   });
 }
 
-const aws = (args, input) => { const going = promisify(execFile)("aws", [...args, "--region", "us-east-1", "--output", "json"]); if (input) going.child.stdin.end(input); return going.then(({ stdout }) => JSON.parse(stdout || "null")); };
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [org = "lunox-work", name = "vibegarden-app", site = "https://app.vibegarden.prod.site"] = process.argv.slice(2);
   // Before GitHub makes a key that is shown once: that there is somewhere to put it
-  const there = await aws(["ssm", "get-parameters-by-path", "--path", SECRETS, "--query", "Parameters[].Name"]).catch((error) => { console.error(`AWS didn't answer: ${String(error.stderr || error.message).trim()}`); process.exit(1); });
-  if (there.length) { console.error(`An app is registered already: ${there.join(", ")}`); process.exit(1); }
+  ours();
+  if (has("id") || has("key")) { console.error("An app is registered already."); process.exit(1); }
+  keep("trying", "nothing", { over: true });
+  aws("ssm", "delete-parameter", "--name", `${SECRETS}/trying`);
   const server = createRegistrar({ org, name, site, save: async (secrets) => {
-    // By way of stdin, so no key is in a command line
-    for (const [key, Value] of Object.entries(secrets)) await aws(["ssm", "put-parameter", "--cli-input-json", "file:///dev/stdin"], JSON.stringify({ Name: `${SECRETS}/${key}`, Type: "SecureString", Value }));
+    for (const [name, value] of Object.entries(secrets)) keep(name, value);
     console.log(`Registered, and its key is in AWS under ${SECRETS}.`);
     setTimeout(() => process.exit(0), 2000);
   } });
