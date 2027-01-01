@@ -1023,66 +1023,79 @@ test("a reload on a change older than the list's newest gets who, when and its w
 });
 
 // ---------- What the code says of those between ------------------------------------------------
-test("a folded gap says how many of its changes have logic and who gets in by now; opened, each of them is a card that says its own, and one with none stays a line and says nothing", async (t) => {
-  const { page, errors } = await newPage(t, { reducedMotion: "reduce" }), list = commits(9).map((c) => ({ ...c, pages: ["/pricing"] })), shown = [0, 4, 8];
+test("a change between two others whose logic changed is a card in the list, with the rest folded on either side; one that comes in under the keyboard parts the gap that is open", async (t) => {
+  const { page, errors } = await newPage(t, { reducedMotion: "reduce" }), list = commits(12).map((c) => ({ ...c, pages: ["/pricing"] })), shown = [0, 6, 11];
   const role = { kind: "limit", name: "User role checked", before: "admin", after: "none", access: true }, size = { kind: "limit", name: "Max upload size", before: "10 MB", after: "100 MB" };
-  const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" }, said2 = (key, gap = {}) => said(key, shown.map((i) => list[i]), {
-    stops: shown.map((i) => ({ id: list[i].id, commit: list[i].id.slice(7), state: "ready" })),
-    gaps: [{ older: list[4].id, newer: list[0].id, n: 3, ...gap }, { older: list[8].id, newer: list[4].id, n: 3 }],
+  const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" }, row = (i) => ({ id: list[i].id, kind: "commit", at: list[i].at, label: list[i].label, by: list[i].by });
+  // logic: { place: [after, its lines] }
+  const host = (key, logic = {}) => {
+    const ends = [...shown, ...Object.keys(logic).map(Number)].sort((a, b) => a - b);
+    return said(key, shown.map((i) => list[i]), {
+      stops: shown.map((i) => ({ id: list[i].id, commit: list[i].id.slice(7), state: "ready" })),
+      gaps: ends.slice(1).map((i, k) => ({ older: list[i].id, newer: list[ends[k]].id, n: i - ends[k] - 1 })).filter((gap) => gap.n),
+      logic: Object.entries(logic).map(([i, lines]) => ({ ...row(i), after: list[ends[ends.indexOf(Number(i)) + 1]].id, ...lines })),
+    });
+  };
+  const asked = [];
+  await page.route(`${URL_CHANGES}*`, (route) => {
+    const search = new URL(route.request().url()).searchParams, at = (name) => list.findIndex((c) => c.id === search.get(name));
+    asked.push([at("newer"), at("older")]);
+    return route.fulfill({ status: 200, headers, contentType: "application/json", body: JSON.stringify({ list: list.slice(at("newer") + 1, at("older")).map((_, k) => row(at("newer") + 1 + k)) }) });
   });
-  let logic = {};
-  await page.route(`${URL_CHANGES}*`, (route) => route.fulfill({ status: 200, headers, contentType: "application/json", body: JSON.stringify({ list: [1, 2, 3].map((i) => ({ id: list[i].id, kind: "commit", at: list[i].at, label: list[i].label, by: list[i].by, ...(logic[i] ?? {}) })) }) }));
   const comparisons = { going: false, planned: [], pages: Object.fromEntries(shown.map((i) => [list[i].id, { guest: { "/pricing": "ready" } }])), why: {}, words: {}, rules: {} };
-  await page.setContent(renderHtml(sampleGraph(), { testHooks: true, live: { changes: said2("k0"), changesUrl: URL_CHANGES, visual: { url: VISUAL_URL, token: "t0ken", comparisons } } }));
+  await page.setContent(renderHtml(sampleGraph(), { testHooks: true, live: { changes: host("k0"), changesUrl: URL_CHANGES, visual: { url: VISUAL_URL, token: "t0ken", comparisons } } }));
   await grown(page);
   await opened(page);
-  const gap = page.locator(`#changesList .gap[data-gap="${list[4].id}"]`), head = gap.locator(".gap-head"), rules = gap.locator(".gap-rule"), lines = gap.locator(".gap-line"), cards = gap.locator(".gap-card");
-  assert.equal(await head.innerText(), "3 changes between", "nothing found is never said as nothing changed");
+  // The list as it stands, oldest at the top: a change by its number, a gap by its words
+  const stands = () => page.locator("#changesList > li").evaluateAll((all) => all.map((li) => (li.classList.contains("gap") ? li.querySelector(".gap-head").textContent : `${li.classList.contains("found") ? "card" : "change"} ${li.querySelector(".change-label").textContent.replace(/\D/g, "")}`)));
+  const number = (i) => list[i].label.replace(/\D/g, "");
+  assert.deepEqual(await stands(), [`change ${number(11)}`, "4 changes between", `change ${number(6)}`, "5 changes between", `change ${number(0)}`], "nothing found is never said as nothing changed");
+  const head = page.locator("#changesList .gap-head").nth(1), lines = page.locator("#changesList .gap-line");
   await head.click();
   await lines.first().waitFor({ timeout: 5000 });
-  assert.equal(await rules.count(), 0);
-  assert.doesNotMatch(await gap.locator(".gap-say").innerText(), /missed/);
-  // Read by now: the open gap's lines are asked for again
-  // under the keyboard and the pointer, whose row stays the one it was
-  logic = { 1: { logic: [size, size, size], logicLeft: 2 }, 3: { logic: [size, role] } };
-  await lines.nth(1).focus();
-  const was = await lines.nth(1).elementHandle();
-  await feed(page, said2("k1", { logic: 2, who: [{ id: list[3].id, ...role }], whoLeft: 1 }));
-  await rules.first().waitFor({ timeout: 5000 });
-  assert.equal(await head.innerText(), "3 changes between · 2 changed logic");
-  assert.deepEqual([await was.evaluate((line) => line.isConnected && line === document.activeElement), await lines.count(), await cards.count()], [true, 1, 2]);
-  assert.match(await gap.locator(".gap-say").innerText(), /read from the code: some is missed, and a line can be wrong/);
-  const inside = () => gap.locator(".gap-lines > li").evaluateAll((all) => all.map((one) => [one.querySelector(".change-count")?.textContent ?? null, ...[...one.querySelectorAll(".gap-rule")].map((rule) => rule.textContent)]));
-  assert.deepEqual(await inside(), [["2 logic", "User role checked: admin → none"], [null], ["5 logic"]], "the oldest at the top; who gets in without opening it");
-  await cards.nth(1).locator(".change-head").click();
-  assert.deepEqual((await inside())[2], ["5 logic", ...Array(3).fill("Max upload size: 10 MB → 100 MB"), "and 2 more"]);
-  assert.deepEqual([await cards.nth(1).locator(".change-head").getAttribute("aria-expanded"), await cards.nth(1).locator(".change-head").evaluate((b) => b === document.activeElement)], ["true", true]);
-  // The garden says something else meanwhile: the one that is open stays open
-  await feed(page, said2("k2", { logic: 2, who: [{ id: list[3].id, ...role }], whoLeft: 2 }));
-  assert.equal((await inside())[2].length, 5);
-  // Anywhere on the card folds it
-  await cards.nth(1).locator(".change-foot").click({ position: { x: 4, y: 4 } });
-  assert.deepEqual((await inside())[2], ["5 logic"]);
-  // Folded, who gets in stays in sight, and the rest doesn't
-  await head.click();
-  assert.deepEqual(await rules.evaluateAll((all) => all.map((rule) => rule.textContent)), ["Who gets in, read from the code:", "User role checked: admin → none", "and 2 more"]);
-  assert.equal(await page.locator(`#changesList .gap[data-gap="${list[8].id}"]`).innerText(), "3 changes between");
+  assert.equal(await lines.count(), 5);
+  // Read by now. The line in focus stays the one it was, and both parts stay open with the lines in hand
+  await page.locator(`.gap-line[data-line="${list[5].id}"]`).focus();
+  await feed(page, host("k1", { 3: { logic: [size, size, size, size, size, size, size, role], logicLeft: 2 }, 9: { logic: [size] }, 8: { logic: [role] } }));
+  assert.deepEqual(await stands(), [`change ${number(11)}`, "1 change between", `card ${number(9)}`, `card ${number(8)}`, "1 change between", `change ${number(6)}`, "2 changes between", `card ${number(3)}`, "2 changes between", `change ${number(0)}`]);
+  assert.deepEqual([await lines.count(), asked], [4, [[0, 6]]]);
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.line), list[5].id);
+  // Two in a row by one maker on one day: one name over them
+  const card = (i) => page.locator(`#changesList > .found[data-id="${list[i].id}"]`), rules = (i) => card(i).locator(".rule-line").allInnerTexts();
+  const sameDay = new Date(list[9].at).toDateString() === new Date(list[8].at).toDateString();
+  assert.deepEqual(await Promise.all([9, 8].map((i) => card(i).evaluate((li) => li.classList.contains("follows")))), [false, sameDay]);
+  // Closed it says how many, and who gets in
+  assert.deepEqual([await card(3).locator(".change-count").innerText(), await rules(3), await rules(9)], ["10 logic", ["User role checked: admin → none"], []]);
+  await card(3).locator(".change-head").scrollIntoViewIfNeeded();
+  const top = () => card(3).evaluate((li) => Math.round(li.getBoundingClientRect().top)), stood = await top();
+  await card(3).locator(".change-head").click();
+  assert.ok(Math.abs(await top() - stood) <= 1, "it opens where it is");
+  assert.deepEqual([(await rules(3)).length, await card(3).locator(".changed-more").innerText(), await card(3).locator(".change-head").getAttribute("aria-expanded")], [6, "3 more", "true"]);
+  assert.match(await card(3).innerText(), /and 2 more[^]*read from the code: some is missed, and a line can be wrong/);
+  assert.equal(await card(3).locator(".change-head").evaluate((b) => b === document.activeElement), true);
+  // Anywhere on it folds it
+  await card(3).locator(".change-foot").click({ position: { x: 4, y: 4 } });
+  assert.equal((await rules(3)).length, 1);
+  // One whose line is in focus becomes a card: the keyboard goes on from that
+  await page.locator(`.gap-line[data-line="${list[5].id}"]`).focus();
+  await feed(page, host("k2", { 3: { logic: [size] }, 5: { logic: [size] } }));
+  assert.equal(await card(5).locator(".change-head").evaluate((b) => b === document.activeElement), true);
   assert.deepEqual(errors, []);
 });
 
-test("a card between two changes looks for visual changes when it is asked to, and says so where there are none", async (t) => {
+test("a card whose logic changed looks for visual changes when it is asked to, and says so where there are none", async (t) => {
   const { page, errors } = await newPage(t, { reducedMotion: "reduce" }), list = commits(5).map((c) => ({ ...c, pages: ["/pricing"] })), size = { kind: "limit", name: "Max upload size", before: "10 MB", after: "100 MB" };
   let shown = [0, 4], down = true;
   const asked = [], headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" };
+  // All three between have logic: nothing is left to fold
   const head = (key, state = "building") => said(key, shown.map((i) => list[i]), {
     stops: shown.map((i) => ({ id: list[i].id, commit: list[i].id.slice(7), ...([0, 4].includes(i) ? { state: "ready" } : { state, added: true }) })),
-    gaps: shown.slice(1).map((i, k) => ({ older: list[i].id, newer: list[shown[k]].id, n: i - shown[k] - 1, logic: i - shown[k] - 1 })).filter((gap) => gap.n),
+    logic: [1, 2, 3].filter((i) => !shown.includes(i)).map((i) => ({ id: list[i].id, kind: "commit", at: list[i].at, label: list[i].label, by: list[i].by, after: list[i + 1].id, logic: [size] })),
   });
   await page.route(`${URL_CHANGES}*`, async (route) => {
     const request = route.request(), search = new URL(request.url()).searchParams;
     if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers });
-    if (request.method() !== "POST") return route.fulfill({ status: 200, headers, contentType: "application/json", body: JSON.stringify({ list: [1, 2, 3].map((i) => ({ id: list[i].id, kind: "commit", at: list[i].at, label: list[i].label, by: list[i].by, logic: [size] })) }) });
-    asked.push(search.get("add"));
+    asked.push(`${request.method()} ${search.get("add")}`);
     if (down) return route.fulfill({ status: 500, headers, body: "{}" });
     shown = [...shown, list.findIndex((c) => c.id === search.get("add"))].sort((a, b) => a - b);
     return route.fulfill({ status: 200, headers, contentType: "application/json", body: JSON.stringify(head(`k${shown.length}`)) });
@@ -1091,24 +1104,22 @@ test("a card between two changes looks for visual changes when it is asked to, a
   await page.setContent(renderHtml(sampleGraph(), { testHooks: true, live: { changes: head("k0"), changesUrl: URL_CHANGES, visual: { url: VISUAL_URL, token: "t0ken", comparisons: seen() } } }));
   await grown(page);
   await opened(page);
-  const gap = page.locator("#changesList .gap").first(), cards = gap.locator(".gap-card"), find = gap.getByRole("button", { name: "Find visual changes" });
-  await gap.locator(".gap-head").click();
-  await cards.first().waitFor({ timeout: 5000 });
-  assert.doesNotMatch(await gap.locator(".gap-say").innerText(), /Click a line/, "there is none to click");
-  assert.equal(await find.count(), 0);
-  await cards.nth(1).locator(".change-head").click();
-  assert.match(await gap.locator(".gap-find").innerText(), /It can take a minute or more/);
+  const found = page.locator("#changesList > .found"), find = page.getByRole("button", { name: "Find visual changes" }), card = page.locator(`#changesList > .change[data-id="${list[2].id}"]`);
+  assert.deepEqual([await found.count(), await page.locator("#changesList .gap").count(), await find.count()], [3, 0, 0]);
+  await card.locator(".change-head").click();
+  assert.match(await card.innerText(), /It can take a minute or more/);
   assert.deepEqual(asked, [], "opening it starts nothing");
   // One that couldn't be asked for stays open and says so
   await find.click();
-  await gap.getByText("Couldn’t start. Try again.").waitFor({ timeout: 5000 });
+  await card.getByText("Couldn’t start. Try again.").waitFor({ timeout: 5000 });
   assert.equal(await find.evaluate((b) => b === document.activeElement), true);
   down = false;
   await find.click();
-  const card = page.locator(`#changesList .change[data-id="${list[2].id}"]`), done = (states, rules, state = "ready") => page.evaluate(([changes, comparisons]) => vibegardenTest.receive({ stage: null, notice: null, changes, comparisons }), [head(`${state}${JSON.stringify(states)}`, state), seen({ [list[2].id]: states }, rules)]);
-  await card.waitFor({ timeout: 5000 });
-  assert.deepEqual(asked, [list[2].id, list[2].id]);
+  const done = (states, rules, state = "ready") => page.evaluate(([changes, comparisons]) => vibegardenTest.receive({ stage: null, notice: null, changes, comparisons }), [head(`${state}${JSON.stringify(states)}`, state), seen({ [list[2].id]: states }, rules)]);
+  await card.locator(".stop-say").waitFor({ timeout: 5000 });
+  assert.deepEqual(asked, Array(2).fill(`POST ${list[2].id}`));
   assert.match(await card.locator(".stop-say").innerText(), /^Building · /);
+  assert.deepEqual([await found.count(), await page.locator("#changesList > li").count()], [2, 5], "in the same place");
   assert.equal(await card.locator(".change-none").count(), 0, "nothing is said before it has looked");
   const rules = { [list[2].id]: [{ ...size, pages: [] }] }, every = (state) => Object.fromEntries(sampleGraph().roles.map((r) => [r.name, { "/pricing": state }]));
   const foot = () => card.locator(".change-chips").first().innerText().then((text) => text.split("\n").map((one) => one.trim()).filter(Boolean));

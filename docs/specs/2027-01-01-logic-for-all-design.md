@@ -2,7 +2,7 @@
 
 Status: built 1 January 2027, not released.
 
-Since then (2 January 2027): in an open gap a change with logic is a card that opens to all its lines, with a button that looks for visual changes ([logic cards](2027-01-02-logic-cards-design.md)). "Three each" and "There is nothing to press" below read differently now.
+Since then (2 January 2027): a change with logic is in no gap any more. It stands in the list as a card that opens to all its lines, with a button that looks for visual changes, and the gaps are parted round it ([logic cards](2027-01-02-logic-cards-design.md)). What is said below of a gap's row and lines, `who`, `whoLeft` and "There is nothing to press" is as it was first built.
 
 Adds to [build between](2026-12-30-build-between-design.md). Before and after stays with the five and those a person asks for, since each takes a version of the app. What a change did to the app's logic is read from git alone, in milliseconds, so it need not wait for that.
 

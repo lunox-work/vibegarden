@@ -2105,23 +2105,16 @@ button.stop-on{padding:0;border:0;border-radius:999px;background:none;font-famil
 .gap-from{display:flex;gap:12px;justify-content:space-between;margin-top:1px;font-size:11.5px;line-height:1.4;color:var(--muted)}
 .gap-from > :first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .gap-from > :last-child{flex:none}
-.gap-rule{display:block;margin-top:3px;font-size:12px;line-height:1.45;color:var(--ink-2)}
-.gap-who{color:var(--muted)}
-.gap > .gap-rule{margin:0 8px 3px 20px}
-.gap-lines > li > .gap-card{margin:7px 0 7px 12px;padding:10px 12px;cursor:pointer}
-.gap-card .change-label{font-size:13px}
-.gap-card.open .change-label{display:block;overflow:visible}
-.gap-card .gap-logic{margin:0 0 6px}
-.gap-card .gap-rule{margin:3px 0 0}
-.gap-card.open .gap-logic{cursor:auto}
-.gap-card .change-foot{flex-wrap:nowrap;align-items:center}
-.gap-card .gap-from{min-width:0;margin:0;justify-content:flex-end}
-.gap-find{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin:10px 0 6px;cursor:auto}
-.gap-find .mend-b{margin:0}
-.gap-find .gap-say{flex-basis:100%;margin:0}
+/* One whose logic changed, not looked at yet: a card that opens where it is */
+.change.found .change-card{cursor:pointer}
+.found-logic{margin:0 0 8px;cursor:auto}
+.found-logic .rule-line{padding:3px 0;font-size:12.5px;line-height:1.45;color:var(--ink-2)}
+.found-read,.found-takes{margin:4px 0 0;font-size:12px;line-height:1.45;color:var(--muted)}
+.found-takes{margin:0}
+.found-look{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin:10px 0 6px;cursor:auto}
+.found-look .mend-b,.found-look .gap-say{margin:0}
 .change-count + .change-none{margin-left:7px}
-.gap-takes{font-size:12px;line-height:1.45;color:var(--muted)}
-@media(hover:hover){.gap-head:hover{color:var(--ink)}.gap-line:not(:disabled):hover{background:var(--s-hover)}.gap-line:not(:disabled):hover .gap-words{color:var(--ink)}.gap-card:hover{border-color:var(--s-tick)}}
+@media(hover:hover){.gap-head:hover{color:var(--ink)}.gap-line:not(:disabled):hover{background:var(--s-hover)}.gap-line:not(:disabled):hover .gap-words{color:var(--ink)}.change.found .change-card:hover{border-color:var(--s-tick)}}
 @media(pointer:coarse){.gap-head{min-height:44px}.gap-line{min-height:44px}}
 @media(prefers-reduced-motion:reduce){.gap-head::before{transition:none}}
 /* The change shown before and after, in the column: ringed in the green of the version shown,

@@ -417,8 +417,8 @@ function renderChanges({ fly = true, place = true } = {}) {
   const waits = !here && !!changesHeld.stops?.length && changesHeld.stops.every((stop) => stop.state === "building");
   const none = here ? noStoryWords() : null;
   // Not beside an open page, nor in a list filtered to one behaviour: neither has two changes side by side
-  const gaps = new Map(here || changeLogic || !soFar.length ? [] : gapsListed().map((gap) => [gap.older, gap]));
-  const key = [changesDay, changeLogic, ...[...gaps.values()].map(gapSays), here ?? "", list.length ? "" : none, awaitsChanges(), waits, ...keys.values()].join("\n");
+  const alone = here || changeLogic || !soFar.length, gaps = new Map(alone ? [] : gapsListed().map((gap) => [gap.older, gap])), found = new Map(alone ? [] : logicListed().map((one) => [one.after, one]));
+  const key = [changesDay, changeLogic, ...[...gaps.values()].map(gapSays), ...[...found.values()].map(logicSays), here ?? "", list.length ? "" : none, awaitsChanges(), waits, ...keys.values()].join("\n");
   const moved = here !== changesHere;
   changesHere = here;
   if (key !== changesKey) {
@@ -426,7 +426,7 @@ function renderChanges({ fly = true, place = true } = {}) {
     // A card stays open while the list is filtered to a page it isn't on: back on the app's list it is as it was left
     if (!here && !list.some((c) => c.id === changeOpen)) changeOpen = null;
     $("changesHint").textContent = awaitsChanges() ? CHANGES_WORDS.reading : !soFar.length ? "" : waits || soFar.every(changeComing) ? CHANGES_WORDS.ready : changesHint(!!here);
-    const rows = [], last = newestOpen();
+    const rows = [], last = newestOpen(), line = document.activeElement?.closest?.(".gap-line")?.dataset.line;
     // A row that says the same stays the one on screen, with what is open
     // or in focus in it
     const was = rowsDrawn;
@@ -461,15 +461,24 @@ function renderChanges({ fly = true, place = true } = {}) {
         li.classList.toggle("last", c === last);
         return fillChange(li, c);
       });
-      const gap = gaps.get(c.id);
-      if (gap) row(`gap:${gap.older}`, gapSays(gap), () => gapRow(gap, was.get(`gap:${gap.older}`)?.li));
       before = c;
+      // What stands between it and the next: those whose logic changed, each a card, and the rest folded
+      for (let at = c.id, over = null; at;) {
+        const gap = gaps.get(at), one = found.get(at);
+        if (gap) { row(`gap:${gap.older}`, gapSays(gap), () => gapRow(gap, was.get(`gap:${gap.older}`)?.li)); over = null; }
+        const same = !!one && !!over && makerOf(over) === makerOf(one) && dayOf(over.at) === dayOf(one.at);
+        if (one) row(`logic:${one.id}`, `${logicSays(one)}${same}`, () => logicCard(one, same));
+        at = one?.id;
+        over = one;
+      }
     }
     if (here && !rows.length) row("none", none, () => el("li", "story-say", none));
     keepChangesPlace(() => {
       drawReading();
       placeRows($("changesList"), rows);
     });
+    // The line in focus is a card of its own by now: the keyboard goes on from that
+    if (line && !$("changesList").contains(document.activeElement)) changeRow(line)?.querySelector(".change-head").focus({ preventScroll: true });
     // Another page's, or the app's again: from the newest
     if (moved) changesFoot?.to({ again: true });
     renderTimeline();
@@ -865,7 +874,7 @@ function openChange(id, focus = false) {
 const changeRow = (id) => [...$("changesList").children].find((x) => x.dataset.id === id);
 function refillChange(id) {
   const c = changeById(id), li = changeRow(id);
-  if (!c || !li) return;
+  if (!c || !li || li.classList.contains("found")) return;
   fillChange(li, c);
   markStops();
   markChangeShown();

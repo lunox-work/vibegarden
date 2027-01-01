@@ -14,13 +14,14 @@
 // beside them. stops: { id, commit, state: "building" or "ready", why }, in the
 // order of the rows, or null where the list says nothing of stops: then every
 // change with something to show is a row. gaps: how many could be asked for
-// between two of them, { older, newer, n } (gaps.js)
-const changesHeld = { rows: [], all: [], stops: null, gaps: [], key: null, reading: false, failed: null, loaded: false };
+// between two of them, { older, newer, n }, and logic: those of them whose logic
+// changed, each after the one it says (gaps.js)
+const changesHeld = { rows: [], all: [], stops: null, gaps: [], logic: [], key: null, reading: false, failed: null, loaded: false };
 const allChanges = () => changesHeld.rows;
 const everyChange = () => changesHeld.all;
-function changesReplace({ list = [], stops = null, gaps = [], key = null, reading = false, failed = null }) {
+function changesReplace({ list = [], stops = null, gaps = [], logic = [], key = null, reading = false, failed = null }) {
   const rows = stops ? stops.map((stop) => list.find((c) => c.id === stop.id)).filter(Boolean) : [...list];
-  Object.assign(changesHeld, { rows, all: list, stops: stops?.filter((stop) => rows.some((c) => c.id === stop.id)) ?? null, gaps, key, reading: !!reading, failed: failed ?? null, loaded: true });
+  Object.assign(changesHeld, { rows, all: list, stops: stops?.filter((stop) => rows.some((c) => c.id === stop.id)) ?? null, gaps, logic, key, reading: !!reading, failed: failed ?? null, loaded: true });
 }
 // A graph that carries its changes: they are the list. Its stops are ids
 function changesFromGraph(g) {
@@ -28,7 +29,7 @@ function changesFromGraph(g) {
 }
 // A fresh run (clearChanges, changes.js): none, and being read again
 function changesEmpty() {
-  Object.assign(changesHeld, { rows: [], all: [], stops: null, gaps: [], key: null, reading: true, failed: null });
+  Object.assign(changesHeld, { rows: [], all: [], stops: null, gaps: [], logic: [], key: null, reading: true, failed: null });
 }
 // The stop a change is, with its number from the newest, 1; null for any other
 function stopOf(c) {

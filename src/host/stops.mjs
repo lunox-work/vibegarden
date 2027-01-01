@@ -31,7 +31,7 @@ const NOT_BUILT = "This version couldn’t be built.";
 const TRIES_AGAIN = 2;
 // How many lines of who gets in a folded gap shows, and how many of its logic
 // one change in it
-const WHO_LINES = 3, LOGIC_LINES = 40;
+const LOGIC_LINES = 40;
 // How often one whose code couldn't be read is read again
 const READ_TRIES = 3;
 
@@ -86,15 +86,32 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
       readLogic();
     });
   }
-  // What a folded gap says of that, once all of it is read, so that a count
-  // never grows under the person's eyes: how many of its changes have logic, and
-  // the lines of who gets in, which nobody should have to open it for: the
-  // newest few, the oldest of them first, as the list goes
-  function logicIn(ids) {
-    if (!ids.every(isRead)) return {};
-    const n = ids.filter((id) => linesOf(id).length).length, who = ids.flatMap((id) => linesOf(id).filter((line) => line.access).map((line) => ({ id, ...line })));
-    return { ...(n ? { logic: n } : {}), ...(who.length ? { who: who.slice(0, WHO_LINES).reverse() } : {}), ...(who.length > WHO_LINES ? { whoLeft: who.length - WHO_LINES } : {}) };
+  // The gaps as the list has them: a change whose logic changed stands in the
+  // open, as a card, and what is left on either side of it is a gap of its own.
+  // Once all of a gap is read, so that cards don't come in one by one under the
+  // person's eyes. after: what stands right before a card, the older of the two
+  function parted() {
+    const parts = [], cards = [];
+    for (const gap of gaps) {
+      if (!gap.ids.some((id) => linesOf(id).length) || !gap.ids.every(isRead)) { parts.push(gap); continue; }
+      let { newer } = gap, ids = [];
+      const end = (older) => { if (ids.length) parts.push({ older, newer, ids }); newer = older; ids = []; };
+      for (const [i, id] of gap.ids.entries()) {
+        if (!linesOf(id).length) { ids.push(id); continue; }
+        end(id);
+        cards.push({ id, after: gap.ids.slice(i + 1).find((one) => linesOf(one).length) ?? gap.older });
+      }
+      end(gap.older);
+    }
+    return { parts, cards };
   }
+  // One of them as the list says it, with nothing of how it is compared
+  let views = new Map();
+  const rowOf = (found) => { const { id, kind, at, text, label, agent, by } = views.get(found) ?? inGaps.get(found).entry; return { id, kind, at, text, label, agent, by }; };
+  const cardOf = ({ id, after }) => {
+    const lines = linesOf(id);
+    return { ...rowOf(id), after, logic: lines.slice(0, LOGIC_LINES), ...(lines.length > LOGIC_LINES ? { logicLeft: lines.length - LOGIC_LINES } : {}) };
+  };
   let seen = null, picked = null, wanted = null, working = null, overtake = null, timer = null, restSince = null, saving = Promise.resolve();
   // The tree being drawn, or the last that was
   let drawing = Promise.resolve();
@@ -119,7 +136,7 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
     const h = garden.historySoFar?.() ?? null, listed = new Set((h?.changes ?? []).map((c) => c.id));
     // Commits made since the whole was read. A prompt's recipe waits for it
     // logic: the behaviour examples a change's code is of, which the garden's rows alone say
-    const views = new Map([...(garden.changesList?.() ?? []), ...(garden.changes?.list ?? [])].map((row) => [row.id, row]));
+    views = new Map([...(garden.changesList?.() ?? []), ...(garden.changes?.list ?? [])].map((row) => [row.id, row]));
     entries = [...(h?.fresh ?? []).filter((c) => c.kind === "commit" && !listed.has(c.id)), ...(h?.changes ?? [])]
       .map((c) => (views.get(c.id)?.logic?.length ? { ...c, logic: views.get(c.id).logic } : c));
     full = !!h?.full;
@@ -375,13 +392,7 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
   // The changes in one gap, newest first, as a line says each: null where the
   // list has no such gap now
   function between(older, newer) {
-    const gap = gaps.find((one) => one.older === older && one.newer === newer);
-    if (!gap) return null;
-    const views = new Map((garden.changesList?.() ?? []).map((row) => [row.id, row]));
-    return gap.ids.map((id) => views.get(id) ?? entries.find((c) => c.id === id)).map(({ id, kind, at, text, label, agent, by }) => {
-      const lines = linesOf(id);
-      return { id, kind, at, text, label, agent, by, ...(lines.length ? { logic: lines.slice(0, LOGIC_LINES) } : {}), ...(lines.length > LOGIC_LINES ? { logicLeft: lines.length - LOGIC_LINES } : {}) };
-    });
+    return parted().parts.find((one) => one.older === older && one.newer === newer)?.ids.map(rowOf) ?? null;
   }
   // What the viewer lists: the garden's own channel, cut to the stops.
   // state: "building" until its tree and its before and after are made. why:
@@ -390,11 +401,14 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
     // A page loaded between the history's end and the next snapshot has them too
     if ((garden.changes?.key ?? null) !== picked) due();
     const { key = null, reading = false, more = false, failed = null } = garden.changes ?? {};
+    const { parts, cards } = parted();
     const said = {
       list: rows, stops: stops.map((stop) => ({ id: stop.id, commit: stop.commit, state: stop.ready && !waits(stop) ? "ready" : "building", ...(stop.why ? { why: stop.why } : {}), ...(added().includes(stop.id) ? { added: true } : {}) })),
       // Nothing is said of the changes before what was picked last is read
       // How many could be asked for in each gap: which ones is read as it is opened
-      ...(gaps.length ? { gaps: gaps.map(({ older, newer, ids }) => ({ older, newer, n: ids.length, ...logicIn(ids) })) } : {}),
+      ...(parts.length ? { gaps: parts.map(({ older, newer, ids }) => ({ older, newer, n: ids.length })) } : {}),
+      // Those of them whose logic changed, as their code says
+      ...(cards.length ? { logic: cards.map(cardOf) } : {}),
       reading: !!reading || (!failed && !!garden.changes && (!known || (!full && !!more))), failed,
     };
     return { key: createHash("sha1").update(JSON.stringify([key, said])).digest("hex").slice(0, 16), ...said };
