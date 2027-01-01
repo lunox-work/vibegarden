@@ -12,7 +12,7 @@ const RECENT = 50, REMEMBERED = 60_000;
 export const shownOf = ({ repo, pr, head, title, by, at, ended, done, result }) => ({ repo, pr, head, title, by, at, ended: ended ?? null, done: !!done, result: result ?? null });
 
 export function createApi({ session, tokenOf, disconnect, files, site, slug, allowed, fetch, now = Date.now }) {
-  const remembered = new Map();
+  const remembered = new Map(), asking = new Map();
   async function all(token, path, key) {
     const list = [];
     for (let at = `${path}?per_page=100`; at;) { const { json: page, next } = await askGitHub(token, at, fetch); list.push(...page[key]); at = next; }
@@ -20,7 +20,16 @@ export function createApi({ session, tokenOf, disconnect, files, site, slug, all
   }
   // { login, repositories: [{ name, installation, private, canChange }] }, or
   // null where GitHub isn't connected, or no longer is
-  async function reach(user, headers, fresh) {
+  // A page asks several things at once: GitHub is asked for all of them
+  // together, but for one that wants it fresh where another was on its way
+  function reach(user, headers, fresh) {
+    const on = asking.get(user.id);
+    if (on && (on.fresh || !fresh)) return on.found;
+    const mine = { fresh, found: look(user, headers, fresh).finally(() => { if (asking.get(user.id) === mine) asking.delete(user.id); }) };
+    asking.set(user.id, mine);
+    return mine.found;
+  }
+  async function look(user, headers, fresh) {
     const kept = remembered.get(user.id);
     if (!fresh && kept && now() - kept.at < REMEMBERED) return kept.found;
     const token = await tokenOf(headers);

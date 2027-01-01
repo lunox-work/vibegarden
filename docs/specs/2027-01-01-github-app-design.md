@@ -64,9 +64,11 @@ For whoever installed it, at `app.vibegarden.prod.site`. The order is the one pe
 4. **Try one:** an open pull request, or skip.
 
 Inside are three pages:
-- **Repositories:** each with its last pull request, and a switch. Off, its new pull requests are passed over; one asked for by hand is still shown. One that isn't served says why: private, or not open to everyone yet.
-- **Pull requests:** the newest 50, each in the check's own words, with its pictures.
+- **Repositories:** each with its last pull request, and a switch. Those with none yet come after, in two columns. Off, its new pull requests are passed over; one asked for by hand is still shown. One that isn't served says why: private, or not open to everyone yet.
+- **Pull requests:** the newest 50, each in the check's own words, with its pictures. Enlarged, the after slides over the before, or the two stand side by side.
 - **Account:** sign out, disconnect GitHub, delete the account.
+
+**A page opens with what it showed last,** kept in that browser until they sign out, and what is new comes in its place. What was kept is only shown: every change still asks GitHub.
 
 **GitHub decides who sees what.** Each request asks GitHub, as that person, which of the app's repositories they can open, and remembers it for a minute. Only somebody who can push to a repository can switch it or ask for one. A repository that isn't theirs is answered like one that doesn't exist.
 

@@ -11,6 +11,7 @@ import { SCENE, drawing, movesIn } from "../scripts/showcase/morph.mjs";
 import { commentOf, inOrder, pageName, pageOf, pictured } from "../scripts/showcase/page.mjs";
 import { again, needsContainer, parseLink, readTaken } from "../scripts/showcase/source.mjs";
 import { boxOf, frameOf, onlyBuild, pairPicture, ringsOf, steadyLines } from "../scripts/showcase/pair.mjs";
+import { sidesOf } from "../scripts/showcase/sides.mjs";
 import { clean } from "../scripts/showcase/words.mjs";
 import { tempFolder } from "./fixtures/folder.mjs";
 
@@ -174,9 +175,16 @@ test("the comment's picture has both sides, and the ring on the part that change
     const box = { x: 0, y: 0, w: 720, h: 420 }, sides = [{ name: "Before", file: join(dir, "b.png"), top: 0, rings: [] }, { name: "After", file: join(dir, "a.png"), top: 0, rings: [[300, 200, 100, 60]] }];
     await pairPicture(browser, { box, sides }, join(dir, "pair.png"));
     const src = `data:image/png;base64,${(await readFile(join(dir, "pair.png"))).toString("base64")}`;
-    const { width, blue } = await page.evaluate(async (src) => { const i = new Image(); i.src = src; await i.decode(); const c = Object.assign(document.createElement("canvas"), { width: i.width, height: i.height }), x = c.getContext("2d"); x.drawImage(i, 0, 0); const d = x.getImageData(0, 0, i.width, i.height).data, blue = []; for (let p = 0; p < d.length; p += 4) if (d[p] === 90 && d[p + 1] === 95 && d[p + 2] === 224) blue.push((p / 4) % i.width); return { width: i.width, blue: [blue.reduce((a, b) => Math.min(a, b), 1e9), blue.reduce((a, b) => Math.max(a, b), 0)] }; }, src);
+    // Where a colour is in the picture: left, top, right, bottom
+    const found = await page.evaluate(async (src) => { const i = new Image(); i.src = src; await i.decode(); const c = Object.assign(document.createElement("canvas"), { width: i.width, height: i.height }), x = c.getContext("2d"); x.drawImage(i, 0, 0); const d = x.getImageData(0, 0, i.width, i.height).data, where = ([r, g, b]) => { let at = null; for (let p = 0; p < d.length; p += 4) if (d[p] === r && d[p + 1] === g && d[p + 2] === b) { const px = (p / 4) % i.width, py = Math.floor(p / 4 / i.width); at = at ? [Math.min(at[0], px), at[1], Math.max(at[2], px), py] : [px, py, px, py]; } return at; }; return { width: i.width, height: i.height, ring: where([27, 116, 245]), red: where([204, 0, 0]) }; }, src), { width, height, ring, red } = found;
     assert.ok(width > 2 * 720 * 1.4, `both beside each other: ${width}`);
-    assert.ok(blue[0] > width / 2 && blue[1] < width, `the ring is on the after: ${blue}`);
+    assert.ok(ring && ring[0] > width / 2 && ring[2] < width, `the ring is on the after: ${ring}`);
+    // The app cuts the two sides out of it to lay one over the other: what
+    // stood at one place in both is at one place in each side
+    const [before, after] = sidesOf(width, height), middle = ([l, t, r, b], side) => [(l + r) / 2 - side.x, (t + b) / 2 - side.y];
+    assert.ok(red[0] > before.x && red[2] < before.x + before.w);
+    middle(red, before).forEach((n, i) => assert.ok(Math.abs(n - middle(ring, after)[i]) < 3, `${middle(red, before)} and ${middle(ring, after)}`));
+    assert.equal(sidesOf(100, 100), null);
   } finally { await browser.close(); }
 });
 

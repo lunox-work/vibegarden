@@ -68,6 +68,17 @@ test("GitHub is asked again after a minute, or at once where the page wants it f
   at.now += 61_000; await ask("GET", "/me"); assert.equal(times(), 3);
 });
 
+test("GitHub is asked once for all a page asks at the same time, and again for what wants it fresh", async () => {
+  const { asked, ask } = set(), lists = () => asked.filter((path) => path === "/user/installations").length;
+  await Promise.all([ask("GET", "/me"), ask("GET", "/pulls")]);
+  assert.equal(lists(), 1);
+  await Promise.all([ask("GET", "/me?fresh"), ask("GET", "/repositories?fresh"), ask("GET", "/pulls")]);
+  assert.equal(lists(), 2);
+  const other = set();
+  await Promise.all([other.ask("GET", "/me"), other.ask("GET", "/repositories?fresh")]);
+  assert.equal(other.asked.filter((path) => path === "/user/installations").length, 2);
+});
+
 test("GitHub is disconnected at once, whatever was remembered", async () => {
   const { left, ask } = set();
   assert.equal((await ask("GET", "/me"))[1].github, "ada");

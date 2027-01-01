@@ -32,5 +32,10 @@ export function commentOn(found, head, { earlier = false, pictures = [] } = {}) 
   if (found.kind === "pages") return many + bodyOf(found, last(head), (i) => pictures[i]);
   return earlier && ["same", "untouched"].includes(found.kind) ? `No page looks different any more.\n\n<sub>${last(head)}</sub>\n` : null;
 }
-// The same pictures on the check's own page, for whoever comes by way of it
-export const textOn = (found, pictures) => (found.kind === "pages" ? { text: bodyOf(found, "", (i) => pictures[i]).replace(/\n<sub><\/sub>\n$/, "") } : {});
+// The check's own page, for whoever comes by way of it: the same pictures, or
+// what it means for the pull request that there are none
+const MEANS = "Nothing was written on the pull request, and this doesn’t stop it from being merged.";
+export function textOn({ kind, ...found }, pictures) {
+  if (kind === "pages") return { text: bodyOf(found, "", (i) => pictures[i]).replace(/\n<sub><\/sub>\n$/, "") };
+  return ["failed", "late", "ours"].includes(kind) ? { text: `${MEANS} The next push is tried again.` } : {};
+}

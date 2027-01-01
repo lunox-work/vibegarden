@@ -8,7 +8,7 @@ import { formOf } from "../service/front/cloud.mjs";
 import { messagesIn, web } from "../service/front/handler.mjs";
 import { A_DAY, createJobs } from "../service/front/jobs.mjs";
 import { resultOf } from "../service/front/result.mjs";
-import { checkOf, commentOn } from "../service/front/say.mjs";
+import { checkOf, commentOn, textOn } from "../service/front/say.mjs";
 import { messageOf, signed } from "../service/front/webhook.mjs";
 import { createRegistrar, manifestOf } from "../service/register.mjs";
 import { foundIn, look, send } from "../service/worker/run.mjs";
@@ -223,6 +223,8 @@ test("what the app writes holds nothing a stranger's code could put in it", () =
   assert.match(commentOn(two, A, { pictures: ["https://p.test/a.png"] }), /^### 2 pages look different\n\n\*\*A\*\* looks different\..*Also different: B/s);
   const check = checkOf({ kind: "failed", why: "<img src=x> @all https://x.test It broke, so the garden can’t run it." });
   assert.equal(check.summary, "all It broke.");
+  assert.match(textOn({ kind: "failed", why: "w" }).text, /^Nothing was written on the pull request/);
+  assert.deepEqual(textOn({ kind: "same" }), {});
   assert.deepEqual([{ seen: [], failed: [], looked: 0 }, { seen: [], failed: [], looked: 1 }, { seen: [], failed: [{ why: "w" }], looked: 1 }].map((t) => foundIn(t).kind), ["untouched", "same", "failed"]);
 });
 

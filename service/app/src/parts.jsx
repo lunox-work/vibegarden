@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { sidesOf } from "../../../scripts/showcase/sides.mjs";
+import { ask } from "./api.js";
 
 // Where somebody is, as the address says
-export function go(to) { history.pushState(null, "", to); dispatchEvent(new PopStateEvent("popstate")); }
+export function go(to) { history.pushState(null, "", to); scrollTo(0, 0); dispatchEvent(new PopStateEvent("popstate")); }
 export function usePath() {
   const [path, set] = useState(location.pathname);
-  useEffect(() => { const on = () => { set(location.pathname); scrollTo(0, 0); }; addEventListener("popstate", on); return () => removeEventListener("popstate", on); }, []);
+  useEffect(() => { const on = () => set(location.pathname); addEventListener("popstate", on); return () => removeEventListener("popstate", on); }, []);
   return path;
 }
 export function Link({ to, children, ...more }) {
@@ -24,12 +26,36 @@ export function useAsked(run, deps, every = () => 0) {
   return { ...state, again };
 }
 
+// What an answer said last, in this browser until they sign out: a page shows
+// it at once, and what is new comes in its place. Kept as long as it is right
+const KEPT = "kept:", kept = new Map(), coming = new Map(), answered = new Map(), JUST = 10_000;
+const last = (path) => { if (!kept.has(path)) { try { kept.set(path, JSON.parse(localStorage.getItem(KEPT + path))); } catch { kept.set(path, null); } } return kept.get(path); };
+export function keep(path, value) { kept.set(path, value); try { localStorage.setItem(KEPT + path, JSON.stringify(value)); } catch {} }
+export function forget() { kept.clear(); coming.clear(); answered.clear(); try { for (const key of Object.keys(localStorage)) if (key.startsWith(KEPT)) localStorage.removeItem(key); } catch {} }
+// Asked once, however many ask at the same time. While setting up, GitHub is
+// asked anew who they are: they have just been there and changed it
+export function askFor(path) {
+  if (!coming.has(path)) { const asked = ask(path === "/me" && location.pathname === "/start" ? "/me?fresh" : path).then((value) => { if (coming.get(path) === asked) { keep(path, value); answered.set(path, Date.now()); } return value; }).finally(() => { if (coming.get(path) === asked) coming.delete(path); }); coming.set(path, asked); asked.catch(() => {}); }
+  return coming.get(path);
+}
+export function useKept(path, every = () => 0) {
+  const [state, set] = useState(() => ({ value: last(path), error: null, now: Date.now() - (answered.get(path) ?? 0) < JUST })), here = useRef(true);
+  const again = useCallback(() => askFor(path).then((value) => { if (here.current) set({ value, error: null, now: true }); }, (error) => { if (here.current) set((s) => ({ ...s, error })); }), [path]);
+  useEffect(() => { here.current = true; if (!state.now) again(); return () => { here.current = false; }; }, [again]);
+  const wait = state.value ? every(state.value) : 0;
+  useEffect(() => { if (!wait) return; const timer = setInterval(again, wait); return () => clearInterval(timer); }, [wait, again]);
+  return { ...state, again };
+}
+
 export function Button({ busy, quiet, children, onClick, ...more }) {
   const [going, set] = useState(false), here = useRef(true);
   useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
   return <button type="button" className={quiet ? "button quiet" : "button"} disabled={going || busy} onClick={async () => { set(true); try { await onClick(); } finally { if (here.current) set(false); } }} {...more}>{children}</button>;
 }
 export const Problem = ({ error, again }) => <div className="problem" role="alert"><p>{error.message}</p>{again && <Button quiet onClick={again}>Try again</Button>}</div>;
+// Shaped as what is coming
+export const PullsComing = () => <ul className="pulls coming" role="status" aria-label="Loading">{[1, 0, 0].map((large, i) => <li key={i} className={large ? "changed" : "quiet"}><div className="what"><i className="round" /><div><i /><i /></div></div>{large > 0 && <div className="opening"><i /><i /></div>}</li>)}</ul>;
+export const RowsComing = () => <ul className="repos coming" role="status" aria-label="Loading">{Array.from({ length: 6 }, (_, i) => <li key={i}><i /><i /></li>)}</ul>;
 export const Loading = ({ rows = 3 }) => <div className="loading" role="status" aria-label="Loading">{Array.from({ length: rows }, (_, i) => <i key={i} />)}</div>;
 
 const WORDS = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
@@ -48,14 +74,23 @@ export function Face({ name, src }) {
 }
 export const faceOf = (login) => `https://avatars.githubusercontent.com/${encodeURIComponent(login.replace(/\[bot\]$/, ""))}?s=64`;
 
+// One side of a picture of two, cut out of it
+const Side = ({ picture, side, size: [width, height] }) => <img src={picture} alt="" draggable="false" style={{ width: `${(width / side.w) * 100}%`, left: `${(-side.x / side.w) * 100}%`, top: `${(-side.y / side.h) * 100}%` }} />;
+// The after laid over the before, as far as the handle: dragged, or by the arrow keys
+function Over({ page, size }) {
+  const [at, set] = useState(50), [before, after] = sidesOf(...size);
+  return <div className="over" style={{ "--at": `${at}%`, "--shape": before.w / before.h }}><Side picture={page.picture} side={before} size={size} /><div><Side picture={page.picture} side={after} size={size} /></div><b>Before</b><b>After</b><i aria-hidden="true" /><input type="range" min="0" max="100" step="0.5" value={at} onChange={(e) => set(+e.target.value)} aria-label="How much of the before is shown" aria-valuetext={`${Math.round(at)}% before`} /></div>;
+}
 // The pictures of one pull request at their full size, over the page
 export function Large({ pages, at, move, close }) {
-  const box = useRef(null), page = pages[at], more = pages.length > 1;
+  const box = useRef(null), page = pages[at], more = pages.length > 1, [size, measure] = useState(null), [beside, lay] = useState(false);
   useEffect(() => { box.current.showModal(); }, []);
-  const turn = (by) => move((at + by + pages.length) % pages.length);
-  return <dialog ref={box} className="large" aria-label={page.name} onClose={close} onClick={(e) => { if (e.target === box.current) box.current.close(); }} onKeyDown={(e) => { if (more && /^Arrow(?:Left|Right)$/.test(e.key)) turn(e.key === "ArrowLeft" ? -1 : 1); }}>
-    <header><b>{page.name}</b>{page.isNew && <span className="chip">New page</span>}{more && <span className="turns"><button type="button" onClick={() => turn(-1)} aria-label="Previous page">‹</button>{at + 1} of {pages.length}<button type="button" onClick={() => turn(1)} aria-label="Next page">›</button></span>}<button type="button" className="shut" onClick={() => box.current.close()}>Close</button></header>
-    <div><img src={page.picture} alt={altOf(page)} /></div></dialog>;
+  useEffect(() => { let here = true; measure(null); const image = new Image(); image.src = page.picture; image.decode().then(() => { if (here) measure([image.naturalWidth, image.naturalHeight]); }, () => { if (here) measure([0, 0]); }); return () => { here = false; }; }, [page.picture]);
+  const turn = (by) => move((at + by + pages.length) % pages.length), two = !page.isNew && !!size && !!sidesOf(...size);
+  return <dialog ref={box} className="large" aria-label={page.name} onClose={close} onClick={(e) => { if (e.target === box.current) box.current.close(); }}>
+    <header><b>{page.name}</b>{page.isNew && <span className="chip">New page</span>}{more && <span className="turns"><button type="button" onClick={() => turn(-1)} aria-label="Previous page">‹</button>{at + 1} of {pages.length}<button type="button" onClick={() => turn(1)} aria-label="Next page">›</button></span>}
+      {two && <span className="lay" role="group" aria-label="How to compare"><button type="button" aria-pressed={!beside} onClick={() => lay(false)}>Slide</button><button type="button" aria-pressed={beside} onClick={() => lay(true)}>Side by side</button></span>}<button type="button" className="shut" onClick={() => box.current.close()}>Close</button></header>
+    <div className="shown">{!size ? null : two && !beside ? <Over page={page} size={size} /> : <img src={page.picture} alt={altOf(page)} />}</div></dialog>;
 }
 export const altOf = (page) => `${page.name}, ${page.isNew ? "a new page" : "before and after"}`;
 

@@ -11,7 +11,7 @@ async function leaveFor(path, body) {
   location.assign(url);
 }
 // Back where the link led, as one in a pull request leads to what was found
-export const signIn = () => leaveFor("/auth/sign-in/social", { provider: "google", callbackURL: `${location.pathname}${location.hash}`, errorCallbackURL: "/" });
+export const signIn = () => { sessionStorage.setItem("signing-in", "1"); return leaveFor("/auth/sign-in/social", { provider: "google", callbackURL: `${location.pathname}${location.hash}`, errorCallbackURL: "/" }); };
 export const connectGitHub = () => leaveFor("/auth/link-social", { provider: "github", callbackURL: "/start", errorCallbackURL: "/start" });
 export const disconnectGitHub = () => ask("/github", { method: "DELETE" });
 export const signOut = () => ask("/auth/sign-out", { method: "POST", body: {} });
