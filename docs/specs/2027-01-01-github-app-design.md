@@ -92,7 +92,7 @@ At `app.vibegarden.prod.site`, on AWS, from this repository. In `service/`, outs
 
 **The address** is API Gateway's: `/webhook` for GitHub and `/p/…` for the pictures, which `web` hands out, and everything else for the app. (Not CloudFront's: this account may not add to it until AWS has verified it.)
 
-The whole of it is in `service/infra/`, and `service/deploy.mjs` puts it there, only in the account that has `prod.site`. The worker's image is built by GitHub when `main` changes, and handed to AWS with no key kept anywhere.
+The whole of it is in `service/infra/`, and `service/deploy.mjs` puts it there, only in the account that has `prod.site`. The worker's image is built by GitHub when `main` changes, and handed to AWS with no key kept anywhere. It has Inter for an app that names the computer's own letters (`system-ui`), as there is no Mac's or Windows's to give it, and Liberation Mono for code; the build stops where they don't take.
 
 **The engine** is what the showcase uses: `scripts/showcase/run.mjs` runs the app in its container behind the gate, and `readTaken` checks what comes out. What `take.mjs` borrows from `test/corpus/` is still to move to `scripts/`.
 

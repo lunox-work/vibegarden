@@ -405,6 +405,21 @@ test("a copy stands as the page did: a share of a column's height, and a last ma
   assert.deepEqual(copy, live);
 });
 
+test("a row filled to its last fraction of a pixel stays one row in the copy, however wide it is", async (t) => {
+  const { chromium } = await import("playwright"), browser = await chromium.launch();
+  const rows = Array.from({ length: 60 }, (_, i) => `<div class="row" style="width:${(200 + i * 13.37).toFixed(2)}px"><label style="width:${(61 + i * 0.29).toFixed(2)}px">Name</label><input value="a"></div><div class="row" style="width:${(301 + i * 11.13).toFixed(2)}px"><i></i><i></i><i></i></div>`).join("");
+  const server = createServer((request, response) => response.setHeader("content-type", "text/html").end(`<!doctype html><style>body{margin:0}.row{display:flex;flex-wrap:wrap;gap:8px}.row:has(i){gap:0}input{width:100px;flex-grow:1;box-sizing:border-box}i{width:33.3333%;height:9px}</style>${rows}`));
+  await new Promise((listening) => server.listen(0, "127.0.0.1", listening));
+  t.after(async () => { await browser.close(); server.closeAllConnections(); server.close(); });
+  const url = new URL(`http://127.0.0.1:${server.address().port}/`);
+  const side = await capture(browser, versionAt(url, "/nowhere"), { address: "/", at: "2026-01-01T00:00:00Z", role: "guest", journeys: [] });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } }), boxes = () => page.evaluate(() => [...document.querySelectorAll(".row, .row *")].map((e) => { const { x, y, width, height } = e.getBoundingClientRect(); return [x, y, width, height].join(" "); }));
+  await page.goto(url.href);
+  const was = await boxes();
+  await page.setContent(side.html);
+  assert.deepEqual(await boxes(), was);
+});
+
 test("what most of a page's elements share is said once, and each is drawn as it was", async (t) => {
   const page = `<!doctype html><html><head><style>.b::before{content:"•";color:red}.a::after{content:"!";color:blue}p{margin:3px 7px}.r{direction:rtl;padding-left:9px}</style></head><body>
 ${'<p class="b">many</p>'.repeat(6)}<p class="a">after alone</p><p class="r b">the other way</p><section dir="rtl"><p>inside</p></section></body></html>`;

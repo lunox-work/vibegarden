@@ -315,9 +315,15 @@ function copyOf(partsOf) {
   // (max-w-0 w-2/3, a column that cuts its text short). Its width is read in
   // pixels, which max-width would hold to: such a cell may be as wide as it is
   const [isDisplay, isWidth, isMost, isMostInline] = ["display", "width", "max-width", "max-inline-size"].map((key) => names.indexOf(key));
+  // Chrome lays out in 64ths of a pixel and says a size in six digits
+  // (214.234 for 214.234375): said so, a row comes out narrower than what
+  // fills it, and the last thing in it drops under the rest
+  const sizes = names.flatMap((key, at) => (/^(?:width|height|(?:inline|block)-size|(?:margin|padding)-.+|grid-template-(?:columns|rows))$/.test(key) ? [at] : []));
+  const exactly = (value) => value.replace(/\d+\.\d+(?=px)/g, (size) => Math.round(size * 64) / 64);
   function styleOf(source, pseudo) {
     const style = getComputedStyle(source, pseudo);
     const values = names.map((key) => { const value = style.getPropertyValue(key); return value.includes("url(") ? renumbered(value) : value; });
+    if (!source.ownerSVGElement) for (const at of sizes) if (values[at].includes(".")) values[at] = exactly(values[at]);
     if (values[isDisplay] === "table-cell" && parseFloat(values[isMost]) < parseFloat(values[isWidth])) for (const at of [isMost, isMostInline]) if (at >= 0) values[at] = values[isWidth];
     return values;
   }
