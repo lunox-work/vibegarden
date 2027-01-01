@@ -10,7 +10,7 @@ import { createApi } from "./api.mjs";
 const PORT = Number(process.env.PORT ?? 5190), site = `http://localhost:${PORT}`, min = 60_000, now = Date.now(), head = "a".repeat(40);
 let as = "member";
 const repo = (full_name, more = {}) => ({ full_name, private: false, permissions: { push: true }, ...more });
-const REPOS = [repo("lunox-work/omni-tools"), repo("lunox-work/mini-qr"), repo("lunox-work/searchkit", { permissions: { push: false } }), repo("lunox-work/landing", { private: true }), repo("someone/garden-shop")];
+const REPOS = [repo("lunox-work/omni-tools"), repo("lunox-work/mini-qr"), repo("lunox-work/searchkit", { permissions: { push: false } }), repo("lunox-work/landing", { private: true }), repo("someone/garden-shop"), ...["ui-kit", "docs", "api-client", "form-builder", "charts"].map((name) => repo(`lunox-work/${name}`))];
 const picture = "/sample.png";
 const kept = new Map([
   ["open/lunox-work/omni-tools/12.json", { repo: "lunox-work/omni-tools", pr: 12, head, title: "Say what the PDF tools do on the home page", by: "ada", at: now - 9 * min, done: true, ended: now - 4 * min, result: { kind: "pages", title: "2 pages look different", summary: "", pages: [{ name: "Home", isNew: false, picture }], also: ["Pdf"] } }],

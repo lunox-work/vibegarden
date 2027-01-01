@@ -24,9 +24,13 @@ export function checkOf(found) {
   return { title, summary, conclusion };
 }
 
+const last = (head) => `Before and after at ${short(head)}, as a visitor who clicks nothing sees it. A new push updates this comment.`;
 // The comment, or null where there is nothing to say. An earlier one is never
 // left saying what is no longer so. pictures: where each is, in order
 export function commentOn(found, head, { earlier = false, pictures = [] } = {}) {
-  if (found.kind === "pages") return bodyOf(found, `Before and after by ${NAME}, at ${short(head)}`, (i) => pictures[i]);
-  return earlier && ["same", "untouched"].includes(found.kind) ? `No page looks different any more.\n\n<sub>Before and after by ${NAME}, at ${short(head)}</sub>\n` : null;
+  const many = found.differ?.length > 1 ? `### ${checkOf(found).title}\n\n` : "";
+  if (found.kind === "pages") return many + bodyOf(found, last(head), (i) => pictures[i]);
+  return earlier && ["same", "untouched"].includes(found.kind) ? `No page looks different any more.\n\n<sub>${last(head)}</sub>\n` : null;
 }
+// The same pictures on the check's own page, for whoever comes by way of it
+export const textOn = (found, pictures) => (found.kind === "pages" ? { text: bodyOf(found, "", (i) => pictures[i]).replace(/\n<sub><\/sub>\n$/, "") } : {});

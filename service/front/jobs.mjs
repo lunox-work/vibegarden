@@ -1,27 +1,28 @@
 // What happens to a pull request, from GitHub's word of it to the comment.
 // Each step is one message, and may come twice: a step done is left as it is.
 // github: front/github.mjs. cloud: the queue, the bucket and the machines
-// (cloud.mjs, or a made-up one in the tests). allowed: whose repositories.
+// (cloud.mjs, or a made-up one in the tests). site: where the app's pages
+// are. allowed: whose repositories.
 // Spec: docs/specs/2027-01-01-github-app-design.md
 import { randomBytes } from "node:crypto";
 import { named, pictured } from "../../scripts/showcase/page.mjs";
-import { NAME, checkOf, commentOn } from "./say.mjs";
+import { NAME, checkOf, commentOn, textOn } from "./say.mjs";
 import { resultOf } from "./result.mjs";
 
 // One at a time: the account's other apps run on the same allowance
 export const A_DAY = 30, AT_ONCE = 1, BUSY = 60, GIVES_UP = 20 * 60;
 const openKey = ({ repo, pr }) => `open/${repo}/${pr}.json`;
 
-export function createJobs({ github, cloud, app, allowed, now = Date.now, id = () => randomBytes(16).toString("hex"), log = () => {} }) {
+export function createJobs({ github, cloud, app, site, allowed, now = Date.now, id = () => randomBytes(16).toString("hex"), log = () => {} }) {
   const gone = (pull, head) => pull.state !== "open" || pull.head.sha !== head;
-  const finish = async (ask, job, found) => {
+  const finish = async (ask, job, found, places) => {
     const { title, summary, conclusion } = checkOf(found);
-    await ask(`repos/${job.repo}/check-runs/${job.check}`, { method: "PATCH", body: { status: "completed", conclusion, output: { title, summary } } });
+    await ask(`repos/${job.repo}/check-runs/${job.check}`, { method: "PATCH", body: { status: "completed", conclusion, output: { title, summary, ...textOn(found, places) } } });
     log(`${job.repo}#${job.pr} at ${job.head.slice(0, 7)}: ${found.kind}${found.why ? `, ${found.why}` : ""}`);
   };
   // result: what the app's pages say of it, in the check's own words
   const close = async (ask, job, found, places = []) => {
-    await finish(ask, job, found);
+    await finish(ask, job, found, places);
     const { title, summary } = checkOf(found), shown = found.kind === "pages" ? pictured(found.pages) : [];
     await cloud.put(openKey(job), { ...job, done: true, ended: now(), result: { kind: found.kind, title, summary, pages: shown.map((page, i) => ({ name: named(page.path), isNew: page.kind === "new", picture: places[i] })), also: (found.differ ?? []).filter((path) => !shown.some((p) => p.path === path)).map(named) } });
   };
@@ -42,7 +43,7 @@ export function createJobs({ github, cloud, app, allowed, now = Date.now, id = (
     if (!why && !full && await cloud.running() >= AT_ONCE) return cloud.later(message, BUSY);
     let job = before?.head === head ? before : null;
     if (!job) {
-      const { id: check } = await ask(`repos/${repo}/check-runs`, { method: "POST", body: { name: NAME, head_sha: head, status: "in_progress" } });
+      const { id: check } = await ask(`repos/${repo}/check-runs`, { method: "POST", body: { name: NAME, head_sha: head, status: "in_progress", details_url: `${site}/pulls#${repo}-${pr}`, output: { title: "Opening the app before and after", summary: "It takes a few minutes." } } });
       job = { id: id(), installation, repo, pr, head, check, title: String(pull.title).slice(0, 200), by: pull.user?.login ?? "somebody", at: now(), shown: before?.shown ?? [] };
       await cloud.put(openKey(job), job);
     }

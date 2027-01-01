@@ -51,7 +51,7 @@ function set(hub = made(), more = {}) {
     drop: async (prefix) => { for (const key of [...files.keys()]) if (key.startsWith(prefix)) files.delete(key); }, form: async (key) => ({ key }), later: async (message, seconds) => { queue.push([message, seconds]); },
     running: async () => started.length - stopped.length, run: async (job) => { started.push(job); return `task${started.length}`; }, stop: async (task) => { if (!stopped.includes(task)) stopped.push(task); },
   };
-  const handle = createJobs({ github: hub.github, cloud, app: APP, allowed: ["o"], now: () => at.now, id: () => `id${++ids}`, ...more });
+  const handle = createJobs({ github: hub.github, cloud, app: APP, site: "https://app.test", allowed: ["o"], now: () => at.now, id: () => `id${++ids}`, ...more });
   // The last run sends its result, and its machine is gone
   const back = async (result) => { const { key } = started.at(-1).form; files.set(key, JSON.stringify(result)); stopped.push(`task${started.length}`); await handle({ type: "came", key }); return key; };
   return { hub, files, queue, started, stopped, at, handle, back };
@@ -95,6 +95,8 @@ test("a changed page gives one comment, brought up to date on the next commit, a
   const key = await s.back(PAGES);
   assert.match(hub.comments[1].body, /\*\*Prices\*\* looks different.*https:\/\/app\.test\/p\/o\/r\/id1\/1\.png.*at aaaaaaa/s);
   assert.deepEqual([hub.checks[0].status, hub.checks[0].conclusion, hub.checks[0].output.title], ["completed", "success", "1 page looks different"]);
+  assert.equal(hub.checks[0].details_url, "https://app.test/pulls#o/r-7");
+  assert.match(hub.checks[0].output.text, /^\*\*Prices\*\* looks different\.\n\n!\[[^\]]+\]\(https:\/\/app\.test\/p\/o\/r\/id1\/1\.png\)\n$/, "the check's own page has the picture too");
   assert.equal(s.files.has(key), false);
   // The same words of GitHub's and of S3's again: nothing more
   await s.handle(first); await s.handle({ type: "came", key });
@@ -217,6 +219,8 @@ test("a run that breaks or takes too long says so, and its file goes with the fo
 test("what the app writes holds nothing a stranger's code could put in it", () => {
   const body = commentOn({ kind: "pages", differ: ["/@all](https://x.test)"], pages: [{ ...page, path: "/@all](https://x.test)" }] }, A, { pictures: ["https://p.test/a.png"] });
   assert.ok(!/@|x\.test\)|https:\/\/x/.test(body), body);
+  const two = { kind: "pages", differ: ["/a", "/b"], pages: [{ ...page, path: "/a" }] };
+  assert.match(commentOn(two, A, { pictures: ["https://p.test/a.png"] }), /^### 2 pages look different\n\n\*\*A\*\* looks different\..*Also different: B/s);
   const check = checkOf({ kind: "failed", why: "<img src=x> @all https://x.test It broke, so the garden can’t run it." });
   assert.equal(check.summary, "all It broke.");
   assert.deepEqual([{ seen: [], failed: [], looked: 0 }, { seen: [], failed: [], looked: 1 }, { seen: [], failed: [{ why: "w" }], looked: 1 }].map((t) => foundIn(t).kind), ["untouched", "same", "failed"]);

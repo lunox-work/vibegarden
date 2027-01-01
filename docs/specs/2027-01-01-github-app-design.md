@@ -16,11 +16,13 @@ The app is hosted by us. It comments where a maintainer installed it, and nowher
 
 > **Pricing** looks different.
 >
-> *[before and after, side by side, what changed ringed in blue]*
+> *[before and after, side by side, what changed ringed in the landing page's blue]*
 >
 > Also different: Team, Checkout
 >
-> <sub>Before and after by Vibegarden, at a1b2c3d</sub>
+> <sub>Before and after at a1b2c3d, as a visitor who clicks nothing sees it. A new push updates this comment.</sub>
+
+Where more than one page differs, a heading says how many. The check's own page has the same pictures, and leads to the app's Pull requests page.
 
 - One comment for a pull request. New commits change that comment; they never add another.
 - The whole pull request is compared, from the point it left its base to its newest commit. So what others merged meanwhile isn't shown as its doing.

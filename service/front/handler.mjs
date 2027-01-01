@@ -17,7 +17,7 @@ async function secret(name) {
 const hook = once(() => secret("webhook-secret"));
 const jobs = once(async () => {
   const [id, key] = await Promise.all([secret("id"), secret("key")]);
-  return createJobs({ github: createGitHub({ id, key }), cloud: await cloud(), app: Number(id), allowed: ALLOWED.toLowerCase().split(","), log: console.log });
+  return createJobs({ github: createGitHub({ id, key }), cloud: await cloud(), app: Number(id), site, allowed: ALLOWED.toLowerCase().split(","), log: console.log });
 });
 
 const PICTURE = /^\/p\/[\w-][\w.-]*\/[\w.-]+\/[0-9a-z]+\/\d\.png$/;

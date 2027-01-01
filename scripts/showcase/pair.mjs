@@ -1,9 +1,10 @@
 // The picture of a comment: a page before and after beside each other, with
-// what changed ringed in the viewer's blue. And which of the differences are
+// what changed ringed in blue. And which of the differences are
 // the change's own: what differs between two looks at the same version is not.
 // Spec: docs/specs/2027-01-01-github-app-design.md
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { fontCss } from "../../src/font.mjs";
 import { pictureName, pictured } from "./page.mjs";
 
 // The part of the page that changed, with what is round it. Taller than a
@@ -96,8 +97,8 @@ export async function pairPicture(browser, { sides, box }, file) {
   const shown = await Promise.all(sides.map(async ({ name, file: from, top, rings }) => `<section><h2>${name}</h2><div><img style="top:${-top * k}px;left:${-box.x * k}px" src="data:image/png;base64,${(await readFile(from)).toString("base64")}">${rings.map(ring).join("")}</div></section>`));
   const page = await browser.newPage({ viewport: { width: 1600, height: 900 }, deviceScaleFactor: 1.5 });
   try {
-    await page.setContent(`<!doctype html><style>*{margin:0;box-sizing:border-box}body{display:inline-flex;flex-direction:${stacked ? "column" : "row"};gap:${GAP}px;padding:${PAD}px;background:#fff;color:#1c1c1a;font-family:system-ui,sans-serif}h2{font-size:20px;margin-bottom:10px}div{width:${W}px;height:${box.h * k}px;overflow:hidden;border:1px solid #dcdcd4;position:relative}img{position:absolute;transform-origin:0 0;transform:scale(${k})}i{position:absolute;border-radius:7px;background:#5a5fe01a;box-shadow:0 0 0 2px #5a5fe0,0 0 0 3px #fffffff0}</style>${shown.join("")}`);
-    await page.evaluate(() => Promise.all([...document.images].map((i) => i.decode())));
+    await page.setContent(`<!doctype html><style>${fontCss()}*{margin:0;box-sizing:border-box}body{display:inline-flex;flex-direction:${stacked ? "column" : "row"};gap:${GAP}px;padding:${PAD}px;background:#fffdf7;color:#22252f;font-family:Overpass,sans-serif}h2{font-size:21px;line-height:1.2;font-weight:750;margin:2px 0 9px 2px}div{width:${W}px;height:${box.h * k}px;overflow:hidden;border-radius:12px;background:#fff;position:relative}div::after{content:"";position:absolute;inset:0;border-radius:12px;box-shadow:inset 0 0 0 1.5px #ddd3ba}img{position:absolute;transform-origin:0 0;transform:scale(${k})}i{position:absolute;z-index:1;border-radius:7px;background:#1b74f514;box-shadow:0 0 0 2.5px #1b74f5,0 0 0 4px #fffffff0}</style>${shown.join("")}`);
+    await page.evaluate(() => Promise.all([document.fonts.ready, ...[...document.images].map((i) => i.decode())]));
     await writeFile(file, await page.locator("body").screenshot());
   } finally { await page.close(); }
 }
