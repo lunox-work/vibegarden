@@ -5,11 +5,11 @@ import { createServer, request } from "node:http";
 import { join } from "node:path";
 import { test } from "node:test";
 import { launchBrowser } from "../src/browser.mjs";
-import { containerArgs } from "../scripts/showcase.mjs";
+import { containerArgs } from "../scripts/showcase/run.mjs";
 import { createGate, isPublic } from "../scripts/showcase/gate.mjs";
 import { SCENE, drawing, movesIn } from "../scripts/showcase/morph.mjs";
 import { commentOf, inOrder, pageName, pageOf, pictured } from "../scripts/showcase/page.mjs";
-import { needsContainer, parseLink, readTaken } from "../scripts/showcase/source.mjs";
+import { again, needsContainer, parseLink, readTaken } from "../scripts/showcase/source.mjs";
 import { boxOf, frameOf, onlyBuild, pairPicture, ringsOf, steadyLines } from "../scripts/showcase/pair.mjs";
 import { clean } from "../scripts/showcase/words.mjs";
 import { tempFolder } from "./fixtures/folder.mjs";
@@ -154,6 +154,18 @@ test("the before is shown from where the same part stood, and what is gone is ri
   assert.equal(frameOf([], size), null);
 });
 
+test("a long addition is shown from its start, with what both versions have above it", () => {
+  const added = line("Title “Recipes” and 9 more added", [[80, 1000, 600, 30], [80, 1100, 600, 300], [80, 1900, 600, 700], [80, 2700, 600, 700]]), moves = [{ from: [0, 0, 1280, 3000], to: [0, 0, 1280, 4000], p: -1 }, { from: [80, 940, 600, 20], to: [80, 940, 600, 20], p: 0 }, { from: [900, 2300, 100, 20], to: [900, 2300, 100, 20], p: 0 }, { from: [80, 1000, 600, 40], to: [80, 3500, 600, 40], p: 0 }];
+  const { box, was } = frameOf([added], { width: 1280, height: 4000 }, moves);
+  assert.ok(box.y < 940 && box.y > 800 && was === box.y, JSON.stringify(box));
+  // One matched with another of its kind, among those that say nothing moved
+  const wrong = [...moves, { from: [80, 900, 600, 20], to: [80, 900, 600, 20], p: 0 }, { from: [80, 1500, 600, 20], to: [80, 970, 600, 20], p: 0 }], still = frameOf([added], { width: 1280, height: 4000 }, wrong);
+  assert.equal(still.was, still.box.y);
+  // What stands above in the same column says how far it moved, not a menu beside it
+  const below = line("Link “New” added", [[80, 3560, 100, 20]]), moved = frameOf([below], { width: 1280, height: 4000 }, moves);
+  assert.equal(moved.was, moved.box.y - 2500);
+});
+
 test("the comment's picture has both sides, and the ring on the part that changed", async (t) => {
   const dir = await tempFolder(t, "showcase-pair-"), browser = await launchBrowser({ installs: false });
   try {
@@ -219,4 +231,12 @@ test("the page turns, stops, and goes by hand, and lights the change's pages", a
 
 test("Morph's drawing is still where the showcase takes it from", () => {
   assert.doesNotThrow(() => new Function(`${drawing()}\n${SCENE}\nreturn [cmpDraw, cmpTiles, cmpLayers, cmpFit, cmpGround, sceneOf];`));
+});
+
+test("a dropped connection is tried again, and a no is not", async () => {
+  let asked = 0;
+  assert.equal(await again(async () => { if (++asked < 3) throw new Error("early EOF"); return "here"; }, { wait: 1 }), "here");
+  asked = 0;
+  await assert.rejects(again(async () => { asked++; throw new Error("repository not found"); }, { wait: 1 }));
+  assert.equal(asked, 1);
 });

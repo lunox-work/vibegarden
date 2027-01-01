@@ -6,7 +6,7 @@
 //   npm run showcase -- https://github.com/owner/repo/pull/123        comment.md and its pictures, for a person to check
 //
 //   --n 10             how many changes the page has
-//   --app apps/web     the app's folder, in a repository of several
+//   --app apps/web     the app's folder, where the one it finds isn't it
 //   --again            opens the app and asks for the sentences again
 //   --container        runs the app in a container, whoever wrote it
 //   --trust            runs a stranger's open pull request here, not in a container
@@ -15,73 +15,20 @@
 // sentences are written by Opus 5.6 through your own Claude Code sign-in; a
 // comment has no word by a model.
 // Specs: docs/specs/2026-12-29-showcase-design.md, docs/specs/2027-01-01-github-app-design.md
-import { execFile, spawn } from "node:child_process";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import { launchBrowser } from "../src/browser.mjs";
 import { options } from "./args.mjs";
-import { PORT } from "./showcase/gate.mjs";
 import { cut, movesIn } from "./showcase/morph.mjs";
-import { commentOf, inOrder, pageOf, pictureName, pictured } from "./showcase/page.mjs";
-import { pairPicture, ringsOf } from "./showcase/pair.mjs";
+import { commentOf, inOrder, pageOf } from "./showcase/page.mjs";
+import { drawPairs } from "./showcase/pair.mjs";
+import { runTake } from "./showcase/run.mjs";
 import { needsContainer, parseLink, readBranch, readPull, readTaken } from "./showcase/source.mjs";
 import { describe } from "./showcase/words.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url)), OUT = join(ROOT, "out", "showcase");
-const json = (file) => readFile(file, "utf8").then(JSON.parse).catch(() => null), exec = promisify(execFile);
-
-// What the container is given of this checkout, to read: never all of it, since
-// lab/ and out/ hold other people's apps and what runs in there may reach the network
-const GIVEN = ["src", "scripts", "test", "node_modules", "package.json"];
-// The clone and its packages stay in the container and go with it (npm's locks
-// don't hold on a folder shared with this computer, either): pictures come out
-const INSIDE = { work: "/tmp/showcase", to: "/to" };
-const imageOf = (version) => `mcr.microsoft.com/playwright:v${version}-noble`, BOUND = ["--rm", "--init", "--cap-drop=ALL", "--security-opt=no-new-privileges"];
-export const containerArgs = ({ version, file, to, net }) => ["run", ...BOUND, "--ipc=private", "--shm-size=1g", "--pids-limit=2048", `--network=${net}`,
-  // The network has no IPv6, and there Node looks "localhost" up as 127.0.0.1
-  // alone while Next listens on ::1: nobody would find it. With IPv6 off, both
-  // say 127.0.0.1
-  "--sysctl=net.ipv6.conf.all.disable_ipv6=1",
-  // git reads another user's folders only when told to
-  ...Object.entries({ VIBEGARDEN_PROMPTS: "0", VIBEGARDEN_OLD_ENV: "1", HOME: "/tmp", GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "safe.directory", GIT_CONFIG_VALUE_0: "*", NODE_USE_ENV_PROXY: "1",
-    ...Object.fromEntries(["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"].map((name) => [name, `http://gate:${PORT}`])), NO_PROXY: "localhost,127.0.0.1,::1", no_proxy: "localhost,127.0.0.1,::1" }).flatMap(([name, value]) => ["-e", `${name}=${value}`]),
-  ...GIVEN.flatMap((name) => ["-v", `${join(ROOT, name)}:/vibegarden/${name}:ro`]), "-v", `${file}:/job.json:ro`, "-v", `${to}:${INSIDE.to}`, "-w", "/tmp",
-  imageOf(version), "node", "/vibegarden/scripts/showcase/take.mjs", "/job.json"];
-
-// A network with no way out, not even to this computer, and the gate on it
-// (gate.mjs), which is on Docker's own network too. Gone once run has ended
-export async function behindGate(version, run) {
-  const net = `showcase-${process.pid}`, gate = `${net}-gate`, docker = (...args) => exec("docker", args);
-  try {
-    await docker("network", "create", "--internal", "-o", "com.docker.network.bridge.gateway_mode_ipv4=isolated", net);
-    await docker("run", "-d", "--name", gate, ...BOUND, "-v", `${join(ROOT, "scripts", "showcase", "gate.mjs")}:/gate.mjs:ro`, imageOf(version), "node", "/gate.mjs");
-    await docker("network", "connect", "--alias", "gate", net, gate);
-    return await run(net);
-  } finally {
-    await docker("rm", "-f", gate).catch(() => {});
-    await docker("network", "rm", net).catch(() => {});
-  }
-}
-
-// The step that runs the app: with a bare environment here, or in a container
-async function runTake(job, contained, flag) {
-  const file = join(job.work, "job.json");
-  await mkdir(job.work, { recursive: true });
-  const started = async (command, args, env) => {
-    const child = spawn(command, args, { stdio: ["ignore", "inherit", "inherit"], env });
-    if (await new Promise((done, fail) => { child.once("error", fail); child.once("close", done); }) !== 0) throw new Error("the app couldn't be shown: the line above says why");
-  };
-  await writeFile(file, JSON.stringify(contained ? { ...job, ...INSIDE } : job));
-  if (!contained) {
-    const env = Object.fromEntries(["PATH", "HOME", "LANG", "TMPDIR", "PLAYWRIGHT_BROWSERS_PATH"].filter((name) => process.env[name]).map((name) => [name, process.env[name]]));
-    return started(process.execPath, [join(ROOT, "scripts", "showcase", "take.mjs"), file], { ...env, VIBEGARDEN_PROMPTS: "0", VIBEGARDEN_OLD_ENV: "1" });
-  }
-  await exec("docker", ["info"]).catch(() => { throw new Error(flag("--container") ? "Docker isn't running" : "this pull request is open and by somebody outside the project, so it runs in a container, and Docker isn't running. Start Docker, or read its code and add --trust"); });
-  const { version } = await json(join(ROOT, "node_modules", "playwright", "package.json"));
-  return behindGate(version, (net) => started("docker", containerArgs({ version, file, to: job.to, net }), process.env));
-}
+const json = (file) => readFile(file, "utf8").then(JSON.parse).catch(() => null);
 
 // A few at a time, in order
 async function each(list, most, run) {
@@ -104,15 +51,6 @@ async function tell(browser, taken, to) {
   return told.filter(Boolean);
 }
 
-// A pull request's comment, and a picture for each page it shows
-export async function comment(browser, { pages, differ }, to) {
-  for (const [i, page] of pictured(pages).entries()) {
-    const rings = ringsOf(page.lines, page), files = page.files.map((f) => join(to, f)), after = { name: page.kind === "new" ? "New page" : "After", file: files.at(-1), top: page.box.y, rings: rings.after };
-    await pairPicture(browser, { box: page.box, sides: page.kind === "new" ? [after] : [{ name: "Before", file: files[0], top: page.was, rings: rings.before }, after] }, join(to, pictureName(i)));
-  }
-  await writeFile(join(to, "comment.md"), commentOf({ pages, differ }));
-}
-
 async function main() {
   const argv = process.argv.slice(2), { opt, flag } = options(argv), link = argv.find((a) => /github\.com\//.test(a));
   if (!link || flag("--help")) { console.log((await readFile(fileURLToPath(import.meta.url), "utf8")).split("\n").slice(1).join("\n").match(/^(?:\/\/.*\n)+/)[0].replace(/^\/\/ ?/gm, "")); process.exitCode = link ? 0 : 1; return; }
@@ -128,7 +66,7 @@ async function main() {
   if (taken && (taken.version !== 2 || (!taken.seen.length && taken.failed.length))) taken = null;
   if (!taken) {
     for (const file of await readdir(to)) if (/^[0-9a-f]{10}-\d-(?:before|after)\.png$|^(?:take|words)\.json$|^tree\.(?:html|png)$|^index\.html$|^comment\.md$|^morph\.gif$|^pull\.json$|^before-and-after(?:-\d)?\.png$/.test(file)) await rm(join(to, file));
-    await runTake({ source, pull, to, work, app: opt("--app"), want }, contained, flag);
+    await runTake({ source, pull, to, work, app: opt("--app"), want }, { contained }).catch((error) => { throw new Error(error.message === "Docker isn't running" && !flag("--container") ? "this pull request is open and by somebody outside the project, so it runs in a container, and Docker isn't running. Start Docker, or read its code and add --trust" : `the app couldn't be shown: ${error.message}`); });
     taken = await readTaken(to);
     if (pull) await writeFile(join(to, "take.json"), `${JSON.stringify({ ...taken, pull: pull.head }, null, 1)}\n`);
   }
@@ -141,7 +79,8 @@ async function main() {
   const browser = await launchBrowser({ installs: false });
   try {
     if (pull) {
-      await comment(browser, taken.seen[0], to);
+      await drawPairs(browser, taken.seen[0].pages, to);
+      await writeFile(join(to, "comment.md"), commentOf(taken.seen[0]));
       await writeFile(join(to, "pull.json"), `${JSON.stringify({ owner: source.owner, repo: source.repo, pr: source.pr, head: pull.head })}\n`);
       console.log(`\n${await readFile(join(to, "comment.md"), "utf8")}\nCompare its pictures with the real page before you use it: ${relative(process.cwd(), to)}\n${pull.url}`);
       return;

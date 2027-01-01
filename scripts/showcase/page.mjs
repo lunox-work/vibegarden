@@ -160,17 +160,20 @@ export function pictured(pages) {
   }
   return shown;
 }
-// The comment: what is seen, and how to say no to another. No link, and no
-// word by a model. pages: as in take.json; differ: every path
-export function commentOf({ pages, differ }) {
+// The pages of a comment, what is seen of each, and its last lines. No link but
+// its pictures, and no word by a model. pages: as in take.json; differ: every
+// path; picture: where the i-th one is
+export function bodyOf({ pages, differ }, last, picture = pictureName) {
   const shown = pictured(pages), rest = [...new Set(differ.filter((path) => !shown.some((p) => p.path === path)).map(named))];
   const blocks = shown.map((page, i) => {
     const { demo, samples } = page.opened ?? {}, how = [demo && "a demo login", samples && "sample data"].filter(Boolean).join(" and ");
-    return `**${named(page.path)}** ${page.kind === "new" ? "is new" : "looks different"}${how ? `, opened with ${how}` : ""}.\n\n![${named(page.path)}, ${page.kind === "new" ? "a new page" : "before and after"}](${pictureName(i)})`;
+    return `**${named(page.path)}** ${page.kind === "new" ? "is new" : "looks different"}${how ? `, opened with ${how}` : ""}.\n\n![${named(page.path)}, ${page.kind === "new" ? "a new page" : "before and after"}](${picture(i)})`;
   });
   return `${blocks.join("\n\n")}
 ${rest.length ? `\nAlso different: ${rest.slice(0, NAMED).join(", ")}${rest.length > NAMED ? ` and ${rest.length - NAMED} more` : ""}\n` : ""}
-<sub>This is generated from the pull request's commits and checked by a person. It is free for selected open source repositories.<br>Not useful here? React with 👎 and we won't comment on this repository again.</sub>
+<sub>${last}</sub>
 `;
 }
+// The one a person posts by hand says how to say no to another
+export const commentOf = (found) => bodyOf(found, "This is generated from the pull request's commits and checked by a person. It is free for selected open source repositories.<br>Not useful here? React with 👎 and we won't comment on this repository again.");
 export const pictureName = (i) => `before-and-after${i ? `-${i + 1}` : ""}.png`;

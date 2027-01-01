@@ -1,0 +1,31 @@
+// What the app writes on a pull request: one comment, and one line among its
+// checks. found: { kind: "pages", pages, differ }, or { kind, why } of those
+// named in checkOf.
+// Spec: docs/specs/2027-01-01-github-app-design.md
+import { bodyOf } from "../scripts/showcase/page.mjs";
+import { clean } from "../scripts/showcase/words.mjs";
+
+export const NAME = "Vibegarden";
+const short = (head) => head.slice(0, 7), VISITOR = "Pages are opened as a visitor who clicks nothing sees them.";
+export function checkOf(found) {
+  const n = found.differ?.length, [title, summary, conclusion] = {
+    pages: [n === 1 ? "1 page looks different" : `${n} pages look different`, VISITOR, "success"],
+    same: ["No page looks different", VISITOR, "success"],
+    untouched: ["No page touched", "This pull request changes no page that can be opened.", "neutral"],
+    // The engine's reasons end with what follows for a garden, which nobody here has
+    failed: ["Couldn’t open the app", clean(found.why).replace(/,? so the garden can[’']t run it/, "") || "It gave no reason.", "neutral"],
+    late: ["Stopped after 15 minutes", "Opening the app at both versions took too long.", "neutral"],
+    full: ["Resumes tomorrow", "This repository has had its 30 runs of the day.", "neutral"],
+    private: ["Only public repositories for now", "Nothing of this repository’s code was read.", "neutral"],
+    newer: ["Newer commits came in", "The newest commit is shown instead.", "neutral"],
+    ours: ["Couldn’t finish", "Something went wrong on our side, not in this pull request.", "neutral"],
+  }[found.kind];
+  return { title, summary, conclusion };
+}
+
+// The comment, or null where there is nothing to say. An earlier one is never
+// left saying what is no longer so. pictures: where each is, in order
+export function commentOn(found, head, { earlier = false, pictures = [] } = {}) {
+  if (found.kind === "pages") return bodyOf(found, `Before and after by ${NAME}, at ${short(head)}`, (i) => pictures[i]);
+  return earlier && ["same", "untouched"].includes(found.kind) ? `No page looks different any more.\n\n<sub>Before and after by ${NAME}, at ${short(head)}</sub>\n` : null;
+}

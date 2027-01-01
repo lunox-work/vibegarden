@@ -22,8 +22,9 @@ import { DEMO_WAYS, createVisualHistory } from "../../src/visual-history.mjs";
 import { createWorkLog } from "../../src/work-log.mjs";
 import { installApp, installCommands, lockHash, lockOf, managerCommand, namedManager } from "../../test/corpus/fetch.mjs";
 import { devServer } from "../../test/corpus/open.mjs";
+import { appFolder } from "./app-folder.mjs";
 import { boxOf, firstScreen, frameOf, steadyLines } from "./pair.mjs";
-import { fetchSource } from "./source.mjs";
+import { fetchSource, gitIn } from "./source.mjs";
 
 // How far back it looks for changes that can be seen, how many of a change's
 // pages it opens, and how many of those that differ are kept to choose from
@@ -119,7 +120,7 @@ async function takeChanges({ repo, app, to, kept, want, only }) {
           if (page.kind !== "changed") return page;
           const body = await ask(page.path).catch((error) => ({ error: error.message })), turn = body?.before?.html && body.after?.html && !body.alike ? await ask(page.path, { moving: "1" }).catch(() => null) : null;
           const pngs = turn?.pictures?.length === 2 ? pngsIn(turn) : null, lines = pngs ? steadyLines(page.lines, linesIn(body), page.pngs.map((png, i) => areasOf(pixelsBoth(png, pngs[i])))) : [];
-          const frame = lines.length ? frameOf(lines, { width: page.size[0], height: page.size[1] }) : null;
+          const frame = lines.length ? frameOf(lines, { width: page.size[0], height: page.size[1] }, page.moves) : null;
           if (!frame) { say(`  ${page.path} left out: ${pngs || body?.alike ? "what differs there isn't the change's" : `it didn't open a second time: ${body?.error ?? body?.before?.reason ?? body?.after?.reason ?? "no picture"}`}`); return null; }
           return { ...page, ...frame, lines };
         }));
@@ -199,16 +200,20 @@ export async function takeTree({ scan, found, repo, app, to, kept, name }) {
   }
 }
 
-export async function take({ source, pull, to, work, app: folder = null, want }) {
+export async function take({ source, pull, to, work, app: asked = null, want }) {
   await Promise.all([to, work].map((dir) => mkdir(dir, { recursive: true })));
   // The older versions' packages from what the first install fetched
   const cache = join(work, "cache");
   Object.assign(process.env, { npm_config_cache: join(cache, "npm"), npm_config_store_dir: join(cache, "pnpm"), pnpm_config_store_dir: join(cache, "pnpm"), YARN_CACHE_FOLDER: join(cache, "yarn") });
   const repo = join(work, "repo"), kept = join(work, "garden"), t = performance.now(), step = (text) => say(`${((performance.now() - t) / 1000).toFixed(0).padStart(4)} s  ${text}`);
   step("getting the code");
-  const { head, only } = await fetchSource(source, pull, repo), app = folder ? join(repo, folder) : repo;
+  const { head, only } = await fetchSource(source, pull, repo), write = (found) => writeFile(join(to, "take.json"), `${JSON.stringify({ version: 2, head, want, ...found }, null, 1)}\n`);
+  const folder = asked ?? await appFolder(repo, only && (await gitIn(repo)("diff", "--name-only", "-z", `${only}^`, only)).split("\0").filter(Boolean));
+  if (folder === null) { step("no app of it is touched"); return write({ seen: [], alike: [], failed: [], looked: 0, tree: null }); }
+  if (folder && !asked) step(`its app is in ${folder}`);
+  const app = join(repo, folder);
   step("installing its packages, with no install scripts");
-  await install(repo, folder, work);
+  await install(repo, folder || null, work);
   step(only ? "opening the pull request before and after" : `opening its newest changes, until ${want} look different`);
   const { scan, found, ...changes } = await takeChanges({ repo, app, to, kept, want: only ? 1 : want, only });
   delete changes.graph;
@@ -217,7 +222,7 @@ export async function take({ source, pull, to, work, app: folder = null, want })
     step("drawing the tree");
     tree = await takeTree({ scan, found, repo, app, to, kept, name: source.repo }).catch((error) => { say(`  no tree: ${error.message.split("\n")[0]}`); return null; });
   }
-  await writeFile(join(to, "take.json"), `${JSON.stringify({ version: 2, head, want, ...changes, tree }, null, 1)}\n`);
+  await write({ ...changes, tree });
   step("done with the app");
 }
 

@@ -3,6 +3,8 @@
 // the change's own: what differs between two looks at the same version is not.
 // Spec: docs/specs/2027-01-01-github-app-design.md
 import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { pictureName, pictured } from "./page.mjs";
 
 // The part of the page that changed, with what is round it. Taller than a
 // screen: the stretch of it where the most changed
@@ -19,8 +21,10 @@ export function boxOf(areas, { width, height }) {
   }
   const all = span(within), side = (at, size, least, most, whole) => {
     const long = Math.min(whole, most, Math.max(least, size + 2 * ROUND)), start = size + ROUND > long ? at - ROUND / 2 : at + size / 2 - long / 2;
-    const from = Math.max(0, Math.min(whole - long, start)), snapped = from <= EDGE && at + size <= long ? 0 : whole - long - from <= EDGE && at >= whole - long ? whole - long : from;
-    return [Math.round(snapped), Math.round(long)];
+    const from = Math.max(0, Math.min(whole - long, start)), end = Math.min(whole, at + size + ROUND / 2);
+    // Widened to the edge where it wouldn't be all of it otherwise
+    if (from <= EDGE && end <= Math.min(whole, most)) return [0, Math.round(Math.max(long, end))];
+    return [Math.round(whole - long - from <= EDGE && at >= whole - long ? whole - long : from), Math.round(long)];
   };
   const [x, w] = side(all.x, all.w, LEAST[0], MOST[0], width), [y, h] = side(all.y, all.h, LEAST[1], MOST[1], height);
   return { x, y, w, h };
@@ -48,18 +52,31 @@ export function steadyLines(lines, again, [before, after]) {
 
 // The part of each side to show, of one size: { box, was }, was being the top
 // of the before's. What was put in above it moved it, so the before is shown
-// from where the same part stood
-export function frameOf(lines, size) {
+// from where the same part stood: by the last thing above the change that both
+// versions have (moves), in the same column. Where a long addition leaves none
+// of those in sight, the part shown starts at the addition's own start
+export function frameOf(lines, size, moves = []) {
   const after = lines.flatMap((l) => l.after.map(area)), box = boxOf(after.length ? after : lines.flatMap((l) => l.before.map(area)), size);
   if (!box) return null;
-  const inIt = lines.find((l) => l.before.length && l.after.length && l.after[0][1] >= box.y && l.after[0][1] < box.y + box.h), by = inIt ? inIt.before[0][1] - inIt.after[0][1] : 0;
-  return { box, was: Math.abs(by) < 40 ? box.y : Math.max(0, box.y + Math.round(by)) };
+  const put = (y, by) => ({ box: { ...box, y }, was: Math.abs(by) < 40 ? y : Math.max(0, y + Math.round(by)) }), ends = box.y + box.h;
+  const parents = new Set(moves.map((m) => m.p)), both = moves.filter((m, i) => !parents.has(i) && m.to[3] > 0 && m.to[3] < 300).map(({ from, to }) => ({ x: to[0], w: to[2], y: to[1], end: to[1] + to[3], by: from[1] - to[1] }));
+  const first = after.filter((a) => a.y + a.h > box.y && a.y < ends).sort((a, b) => a.y - b.y)[0], beside = first ? both.filter((m) => m.x < first.x + first.w && m.x + m.w > first.x) : [];
+  // One alone may be matched with another of its kind: as far as most near it say
+  const near = beside.filter((m) => m.end <= first.y + 4).sort((a, b) => b.end - a.end).slice(0, 6), agree = (m) => near.filter((n) => Math.abs(n.by - m.by) < 4).length;
+  const above = near.reduce((best, m) => (!best || agree(m) > agree(best) ? m : best), null);
+  if (above && above.y >= box.y) return put(box.y, above.by);
+  if (above && !beside.some((m) => m.y >= box.y && m.y < ends)) {
+    const y = Math.max(0, Math.min(Math.round(above.y - ROUND / 2), size.height - box.h));
+    if (after.some((a) => a.y >= y && a.y < y + box.h)) return put(y, above.by);
+  }
+  const inIt = lines.find((l) => l.before.length && l.after.length && l.after[0][1] >= box.y && l.after[0][1] < ends);
+  return put(box.y, inIt ? inIt.before[0][1] - inIt.after[0][1] : 0);
 }
 
 // What to ring: on the after where each thing is, on the before where it was
 // if it is gone. Not what fills most of the picture, and the largest of several
 // in one another alone
-const RINGS = 8, FILLS = 0.6;
+const RINGS = 24, FILLS = 0.6;
 export function ringsOf(lines, { box, was }) {
   const on = (boxes, top) => {
     const cut = boxes.map(([x, y, w, h]) => { const x0 = Math.max(0, x - box.x), y0 = Math.max(0, y - top), x1 = Math.min(box.w, x - box.x + w), y1 = Math.min(box.h, y - top + h); return [x0, y0, x1 - x0, y1 - y0]; }).filter(([, , w, h]) => w >= 2 && h >= 2 && w * h < FILLS * box.w * box.h);
@@ -83,4 +100,16 @@ export async function pairPicture(browser, { sides, box }, file) {
     await page.evaluate(() => Promise.all([...document.images].map((i) => i.decode())));
     await writeFile(file, await page.locator("body").screenshot());
   } finally { await page.close(); }
+}
+
+// The picture of each page a comment shows, beside what it was taken from:
+// their names, in the comment's order
+export async function drawPairs(browser, pages, to) {
+  const names = [];
+  for (const [i, page] of pictured(pages).entries()) {
+    const rings = ringsOf(page.lines, page), files = page.files.map((f) => join(to, f)), after = { name: page.kind === "new" ? "New page" : "After", file: files.at(-1), top: page.box.y, rings: rings.after };
+    await pairPicture(browser, { box: page.box, sides: page.kind === "new" ? [after] : [{ name: "Before", file: files[0], top: page.was, rings: rings.before }, after] }, join(to, pictureName(i)));
+    names.push(pictureName(i));
+  }
+  return names;
 }

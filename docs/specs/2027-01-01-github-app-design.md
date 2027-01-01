@@ -1,6 +1,6 @@
 # Before and after on pull requests
 
-Status: written 1 January 2027. The comment and its pictures (step 1 of the [order](#order)) are built, as part of `npm run showcase`; the app is not.
+Status: written 1 January 2027. The comment and its pictures (step 1 of the [order](#order)) are built, as part of `npm run showcase`, and so is the app for our own repositories (step 2), which waits to be registered. The front and worker of steps 3 and 4 are not.
 
 Builds on [showing other projects their own changes](2026-12-29-showcase-design.md), whose script makes the pictures.
 
@@ -29,7 +29,7 @@ The app is hosted by us. It comments where a maintainer installed it, and nowher
 - A page that only shows again what stands on one before it, as a new link in the menu does, is named and not pictured.
 - A page opened with a demo login or sample rows says so beside its name.
 - No link, no advice, no score, and no text by a model. The words are Vibegarden's own and the pages' names, with links, mentions and markup taken out.
-- If a later push leaves nothing different, the comment says "No page looks different any more, at a1b2c3d."
+- If a later push leaves nothing different, the comment says "No page looks different any more."
 
 Pull requests only. Commits pushed straight to a branch are left out at first.
 
@@ -45,12 +45,27 @@ No comment. The app leaves one line among the pull request's checks, which never
 | It couldn't be opened | Couldn't open the app: and the engine's own reason |
 | It took too long | Stopped after 15 minutes |
 | A private repository | Only public repositories for now |
+| 30 runs in a day | Resumes tomorrow |
+| New commits came while it ran | Newer commits came in |
+| Our own fault | Couldn't finish |
 
 "No page looks different" means what a visitor who clicks nothing can see, and the check's details say so.
 
-## The app's parts
+## The app on our own repositories
 
-Three, each with one job. They live in `service/`, in this repository and outside the npm package, as `scripts/` does.
+One program on one computer, `npm run app`, in `service/`. **It asks GitHub once a minute** which pull requests are open, instead of being told by webhooks, so it needs no server, address or domain.
+
+- `plan.mjs` says what is next, `show.mjs` shows one pull request, `say.mjs` has the words, `github.mjs` signs in as the app.
+- One at a time, always in a container, whoever wrote the pull request.
+- Nothing is kept in a file: its own checks on GitHub say what was shown before.
+- The pictures go to a public repository of ours, written with `vibegarden-bot`'s sign-in, as the app has no right to write files. Taking a repository out doesn't delete them yet.
+- `node service/register.mjs` opens GitHub's form filled in, and keeps the key in `~/.config/vibegarden-app`, for this person alone to read.
+
+The key and strangers' code are on one computer here, apart only by the container. That is why it is for our own repositories, and why the next step splits it in two.
+
+## The app's parts, for other projects
+
+Three, each with one job. They live in `service/`, in this repository and outside the npm package, as `scripts/` does, and take over the files above.
 
 **The front** (`service/front/`), small and always on.
 1. Takes GitHub's webhooks, checks their signature, and answers at once. GitHub gives up after 10 seconds.
@@ -67,11 +82,11 @@ It holds the app's private key. It never runs or reads a project's code.
 
 It holds one token, which lets it take jobs and return their results and do nothing else on GitHub or here.
 
-**The engine** is what the showcase uses now. Its container, gate and the check of what comes out (`containerArgs`, `behindGate`, `readTaken`) move to a module that both the script and the worker import. What `take.mjs` borrows from `test/corpus/` moves to `scripts/` with them.
+**The engine** is what the showcase uses: `scripts/showcase/run.mjs` runs the app in its container behind the gate, and `readTaken` checks what comes out. What `take.mjs` borrows from `test/corpus/` is still to move to `scripts/`.
 
 ### Which app in a repository
 
-The folder whose files the pull request touches. If it touches several, the two with the most changed files. If it touches only shared packages, the first two apps that use them. The showcase takes one folder by hand (`--app`), so finding it is new work.
+The one with the most changed files. If the pull request touches only shared packages, the first app that uses one, also through another package. If neither, no page is touched (`scripts/showcase/app-folder.mjs`). A second app touched by the same pull request isn't shown.
 
 ### When it runs
 
@@ -128,7 +143,7 @@ Looked up on 1 January 2027:
 ## Order
 
 1. **The comment**, made by hand with `npm run showcase`, and the old version taken twice. Nothing hosted.
-2. **The app on our own repositories.** "Only on this account" allows no others.
+2. **The app on our own repositories**, built, and to be registered. "Only on this account" allows no others.
 3. **Ten projects that agreed.** An app others can install can't be limited to some, so the front keeps a list of who is served and the rest get the check "Not open to everyone yet".
 4. **Everyone:** a virtual machine for each job, then the list goes, and the app gets a public page.
 

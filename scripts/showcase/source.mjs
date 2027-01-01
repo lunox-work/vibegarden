@@ -8,6 +8,12 @@ import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 
 const exec = promisify(execFile);
+// What goes over the network is tried again: a connection that drops once
+// shouldn't cost the whole run. Not what the other side said no to
+const NO = /not found|404|403|401|could not read Username|couldn't find remote ref/i;
+export async function again(run, { times = 3, wait = 3000 } = {}) {
+  for (let i = 1; ; i++) try { return await run(); } catch (error) { if (i >= times || NO.test(`${error.stderr ?? ""}${error.message}`)) throw error; await new Promise((done) => setTimeout(done, wait * i)); }
+}
 const NAME = /^[A-Za-z0-9_](?:[\w.-]*[\w-])?$/;
 
 // { owner, repo, pr } or { owner, repo, branch }; branch null is the default one
@@ -36,7 +42,7 @@ const MEMBERS = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 export const needsContainer = (pull) => !!pull && !pull.merged && !MEMBERS.has(pull.association);
 
 export async function readPull({ owner, repo, pr }) {
-  const { stdout } = await exec("gh", ["api", `repos/${owner}/${repo}/pulls/${pr}`], { maxBuffer: 1 << 26 }).catch((error) => { throw new Error(`GitHub didn't give the pull request: ${String(error.stderr || error.message).trim().split("\n")[0]}`); });
+  const { stdout } = await again(() => exec("gh", ["api", `repos/${owner}/${repo}/pulls/${pr}`], { maxBuffer: 1 << 26 })).catch((error) => { throw new Error(`GitHub didn't give the pull request: ${String(error.stderr || error.message).trim().split("\n")[0]}`); });
   const p = JSON.parse(stdout);
   return { number: p.number, title: p.title, by: p.user?.login ?? "somebody", at: p.created_at, url: p.html_url, head: p.head.sha, base: p.base.ref, merged: !!p.merged_at, association: p.author_association };
 }
@@ -54,21 +60,22 @@ export const gitIn = (dir) => async (...args) => (await exec("git", ["-C", dir, 
 // The clone at the version to show: { head, only }, only being the one commit
 // a pull request was made into
 export async function fetchSource({ owner, repo, pr, branch }, pull, dir) {
-  const git = gitIn(dir);
+  const git = gitIn(dir), fetched = (ref) => again(() => git("fetch", "-q", "origin", ref));
   if (!existsSync(dir)) {
     await mkdir(dirname(dir), { recursive: true });
-    await exec("git", ["clone", "-q", "--no-checkout", `https://github.com/${owner}/${repo}.git`, dir], { maxBuffer: 1 << 26 });
+    // git takes away what a clone that failed had made
+    await again(() => exec("git", ["clone", "-q", "--no-checkout", `https://github.com/${owner}/${repo}.git`, dir], { maxBuffer: 1 << 26, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } }));
   }
   const checkout = (rev) => git("-c", "advice.detachedHead=false", "checkout", "-q", "--force", "--detach", rev);
   if (!pr) {
-    await git("fetch", "-q", "origin", ...(branch ? [`refs/heads/${branch}`] : ["HEAD"]));
+    await fetched(branch ? `refs/heads/${branch}` : "HEAD");
     const head = await git("rev-parse", "FETCH_HEAD");
     await checkout(head);
     return { head, only: null };
   }
-  await git("fetch", "-q", "origin", `refs/heads/${pull.base}`);
+  await fetched(`refs/heads/${pull.base}`);
   const base = await git("rev-parse", "FETCH_HEAD");
-  await git("fetch", "-q", "origin", `refs/pull/${pr}/head`);
+  await fetched(`refs/pull/${pr}/head`);
   const tip = await git("rev-parse", "FETCH_HEAD");
   let from = await git("merge-base", base, tip);
   // Merged with its own commits kept, its tip is on the base: it left from
@@ -90,9 +97,9 @@ export async function fetchSource({ owner, repo, pr, branch }, pull, dir) {
 // code could write there too. A link would be followed when this computer reads
 // or writes by its name, so anything but a plain file goes; and take.json may
 // name only pictures beside it
-const PICTURE = /^[0-9a-f]{10}-\d-(?:before|after)\.png$/, SHA = /^[0-9a-f]{40}$/;
+const MOST = 60e6, PICTURE = /^[0-9a-f]{10}-\d-(?:before|after)\.png$/, SHA = /^[0-9a-f]{40}$/;
 export async function readTaken(to) {
-  for (const name of await readdir(to)) if (!(await lstat(join(to, name))).isFile()) await rm(join(to, name), { recursive: true, force: true });
+  for (const name of await readdir(to)) { const at = await lstat(join(to, name)); if (!at.isFile() || at.size > MOST) await rm(join(to, name), { recursive: true, force: true }); }
   const taken = JSON.parse(await readFile(join(to, "take.json"), "utf8")), number = Number.isFinite, wrong = () => { throw new Error("what came out of the app's run isn't what it should be, so nothing was made of it"); };
   if (!Array.isArray(taken.seen) || !Array.isArray(taken.failed) || !number(taken.looked)) wrong();
   for (const { commit, pages, paths, differ } of taken.seen) {
