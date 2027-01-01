@@ -131,9 +131,38 @@ const settled = (page, calm) => page.evaluate(([STILL, DRAWING, calm]) => new Pr
 // taken for a change where only one side had it. React marks each element as
 // it takes it over. A page that loads itself again meanwhile has no body for a
 // moment, and is looked at once it has. False where it never did
-const BEGIN_MS = 20_000;
+// It marks the first of them while the rest of the page is still to be taken
+// over, which on a slow computer is long enough for the page to look at rest:
+// a graph drawn as the app starts was missing on one side. So its root must say
+// it is through, and then the parts it takes over one by one (Suspense), for
+// a while: one still on its way from the server may never be
+const BEGIN_MS = 20_000, PARTS_MS = 5000;
 const WRITTEN = /\$_TSR\b|\b__next_f\b|id="__NEXT_DATA__"/;
-const begun = (page) => page.waitForFunction(() => !!document.body && [document.body, ...document.body.querySelectorAll("*")].slice(0, 400).some((e) => Object.keys(e).some((key) => /^__react(?:Fiber|Props)\$/.test(key))), null, { timeout: BEGIN_MS, polling: 100 }).then(() => true, () => false);
+const started = (parts) => {
+  if (!document.body) return false;
+  const first = [document, document.documentElement, document.body, ...document.body.querySelectorAll("*")].slice(0, 400), named = (e, start) => Object.keys(e).find((key) => key.startsWith(start));
+  if (!first.some((e) => named(e, "__reactFiber$") || named(e, "__reactProps$"))) return false;
+  for (const e of first) {
+    const key = named(e, "__reactContainer$"), root = key && (e[key]?.stateNode?.current ?? e[key]);
+    if (!root) continue;
+    if (root.memoizedState?.isDehydrated) return false;
+    for (const left = parts ? [root] : []; left.length;) {
+      const at = left.pop();
+      if (at.tag === 13 && at.memoizedState?.dehydrated) return false;
+      if (at.sibling) left.push(at.sibling);
+      if (at.child) left.push(at.child);
+    }
+  }
+  return true;
+};
+const begun = async (page) => {
+  const by = (parts, timeout) => page.waitForFunction(started, parts, { timeout, polling: 100 }).then(() => true, () => false);
+  if (!await by(false, BEGIN_MS)) return false;
+  await by(true, PARTS_MS);
+  // What it stood still for until now was its server's words
+  await page.evaluate(() => { window.__vibegardenSeen.changed = performance.now(); }).catch(() => {});
+  return true;
+};
 
 // Every animation that ends brought to its end, and what the page does then
 // done: one the browser runs changes nothing in the document while it goes,

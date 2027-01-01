@@ -280,6 +280,17 @@ test("a page its server wrote is frozen with what its app asks for once it has b
   assert.match(said, /2 new/);
 });
 
+test("a page React takes over bit by bit, as on a slow computer, is frozen once it has all of it, and one part that never comes isn't waited for long", async (t) => {
+  // By a clock no page timer is. React marks the first elements, then says its
+  // root is through, then its part, and the graph measures itself a moment later
+  const page = (ends) => `<!doctype html><html><head><title>App</title></head><body><h1>Graphs</h1><p id="g"></p><script>self.__next_f=[];
+const part = { tag: 13, memoizedState: { dehydrated: {} } }, root = { tag: 3, memoizedState: { isDehydrated: true }, child: { tag: 5, sibling: part } };
+const steps = [[700, () => { document["__reactContainer$x"] = { stateNode: { current: root } }; document.body["__reactFiber$x"] = {}; }], [1900, () => { root.memoizedState.isDehydrated = false; }], ${ends ? '[2900, () => { part.memoizedState = null; }], [3050, () => { document.getElementById("g").textContent = "y = x"; }]' : ""}];
+for (const [ms, run] of steps) { const clock = new Worker(URL.createObjectURL(new Blob(["setTimeout(() => postMessage(1), " + ms + ")"]))); clock.onmessage = run; }</script></body></html>`;
+  assert.equal(await words(t, { "/": page(true) }), "Graphs y = x");
+  assert.equal(await words(t, { "/": page(false) }), "Graphs");
+});
+
 test("what the app asks for as it starts is waited for, though the network had gone quiet before: a list still empty isn't frozen", async (t) => {
   // Its code begins well after the page is in, as on a busy computer, with no
   // request out meanwhile, and only then asks for the page's list
