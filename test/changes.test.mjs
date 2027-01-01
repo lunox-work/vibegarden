@@ -599,4 +599,15 @@ test("where a branch left main is what a pull request would say, and the notes i
   await git(["switch", "-q", "feat/notes"]);
   const own = await branchOf(app);
   assert.deepEqual([own.base, own.head], [await sha("main"), await sha("HEAD")]);
+  // That one moved on, as in another worktree: seen by a garden that is running
+  const still = await mainsPrint(join(app, ".git"));
+  await git(["update-ref", "--create-reflog", "refs/heads/main", "feat/notes~1"]);
+  assert.notEqual(await mainsPrint(join(app, ".git")), still);
+  await git(["update-ref", "refs/heads/main", main]);
+  // A tag of the same name changes nothing
+  await git(["tag", "feat/notes"]);
+  assert.equal((await branchOf(app)).name, "feat/notes");
+  await git(["tag", "main", start]);
+  await git(["symbolic-ref", "HEAD", "refs/heads/main"]);
+  assert.equal(await branchOf(app), null);
 });

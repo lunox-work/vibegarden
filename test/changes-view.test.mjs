@@ -1050,6 +1050,13 @@ test("the branch checked out is a card after the last, with how many commits it 
   await told("k3", null, compared());
   assert.equal(await card.count(), 0);
   await modeIs(page, "tree");
+  // And so does one page of it
+  await told("k4", "ready", compared({ pages, rules }));
+  await card.locator(".change-head").click();
+  await page.locator(".changed-part .changed-name button").first().click();
+  await page.waitForFunction(() => !document.querySelector(".changed-part"));
+  await told("k5", null, compared());
+  await modeIs(page, "tree");
   assert.deepEqual(errors, []);
 });
 

@@ -215,6 +215,10 @@ function changesReceive(next, shell = false) {
   }
   changesReplace(next);
   renderChanges({ fly: false, place: false });
+  // Open on the branch, all its pages or one, and it isn't the one checked out
+  // any more: back to the tree, which takes the place of its address
+  const on = mode === "replay" ? replay?.change?.id : null;
+  if (on?.startsWith("branch:") && !changesHeld.reading && !changeById(on)) { noteAddress(); setMode("tree"); }
   wholeAgain();
   historyMoved();
 }

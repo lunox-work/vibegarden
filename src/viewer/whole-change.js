@@ -212,11 +212,7 @@ function wholeOnce(change, { file, name, asked }) {
 // one found to have nothing to show goes
 function wholeAgain() {
   const change = wholeShown() ?? null, c = change?.list && changeById(change.id);
-  if (!c) {
-    // The branch it is of isn't the one checked out any more
-    if (change?.list && change.id.startsWith("branch:") && !changesHeld.reading) toTree();
-    return;
-  }
+  if (!c) return;
   const were = new Map(change.parts.map((part) => [wholeKey(part, part.path), part])), paths = chipOrder(c);
   change.parts = openPages(c).length ? paths.filter((path) => changedPageState(c, path) === "open").map((path) => {
     const n = changedNode(c, path) ?? removedPage(c, path);

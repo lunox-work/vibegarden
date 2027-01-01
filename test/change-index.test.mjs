@@ -444,6 +444,22 @@ test("a branch that only reformatted code is compared once a commit of it does m
   assert.equal(api.comparisons.pages["branch:feat"]?.guest["/"], "ready");
 });
 
+test("a commit made while a version of the branch is open: nothing is said of a page it no longer changes", async (t) => {
+  const pages = (home, orders) => ({ "src/main.js": `document.body.innerHTML = "<h1>" + (location.pathname === "/orders" ? "${orders}" : "${home}") + "</h1>";` });
+  const { repo, entry } = await site(t, pages("Old", "Orders"), pages("Base", "Orders")), files = [{ path: "src/main.js", added: 1, removed: 1 }];
+  const [second, first] = onTop(repo, entry, [pages("One", "Orders two"), pages("Two", "Orders")]), parent = first.recipe.parent;
+  const branch = (commit, ...paths) => ({ ...entry, id: "branch:feat", kind: "branch", files, byPage: Object.fromEntries(paths.map((path) => [path, []])), recipe: { commit, parent } });
+  const was = branch(first.recipe.commit, "/", "/orders"), now = branch(second.recipe.commit, "/"), graph = { roles: [{ name: "guest" }], nodes: pagesFor("guest", "/", "/orders") };
+  // The last of its four pictures is in, and nothing is said of them yet
+  let kept = 0, again = null;
+  const log = createWorkLog(), api = createVisualHistory({ repo, out: await tempFolder(t, "ahead-branch-moves", {}), history: async () => ({ changes: [] }), log: { ...log, count: (name) => { if (name === "pages kept" && ++kept === 4) again = api.prefetch({ graph, changes: [now], role: "guest", full: true }); } } });
+  t.after(() => api.close());
+  await api.prefetch({ graph, changes: [was], role: "guest", full: true });
+  assert.ok(again, "the commit came while it was compared");
+  await again;
+  assert.deepEqual(api.comparisons.pages, { "branch:feat": { guest: { "/": "ready" } } });
+});
+
 test("asked again while it runs, it goes on with the new list after the version in hand", async (t) => {
   const { repo, entry } = await site(t, { "src/main.js": main("Old", false) }, { "src/main.js": main("New", false) });
   const out = await tempFolder(t, "ahead-again", {}), graph = { roles: [{ name: "guest" }], nodes: pagesFor("guest", "/", "/orders") };

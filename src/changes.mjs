@@ -684,8 +684,8 @@ const BRANCH_MOST = 200, MAINS = ["main", "master"];
 // pushed yet. Nothing is fetched
 export async function branchOf(dir) {
   const git = (...args) => exec("git", [...GIT, "-C", dir, ...args], { maxBuffer: 1 << 26 }).then(({ stdout }) => stdout.trim(), () => "");
-  const [name, said] = await Promise.all([git("symbolic-ref", "--short", "-q", "HEAD"), git("symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD")]);
-  const own = said.replace(/^origin\//, "");
+  // In full: shortened, one with a tag of the same name is "heads/<name>"
+  const [name, own] = (await Promise.all([git("symbolic-ref", "-q", "HEAD"), git("symbolic-ref", "-q", "refs/remotes/origin/HEAD")])).map((ref) => ref.replace(/^refs\/(?:heads|remotes\/origin)\//, ""));
   if (!name || name === own || MAINS.includes(name)) return null;
   const at = (of) => [`refs/remotes/origin/${of}`, `refs/remotes/upstream/${of}`, `refs/heads/${of}`];
   const there = new Set((await git("for-each-ref", "--format=%(refname)", ...[...new Set([own, ...MAINS])].filter(Boolean).flatMap(at))).split("\n"));
@@ -706,7 +706,7 @@ export async function branchOf(dir) {
 export async function mainsPrint(gitDir) {
   const common = await readFile(join(gitDir, "commondir"), "utf8").then((path) => resolve(gitDir, path.trim()), () => gitDir);
   const own = await readFile(join(common, "refs/remotes/origin/HEAD"), "utf8").then((text) => /refs\/remotes\/origin\/(.+)/.exec(text)?.[1].trim(), () => null);
-  const logs = [...new Set([own, ...MAINS])].filter(Boolean).flatMap((of) => ["origin", "upstream"].map((remote) => join(common, "logs/refs/remotes", remote, of)));
+  const logs = [...new Set([own, ...MAINS])].filter(Boolean).flatMap((of) => ["remotes/origin", "remotes/upstream", "heads"].map((at) => join(common, "logs/refs", at, of)));
   return (await Promise.all(logs.map((log) => stat(log).then((s) => `${s.mtimeMs}:${s.size}`, () => "")))).join();
 }
 // The whole of it as one change, from where it left main to its last commit
