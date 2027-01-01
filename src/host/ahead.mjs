@@ -7,8 +7,9 @@
 // Next never sees it. So the app's middleware (a sign-in page it sends
 // everyone to, a language it puts in the address), and a page or a setting
 // behind it that fails, can't keep the garden from answering. The app's
-// middleware isn't edited; the route init writes stays, for where this
-// doesn't run.
+// middleware isn't edited, and init writes a route only where next.config
+// can't go through withVibegarden. Where the config asks for the bubble, the
+// app's own pages get its line on their way out (passBubble in inject.mjs).
 //
 // Only in development (NODE_ENV, as the route), and only what the route
 // answers: the host refuses a request that isn't from this machine. A
@@ -32,8 +33,9 @@ export const ownServer = (server) => { server[OWN_SERVER] = true; return server;
 // answer(req, res): the garden's handler, which answers the request in
 // full. Installed once a process: a second call (Next loads its config more
 // than once) changes nothing and gives false. env: whose NODE_ENV decides,
-// read at each request
-export function answerAhead(answer, { servers = [http.Server, https.Server], env = process.env } = {}) {
+// read at each request. page(req, res): hears every other request first,
+// before Next does
+export function answerAhead(answer, { servers = [http.Server, https.Server], env = process.env, page = null } = {}) {
   // Kept on globalThis, not on emit: another wrapper (the stand-in's,
   // src/stand-in-server.mjs) goes round this one after it
   const done = (globalThis[AHEAD] ??= new WeakSet());
@@ -49,6 +51,7 @@ export function answerAhead(answer, { servers = [http.Server, https.Server], env
         });
         return true;
       }
+      if (page && event === "request" && !this[OWN_SERVER] && env.NODE_ENV === "development") page(req, res);
       return emit.call(this, event, req, res, ...rest);
     };
     done.add(Server.prototype);

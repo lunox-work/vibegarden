@@ -2,6 +2,11 @@
 
 What changed in each release of the [`vibegarden`](https://www.npmjs.com/package/vibegarden) package, newest first. Dates are when the version reached npm. A release is a version bump merged to `main` ([how](docs/development.md#release)).
 
+## Unreleased
+
+- **On Next.js, `vibegarden init` changes one file of your app's own: `next.config`.** It no longer adds a route, or lines to your root layout or `_document`. Where it can't wrap your config it sets up as before.
+- An app already set up keeps working and is left as it is. To turn the bubble off in a new one, take `{ bubble: true }` out of `next.config`.
+
 ## 0.6.23 (2027-01-01)
 
 - **Anyone who gets Vibegarden with a repository is asked before it uses what is theirs.** It no longer saves their Claude Code prompts, or runs older versions with their `.env` files, until they turn each one on. The same goes for `--no-init`. The garden asks once, and **Privacy**, in the menu under the app's name, changes it later.

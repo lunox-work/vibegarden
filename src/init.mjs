@@ -1,8 +1,11 @@
 // `vibegarden init`: puts /vibegarden in the app's dev server. It finds the
 // app and its framework, adds the devDependency, and adds the plugin to
-// vite.config.* or writes the Next route file and puts the bubble in the
-// Next root layout (withNextBubble); a static site (output: "export") gets no
-// route, which its build would stop at (exportsStatic). It edits a config only when
+// vite.config.*, or puts what next.config.* exports through withVibegarden
+// (withNextStandIn), which is all a Next app needs. Where that can't be done,
+// in an app an earlier init gave a route, and for --preview, Next gets the
+// route file and the bubble in its root layout (withNextBubble) instead; a
+// static site (output: "export") gets no route, which its build would stop at
+// (exportsStatic). It edits a config only when
 // the change is one import and one entry in a plugins array it can read (or
 // a plugins array of its own where there is none), and writes a vite.config
 // only for an app Vite serves from its own index.html with no config;
@@ -689,9 +692,10 @@ function nextExternalEdit(text, file, { legacy = false } = {}) {
 // next.config's export through withVibegarden, in next dev alone: how the
 // garden sketches pages whose sign-in is checked on the server
 // (src/host/next-config.cjs). Asked for as it is needed, since a deployed
-// app is started without its devDependencies. Null when there is no one
+// app is started without its devDependencies. bubble: the app's pages get the
+// bubble from here too, so its layout needs no line. Null when there is no one
 // export to put it round
-export function withNextStandIn(text, file) {
+export function withNextStandIn(text, file, { bubble = false } = {}) {
   if (text.includes("vibegarden/next/config")) return text;
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
   if (source.parseDiagnostics.length) return null;
@@ -700,10 +704,10 @@ export function withNextStandIn(text, file) {
   const value = ts.isExportAssignment(exported[0]) ? exported[0].expression : exported[0].expression.right, from = value.getStart(source), said = text.slice(from, value.end);
   // In a TypeScript config the two parameters are named and typed: a rest
   // parameter with no type fails an app's strict type-check (TS7019, TS2556)
-  const typed = /\.[cm]?ts$/.test(file);
+  const typed = /\.[cm]?ts$/.test(file), asks = bubble ? ", { bubble: true }" : "";
   const through = (name) => (typed
-    ? `process.env.NODE_ENV === "development" ? async (phase: string, context: { defaultConfig: unknown }) => (await import("vibegarden/next/config")).withVibegarden(${name})(phase, context) : ${name}`
-    : `process.env.NODE_ENV === "development" ? async (...args) => (await import("vibegarden/next/config")).withVibegarden(${name})(...args) : ${name}`);
+    ? `process.env.NODE_ENV === "development" ? async (phase: string, context: { defaultConfig: unknown }) => (await import("vibegarden/next/config")).withVibegarden(${name}${asks})(phase, context) : ${name}`
+    : `process.env.NODE_ENV === "development" ? async (...args) => (await import("vibegarden/next/config")).withVibegarden(${name}${asks})(...args) : ${name}`);
   if (ts.isIdentifier(value)) return text.slice(0, from) + through(said) + text.slice(value.end);
   const name = ["nextConfig", "appConfig", "nextAppConfig"].find((n) => !new RegExp(`\\b${n}\\b`).test(text));
   if (!name) return null;
@@ -885,68 +889,78 @@ async function setUp(argv, { say = console.log, cwd = process.cwd(), run = runQu
     const text = name ? await readFile(config, "utf8") : null;
     const wanted = nextRoute(ext, { preview, cached: cachesComponents(text) });
     const ours = [{ agent: false }, {}, { preview: true }, { cached: true }, { preview: true, cached: true }].map((mode) => nextRoute(ext, mode));
-    // A static site's build can't hold the route: none is written, and one
-    // an earlier init wrote goes
-    const fixed = text !== null && exportsStatic(text, name);
-    if (fixed && (current === null || current.includes("vibegarden/next"))) {
-      const mine = current !== null && isOurRoute(current);
-      if (current !== null && !mine) say(`${shown(route)} has changed since vibegarden init wrote it, so it is left as it is. next build can't export it (output: "export"): delete it. The dev server serves /vibegarden without it.`);
-      if (preview) {
-        if (mine) await removeRoute(route, dir, text);
-        say(`${shown(config)} makes a static site (output: "export"), whose build can't hold the route a builder's preview needs. ${mine ? `Removed ${shown(route)}, and changed` : "Changed"} nothing${mine ? " else" : ""}.`);
-        return { changed: mine ? [route] : [] };
+    // The config alone, where it can be put through withVibegarden: that
+    // answers /vibegarden ahead of Next and puts the bubble on the app's
+    // pages, so the app gets no route and its layout no line. An app that has
+    // a route already keeps the setup it has, and a builder's preview needs one
+    const alone = preview || current !== null ? null
+      : withNextStandIn(text ?? "const nextConfig = {};\n\nexport default nextConfig;\n", name ?? "next.config.mjs", { bubble: true });
+    if (alone !== null) {
+      if (alone !== text) writes.push({ path: config, text: alone, said: `Set up ${shown(config)} for Vibegarden`, flag: name ? "w" : "wx" });
+    } else {
+      // A static site's build can't hold the route: none is written, and one
+      // an earlier init wrote goes
+      const fixed = text !== null && exportsStatic(text, name);
+      if (fixed && (current === null || current.includes("vibegarden/next"))) {
+        const mine = current !== null && isOurRoute(current);
+        if (current !== null && !mine) say(`${shown(route)} has changed since vibegarden init wrote it, so it is left as it is. next build can't export it (output: "export"): delete it. The dev server serves /vibegarden without it.`);
+        if (preview) {
+          if (mine) await removeRoute(route, dir, text);
+          say(`${shown(config)} makes a static site (output: "export"), whose build can't hold the route a builder's preview needs. ${mine ? `Removed ${shown(route)}, and changed` : "Changed"} nothing${mine ? " else" : ""}.`);
+          return { changed: mine ? [route] : [] };
+        }
+        if (mine) writes.push({ path: route, remove: text, said: `Removed ${shown(route)}: next build can't export it (output: "export"), and the dev server serves /vibegarden without it` });
+      } else if (current === null) writes.push({ path: route, text: wanted, said: `Wrote ${shown(route)}`, flag: "wx" });
+      else if (current !== wanted && ours.includes(current)) writes.push({ path: route, text: wanted, said: `Updated ${shown(route)} for ${preview ? "your builder's preview" : "live actions"}` });
+      else if (!current.includes("vibegarden/next")) {
+        say(`${shown(route)} is already there and isn't Vibegarden's. Changed nothing.`);
+        return { changed: [] };
       }
-      if (mine) writes.push({ path: route, remove: text, said: `Removed ${shown(route)}: next build can't export it (output: "export"), and the dev server serves /vibegarden without it` });
-    } else if (current === null) writes.push({ path: route, text: wanted, said: `Wrote ${shown(route)}`, flag: "wx" });
-    else if (current !== wanted && ours.includes(current)) writes.push({ path: route, text: wanted, said: `Updated ${shown(route)} for ${preview ? "your builder's preview" : "live actions"}` });
-    else if (!current.includes("vibegarden/next")) {
-      say(`${shown(route)} is already there and isn't Vibegarden's. Changed nothing.`);
-      return { changed: [] };
-    }
-    const legacy = nextMajor(dir, deps.next) < 15;
-    // With no route there is nothing for Next to bundle
-    const external = fixed ? text : text === null
-      ? (legacy ? 'export default { experimental: { serverComponentsExternalPackages: ["vibegarden"] } };\n' : 'export default { serverExternalPackages: ["vibegarden"] };\n')
-      : withNextExternal(text, name, { legacy });
-    // A builder's preview is open to others: nobody is stood in for there.
-    // A config it can't go round is left as it is; the rest still works
-    // It goes round one whose list can't be written to, too: without it the
-    // app's middleware answers first, and its Content-Security-Policy can
-    // leave the garden empty
-    const next = preview ? external : withNextStandIn(external ?? text, name ?? "next.config.mjs") ?? external;
-    // A config that can't be changed safely is left alone, with the one line
-    // to add, and the rest goes on: the route and the bubble are written
-    if (fixed && next === text && !text.includes("vibegarden/next/config")) say([`Couldn't change ${shown(config)} safely, so it is left as it is. For /vibegarden in your dev server, put what it exports (nextConfig here) through this line:`, "", `  ${NEXT_STATIC_LINE}`].join("\n"));
-    if (external === null) say([next === null || next === text ? `Couldn't change ${shown(config)} safely, so it is left as it is. Add this line to the config it exports:` : `Couldn't add vibegarden to ${shown(config)}'s external packages safely. Add this line to the config it exports:`, "", `  ${nextExternalLine(legacy)}`].join("\n"));
-    if (next !== null && next !== text) writes.unshift({ path: config, text: next, said: `Set up ${shown(config)} for Vibegarden`, flag: name ? "w" : "wx" });
-    // The bubble, in the root layout: one that can't be changed safely is
-    // left alone, with the two lines to add, and the rest goes on
-    for (const file of ["layout.tsx", "layout.jsx", "layout.js", "layout.ts"]) {
-      const layout = join(dir, appDir, file), text = await optionalText(layout);
-      if (text === null) continue;
-      const edit = withNextBubble(text);
-      if (edit.reason) say([`Couldn't add the bubble to ${shown(layout)} safely: ${edit.reason}. Add these two lines yourself:`, "", `  ${NEXT_BUBBLE_IMPORT}`, `  ${nextBubbleElement()}   (just before </body>)`].join("\n"));
-      else if (edit.text) writes.push({ path: layout, text: edit.text, said: `Added the Vibegarden bubble to ${shown(layout)}` });
-      break;
-    }
-    // Pages in a pages folder beside it: the bubble in its _document, a
-    // _document of Next's own written where there is none
-    const pagesDir = (await exists(join(dir, "pages"))) ? "pages" : (await exists(join(dir, "src", "pages"))) ? "src/pages" : null;
-    const pageFiles = pagesDir ? (await readdir(join(dir, pagesDir)).catch(() => [])).filter((f) => /\.[jt]sx?$/.test(f) && !/^_(?:app|document)\./.test(f)) : [];
-    if (pagesDir && (pageFiles.length || (await exists(join(dir, pagesDir, "_app.tsx"))) || (await exists(join(dir, pagesDir, "_app.js"))))) {
-      let found = false;
-      for (const file of ["_document.tsx", "_document.jsx", "_document.js", "_document.ts"]) {
-        const document = join(dir, pagesDir, file), text = await optionalText(document);
+      const legacy = nextMajor(dir, deps.next) < 15;
+      // With no route there is nothing for Next to bundle
+      const external = fixed ? text : text === null
+        ? (legacy ? 'export default { experimental: { serverComponentsExternalPackages: ["vibegarden"] } };\n' : 'export default { serverExternalPackages: ["vibegarden"] };\n')
+        : withNextExternal(text, name, { legacy });
+      // A builder's preview is open to others: nobody is stood in for there.
+      // A config it can't go round is left as it is; the rest still works
+      // It goes round one whose list can't be written to, too: without it the
+      // app's middleware answers first, and its Content-Security-Policy can
+      // leave the garden empty
+      const next = preview ? external : withNextStandIn(external ?? text, name ?? "next.config.mjs") ?? external;
+      // A config that can't be changed safely is left alone, with the one line
+      // to add, and the rest goes on: the route and the bubble are written
+      if (fixed && next === text && !text.includes("vibegarden/next/config")) say([`Couldn't change ${shown(config)} safely, so it is left as it is. For /vibegarden in your dev server, put what it exports (nextConfig here) through this line:`, "", `  ${NEXT_STATIC_LINE}`].join("\n"));
+      if (external === null) say([next === null || next === text ? `Couldn't change ${shown(config)} safely, so it is left as it is. Add this line to the config it exports:` : `Couldn't add vibegarden to ${shown(config)}'s external packages safely. Add this line to the config it exports:`, "", `  ${nextExternalLine(legacy)}`].join("\n"));
+      if (next !== null && next !== text) writes.unshift({ path: config, text: next, said: `Set up ${shown(config)} for Vibegarden`, flag: name ? "w" : "wx" });
+      // The bubble, in the root layout: one that can't be changed safely is
+      // left alone, with the two lines to add, and the rest goes on
+      for (const file of ["layout.tsx", "layout.jsx", "layout.js", "layout.ts"]) {
+        const layout = join(dir, appDir, file), text = await optionalText(layout);
         if (text === null) continue;
-        found = true;
-        const edit = withNextBubble(text, { document: true });
-        if (edit.reason) say([`Couldn't add the bubble to ${shown(document)} safely: ${edit.reason}. Add this line yourself, just before </body>:`, "", `  ${DOCUMENT_BUBBLE}`].join("\n"));
-        else if (edit.text) writes.push({ path: document, text: edit.text, said: `Added the Vibegarden bubble to ${shown(document)}` });
+        const edit = withNextBubble(text);
+        if (edit.reason) say([`Couldn't add the bubble to ${shown(layout)} safely: ${edit.reason}. Add these two lines yourself:`, "", `  ${NEXT_BUBBLE_IMPORT}`, `  ${nextBubbleElement()}   (just before </body>)`].join("\n"));
+        else if (edit.text) writes.push({ path: layout, text: edit.text, said: `Added the Vibegarden bubble to ${shown(layout)}` });
         break;
       }
-      if (!found) {
-        const document = join(dir, pagesDir, `_document.${ext === "ts" ? "tsx" : "js"}`);
-        writes.push({ path: document, text: nextDocument(), said: `Wrote ${shown(document)} with the Vibegarden bubble`, flag: "wx" });
+      // Pages in a pages folder beside it: the bubble in its _document, a
+      // _document of Next's own written where there is none
+      const pagesDir = (await exists(join(dir, "pages"))) ? "pages" : (await exists(join(dir, "src", "pages"))) ? "src/pages" : null;
+      const pageFiles = pagesDir ? (await readdir(join(dir, pagesDir)).catch(() => [])).filter((f) => /\.[jt]sx?$/.test(f) && !/^_(?:app|document)\./.test(f)) : [];
+      if (pagesDir && (pageFiles.length || (await exists(join(dir, pagesDir, "_app.tsx"))) || (await exists(join(dir, pagesDir, "_app.js"))))) {
+        let found = false;
+        for (const file of ["_document.tsx", "_document.jsx", "_document.js", "_document.ts"]) {
+          const document = join(dir, pagesDir, file), text = await optionalText(document);
+          if (text === null) continue;
+          found = true;
+          const edit = withNextBubble(text, { document: true });
+          if (edit.reason) say([`Couldn't add the bubble to ${shown(document)} safely: ${edit.reason}. Add this line yourself, just before </body>:`, "", `  ${DOCUMENT_BUBBLE}`].join("\n"));
+          else if (edit.text) writes.push({ path: document, text: edit.text, said: `Added the Vibegarden bubble to ${shown(document)}` });
+          break;
+        }
+        if (!found) {
+          const document = join(dir, pagesDir, `_document.${ext === "ts" ? "tsx" : "js"}`);
+          writes.push({ path: document, text: nextDocument(), said: `Wrote ${shown(document)} with the Vibegarden bubble`, flag: "wx" });
+        }
       }
     }
   } else if (deps.nuxt) {

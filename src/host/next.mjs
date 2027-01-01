@@ -1,4 +1,7 @@
-// The Next.js route: /vibegarden in the app's own dev server. One file,
+// The Next.js host: /vibegarden in the app's own dev server. Where next.config
+// goes through withVibegarden it answers ahead of Next's router (answerNode,
+// through ahead.mjs) and the app needs nothing else. Where it can't, and in an
+// app set up before that was enough, one file does,
 // app/vibegarden/[[...path]]/route.ts:
 //
 //   export { GET, HEAD, POST } from "vibegarden/next";
@@ -13,9 +16,7 @@
 // address supplied by Next, since it has no access to the socket. In an app
 // builder's preview, export from vibegarden/next/preview instead.
 //
-// Where next.config goes through withVibegarden, the same host answers
-// ahead of Next's router (answerNode, through ahead.mjs), with the socket's
-// own address, and the route is reached only where that doesn't run.
+// With both, answerNode answers first, with the socket's own address.
 import { appLocation, createHost } from "./core.mjs";
 import { outFor, previewOut } from "../suite-paths.mjs";
 

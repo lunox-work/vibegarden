@@ -63,6 +63,18 @@ test("once a process, only in development, never on the garden's own servers", a
   assert.equal((await ask(`http://127.0.0.1:${own.address().port}/vibegarden/bubble.js`)).status, 204);
 });
 
+test("the app's own requests pass through page first, in development alone, and the garden's never do", async (t) => {
+  class Server extends http.Server {}
+  const env = { NODE_ENV: "development" }, heard = [];
+  answerAhead(garden, { servers: [Server], env, page: (req, res) => { heard.push(req.url); res.setHeader("x-page", "1"); } });
+  const url = await serve(Server, t);
+  assert.equal((await fetch(`${url}/dashboard`, { redirect: "manual" })).headers.get("x-page"), "1");
+  await ask(`${url}/vibegarden/status.json`);
+  env.NODE_ENV = "production";
+  await ask(`${url}/other`);
+  assert.deepEqual(heard, ["/dashboard"]);
+});
+
 test("a garden that fails to answer says so, and the app never hears it", async (t) => {
   class Server extends http.Server {}
   answerAhead(async () => { throw new Error("no host"); }, { servers: [Server], env: { NODE_ENV: "development" } });
