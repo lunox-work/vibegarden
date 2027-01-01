@@ -1,10 +1,14 @@
 // next.config's part of the garden:
 //
 //   import { withVibegarden } from "vibegarden/next/config";
-//   export default withVibegarden(nextConfig);
+//   export default withVibegarden(nextConfig, { bubble: true });
 //
-// In next dev alone: the garden's own requests can be someone made up
-// (src/stand-in-server.mjs). In a build the config comes back as it was
+// In next dev alone: /vibegarden is answered here, with no route in the app;
+// the garden's own requests can be someone made up (src/stand-in-server.mjs);
+// and with bubble: true the app's pages get the bubble, with no line in its
+// layout. Left out, they don't: an app set up before this has the line in its
+// layout, and one whose person took that line out keeps it out. In a build
+// the config comes back as it was
 const { join } = require("node:path");
 const LOADER = join(__dirname, "stand-in-loader.cjs");
 
@@ -24,15 +28,18 @@ exports.quietLog = (config, [major, minor] = [0, 0]) => {
   return { ...config, logging: { ...logging, incomingRequests: { ...(asked === true ? {} : asked), ignore: [...ignore, QUIET] } } };
 };
 
-exports.withVibegarden = (config) => async (phase, context) => {
+exports.withVibegarden = (config, { bubble = false } = {}) => async (phase, context) => {
   const given = typeof config === "function" ? await config(phase, context) : await config;
   if (phase !== "phase-development-server" || process.env.VIBEGARDEN_HISTORICAL === "1") return given;
   // /vibegarden answered before Next routes it (ahead.mjs): first, so the
   // stand-in's own wrapper goes round it and takes its cookie off first
   try {
-    const { answerAhead } = await import("./ahead.mjs");
-    answerAhead(async (req, res) => (await import("./next.mjs")).answerNode(req, res));
-  } catch { /* the route still answers, behind the app's middleware */ }
+    const [{ answerAhead }, { passBubble }] = await Promise.all([import("./ahead.mjs"), import("./inject.mjs")]);
+    answerAhead(async (req, res) => (await import("./next.mjs")).answerNode(req, res), {
+      // A compressed page can't be added to: this one is asked for as it is
+      page: bubble === true ? (req, res) => { if (passBubble(req, res)) delete req.headers["accept-encoding"]; } : null,
+    });
+  } catch { /* an app with the route still has that, behind its middleware */ }
   let quiet = given ?? {};
   try {
     const { prepareNext, nextVersion } = await import("../stand-in-next.mjs");

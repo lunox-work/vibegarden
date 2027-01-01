@@ -6,8 +6,9 @@
 // through as it came: a request that isn't a page's (no text/html in its
 // Accept), an answer that isn't HTML, a compressed one, one already
 // carrying the line, or one larger than MAX_PAGE.
+// Next.js pages, sent piece by piece, are never held: passBubble, below.
 // Spec: docs/specs/2026-12-14-pictures-and-bubble-design.md
-import { BASE } from "./core.mjs";
+import { BASE } from "./base.mjs";
 
 const BUBBLE_SRC = `${BASE}/bubble.js`;
 export const BUBBLE_TAG = `<script src="${BUBBLE_SRC}" defer></script>`;
@@ -85,6 +86,66 @@ export function injectBubble(req, res, { max = MAX_PAGE } = {}) {
     }
     sendHead();
     return end.call(res, body, done);
+  };
+  return true;
+}
+
+// The same for a page sent piece by piece (Next's streaming): each piece goes
+// on as it comes, and the line goes in before the </body> that ends the page,
+// or after everything where no piece ends so (a browser reads it the same).
+// A page that carries the line already (an earlier init's root layout) is
+// left as it is. The line takes the nonce the page's policy names, without
+// which a strict Content-Security-Policy would stop it. Returns whether it
+// is watching
+// Spec: docs/specs/2027-01-01-small-next-setup-design.md
+const CLOSING = /<\/body\s*>\s*(?:<\/html\s*>\s*)?$/i;
+export function passBubble(req, res) {
+  if (!asksForPage(req)) return false;
+  const { writeHead, write, end } = res;
+  // page: whether this answer is one, known once its head is written
+  let page = false, whole = false, done = false, nonce = null;
+  const pairs = (headers) => (Array.isArray(headers) ? (Array.isArray(headers[0]) ? headers : headers.flatMap((v, i) => (i % 2 ? [] : [[v, headers[i + 1]]]))) : Object.entries(headers ?? {}));
+  const look = (status, given = []) => {
+    const of = (name) => given.find(([key]) => String(key).toLowerCase() === name)?.[1] ?? res.getHeader(name);
+    page = status >= 200 && status !== 204 && status !== 304 && /\btext\/html\b/i.test(String(of("content-type") ?? "")) && !of("content-encoding");
+    if (!page) return;
+    nonce = /'nonce-([^']+)'/.exec(String(of("content-security-policy") ?? ""))?.[1] ?? null;
+    // Its length is no longer the one the app counted
+    if (res.hasHeader("content-length")) res.removeHeader("content-length");
+  };
+  // Node calls writeHead itself for a head nobody wrote, so this sees every one
+  res.writeHead = function (status, message, headers) {
+    if (typeof message !== "string") { headers = message; message = undefined; }
+    const given = pairs(headers);
+    look(status, given);
+    if (page && headers) headers = given.filter(([name]) => String(name).toLowerCase() !== "content-length").flat();
+    return writeHead.apply(res, [status, message, headers].filter((v) => v !== undefined));
+  };
+  const line = () => Buffer.from(nonce ? BUBBLE_TAG.replace("<script ", `<script nonce="${nonce.replace(/[^\w+/=-]/g, "")}" `) : BUBBLE_TAG);
+  // A piece as it goes on
+  const through = (chunk, encoding) => {
+    if (!res._header) look(res.statusCode);
+    if (!page || done) return chunk;
+    const piece = Buffer.isBuffer(chunk) ? chunk : typeof chunk === "string" ? Buffer.from(chunk, typeof encoding === "string" ? encoding : "utf8") : Buffer.from(chunk);
+    if (piece.includes(BUBBLE_SRC)) { done = true; return piece; }
+    // latin1: a character a byte, so a place in the text is one in the piece
+    const text = piece.toString("latin1");
+    whole ||= /<(?:!doctype|html|body)\b/i.test(text);
+    const at = whole ? text.search(CLOSING) : -1;
+    if (at < 0) return piece;
+    done = true;
+    return Buffer.concat([piece.subarray(0, at), line(), piece.subarray(at)]);
+  };
+  res.write = function (chunk, encoding, called) {
+    if (chunk == null) return write.call(res, chunk, encoding, called);
+    return write.call(res, through(chunk, encoding), encoding, called);
+  };
+  res.end = function (chunk, encoding, called) {
+    if (typeof chunk === "function") { called = chunk; chunk = null; }
+    else if (typeof encoding === "function") { called = encoding; encoding = undefined; }
+    let last = chunk == null ? null : through(chunk, encoding);
+    if (page && whole && !done) { done = true; last = last === null ? line() : Buffer.concat([last, line()]); }
+    return last === null ? end.call(res, called) : end.call(res, last, encoding, called);
   };
   return true;
 }

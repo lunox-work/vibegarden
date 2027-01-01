@@ -2,7 +2,9 @@
 // Next.js app's middleware (src/host/ahead.mjs), on a small real Next app
 // set up by `vibegarden init` whose middleware sends everything to /login.
 // For each Next version: the garden's page, its status, the bubble, its
-// event stream and a file it doesn't have answer from the garden; another
+// event stream and a file it doesn't have answer from the garden, with no
+// route in the app; the app's pages carry the bubble, with the nonce of a
+// strict policy, and one that streams is not held back; another
 // Host is refused; the app's own pages still go through its middleware; and
 // Next's HMR websocket still upgrades. 15t is Next 15 with --turbopack (16
 // has it by default), and with none named all four run.
@@ -45,6 +47,7 @@ const GUARD = `import { NextResponse } from "next/server";
 export function NAME(request) {
   const { pathname } = request.nextUrl;
   if (pathname === "/login") return NextResponse.next();
+  if (pathname === "/slow") return NextResponse.next({ headers: { "content-security-policy": "script-src 'self' 'nonce-abc123' 'unsafe-eval'" } });
   return NextResponse.redirect(new URL("/login?from=" + encodeURIComponent(pathname), request.url));
 }
 export const config = { matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"] };
@@ -56,16 +59,18 @@ const appFiles = (major, root, turbopack) => ({
   "app/layout.js": "export default function Layout({ children }) {\n  return (\n    <html>\n      <body>{children}</body>\n    </html>\n  );\n}\n",
   "app/page.js": "export default function Home() { return <main><h1>Home</h1></main>; }\n",
   "app/login/page.js": "export default function Login() { return <main><h1>Log in</h1></main>; }\n",
+  "app/slow/page.js": 'import { Suspense } from "react";\nexport const dynamic = "force-dynamic";\nasync function Late() { await new Promise((done) => setTimeout(done, 1500)); return <p>late</p>; }\nexport default function Slow() { return <main><h1>Slow</h1><Suspense fallback={<p>wait</p>}><Late /></Suspense></main>; }\n',
   [major >= 16 ? "proxy.js" : "middleware.js"]: GUARD.replace("NAME", major >= 16 ? "proxy" : "middleware"),
 });
 
 const get = (url, headers = {}) => new Promise((done, fail) => {
   const req = request(url, { headers }, (res) => {
-    let body = "";
+    let body = "", first = null;
     res.setEncoding("utf8");
+    res.once("data", () => { first = Date.now(); });
     // An event stream never ends: its first words are enough
     res.on("data", (c) => { body += c; if (/event-stream/.test(res.headers["content-type"] ?? "") && body.includes("retry:")) { res.destroy(); done({ status: res.statusCode, headers: res.headers, body }); } });
-    res.on("end", () => done({ status: res.statusCode, headers: res.headers, body }));
+    res.on("end", () => done({ status: res.statusCode, headers: res.headers, body, first }));
   });
   req.on("error", fail);
   req.setTimeout(120000, () => req.destroy(new Error("no answer in 120 s")));
@@ -92,6 +97,7 @@ async function tryNext(major, turbopack = false) {
     await placeCheckout(join(app, "node_modules", "vibegarden"));
     const { changed } = await init(["--no-open"], { cwd: app, say: () => {}, run: async () => ({ code: 1 }), browser: async () => {}, sql: async () => {}, open: async () => false, running: async () => null, serves: async () => false });
     if (!changed.some((f) => f.endsWith("next.config.mjs"))) wrong.push(`init didn't set up next.config: ${changed.join(", ")}`);
+    if (changed.some((f) => /\/app\/(?:vibegarden|layout)/.test(f.slice(base.length + 4)))) wrong.push(`init changed more than the config: ${changed.join(", ")}`);
     const port = await freePort(), home = join(base, "home");
     await mkdir(home);
     const env = { PATH: process.env.PATH, HOME: home, TMPDIR: process.env.TMPDIR ?? tmpdir(), NEXT_TELEMETRY_DISABLED: "1", ...insideEnv(), VIBEGARDEN_PICTURE_LIMIT: "1" };
@@ -116,6 +122,12 @@ async function tryNext(major, turbopack = false) {
     if (missing.status !== 404) wrong.push(`a file the garden doesn't have: HTTP ${missing.status}`);
     const elsewhere = await get(`${url}/vibegarden/`, { host: "example.com" });
     if (elsewhere.status !== 403) wrong.push(`another Host: HTTP ${elsewhere.status}`);
+    const html = { accept: "text/html", "accept-encoding": "gzip" }, login = await get(`${url}/login`, html);
+    if (login.status !== 200 || login.body.split('<script src="/vibegarden/bubble.js"').length !== 2) wrong.push(`the bubble on a page: HTTP ${login.status}, ${login.body.split("/vibegarden/bubble.js").length - 1} lines`);
+    await get(`${url}/slow`, html);
+    const from = Date.now(), slow = await get(`${url}/slow`, html);
+    if (!slow.body.includes('<script nonce="abc123" src="/vibegarden/bubble.js"')) wrong.push("the bubble on a page with a strict policy");
+    if (!slow.body.includes("late") || slow.first - from > 1000) wrong.push(`a page that streams was held: its first piece after ${slow.first - from} ms`);
     const home_ = await get(`${url}/`);
     if (home_.status < 300 || home_.status >= 400 || !/\/login/.test(home_.headers.location ?? "")) wrong.push(`the app's own page didn't go through its middleware: HTTP ${home_.status}`);
     // Next 16 moved it to /_next/hmr

@@ -436,6 +436,9 @@ async function nextApp(t, config, more = {}) {
 }
 // What init writes for the coding agent in an app with neither
 const NOTED = [".vibegarden/.gitignore", "AGENTS.md", "CLAUDE.md"];
+// The route 0.6.23 and older wrote: an app that has one keeps that setup
+const ROUTE_AT = "app/vibegarden/[[...path]]/route.ts";
+const ROUTE = 'export const dynamic = "force-dynamic";\n\nexport async function GET(request: Request) {\n  if (process.env.NODE_ENV !== "development") return new Response(null, { status: 404 });\n  const handler = await import("vibegarden/next");\n  return handler.GET(request);\n}\n\nexport const HEAD = GET;\nexport const POST = GET;\n';
 const initIn = async (dir) => {
   const { init } = await import("../src/init.mjs");
   const said = [];
@@ -451,13 +454,24 @@ test("init sets up a next.config whose export is wrapped: withX(config), withX(o
     "plugins.reduce(fn, config)": 'import withA from "a";\nimport withB from "b";\n\nconst plugins = [withA, withB];\nconst nextConfig = {\n  poweredByHeader: false,\n};\n\nexport default plugins.reduce((config, plugin) => plugin(config), nextConfig);\n',
   };
   for (const [shape, config] of Object.entries(shapes)) {
-    const dir = await nextApp(t, config);
+    // The config alone: no route, and the layout as it was
+    const alone = await nextApp(t, config), done = await initIn(alone);
+    assert.deepEqual(done.changed, [...NOTED, "next.config.ts"], shape);
+    assert.ok(done.said.includes("Set up next.config.ts for Vibegarden"), shape);
+    const made = await readFile(join(alone, "next.config.ts"), "utf8");
+    assert.match(made, /\.withVibegarden\(appConfig, \{ bubble: true \}\)\(phase, context\) : appConfig;\n$/, shape);
+    assert.doesNotMatch(made, /serverExternalPackages/, `${shape}: nothing of ours for Next to bundle`);
+    for (const line of config.split("\n").filter((l) => l && !/^export default/.test(l))) assert.ok(made.includes(line), `${shape}: ${line}`);
+    assert.deepEqual((await initIn(alone)).changed, [], `${shape}: a second run changes nothing`);
+
+    const dir = await nextApp(t, config, { [ROUTE_AT]: ROUTE });
     const first = await initIn(dir);
     const after = await readFile(join(dir, "next.config.ts"), "utf8");
     assert.match(after, /const nextConfig(?:: NextConfig)? = \{\n {2}serverExternalPackages: \["vibegarden"\],\n/, `${shape}: the line is in the object the wrapper is handed`);
     assert.ok(!first.said.some((l) => /Couldn't change/.test(l)), first.said.join("\n"));
     assert.ok(first.said.includes("Set up next.config.ts for Vibegarden"), shape);
-    assert.deepEqual(first.changed, [...NOTED, "app/layout.tsx", "app/vibegarden/[[...path]]/route.ts", "next.config.ts"], shape);
+    assert.deepEqual(first.changed, [...NOTED, "app/layout.tsx", "next.config.ts"], shape);
+    assert.doesNotMatch(after, /bubble/, `${shape}: its layout has the bubble`);
     // What the app wrote is all still there, wrappers and all
     for (const line of config.split("\n").filter((l) => l && !/^export default|^const nextConfig/.test(l))) assert.ok(after.includes(line), `${shape}: ${line}`);
     assert.deepEqual((await initIn(dir)).changed, [], `${shape}: a second run changes nothing`);
@@ -489,7 +503,9 @@ test("the line init writes round a next.config.ts export passes the app's strict
   const dir = await nextApp(t, source);
   await initIn(dir);
   const written = await readFile(join(dir, "next.config.ts"), "utf8");
-  assert.ok(written.includes(typed), written);
+  const asking = typed.replace("(nextConfig)", "(nextConfig, { bubble: true })");
+  assert.equal(withNextStandIn(source, "next.config.ts", { bubble: true }), source.replace("export default nextConfig;", `export default ${asking};`));
+  assert.ok(written.includes(asking), written);
   const ts = (await import("typescript")).default;
   const types = join(dir, "types.d.ts");
   await writeFile(types, 'declare module "next" { export interface NextConfig { reactStrictMode?: boolean; serverExternalPackages?: string[] } }\ndeclare const process: { env: Record<string, string | undefined> };\n');
@@ -569,14 +585,14 @@ test("a static Next.js site (output: \"export\") gets no route, which its build 
 
   const fresh = await nextApp(t, config);
   const first = await initIn(fresh);
-  assert.deepEqual(first.changed, [...NOTED, "app/layout.tsx", "next.config.ts"]);
+  assert.deepEqual(first.changed, [...NOTED, "next.config.ts"]);
   assert.equal(await there(fresh, "app/vibegarden"), false);
   const set = await readFile(join(fresh, "next.config.ts"), "utf8");
   assert.match(set, /NODE_ENV === "development" \? .*vibegarden\/next\/config.* : nextConfig;/, "the dev server serves the garden from here");
   assert.equal(await setUpInside(fresh), true);
   assert.deepEqual((await initIn(fresh)).changed, [], "a second run changes nothing");
 
-  const wrapped = set.replace("= {\n", '= {\n  serverExternalPackages: ["vibegarden"],\n');
+  const wrapped = set.replace("= {\n", '= {\n  serverExternalPackages: ["vibegarden"],\n').replace(", { bubble: true }", "");
   for (const text of [route, route.replaceAll('"', "'").replaceAll(";", "")]) {
     // Next 16's build reads the types its dev server made, and stops where they name a route that is gone
     const types = ".next/dev/types/validator.ts", other = ".next/types/validator.ts";
@@ -919,20 +935,21 @@ test("a first run says nothing where init has nowhere to go, and a failed one is
   assert.equal((await first(dir)).changed, true, "the next run tries again");
 });
 
-test("a Next.js app with Cache Components gets a route without the line its build stops at, and one written before is mended", async (t) => {
+test("a Next.js app with Cache Components has its route without the line its build stops at: one written before is mended, and a new one says so", async (t) => {
   const { cachesComponents } = await import("../src/init.mjs");
   for (const text of ["export default { cacheComponents: true };", 'module.exports = { "cacheComponents": true };', "export default { cacheComponents: process.env.CC === '1' };"]) assert.equal(cachesComponents(text), true, text);
   for (const text of [null, "export default {};", "export default { cacheComponents: false };", "// cacheComponents: true\nexport default {};", "/* cacheComponents: true */ export default {};"]) assert.equal(cachesComponents(text), false, String(text));
   const route = (dir) => readFile(join(dir, "app", "vibegarden", "[[...path]]", "route.ts"), "utf8");
-  const off = 'const nextConfig = {\n  reactStrictMode: true,\n};\n\nexport default nextConfig;\n', on = off.replace("reactStrictMode", "cacheComponents");
-  const plain = await nextApp(t, off);
+  const off = 'const nextConfig = {\n  reactStrictMode: true,\n};\n\nexport default nextConfig;\n';
+  const plain = await nextApp(t, off, { [ROUTE_AT]: ROUTE });
   await initIn(plain);
   assert.match(await route(plain), /force-dynamic/);
   const config = join(plain, "next.config.ts");
   await writeFile(config, (await readFile(config, "utf8")).replace("reactStrictMode", "cacheComponents"));
   await initIn(plain);
   assert.doesNotMatch(await route(plain), /force-dynamic/, "mended once the app turns it on");
-  const cached = await nextApp(t, on);
+  // A route is written where the config can't be put through the garden's own
+  const cached = await nextApp(t, `export default async function config() {\n  return { cacheComponents: true };\n}\n`);
   await initIn(cached);
   assert.match(await route(cached), /^export async function GET/);
   assert.deepEqual((await initIn(cached)).changed, [], "a second run changes nothing");

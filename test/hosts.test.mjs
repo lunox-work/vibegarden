@@ -21,7 +21,7 @@ import vibegarden from "../src/host/vite.mjs";
 import { GET } from "../src/host/next.mjs";
 import * as NEXT_PREVIEW from "../src/host/next-preview.mjs";
 import { MISSES, SILENT, asked, startProxy } from "../src/host/proxy.mjs";
-import { BUBBLE_TAG, injectBubble, withBubble } from "../src/host/inject.mjs";
+import { BUBBLE_TAG, injectBubble, passBubble, withBubble } from "../src/host/inject.mjs";
 import { gzipSync } from "node:zlib";
 import { init as realInit, heldBuilds, installCommand, readsAsBefore, DOCUMENT_BUBBLE, NEXT_BUBBLE_IMPORT, nextBubbleElement, SHOTS_RULE, claudeHooks, nextDocument, olderVersion, packageManager, vibegardenIn, withNextBubble, withNextExternal, withVitePlugin } from "../src/init.mjs";
 import { fileURLToPath } from "node:url";
@@ -1604,6 +1604,50 @@ test("the bubble on a page a server writes: before its last </body>, its length 
   assert.doesNotMatch((await get(`${base}/big`, { headers: html })).body, /bubble/, "too large to hold");
 });
 
+test("the bubble on a page sent piece by piece: nothing is held, and the line goes before the end, once", async (t) => {
+  const type = { "content-type": "text/html; charset=utf-8" }, open = '<!DOCTYPE html><html><body><p>é</p>', close = "</body></html>", told = {};
+  const answers = {
+    "/stream": (res) => { res.writeHead(200, type); res.flushHeaders(); res.write(open); told.go = () => { res.write("<p>late</p>"); res.end(close); }; },
+    "/counted": (res) => { const all = open + close; res.writeHead(200, { ...type, "Content-Length": Buffer.byteLength(all), "set-cookie": ["a=1", "b=2"] }); res.end(all); },
+    "/flat": (res) => { res.writeHead(200, "Fine", ["Content-Type", "text/html", "content-length", "39", "x-a", "1"]); res.end(Buffer.from(open + close).subarray(0, 39)); },
+    "/set": (res) => { const all = open + close; res.setHeader("content-type", "text/html"); res.setHeader("content-length", Buffer.byteLength(all)); res.end(all, () => { told.called = true; }); },
+    "/strict": (res) => { res.writeHead(200, { ...type, "content-security-policy": "script-src 'nonce-ab+/1=' 'strict-dynamic'" }); res.write(open); res.end(close); },
+    "/has": (res) => { res.writeHead(200, type); res.write(open + BUBBLE_TAG); res.end(close); },
+    "/split": (res) => { res.writeHead(200, type); res.write(`${open}</bo`); res.write("dy></html>"); res.end(); },
+    "/said": (res) => { res.writeHead(200, type); res.write(`${open}<script>x("</body>")</script>`); res.end(close); },
+    "/piece": (res) => { res.writeHead(200, type); res.end("<p>a piece</p></body>"); },
+    "/json": (res) => { res.writeHead(200, { "content-type": "application/json", "content-length": "9" }); res.end('"</body>"'); },
+    "/zip": (res) => { res.writeHead(200, { ...type, "content-encoding": "gzip" }); res.end(close); },
+    "/empty": (res) => { res.writeHead(304, type); res.end(); },
+  };
+  const server = createServer((req, res) => { passBubble(req, res); answers[req.url](res); });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => new Promise((done) => { server.closeAllConnections(); server.close(done); }));
+  const base = `http://127.0.0.1:${server.address().port}`, html = { accept: "text/html" };
+  const ask = async (path, headers = html) => { const r = await fetch(base + path, { headers }); return { status: r.status, headers: r.headers, body: await r.text() }; };
+  // The first piece is here while the page is still being written
+  const streamed = await fetch(`${base}/stream`, { headers: html }), reader = streamed.body.getReader(), words = new TextDecoder();
+  assert.equal(words.decode((await reader.read()).value), open);
+  told.go();
+  let rest = "";
+  for (let next = await reader.read(); !next.done; next = await reader.read()) rest += words.decode(next.value);
+  assert.equal(rest, `<p>late</p>${BUBBLE_TAG}${close}`);
+  const whole = `${open}${BUBBLE_TAG}${close}`, counted = await ask("/counted");
+  assert.equal(counted.body, whole, "longer than the length it gave");
+  assert.deepEqual(counted.headers.getSetCookie(), ["a=1", "b=2"]);
+  assert.match((await ask("/flat")).body, /bubble\.js/);
+  assert.equal((await ask("/set")).body, whole);
+  assert.equal(told.called, true);
+  assert.equal((await ask("/strict")).body, `${open}${BUBBLE_TAG.replace("<script ", '<script nonce="ab+/1=" ')}${close}`);
+  assert.equal((await ask("/has")).body, whole, "there already, in an earlier piece");
+  assert.equal((await ask("/split")).body, `${open}${close}${BUBBLE_TAG}`);
+  assert.equal((await ask("/said")).body, `${open}<script>x("</body>")</script>${BUBBLE_TAG}${close}`);
+  for (const [path, body] of [["/piece", "<p>a piece</p></body>"], ["/json", '"</body>"'], ["/empty", ""]]) assert.equal((await ask(path)).body, body, path);
+  assert.equal((await ask("/counted", { accept: "*/*" })).body, open + close, "not a browser's page");
+  const zip = await new Promise((done) => request(`${base}/zip`, { headers: html }, (res) => { let body = ""; res.on("data", (c) => { body += c; }); res.on("end", () => done(body)); }).end());
+  assert.equal(zip, close, "a compressed page goes as it came");
+});
+
 test("the proxy puts the bubble on the app's pages, asked for uncompressed, and on nothing else", async (t) => {
   const root = await folder(t, APP);
   const seen = [];
@@ -1872,7 +1916,10 @@ test("init opens a running Vite app for the bubble, or says to start it; --no-op
   assert.equal(said.at(-1), "Open http://localhost:3005/vibegarden while your dev server runs.", "the port its dev script names");
 });
 
-test("init leaves an unusual vite.config alone and prints the lines; Next gets a route file; other apps are pointed at a bare vibegarden", async (t) => {
+// The route an earlier init wrote: an app that has one keeps that setup
+const nextRouteText = (ext) => `export const dynamic = "force-dynamic";\n\nexport async function GET(request${ext === "ts" ? ": Request" : ""}) {\n  if (process.env.NODE_ENV !== "development") return new Response(null, { status: 404 });\n  const handler = await import("vibegarden/next");\n  return handler.GET(request);\n}\n\nexport const HEAD = GET;\nexport const POST = GET;\n`;
+const SET_UP_BEFORE = { "app/vibegarden/[[...path]]/route.ts": nextRouteText("ts") };
+test("init leaves an unusual vite.config alone and prints the lines; Next gets one line in its config, or a route file where that can't be; other apps are pointed at a bare vibegarden", async (t) => {
   const odd = 'import { defineConfig } from "vite";\nimport { plugins } from "./plugins";\nexport default defineConfig({ plugins: plugins() });\n';
   const vite = await folder(t, { "vite.config.ts": odd, "package.json": { name: "b", devDependencies: { vite: "6" } } });
   const said = [];
@@ -1883,11 +1930,19 @@ test("init leaves an unusual vite.config alone and prints the lines; Next gets a
 
   const next = await folder(t, { ...INSTALLED, "package.json": { name: "c", dependencies: { next: "15" } }, "tsconfig.json": {}, "src/app/page.tsx": page });
   await init([], { cwd: next, say: () => {} });
-  const route = await readFile(join(next, "src/app/vibegarden/[[...path]]/route.ts"), "utf8");
+  assert.equal(await readFile(join(next, "next.config.mjs"), "utf8"), 'const nextConfig = {};\n\nexport default process.env.NODE_ENV === "development" ? async (...args) => (await import("vibegarden/next/config")).withVibegarden(nextConfig, { bubble: true })(...args) : nextConfig;\n');
+  assert.equal(await stat(join(next, "src/app/vibegarden")).then(() => true, () => false), false, "no route");
+  assert.deepEqual((await init([], { cwd: next, say: () => {} })).changed, []);
+
+  const made = "export default async function config() {\n  return {};\n}\n";
+  const worked = await folder(t, { ...INSTALLED, "package.json": { name: "c", dependencies: { next: "15" } }, "tsconfig.json": {}, "src/app/page.tsx": page, "next.config.mjs": made });
+  await init([], { cwd: worked, say: () => {} });
+  const route = await readFile(join(worked, "src/app/vibegarden/[[...path]]/route.ts"), "utf8");
+  assert.equal(route, nextRouteText("ts"));
   assert.match(route, /export async function GET\(request: Request\)/);
   assert.ok(route.indexOf('status: 404') < route.indexOf('import("vibegarden/next")'));
-  assert.match(await readFile(join(next, "next.config.mjs"), "utf8"), /serverExternalPackages: \["vibegarden"\]/);
-  assert.deepEqual((await init([], { cwd: next, say: () => {} })).changed, []);
+  assert.equal(await readFile(join(worked, "next.config.mjs"), "utf8"), made);
+  assert.deepEqual((await init([], { cwd: worked, say: () => {} })).changed, []);
 
   const plain = await folder(t, { "package.json": { name: "d", devDependencies: { webpack: "5" } } });
   said.length = 0;
@@ -1895,7 +1950,7 @@ test("init leaves an unusual vite.config alone and prints the lines; Next gets a
   assert.match(said.join("\n"), /Run `vibegarden` beside your dev server instead: it keeps the garden live\./);
 });
 
-test("init puts the bubble in a Next root layout, for development only; leaves a layout it can't read safely and prints the lines", async (t) => {
+test("init puts the bubble in the root layout of a Next app that has the route, for development only; leaves a layout it can't read safely and prints the lines", async (t) => {
   const layout = `import "./globals.css";
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
@@ -1908,7 +1963,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   );
 }
 `;
-  const next = await folder(t, { ...INSTALLED, "package.json": { name: "nb", dependencies: { next: "15" } }, "tsconfig.json": {}, "app/page.tsx": page, "app/layout.tsx": layout });
+  const next = await folder(t, { ...INSTALLED, "package.json": { name: "nb", dependencies: { next: "15" } }, "tsconfig.json": {}, "app/page.tsx": page, "app/layout.tsx": layout, ...SET_UP_BEFORE });
   const said = [];
   await init([], { cwd: next, say: (l) => said.push(l) });
   const edited = await readFile(join(next, "app/layout.tsx"), "utf8");
@@ -1938,7 +1993,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   assert.deepEqual(withNextBubble('import { Script } from "./script";\nexport default () => <body><Script /></body>;\n'), { reason: "it already has something named Script" });
 
   const odd = "export default ({ children }) => <>{children}</>;\n";
-  const leftAlone = await folder(t, { ...INSTALLED, "package.json": { name: "nc", dependencies: { next: "15" } }, "app/page.tsx": page, "app/layout.js": odd });
+  const leftAlone = await folder(t, { ...INSTALLED, "package.json": { name: "nc", dependencies: { next: "15" } }, "app/page.tsx": page, "app/layout.js": odd, "next.config.mjs": "export default async function config() {\n  return {};\n}\n" });
   said.length = 0;
   const result = await init([], { cwd: leftAlone, say: (l) => said.push(l) });
   assert.equal(await readFile(join(leftAlone, "app/layout.js"), "utf8"), odd);
@@ -1946,7 +2001,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   assert.ok(result.changed.some((f) => f.endsWith("route.js")), "the rest of the setup goes on");
 });
 
-test("init puts the bubble on a pages folder beside the app folder: in its _document, or a _document of Next's own; Nuxt is pointed at a bare vibegarden", async (t) => {
+test("init puts the bubble on a pages folder beside the app folder where the app has the route: in its _document, or a _document of Next's own; Nuxt is pointed at a bare vibegarden", async (t) => {
   const doc = `import { Html, Head, Main, NextScript } from "next/document";
 export default function Document() {
   return (
@@ -1960,7 +2015,7 @@ export default function Document() {
   );
 }
 `;
-  const base = { ...INSTALLED, "package.json": { name: "mixed", dependencies: { next: "15" } }, "tsconfig.json": {}, "app/page.tsx": page, "app/layout.tsx": "export default ({ children }) => <html><body>{children}</body></html>;\n", "pages/legacy.tsx": page };
+  const base = { ...INSTALLED, "package.json": { name: "mixed", dependencies: { next: "15" } }, "tsconfig.json": {}, "app/page.tsx": page, "app/layout.tsx": "export default ({ children }) => <html><body>{children}</body></html>;\n", "pages/legacy.tsx": page, ...SET_UP_BEFORE };
   const withDoc = await folder(t, { ...base, "pages/_document.tsx": doc });
   const said = [];
   await init([], { cwd: withDoc, say: (l) => said.push(l) });
@@ -1978,6 +2033,10 @@ export default function Document() {
   const api = await folder(t, { ...Object.fromEntries(Object.entries(base).filter(([name]) => name !== "pages/legacy.tsx")), "pages/api/hello.ts": "export default () => {};\n" });
   await init([], { cwd: api, say: () => {} });
   assert.equal(await stat(join(api, "pages/_document.tsx")).then(() => true, () => false), false);
+
+  // With the config alone, neither is touched
+  const fresh = await folder(t, Object.fromEntries(Object.entries({ ...base, "pages/_document.tsx": doc }).filter(([name]) => !(name in SET_UP_BEFORE))));
+  assert.deepEqual((await init([], { cwd: fresh, say: () => {} })).changed.filter((f) => /\/(?:app|pages)\//.test(f.slice(fresh.length))), []);
 
   const nuxt = await folder(t, { "package.json": { name: "nx", dependencies: { nuxt: "3" }, devDependencies: { vite: "6" } } });
   said.length = 0;
@@ -2003,11 +2062,11 @@ test("init writes a vite.config for Vite's vanilla template; Next 14 gets its ow
   assert.deepEqual((await init([], { cwd: inside, say: (l) => said.push(l) })).changed, []);
   assert.match(said[0], /has no vite\.config file/);
 
-  const next14 = await folder(t, { ...INSTALLED, "package.json": { name: "n", dependencies: { next: "^14.2.3" } }, "app/page.tsx": page, "next.config.mjs": "export default {\n  reactStrictMode: true,\n};\n" });
+  const next14 = await folder(t, { ...INSTALLED, "package.json": { name: "n", dependencies: { next: "^14.2.3" } }, "app/page.tsx": page, "app/vibegarden/[[...path]]/route.js": nextRouteText("js"), "next.config.mjs": "export default {\n  reactStrictMode: true,\n};\n" });
   await init([], { cwd: next14, say: () => {} });
   assert.match(await readFile(join(next14, "next.config.mjs"), "utf8"), /^const nextConfig = \{\n {2}experimental: \{ serverComponentsExternalPackages: \["vibegarden"\] \},\n {2}reactStrictMode: true,\n\};\n\nexport default process\.env\.NODE_ENV === "development" \? /);
   assert.deepEqual((await init([], { cwd: next14, say: () => {} })).changed, []);
-  const fresh14 = await folder(t, { ...INSTALLED, "package.json": { name: "m", dependencies: { next: "14.1.0" } }, "app/page.tsx": page });
+  const fresh14 = await folder(t, { ...INSTALLED, "package.json": { name: "m", dependencies: { next: "14.1.0" } }, "app/page.tsx": page, "app/vibegarden/[[...path]]/route.js": nextRouteText("js") });
   await init([], { cwd: fresh14, say: () => {} });
   assert.match(await readFile(join(fresh14, "next.config.mjs"), "utf8"), /^const nextConfig = \{ experimental: \{ serverComponentsExternalPackages: \["vibegarden"\] \} \};\n\nexport default process\.env\.NODE_ENV/);
   assert.equal(withNextExternal('export default { experimental: { ppr: true } };', "next.config.mjs", { legacy: true }), 'export default { experimental: { serverComponentsExternalPackages: ["vibegarden"], ppr: true } };');

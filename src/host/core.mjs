@@ -26,6 +26,7 @@
 //
 // route() reduces a request to a decision; the Node adapter (handleNode) and
 // the Web one (handleWeb, for the Next route) turn it into a response
+import { BASE } from "./base.mjs";
 import { createReadStream, watch } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { extname, join, relative, resolve, sep } from "node:path";
@@ -60,7 +61,7 @@ import { readAppProfile } from "../app-profile.mjs";
 import { devSigninReport } from "../dev-signin.mjs";
 import { resolveParts } from "../elements.mjs";
 
-export const BASE = "/vibegarden";
+export { BASE };
 export const PREVIEW_NOTICE = "Anyone with this preview link can see this garden.";
 const MEDIA = /^media\/((?:time\/[0-9a-f]{7,64}\/)?shots\/[\w.-]+)$/;
 const TYPES = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif", ".ico": "image/x-icon", ".svg": "image/svg+xml" };
