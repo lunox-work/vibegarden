@@ -175,10 +175,17 @@ function clearChanges() {
 const changedPages = (c) => [...new Set([...(c.pages ?? []), ...(c.pagesBehind ?? []), ...changedRules(c).flatMap((rule) => rule.pages ?? []), ...Object.values(compared?.pages[c.id] ?? {}).flatMap((at) => Object.keys(at))])];
 // What is said of one on no page. By git alone a change in code that pages only
 // share names none: which they are, its rules say, and they are read as it is
-// compared. Until then that isn't known, and never said as if it were
-const NO_PAGES = "No pages changed", NOT_COMPARED = "Not compared yet";
-const notCompared = (c) => !!LIVE?.visual && (stopOf(c)?.state === "building" || !!compared?.planned?.includes(c.id));
-const noPages = (c) => (changedPages(c).length ? null : notCompared(c) ? NOT_COMPARED : NO_PAGES);
+// compared. Until then that isn't known, and never said as if it were. Nor is
+// it where nothing compares it beforehand, or that ended without an answer
+const NO_PAGES = "No pages changed", NOT_YET = "Not compared yet", NOT_COMPARED = "Not compared";
+function noPages(c) {
+  if (changedPages(c).length) return null;
+  if (!LIVE?.visual) return NO_PAGES;
+  // The newest has looked with the addresses in hand: a journey still to come may find one
+  const stop = stopOf(c), ended = compared?.prefetch?.[c.id]?.state;
+  if (!compared || compared.planned?.includes(c.id) || (stop?.newest && stop.state === "building")) return NOT_YET;
+  return ["late", "failed"].includes(ended) || (compared.asOpened && ended !== "done") ? NOT_COMPARED : NO_PAGES;
+}
 // None while a reset waits for its first graph: the ones here went with it
 const listedChanges = () => (devWantsGraph() ? [] : allChanges().filter(changeState));
 // Those that are there to read, none of them on its way
@@ -203,6 +210,7 @@ function changesReceive(next, shell = false) {
   }
   changesReplace(next);
   renderChanges({ fly: false, place: false });
+  wholeAgain();
   historyMoved();
 }
 // The history couldn't be read: asked for again, which starts the read
