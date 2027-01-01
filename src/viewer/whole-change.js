@@ -9,7 +9,7 @@
 // as it comes near, a few at a time: a change may touch every page there is
 const WHOLE_WORDS = {
   title: "Before and after", line: "In change", wait: "Getting its pages ready…", more: "Getting the other pages ready…",
-  none: "There is no before and after of this change.", pages: "No pages changed", same: "No visible changes",
+  none: "There is no before and after of this change.", same: "No visible changes",
 };
 const WHOLE_AT_ONCE = 2;
 const wholeShown = () => (mode === "replay" && replay?.change?.whole ? replay.change : null);
@@ -225,7 +225,7 @@ function wholeAgain() {
   if (!change.parts.length) change.settle?.();
   const some = change.parts.length > 0, coming = paths.some((path) => changedPageState(c, path) === "coming") || (!some && changeState(c) === "coming");
   change.note.textContent = coming ? (some ? WHOLE_WORDS.more : WHOLE_WORDS.wait) : some ? ""
-    : stopOf(c)?.why ?? (!changedPages(c).length ? WHOLE_WORDS.pages : !touchedPages(c).length || openPages(c).length ? (unsurePages(c) ? UNSURE : WHOLE_WORDS.same) : WHOLE_WORDS.none);
+    : stopOf(c)?.why ?? (!changedPages(c).length ? noPages(c) : !touchedPages(c).length || openPages(c).length ? (unsurePages(c) ? UNSURE : WHOLE_WORDS.same) : WHOLE_WORDS.none);
   wholeAsked(change, c);
   // What changed behind no page there is one of here, or behind several, after
   // all of the pages: each line says the pages it is on. behind: only those on none

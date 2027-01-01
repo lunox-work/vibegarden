@@ -173,6 +173,12 @@ function clearChanges() {
 // bump or a change that looks the same never, once the host has looked
 // Its pages: by git, those one of its rules or lines is on, and those compared
 const changedPages = (c) => [...new Set([...(c.pages ?? []), ...(c.pagesBehind ?? []), ...changedRules(c).flatMap((rule) => rule.pages ?? []), ...Object.values(compared?.pages[c.id] ?? {}).flatMap((at) => Object.keys(at))])];
+// What is said of one on no page. By git alone a change in code that pages only
+// share names none: which they are, its rules say, and they are read as it is
+// compared. Until then that isn't known, and never said as if it were
+const NO_PAGES = "No pages changed", NOT_COMPARED = "Not compared yet";
+const notCompared = (c) => !!LIVE?.visual && (stopOf(c)?.state === "building" || !!compared?.planned?.includes(c.id));
+const noPages = (c) => (changedPages(c).length ? null : notCompared(c) ? NOT_COMPARED : NO_PAGES);
 // None while a reset waits for its first graph: the ones here went with it
 const listedChanges = () => (devWantsGraph() ? [] : allChanges().filter(changeState));
 // Those that are there to read, none of them on its way
@@ -397,7 +403,7 @@ function renderChanges({ fly = true, place = true } = {}) {
   const list = (here ? pageChanges(here) : entries).filter((c) => !changeLogic || c.logic?.some((item) => item.id === changeLogic));
   changesDay = dayOf(Date.now());
   const soFar = changesSoFar(list);
-  const keyOf = (c) => changeComing(c) ? `${c.id}|coming` : `${c.id}|${c.at}|${c.label ?? c.text}|${c.landed ?? ""}|${c.uncommitted ?? ""}|${c.pages ?? ""}|${c.pagesBehind ?? ""}|${c.logic?.map((item) => item.key) ?? ""}|${changedPages(c).map((path) => `${changedPageState(c, path)} ${changedKind(c, path)} ${pageForChange(path)?.label}`)}|${changedLogic(c)}|${changeLogic}|${c.url ?? ""}|${JSON.stringify([changeSaid(c), changedRules(c), visualWords(c), logicWords(c)])}`;
+  const keyOf = (c) => changeComing(c) ? `${c.id}|coming` : `${c.id}|${c.at}|${c.label ?? c.text}|${c.landed ?? ""}|${c.uncommitted ?? ""}|${c.pages ?? ""}|${c.pagesBehind ?? ""}|${c.logic?.map((item) => item.key) ?? ""}|${changedPages(c).map((path) => `${changedPageState(c, path)} ${changedKind(c, path)} ${pageForChange(path)?.label}`)}|${changedLogic(c)}|${noPages(c)}|${changeLogic}|${c.url ?? ""}|${JSON.stringify([changeSaid(c), changedRules(c), visualWords(c), logicWords(c)])}`;
   const keys = new Map(soFar.map((c) => [c, keyOf(c)]));
   const waits = !here && !!changesHeld.stops?.length && changesHeld.stops.every((stop) => stop.state === "building");
   const none = here ? noStoryWords() : null;
@@ -783,7 +789,8 @@ function fillChange(li, c) {
   head.setAttribute("aria-expanded", String(open));
   head.append(el("span", prompt ? "change-label prompt-words" : "change-label", prompt ? c.text : c.label));
   // One that changed no page says so to a screen reader alone
-  if (!changedPages(c).length) head.append(el("span", "sr", ". No pages changed"));
+  const none = noPages(c);
+  if (none) head.append(el("span", "sr", `. ${none}`));
   head.onclick = () => pickRow(c);
   li.onclick = (e) => { if (!e.target.closest("button, a, .logic-panel") && !String(getSelection())) pickRow(c); };
   const from = el("p", "change-from"), card = el("div", "change-card");
@@ -798,7 +805,7 @@ function fillChange(li, c) {
   if (count) chips.append(count);
   // Nothing of it to count: said, where its counts would be (the head
   // says so to a screen reader)
-  else if (!changedPages(c).length) { const none = el("span", "change-none", "No pages changed"); none.setAttribute("aria-hidden", "true"); chips.append(none); }
+  else if (none) { const said = el("span", "change-none", none); said.setAttribute("aria-hidden", "true"); chips.append(said); }
   // One a person asked for that no version of could be opened: said, where
   // the garden's own say nothing on their card
   else if (stopOf(c)?.added && !stopOf(c).why && !shownPages(c).length && touchedPages(c).length && !changedRules(c).length) chips.append(el("span", "change-none", WHOLE_WORDS.none));

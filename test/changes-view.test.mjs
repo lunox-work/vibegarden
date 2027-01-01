@@ -465,6 +465,29 @@ test("the history of changes: no rows without one, a later message fills the col
 });
 
 // ---------- As they come in ---------------------------------------------------------------------
+test("a change on no page that is known yet isn't said to have changed none until it is compared", async (t) => {
+  const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
+  // Code that pages only share: git names no page of it
+  const list = commits(5).map((c) => ({ ...c, pages: [] })), id = list[2].id;
+  const compared = (rules = {}) => ({ going: true, why: {}, words: {}, rules, pages: Object.fromEntries(Object.keys(rules).map((one) => [one, Object.fromEntries(sampleGraph().roles.map((r) => [r.name, { "/pricing": "rule" }]))])) });
+  await page.setContent(renderHtml(sampleGraph(), { testHooks: true, live: { changes: said("k0", list, { stops: five(list, () => ({ state: "building" })) }), visual: { url: VISUAL_URL, token: "tok", comparisons: compared() } } }));
+  await grown(page);
+  await opened(page);
+  const card = page.locator(`#changesList .change[data-id="${id}"]`), none = card.locator(".change-none");
+  assert.equal(await none.innerText(), "Not compared yet");
+  assert.match(await card.locator(".change-head").textContent(), /Not compared yet/);
+  assert.equal(await page.locator("#changesList").getByText("No pages changed").count(), 0);
+  // Compared, with nothing found: only now is it said, the row as it is otherwise
+  const receive = (changes, comparisons) => page.evaluate(([changes, comparisons]) => vibegardenTest.receive({ stage: null, notice: null, changes, comparisons }), [changes, comparisons]);
+  await receive(said("k1", list, { stops: five(list) }), compared());
+  assert.equal(await none.innerText(), "No pages changed");
+  // Compared, with a rule found on a page: its count stands there instead
+  await receive(said("k2", list, { stops: five(list) }), compared({ [id]: [{ kind: "limit", name: "Free shipping over", before: "50", after: "40", pages: ["/pricing"] }] }));
+  assert.equal(await none.count(), 0);
+  assert.deepEqual(await card.locator(".change-count").allInnerTexts(), ["1 logic"]);
+  assert.deepEqual(errors, []);
+});
+
 test("the five are the list: a new change takes the last place and moves nothing else, each says its number, which it is and where it stands", async (t) => {
   const { page, errors } = await newPage(t, { reducedMotion: "reduce" });
   const list = commits(5).map((c) => ({ ...c, pages: ["/pricing"] })), next = commit(-1, { label: "The newest", pages: ["/pricing"] });
