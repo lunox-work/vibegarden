@@ -1032,7 +1032,7 @@ test("a change between two others whose logic changed is a card in the list, wit
     const ends = [...shown, ...Object.keys(logic).map(Number)].sort((a, b) => a - b);
     return said(key, shown.map((i) => list[i]), {
       stops: shown.map((i) => ({ id: list[i].id, commit: list[i].id.slice(7), state: "ready" })),
-      gaps: ends.slice(1).map((i, k) => ({ older: list[i].id, newer: list[ends[k]].id, n: i - ends[k] - 1 })).filter((gap) => gap.n),
+      gaps: ends.slice(1).map((i, k) => ({ older: list[i].id, newer: list[ends[k]].id, n: i - ends[k] - 1, ...(i - ends[k] === 2 ? { rows: [row(i - 1)] } : {}) })).filter((gap) => gap.n),
       logic: Object.entries(logic).map(([i, lines]) => ({ ...row(i), after: list[ends[ends.indexOf(Number(i)) + 1]].id, ...lines })),
     });
   };
@@ -1047,17 +1047,17 @@ test("a change between two others whose logic changed is a card in the list, wit
   await grown(page);
   await opened(page);
   // The list as it stands, oldest at the top: a change by its number, a gap by its words
-  const stands = () => page.locator("#changesList > li").evaluateAll((all) => all.map((li) => (li.classList.contains("gap") ? li.querySelector(".gap-head").textContent : `${li.classList.contains("found") ? "card" : "change"} ${li.querySelector(".change-label").textContent.replace(/\D/g, "")}`)));
+  const stands = () => page.locator("#changesList > li").evaluateAll((all) => all.map((li) => (li.querySelector(".gap-head")?.textContent ?? `${li.classList.contains("lone") ? "alone" : li.classList.contains("found") ? "card" : "change"} ${li.querySelector(".change-label").textContent.replace(/\D/g, "")}`)));
   const number = (i) => list[i].label.replace(/\D/g, "");
   assert.deepEqual(await stands(), [`change ${number(11)}`, "4 changes between", `change ${number(6)}`, "5 changes between", `change ${number(0)}`], "nothing found is never said as nothing changed");
-  const head = page.locator("#changesList .gap-head").nth(1), lines = page.locator("#changesList .gap-cards > li"), line = (i) => page.locator(`.gap-cards > li[data-id="${list[i].id}"] .change-head`);
+  const head = page.locator("#changesList .gap-head").nth(1), lines = page.locator("#changesList .gap.open .gap-cards > li"), line = (i) => page.locator(`.gap-cards > li[data-id="${list[i].id}"] .change-head`);
   await head.click();
   await lines.first().waitFor({ timeout: 5000 });
   assert.equal(await lines.count(), 5);
   // Read by now. The line in focus stays the one it was, and both parts stay open with the lines in hand
   await line(5).focus();
   await feed(page, host("k1", { 3: { lines: [size, size, size, size, size, size, size, role], linesLeft: 2 }, 9: { lines: [size] }, 8: { lines: [role] } }));
-  assert.deepEqual(await stands(), [`change ${number(11)}`, "1 change between", `card ${number(9)}`, `card ${number(8)}`, "1 change between", `change ${number(6)}`, "2 changes between", `card ${number(3)}`, "2 changes between", `change ${number(0)}`]);
+  assert.deepEqual(await stands(), [`change ${number(11)}`, `alone ${number(10)}`, `card ${number(9)}`, `card ${number(8)}`, `alone ${number(7)}`, `change ${number(6)}`, "2 changes between", `card ${number(3)}`, "2 changes between", `change ${number(0)}`], "one alone has no row to open");
   assert.deepEqual([await lines.count(), asked], [4, [[0, 6]]]);
   assert.equal(await page.evaluate(() => document.activeElement.closest("li.change").dataset.id), list[5].id);
   // Two in a row by one maker on one day: one name over them

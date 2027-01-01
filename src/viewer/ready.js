@@ -14,7 +14,7 @@
 // beside them. stops: { id, commit, state: "building" or "ready", why }, in the
 // order of the rows, or null where the list says nothing of stops: then every
 // change with something to show is a row. gaps: how many could be asked for
-// between two of them, { older, newer, n }, and logic: those of them whose logic
+// between two of them, { older, newer, n }, one alone as it is (rows), and logic: those of them whose logic
 // changed, each after the one it says, with its lines (gaps.js)
 const changesHeld = { rows: [], all: [], stops: null, gaps: [], logic: [], key: null, reading: false, failed: null, loaded: false };
 const allChanges = () => changesHeld.rows;

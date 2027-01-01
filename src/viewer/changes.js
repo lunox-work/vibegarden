@@ -478,7 +478,7 @@ function renderChanges({ fly = true, place = true } = {}) {
       placeRows($("changesList"), rows);
     });
     // The line in focus is a card of its own by now: the keyboard goes on from that
-    if (line && !$("changesList").contains(document.activeElement)) changeRow(line)?.querySelector(".change-head").focus({ preventScroll: true });
+    if (line && !$("changesList").contains(document.activeElement)) [...$("changesList").querySelectorAll(".change")].find((li) => li.dataset.id === line)?.querySelector(".change-head").focus({ preventScroll: true });
     // Another page's, or the app's again: from the newest
     if (moved) changesFoot?.to({ again: true });
     renderTimeline();

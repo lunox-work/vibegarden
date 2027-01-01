@@ -1,7 +1,8 @@
 // ---------- What stands between two changes of the list -----------------------------------------
 // The garden makes five changes ready by itself. Once it has, a row between two
-// of them says how many others stand there; clicked, it opens to a card for
-// each, its outline dotted as nothing of it is built, under the day it is of.
+// of them says how many others stand there; clicked, it opens to
+// a card for each, its outline dotted as nothing of it is built, under the day
+// it is of. One alone is that card, with no row to open.
 // A click on one builds its day, as the button does that is in the date's place
 // while the day is pointed at, and another builds all of the gap. What is built
 // is listed like the five, and says Building until it is in: only then does it
@@ -12,7 +13,7 @@
 // (docs/specs/2026-12-30-build-between-design.md and
 // 2027-01-02-logic-cards-design.md; the host's side is src/host/stops.mjs)
 const GAP_WORDS = {
-  many: (n) => (n === 1 ? "1 change between" : `${n} changes between`), all: "Build all", day: "Build",
+  many: (n) => `${n} changes between`, all: "Build all", day: "Build",
   builds: (n, day) => `Build the before and after of ${n === 1 ? "the change" : `all ${n} changes`}${day ? ` from ${day}` : " between"}. ${n === 1 ? "It" : "Each"} can take a minute or more.`,
   find: "Find visual changes", takes: "It can take a minute or more.",
   left: (n) => `and ${n} more`, read: "Logic is read from the code: some is missed, and a line can be wrong.",
@@ -44,6 +45,7 @@ function logicListed() {
 const logicSays = (c) => JSON.stringify([c, changesDay, gapAsked.has(c.id)]);
 // What its row says: drawn again only when this changes
 function gapSays(gap) {
+  if (gap.rows) return JSON.stringify([gap, changesDay, gapAsked.has(gap.rows[0].id), !!gapFailed?.startsWith(gapKey(gap))]);
   if (!gapsOpen.has(gap.older)) return JSON.stringify(gap);
   const held = gapLines.get(gapKey(gap));
   return JSON.stringify([gap, changesDay, gapFailed?.startsWith(gapKey(gap)) && gapFailed, !held?.rows && held?.reading, held?.failed, held?.rows?.map((c) => [c.id, gapAsked.has(c.id)])]);
@@ -52,7 +54,7 @@ function gapSays(gap) {
 // replaced under the pointer or the keyboard loses the click or the place
 function gapRow(gap, was = null) {
   const next = gapMade(gap);
-  if (!was || was.className !== next.className) return next;
+  if (!was || gap.rows || was.className !== next.className) return next;
   const [oldHead, head] = [was, next].map((li) => li.querySelector(".gap-head"));
   if (oldHead.textContent !== head.textContent) oldHead.firstChild.textContent = head.textContent;
   oldHead.onclick = head.onclick;
@@ -73,8 +75,14 @@ function gapRow(gap, was = null) {
 }
 function gapMade(gap) {
   const open = gapsOpen.has(gap.older), li = el("li", open ? "gap open" : "gap"), head = el("button", "gap-head");
-  li.classList.toggle("one", gap.n === 1);
   li.dataset.gap = gap.older;
+  if (gap.rows) {
+    const lines = el("ol", "gap-lines");
+    li.className = "gap lone";
+    lines.append(gapDay(gap, gap.rows, 0));
+    li.append(lines);
+    return li;
+  }
   head.type = "button";
   head.setAttribute("aria-expanded", String(open));
   head.append(el("span", null, GAP_WORDS.many(gap.n)));

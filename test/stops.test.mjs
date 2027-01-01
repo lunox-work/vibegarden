@@ -500,6 +500,7 @@ test("once the five are fixed the list says what stands between them, and one as
   for (const id of ["c5", "c12", "c6", "c5"]) assert.equal(stops.add(id), true);
   assert.deepEqual(stops.ids, ["c13", "c12", "c10", "c7", "c6", "c5", "c4", "c1"]);
   assert.deepEqual(gapsIn(stops), ["c10-c12: 1", "c7-c10: 2", "c1-c4: 2"], "a gap with nothing left in it is gone");
+  assert.deepEqual(stops.list().gaps.map((gap) => gap.rows?.map((c) => [c.id, "recipe" in c])), [[["c11", false]], undefined, undefined], "one alone is there with no row to open");
   assert.deepEqual([states().c5, states().c12, states().c7], ["building", "building", "ready"]);
   await tick();
   assert.deepEqual(log.slice(before), ["look c5"], "another asked for doesn't push it out");

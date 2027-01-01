@@ -408,8 +408,8 @@ export function createStops({ garden, visual, out, behaves = () => false, push: 
     const said = {
       list: rows.map(withLines), stops: stops.map((stop) => ({ id: stop.id, commit: stop.commit, state: stop.ready && !waits(stop) ? "ready" : "building", ...(stop.why ? { why: stop.why } : {}), ...(added().includes(stop.id) ? { added: true } : {}) })),
       // Nothing is said of the changes before what was picked last is read
-      // How many could be asked for in each gap: which ones is read as it is opened
-      ...(parts.length ? { gaps: parts.map(({ older, newer, ids }) => ({ older, newer, n: ids.length })) } : {}),
+      // How many could be asked for in each gap: which ones is read as it is opened. One alone is there already
+      ...(parts.length ? { gaps: parts.map(({ older, newer, ids }) => ({ older, newer, n: ids.length, ...(ids.length === 1 ? { rows: ids.map(rowOf) } : {}) })) } : {}),
       // Those of them whose logic changed, as their code says
       ...(cards.length ? { logic: cards.map(cardOf) } : {}),
       reading: !!reading || (!failed && !!garden.changes && (!known || (!full && !!more))), failed,
