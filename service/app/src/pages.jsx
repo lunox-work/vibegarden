@@ -48,7 +48,9 @@ function Try() {
 
 const STATES = { private: "Only public repositories for now", closed: "Not open to everyone yet" };
 export function Repositories({ me }) {
-  const { value, error, again } = useAsked(() => ask("/repositories"), []), [said, say] = useState(null), [flipped, flip] = useState({});
+  const { value, error, again } = useAsked(() => ask("/repositories?fresh"), []), [said, say] = useState(null), [flipped, flip] = useState({});
+  // Back from GitHub, where some were added or taken out in another tab
+  useEffect(() => { const back = () => { if (!document.hidden) again(); }; document.addEventListener("visibilitychange", back); return () => document.removeEventListener("visibilitychange", back); }, [again]);
   const change = async (r, on) => { say(null); flip((f) => ({ ...f, [r.name]: on })); try { await ask(`/repositories/${r.name}`, { method: "PUT", body: { on } }); } catch (e) { flip((f) => ({ ...f, [r.name]: !on })); say(e); } };
   return <><header><h1>Repositories</h1><a className="button" href={me.install}>Add repositories</a></header>
     {(error || said) && <Problem error={error ?? said} again={error ? again : null} />}

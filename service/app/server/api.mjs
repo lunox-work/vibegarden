@@ -35,10 +35,12 @@ export function createApi({ session, tokenOf, disconnect, files, site, slug, all
     } catch (error) { if (error.status === 401) return null; throw error; }
   }
   const stateOf = (r) => (r.private ? "private" : allowed.includes(r.name.split("/")[0].toLowerCase()) ? "shown" : "closed");
-  // The newest of them, by when each was last written
-  async function pulls(names, most) {
-    const keys = (await Promise.all(names.map((name) => files.newest(`open/${name}/`, most)))).flat().sort((a, b) => b.at - a.at).slice(0, most);
-    return (await Promise.all(keys.map(({ key }) => files.get(key)))).filter(Boolean).map(shownOf);
+  // What is kept for these repositories, the newest first: looked up once for
+  // each owner, who may have a hundred of them
+  async function kept(kind, names) {
+    const theirs = new Set(names), owners = new Set(names.map((name) => name.split("/")[0]));
+    const found = (await Promise.all([...owners].map((owner) => files.newest(`${kind}/${owner}/`, Infinity)))).flat();
+    return found.map(({ key, at }) => ({ key, at, name: key.split("/").slice(1, 3).join("/").replace(/\.json$/, "") })).filter((x) => theirs.has(x.name)).sort((a, b) => b.at - a.at);
   }
 
   async function answer(request) {
@@ -51,11 +53,15 @@ export function createApi({ session, tokenOf, disconnect, files, site, slug, all
     const mine = await reach(who.user, headers, url.searchParams.has("fresh"));
     if (path === "/me" && method === "GET") return { user: { name: who.user.name, email: who.user.email, image: who.user.image ?? null }, github: mine?.login ?? null, repositories: mine?.repositories.length ?? 0, install: `https://github.com/apps/${slug}/installations/new` };
     if (!mine) throw no(409, "Connect GitHub first");
-    if (path === "/repositories" && method === "GET") return Promise.all(mine.repositories.map(async (r) => {
-      const [settings, [last]] = await Promise.all([files.get(`settings/${r.name}.json`), pulls([r.name], 1)]);
-      return { name: r.name, canChange: r.canChange, state: stateOf(r), on: !settings?.off, last: last ?? null };
-    }));
-    if (path === "/pulls" && method === "GET") return pulls(mine.repositories.map((r) => r.name), RECENT);
+    const names = mine.repositories.map((r) => r.name);
+    if (path === "/repositories" && method === "GET") {
+      const [open, set] = await Promise.all([kept("open", names), kept("settings", names)]);
+      return Promise.all(mine.repositories.map(async (r) => {
+        const last = open.find((x) => x.name === r.name), setting = set.find((x) => x.name === r.name), [pull, settings] = await Promise.all([last, setting].map((x) => (x ? files.get(x.key) : null)));
+        return { name: r.name, canChange: r.canChange, state: stateOf(r), on: !settings?.off, last: pull ? shownOf(pull) : null };
+      }));
+    }
+    if (path === "/pulls" && method === "GET") return (await Promise.all((await kept("open", names)).slice(0, RECENT).map(({ key }) => files.get(key)))).filter(Boolean).map(shownOf);
 
     const [, name, rest] = /^\/repositories\/([^/]+\/[^/]+)(\/open)?$/.exec(path) ?? [], body = method === "GET" ? {} : await request.json().catch(() => ({}));
     const repo = mine.repositories.find((r) => r.name === (name ?? body.repo));
