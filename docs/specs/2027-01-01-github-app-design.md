@@ -63,6 +63,18 @@ One program on one computer, `npm run app`, in `service/`. **It asks GitHub once
 
 The key and strangers' code are on one computer here, apart only by the container. That is why it is for our own repositories, and why the next step splits it in two.
 
+## Where it is hosted
+
+Decided 2 January 2027: at `app.vibegarden.prod.site`, from this repository, on AWS. Not built yet.
+
+- **The front** is a function that runs when GitHub calls it, behind CloudFront: `/webhook` for GitHub, `/p/…` for the pictures, which are in a bucket. The queue is a small table.
+- **The worker** is one Fargate task for each pull request, which AWS runs in a virtual machine of its own and deletes after. So there is no server to rent or keep busy, and strangers' code is apart from the start, which step 4 asked for.
+- **What a task is given:** the pull request's address, and one link that lets it upload its result, for 20 minutes. No role, no key, no token. Its network holds nothing else of ours, and lets out only web traffic.
+- **The front checks what comes back** before it writes anything, as `readTaken` does now.
+- The app's key and the webhook's secret are in AWS's parameter store, written by hand. Terraform is in `service/infra/`, with no account's number or secret in it.
+
+This replaces the two servers below; their split of duties stays.
+
 ## The app's parts, for other projects
 
 Three, each with one job. They live in `service/`, in this repository and outside the npm package, as `scripts/` does, and take over the files above.
@@ -138,7 +150,7 @@ Looked up on 1 January 2027:
 
 **Only a person can do these:**
 - register `vibegarden-app` under `lunox-work`, as one of its admins, "Only on this account" at first;
-- rent the two servers and a domain for the front and its pictures.
+- sign in to the AWS account that holds `prod.site`, and say yes to what Terraform plans there.
 
 ## Order
 
