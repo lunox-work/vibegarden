@@ -148,7 +148,7 @@ The tests in `stash/test/` belong to the work set aside on 2026-12-12 and don't 
 
 It needs `gh` signed in (pull requests). The page of a branch needs Claude Code signed in too: Opus 5.6 writes a sentence for each change from its pictures, which is why this is a script here and not in the package, which calls no model. Read each sentence against its pictures before sending anything.
 
-A comment has no word by a model ([design](specs/2027-01-01-github-app-design.md)). Both versions of a pull request are opened twice, and what differs between two looks at the same version is left out. Compare its pictures with the real page, since the comment says a person did.
+A comment made this way has no word by a model ([design](specs/2027-01-01-github-app-design.md)). Both versions of a pull request are opened twice, and what differs between two looks at the same version is left out. Compare its pictures with the real page, since the comment says a person did.
 
 What was taken is used again while the branch or pull request stands at the same commit; `--again` starts over. In a repository of several apps it opens the one the pull request changes most, or the first; `--app apps/web` names another. An open pull request by somebody outside the project runs in a container, so Docker must be running; `--trust` runs it on this computer, for one whose code you have read, and `--container` puts any other in one too. Clones and packages stay in `out/showcase/.work/`, up to some 4 GB an app: delete them when done. A container keeps its own and takes them with it, so it starts from nothing each time.
 
@@ -162,15 +162,17 @@ Signed in to the AWS account that has `prod.site` (the script refuses any other)
 node service/deploy.mjs plan     # what would change; changes nothing
 node service/deploy.mjs apply    # does it
 node service/register.mjs        # once: registers the app with GitHub and keeps its keys in AWS
-node service/aws.mjs <name>      # once each: asks for database-url, google-client-id or google-client-secret, and keeps it in AWS
+node service/aws.mjs <name>      # once each: asks for database-url, google-client-id, google-client-secret or claude-token, and keeps it in AWS
 node service/deploy.mjs tables   # once those are there, and after a new Better Auth: the sign-in's tables
 ```
 
 Google's client is a web application with `https://app.vibegarden.prod.site/api/auth/callback/google` to come back to. The database's user should be one made with SQL that can use this database alone: one made in Neon's console can read every database beside it.
 
+The reader (`service/reader/`) says in the comment what a pull request does differently. It asks the model through Claude Code with the sign-in of whoever gave `claude-token`, which is what `claude setup-token` prints and lasts a year. It may read that person's own repositories alone ([whose](specs/2027-01-01-github-app-design.md#whose)). It is there from the second `apply`: the first makes the place for its image, GitHub builds that (the App image workflow), and the next `plan` finds it. Until then, or with no token, comments have pictures alone.
+
 The pages and the sign-in are in `service/app/`, with packages of their own (`npm ci` there first). `npm run dev` there shows the pages with made-up people, repositories and pull requests. `?as=out`, `new`, `connected` or `member` sets who is looking. `npm test` runs the sign-in on a Postgres in memory; what the pages ask for is tested with everything else, in `test/service-app.test.mjs`.
 
-After a change to the front or the app, `plan` and `apply`. A change to the engine or the worker is built by GitHub when it reaches `main`; the front has a copy of the comment's words, so `plan` and `apply` too. To have a pull request shown again, push to it. The app's picture on GitHub is `service/app/icon.png`, drawn from `service/app/src/icon.svg` and set by hand in the app's settings there, with `f8ead0` as its badge's colour.
+After a change to the front or the app, `plan` and `apply`. A change to the engine, the worker or the reader is built by GitHub when it reaches `main`; the front has a copy of the comment's words, and the reader runs the image the last plan found, so `plan` and `apply` too. To have a pull request shown again, push to it. The app's picture on GitHub is `service/app/icon.png`, drawn from `service/app/src/icon.svg` and set by hand in the app's settings there, with `f8ead0` as its badge's colour.
 
 ## Documents
 

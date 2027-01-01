@@ -6,7 +6,7 @@ import { appFolder } from "../scripts/showcase/app-folder.mjs";
 import { createGitHub, appToken } from "../service/front/github.mjs";
 import { formOf } from "../service/front/cloud.mjs";
 import { messagesIn, web } from "../service/front/handler.mjs";
-import { A_DAY, createJobs } from "../service/front/jobs.mjs";
+import { A_DAY, GIVES_UP, READS, createJobs } from "../service/front/jobs.mjs";
 import { resultOf } from "../service/front/result.mjs";
 import { checkOf, commentOn, textOn } from "../service/front/say.mjs";
 import { messageOf, signed } from "../service/front/webhook.mjs";
@@ -15,7 +15,7 @@ import { foundIn, look, send } from "../service/worker/run.mjs";
 import { putFiles, tempFolder } from "./fixtures/folder.mjs";
 
 const A = "a".repeat(40), B = "b".repeat(40), APP = 42;
-const pullOf = (more = {}) => ({ number: 7, state: "open", draft: false, title: "A change", user: { type: "User" }, head: { sha: A }, base: { ref: "main", repo: { full_name: "o/r", private: false } }, ...more });
+const pullOf = (more = {}) => ({ number: 7, state: "open", draft: false, title: "A change", user: { type: "User" }, head: { sha: A }, base: { ref: "main", sha: B, repo: { full_name: "o/r", private: false } }, ...more });
 const page = { path: "/prices", kind: "changed", lines: [{ text: "a" }], opened: {} };
 const png = (width = 10, height = 10) => { const b = Buffer.alloc(40); Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).copy(b); b.writeUInt32BE(width, 16); b.writeUInt32BE(height, 20); return b.toString("base64"); };
 const PAGES = { found: { kind: "pages", pages: [page], differ: ["/prices"] }, pictures: [png()] };
@@ -26,6 +26,7 @@ function made({ pull = pullOf(), comments = [], checks = [] } = {}) {
   const ask = async (path, { method = "GET", body } = {}) => {
     hub.calls.push(`${method} ${path}`);
     if (method === "GET" && path === "repos/o/r/pulls/7") return structuredClone(hub.pull);
+    if (method === "GET" && path.startsWith("repos/o/r/compare/")) return { merge_base_commit: { sha: "f".repeat(40) } };
     if (path.endsWith("/check-runs") && method === "POST") { const check = { id: hub.checks.length + 1, ...body }; hub.checks.push(check); return check; }
     const check = /check-runs\/(\d+)$/.exec(path), comment = /issues\/comments\/(\d+)$/.exec(path);
     if (check && method === "PATCH") return Object.assign(hub.checks.find((c) => c.id === Number(check[1])), body);
@@ -43,18 +44,19 @@ function made({ pull = pullOf(), comments = [], checks = [] } = {}) {
 const first = { type: "start", installation: 1, repo: "o/r", pr: 7, head: A };
 // AWS made up: a bucket, a queue that is looked at by hand, and machines
 function set(hub = made(), more = {}) {
-  const files = new Map(), queue = [], started = [], stopped = [], at = { now: 1_800_000_000_000 };
+  const files = new Map(), queue = [], started = [], stopped = [], asked = [], at = { now: 1_800_000_000_000 };
   let ids = 0;
   const cloud = {
     get: async (key) => structuredClone(files.get(key) ?? null), put: async (key, value) => { files.set(key, structuredClone(value)); }, read: async (key) => files.get(key),
     picture: async (key, bytes) => { files.set(key, bytes); return `https://app.test/${key}`; }, count: async (prefix) => [...files.keys()].filter((k) => k.startsWith(prefix)).length,
     drop: async (prefix) => { for (const key of [...files.keys()]) if (key.startsWith(prefix)) files.delete(key); }, form: async (key) => ({ key }), later: async (message, seconds) => { queue.push([message, seconds]); },
+    reader: async (job) => { asked.push(job); },
     running: async () => started.length - stopped.length, run: async (job) => { started.push(job); return `task${started.length}`; }, stop: async (task) => { if (!stopped.includes(task)) stopped.push(task); },
   };
   const handle = createJobs({ github: hub.github, cloud, app: APP, site: "https://app.test", allowed: ["o"], now: () => at.now, id: () => `id${++ids}`, ...more });
   // The last run sends its result, and its machine is gone
   const back = async (result) => { const { key } = started.at(-1).form; files.set(key, JSON.stringify(result)); stopped.push(`task${started.length}`); await handle({ type: "came", key }); return key; };
-  return { hub, files, queue, started, stopped, at, handle, back };
+  return { hub, files, queue, started, stopped, asked, at, handle, back };
 }
 
 test("the app signs in with its key, and keeps an installation's token until it is nearly over", async () => {
@@ -117,6 +119,53 @@ test("a comment isn't left saying what is no longer so", async () => {
   await s.handle({ ...first, head: B }); await s.back({ found: { kind: "same" }, pictures: [] });
   assert.match(s.hub.comments[0].body, /^No page looks different any more\./);
   assert.equal([...s.files.keys()].some((k) => k.startsWith("p/")), false);
+});
+
+test("what a model read stands under the pictures, said to be a model's, and by itself where there are none", async () => {
+  const lines = Array.from({ length: 7 }, (_, i) => ({ says: `Line ${i + 1}`, file: "a.ts" })), FAILED = { found: { kind: "failed", why: "x" }, pictures: [] };
+  const s = set(made(), { reads: ["o"] });
+  await s.handle(first);
+  assert.deepEqual(s.asked, [{ source: { owner: "o", repo: "r", pr: 7 }, pull: { title: "A change", body: "" }, from: "f".repeat(40), head: A, key: "read/o/r/7/id1.json" }]);
+  s.files.set("read/o/r/7/id1.json", { lines });
+  await s.back(PAGES);
+  const body = s.hub.comments[0].body;
+  assert.match(body, /looks different.*1\.png\)\n\n\*\*What it does differently\*\*, read from the code by AI\n\n- Line 1\n.*- Line 5\n\n<details><summary>2 more<\/summary>\n\n- Line 6\n- Line 7\n\n<\/details>\n\n<sub>.*can be wrong/s);
+  assert.match(s.hub.checks[0].output.text, /read from the code by AI/);
+  assert.deepEqual([s.files.get("open/o/r/7.json").result.lines.length, s.files.has("read/o/r/7/id1.json")], [7, false]);
+  // The next commit's app can't be opened, and its code can be read all the same
+  s.hub.pull.head.sha = B;
+  await s.handle({ ...first, head: B });
+  s.files.set("read/o/r/7/id2.json", { lines: lines.slice(0, 1) });
+  await s.back(FAILED);
+  assert.match(s.hub.comments[0].body, /^\*\*What this pull request does differently\*\*, read from the code by AI\n\n- Line 1\n\nThe app couldn’t be opened, so there are no pictures\.\n\n<sub>Read at bbbbbbb/);
+  assert.deepEqual([s.hub.comments.length, s.hub.checks[1].output.title, [...s.files.keys()].some((k) => k.startsWith("p/"))], [1, "Couldn’t open the app", false]);
+  const slow = set(made(), { reads: ["o"] });
+  await slow.handle(first);
+  slow.files.set("read/o/r/7/id1.json", { lines: lines.slice(0, 1) });
+  slow.at.now += GIVES_UP * 1000;
+  await slow.handle(slow.queue.at(-1)[0]);
+  assert.match(slow.hub.comments[0].body, /- Line 1\n\nThe app took too long/);
+});
+
+test("the pictures wait a little for the lines, and go without them", async () => {
+  const s = set(made(), { reads: ["o"] });
+  await s.handle(first);
+  const key = await s.back(PAGES);
+  assert.deepEqual([s.hub.comments.length, s.queue.at(-1)], [0, [{ type: "came", key }, 20]]);
+  s.at.now += READS * 1000;
+  await s.handle({ type: "came", key });
+  assert.ok(s.hub.comments[0].body.includes("looks different") && !s.hub.comments[0].body.includes("AI"));
+  // One that couldn't be started holds up nothing
+  const broken = set(made(), { reads: ["o"] });
+  broken.asked.push = () => { throw new Error("no such function"); };
+  await broken.handle(first); await broken.back(PAGES);
+  assert.equal(broken.hub.comments.length, 1);
+});
+
+test("the model's sign-in is used for its owner's repositories alone, and never a private one's", async () => {
+  const hidden = set(made({ pull: pullOf({ base: { ref: "main", sha: B, repo: { full_name: "o/r", private: true } } }) }), { reads: ["o"] }), served = set(made(), { reads: ["lunox-work"] }), unsaid = set();
+  for (const s of [hidden, served, unsaid]) { await s.handle(first); assert.equal(s.asked.length, 0); }
+  assert.deepEqual([hidden.started.length, served.started.length], [0, 1], "one that isn't read is pictured all the same");
 });
 
 test("with nothing to show there is a check and no comment", async () => {
@@ -227,6 +276,8 @@ test("what the app writes holds nothing a stranger's code could put in it", () =
   assert.equal(checkOf({ kind: "failed", why: "No folder of it has a dev script" }).summary, "No folder of it has a dev script.");
   assert.match(textOn({ kind: "failed", why: "w" }).text, /^Nothing was written on the pull request/);
   assert.deepEqual(textOn({ kind: "same" }), {});
+  // With lines there is a comment, and the check doesn't say there is none
+  assert.match(textOn({ kind: "failed", why: "w" }, [], ["A line"]).text, /^\*\*What it does differently.*- A line\n\nThis doesn’t stop it from being merged\. The next push/s);
   assert.deepEqual([{ seen: [], failed: [], looked: 0 }, { seen: [], failed: [], looked: 1 }, { seen: [], failed: [{ why: "w" }], looked: 1 }].map((t) => foundIn(t).kind), ["untouched", "same", "failed"]);
 });
 

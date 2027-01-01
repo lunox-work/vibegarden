@@ -1,5 +1,5 @@
-# The machine the GitHub App opens a pull request on, built and handed to AWS
-# when something in it changed. Here and not on AWS, which lets this account
+# The machine the GitHub App opens a pull request on, and the function that
+# reads one, built and handed to AWS when something in them changed. Here and not on AWS, which lets this account
 # build nothing. No key is kept: AWS knows this repository's own branches
 # (service/infra/main.tf), and no pull request is one.
 # Spec: docs/specs/2027-01-01-github-app-design.md
@@ -8,7 +8,7 @@ name: App image
 on:
   push:
     branches: [main, github-app-service]
-    paths: ["src/**", "scripts/showcase/**", "test/corpus/**", "service/worker/**", "package-lock.json", ".github/workflows/app-image.yml"]
+    paths: ["src/**", "scripts/showcase/**", "test/corpus/**", "service/worker/**", "service/reader/**", "package-lock.json", ".github/workflows/app-image.yml"]
   workflow_dispatch:
 
 concurrency:
@@ -41,3 +41,6 @@ jobs:
           aws ecr get-login-password | docker login --username AWS --password-stdin "$registry"
           docker build -f service/worker/Dockerfile --build-arg PLAYWRIGHT="$version" -t "$image" .
           docker push -q "$image"
+          reader="$registry/vibegarden-app-reader:live"
+          docker build -f service/reader/Dockerfile --provenance=false -t "$reader" .
+          docker push -q "$reader"

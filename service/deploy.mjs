@@ -7,7 +7,7 @@
 //
 // A person gives it three things first: node service/aws.mjs <name>
 //
-// The worker's image is built by GitHub, when main changes (.github/workflows/app-image.yml).
+// The worker's image and the reader's are built by GitHub, when main changes (.github/workflows/app-image.yml).
 // Spec: docs/specs/2027-01-01-github-app-design.md
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -33,7 +33,14 @@ if (what === "plan") {
   cpSync(join(pages, "dist"), app, { recursive: true });
   writeFileSync(join(app, "package.json"), '{"type":"module"}\n');
   terraform("init", "-input=false", "-reconfigure", `-backend-config=bucket=prod-site-tfstate-${account}`, "-backend-config=key=vibegarden-app/terraform.tfstate", "-backend-config=region=us-east-1", "-backend-config=encrypt=true", "-backend-config=use_lockfile=true");
-  terraform("plan", "-input=false", `-out=${PLAN}`, `-var=front=${front}`, `-var=app=${app}`);
+  // The reader by the image there is, so that a new one is a change. None before the first is built
+  let reader = "";
+  try { reader = aws("ecr", "describe-images", "--repository-name", "vibegarden-app-reader", "--image-ids", "imageTag=live").imageDetails[0].imageDigest; } catch (error) {
+    // Any other failure would read as none, and the plan would take the reader away
+    if (!/(Image|Repository)NotFoundException/.test(error.stderr ?? "")) throw error;
+    console.log("The reader has no image yet: pull requests are shown and not read.");
+  }
+  terraform("plan", "-input=false", `-out=${PLAN}`, `-var=reader=${reader}`, `-var=front=${front}`, `-var=app=${app}`);
 } else if (what === "apply") {
   terraform("apply", "-input=false", PLAN);
   // What signs the sessions: made once, here, and known to nobody

@@ -7,9 +7,9 @@ import { createGitHub } from "./github.mjs";
 import { createJobs } from "./jobs.mjs";
 import { messageOf, signed } from "./webhook.mjs";
 
-const { AWS_REGION: region, BUCKET: bucket, QUEUE: queue, SITE: site, CLUSTER: cluster, TASK: task, SUBNETS = "", GROUP: group, ALLOWED = "", SECRETS: secrets } = process.env;
+const { AWS_REGION: region, BUCKET: bucket, QUEUE: queue, SITE: site, CLUSTER: cluster, TASK: task, SUBNETS = "", GROUP: group, ALLOWED = "", READS = "", READER: reader, SECRETS: secrets } = process.env;
 const once = (make) => { let made = null; return () => (made ??= make().catch((error) => { made = null; throw error; })); };
-const cloud = once(() => createCloud({ region, bucket, queue, site, cluster, task, group, subnets: SUBNETS.split(",") }));
+const cloud = once(() => createCloud({ region, bucket, queue, site, cluster, task, group, reader, subnets: SUBNETS.split(",") }));
 async function secret(name) {
   const { GetParameterCommand, SSMClient } = await import("@aws-sdk/client-ssm");
   return (await new SSMClient({ region }).send(new GetParameterCommand({ Name: `${secrets}/${name}`, WithDecryption: true }))).Parameter.Value;
@@ -17,7 +17,7 @@ async function secret(name) {
 const hook = once(() => secret("webhook-secret"));
 const jobs = once(async () => {
   const [id, key] = await Promise.all([secret("id"), secret("key")]);
-  return createJobs({ github: createGitHub({ id, key }), cloud: await cloud(), app: Number(id), site, allowed: ALLOWED.toLowerCase().split(","), log: console.log });
+  return createJobs({ github: createGitHub({ id, key }), cloud: await cloud(), app: Number(id), site, allowed: ALLOWED.toLowerCase().split(","), reads: reader ? READS.toLowerCase().split(",") : [], log: console.log });
 });
 
 const PICTURE = /^\/p\/[\w-][\w.-]*\/[\w.-]+\/[0-9a-z]+\/\d\.png$/;

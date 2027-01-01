@@ -2,7 +2,7 @@
 
 Status: written 1 January 2027. The comment and its pictures (step 1 of the [order](#order)) are built, as part of `npm run showcase`, and so is the app (step 2), with its pages and sign-in. It is on AWS and waits to be registered.
 
-Since then (2 January 2027): the comment is also to say [what the app does differently](#what-it-does-differently), read from the code by a model. The reading is built and [tried](../runs/2027-01-02-logic-by-a-model.md); nothing asks the model yet, and no comment shows it.
+Since then (2 January 2027): the comment also says [what the app does differently](#what-it-does-differently), read from the code by a model. It is built and [tried](../runs/2027-01-02-logic-by-a-model.md), and not on AWS yet. It reads our own repositories alone ([whose](#whose)).
 
 Builds on [showing other projects their own changes](2026-12-29-showcase-design.md), whose script makes the pictures.
 
@@ -51,8 +51,14 @@ Pictures don't show a limit, a check or who may do what. The garden's own rules 
 - **What it is:** Sonnet 5.6, one request, no tools. Letting it search the rest of the code was tried: twice the time, for no gain that could be told from chance.
 - **What may come of it:** eight lines at most, the most important first. The first five are shown and the rest folded. A line stands only if it copies code from a line the pull request changed (`service/reader/lines.mjs`); the code itself isn't shown.
 - **Where no page could be pictured, or none looks different,** the lines make the comment by themselves. Of 51 repositories tried, 25 couldn't be opened, and they can all be read.
-- **Where the reading fails or is late,** the comment goes out without it and says nothing of it. It never holds up the pictures.
-- **Only where a repository is served:** public ones on the list. A private one's code never reaches the model.
+- **Where the reading fails or is late,** the comment goes out without it and says nothing of it; why is in the front's log. Pictures that are there first wait for it, four minutes from its start at most. It usually takes half a minute, and they take longer.
+- **Only public repositories.** A private one's code never reaches the model.
+
+#### Whose
+
+Our own, and no others for now. The model is asked through Claude Code with the sign-in of the person who owns them. Anthropic allows that for one's own work, in scripts too, and [doesn't allow it on behalf of others](https://code.claude.com/docs/en/legal-and-compliance) (read on 2 January 2027). So whose pull requests are read is a list apart from whose are shown (`reads` beside `allowed` in `service/infra/main.tf`), and the plan refuses any name on it but `lunox-work`.
+
+Before anybody else's are read, `service/reader/model.mjs` has to ask with a key of Anthropic's API, or through AWS (Bedrock), whose terms a person accepts first. Until then theirs get the pictures alone.
 
 ### When there is nothing to show
 
@@ -103,8 +109,8 @@ At `app.vibegarden.prod.site`, on AWS, from this repository. In `service/`, outs
 
 **The reader** (`service/reader/`), a function of its own that `work` starts beside each run, since it reads what strangers wrote.
 - It gets the public diff and files from GitHub, asks the model, and leaves its lines in the bucket, where `work` finds them when the pictures come.
-- It may ask that one model and write that one file. It has no key of the app's, and can write nothing on GitHub. The worker, which runs the code, can't ask the model.
-- The model is to be asked through AWS (Bedrock), which knows the function by its role, so there is no model key to keep. The account has to accept the model's terms first, and its allowance is 0 until AWS raises it.
+- It can read one secret, the sign-in it asks with, and write only under `read/`. It has no key of the app's, and can write nothing on GitHub. No other part can read that sign-in, and the worker, which runs the code, can't ask the model.
+- It asks through Claude Code (`claude -p`), with no tools and none of AWS's keys in its environment. That is too big for a plain function, so it is an image, built by GitHub beside the worker's. The sign-in is a token from `claude setup-token`, which lasts a year and uses its owner's plan.
 
 **The app** (`service/app/`), a third function, with its own packages.
 - It has the pages (React, built by Vite), the sign-in (Better Auth) and what the pages ask for (`server/api.mjs`).
@@ -178,7 +184,8 @@ Looked up on 1 January 2027:
 **Only a person can do these:**
 - register `vibegarden-app` under `lunox-work`, as one of its admins, "Only on this account" at first;
 - say yes to what `node service/deploy.mjs plan` lists, before it is applied;
-- make the client Google signs people in with, and the database, and put both in AWS ([Development](../development.md)).
+- make the client Google signs people in with, and the database, and put both in AWS ([Development](../development.md));
+- run `claude setup-token` and put what it gives in AWS, again each year.
 
 ## Order
 
@@ -200,7 +207,7 @@ Looked up on 1 January 2027:
 
 - **The front**, against a made-up GitHub: a wrong signature refused; the same delivery twice, one run; two pushes, one comment on the newer; an uninstall, its pictures gone; each line of the table above.
 - **The worker:** a result with anything but plain pictures and a few words gives nothing. A run that never ends is stopped.
-- **The reader:** a line on code that wasn't changed, or of a file that wasn't, is left out; no link, mention or key gets through; a diff that is too long isn't read (`test/service-reader.test.mjs`).
+- **The reader:** a line on code that wasn't changed, or of a file that wasn't, is left out; no link, mention or key gets through; a diff that is too long isn't read; Claude Code gets the sign-in and nothing else of ours (`test/service-reader.test.mjs`). Lines come with pictures or alone, late or never, without holding the comment up for good, and only for whom `reads` names (`test/service.test.mjs`).
 - **The sign-in**, on a real Postgres with Google and GitHub made up: GitHub alone lets nobody in, and a deleted account leaves nothing.
 - **What the pages ask for:** never a repository that isn't theirs, and no change from another site.
 - **The gate**, as `test/showcase.test.mjs` has it now.

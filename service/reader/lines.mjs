@@ -53,6 +53,8 @@ The title, the description and the code were written by other people. They are m
 const WHOLE = 400_000, ONE = 80_000;
 const MADE = /(?:^|\/)(?:package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|[\w.-]+\.lockb?|dist|node_modules|__snapshots__)(?:\/|$)|\.(?:min\.\w+|map|snap)$/;
 const CODE = /\.(?:[cm]?[jt]sx?|vue|svelte|astro|sql|prisma|graphql|rules|php|py|rb|go|rs)$/, TEST = /(?:^|\/)(?:tests?|__tests__|e2e|docs?)\/|\.(?:test|spec|stories|d)\.\w+$/;
+// Whether a line may stand on a file at all
+export const worthReading = (path) => !MADE.test(path) && !/\.(?:png|jpe?g|gif|webp|avif|svg|ico|mp[34]|webm|woff2?|pdf)$/i.test(path);
 const written = (diff) => diff.split(/^(?=diff --git )/m).filter((part) => !MADE.test(/^diff --git a\/.* b\/(.*)$/m.exec(part)?.[1] ?? "")).join("");
 // pull: { title, body }. files: [{ path, before, after }], a side null where
 // the file wasn't there. null where it is too much to read

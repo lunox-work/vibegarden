@@ -161,16 +161,16 @@ export function pictured(pages) {
   return shown;
 }
 // The pages of a comment, what is seen of each, and its last lines. No link but
-// its pictures, and no word by a model. pages: as in take.json; differ: every
-// path; picture: where the i-th one is
-export function bodyOf({ pages, differ }, last, picture = pictureName) {
+// its pictures. pages: as in take.json; differ: every path; picture: where the
+// i-th one is; more: what else it says, before its last lines
+export function bodyOf({ pages, differ }, last, picture = pictureName, more = "") {
   const shown = pictured(pages), rest = [...new Set(differ.filter((path) => !shown.some((p) => p.path === path)).map(named))];
   const blocks = shown.map((page, i) => {
     const { demo, samples } = page.opened ?? {}, how = [demo && "a demo login", samples && "sample data"].filter(Boolean).join(" and ");
     return `**${named(page.path)}** ${page.kind === "new" ? "is new" : "looks different"}${how ? `, opened with ${how}` : ""}.\n\n![${named(page.path)}, ${page.kind === "new" ? "a new page" : "before and after"}](${picture(i)})`;
   });
   return `${blocks.join("\n\n")}
-${rest.length ? `\nAlso different: ${rest.slice(0, NAMED).join(", ")}${rest.length > NAMED ? ` and ${rest.length - NAMED} more` : ""}\n` : ""}
+${rest.length ? `\nAlso different: ${rest.slice(0, NAMED).join(", ")}${rest.length > NAMED ? ` and ${rest.length - NAMED} more` : ""}\n` : ""}${more ? `\n${more}\n` : ""}
 <sub>${last}</sub>
 `;
 }

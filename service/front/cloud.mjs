@@ -14,7 +14,7 @@ export function formOf({ bucket, key, region, credentials: { accessKeyId, secret
   return { url: `https://${bucket}.s3.${region}.amazonaws.com/`, fields: { ...fields, policy, "x-amz-signature": signature } };
 }
 
-export async function createCloud({ region, bucket, queue, site, cluster, task, subnets, group }) {
+export async function createCloud({ region, bucket, queue, site, cluster, task, subnets, group, reader }) {
   const [s3, sqs, ecs] = await Promise.all(["s3", "sqs", "ecs"].map((name) => import(`@aws-sdk/client-${name}`)));
   const files = new s3.S3Client({ region }), messages = new sqs.SQSClient({ region }), machines = new ecs.ECSClient({ region });
   const read = (Key) => files.send(new s3.GetObjectCommand({ Bucket: bucket, Key })).then(({ Body }) => Body.transformToString());
@@ -38,6 +38,8 @@ export async function createCloud({ region, bucket, queue, site, cluster, task, 
       if (!tasks?.length) throw new Error(`No machine was started: ${failures?.[0]?.reason}`);
       return tasks[0].taskArn;
     },
+    // Started and not waited for: it leaves its answer in the bucket
+    reader: async (job) => { const { InvokeCommand, LambdaClient } = await import("@aws-sdk/client-lambda"); await new LambdaClient({ region }).send(new InvokeCommand({ FunctionName: reader, InvocationType: "Event", Payload: JSON.stringify(job) })); },
     // One that has ended already is as good as stopped
     stop: (arn) => machines.send(new ecs.StopTaskCommand({ cluster, task: arn, reason: "Not needed any more" })).catch((error) => { if (error.name !== "InvalidParameterException") throw error; }),
   };

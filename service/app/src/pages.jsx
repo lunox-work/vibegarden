@@ -93,9 +93,10 @@ function Pull({ p, enlarge }) {
   const { result } = p, pages = result?.pages ?? [], changed = result?.kind === "pages", broke = BROKE.includes(result?.kind);
   return <article id={`${p.repo}-${p.pr}`}><div className="what"><Face name={p.by} src={faceOf(p.by)} /><div><h3><a href={`https://github.com/${p.repo}/pull/${p.pr}`}>{p.title}</a></h3><p>{p.repo} #{p.pr} by {p.by}, {p.done ? "" : "started "}<Ago at={p.ended ?? p.at} /></p></div><span className={changed ? "chip" : broke ? "chip amber" : "chip plain"}>{p.done ? result?.title : "Opening both versions"}</span></div>
     {!p.done && <div className="opening"><i /><i /><p>It takes a few minutes. The pictures come here and to the pull request.</p></div>}
-    {p.done && !changed && result?.kind !== "same" && result?.summary && <p className="why">{result.summary}{broke && <span> Nothing was written on the pull request.</span>}</p>}
+    {p.done && !changed && result?.kind !== "same" && result?.summary && <p className="why">{result.summary}{broke && !result.lines?.length && <span> Nothing was written on the pull request.</span>}</p>}
     {pages.map((page, i) => <figure key={page.picture}><figcaption>{page.name}{page.isNew && <span className="chip">New page</span>}</figcaption><button type="button" onClick={() => enlarge({ pages, at: i })} aria-label={`Enlarge ${altOf(page)}`}><img src={page.picture} loading="lazy" alt={altOf(page)} /></button></figure>)}
-    {result?.also.length > 0 && <p className="why">Also different: {result.also.slice(0, 8).join(", ")}{result.also.length > 8 ? ` and ${result.also.length - 8} more` : ""}</p>}</article>;
+    {result?.also.length > 0 && <p className="why">Also different: {result.also.slice(0, 8).join(", ")}{result.also.length > 8 ? ` and ${result.also.length - 8} more` : ""}</p>}
+    {result?.lines?.length > 0 && <div className="read"><p><b>What it does differently</b>, read from the code by AI. It can be wrong or miss something.</p><ul>{result.lines.map((line) => <li key={line}>{line}</li>)}</ul></div>}</article>;
 }
 // One that ends while the page is open is said, and in the tab's title where it is behind another
 function useEnded(list) {

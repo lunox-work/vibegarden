@@ -45,4 +45,4 @@ It reads 62,000 tokens and writes 1,800 for a pull request, which is $0.14 at So
 - **The judge is a model of the same family.** I read two of the twenty against their diffs myself, and their lines hold but for the retry above, which I had passed too.
 - **One pull request an app, each read once,** all merged, and so better described and less broken than what an open one may be.
 - **Three tries at giving it orders** show that the plain ones fail, not that none can work.
-- **It was asked through Claude Code,** not by the way the app will ask.
+- **It was asked through Claude Code,** as the app asks too, but on a Mac and not on AWS.

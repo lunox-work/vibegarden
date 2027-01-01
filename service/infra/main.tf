@@ -48,6 +48,22 @@ variable "allowed" {
   default     = ["lunox-work"]
 }
 
+variable "reads" {
+  description = "Whose pull requests a model reads too. It is asked through the Claude Code sign-in of the person who owns them, which Anthropic allows for no one else's: others need a key of the API first."
+  type        = list(string)
+  default     = ["lunox-work"]
+  validation {
+    condition     = alltrue([for owner in var.reads : owner == "lunox-work"])
+    error_message = "The reader's sign-in is for lunox-work's own repositories alone. Give it a key of the API before it reads anybody else's."
+  }
+}
+
+variable "reader" {
+  description = "The reader's image by its digest (deploy.mjs looks it up). Empty until there is one: nothing is read then."
+  type        = string
+  default     = ""
+}
+
 variable "front" {
   description = "The folder with the front's files (deploy.mjs makes it)."
   type        = string
@@ -83,7 +99,7 @@ resource "aws_s3_bucket_public_access_block" "files" {
 resource "aws_s3_bucket_lifecycle_configuration" "files" {
   bucket = aws_s3_bucket.files.id
   dynamic "rule" {
-    for_each = { "in/" = 1, "runs/" = 2 }
+    for_each = { "in/" = 1, "read/" = 1, "runs/" = 2 }
     content {
       id     = rule.key
       status = "Enabled"
@@ -189,6 +205,7 @@ resource "aws_iam_role_policy" "work" {
       { Effect = "Allow", Action = "s3:ListBucket", Resource = aws_s3_bucket.files.arn },
       { Effect = "Allow", Action = "ecs:RunTask", Resource = "${aws_ecs_task_definition.worker.arn_without_revision}:*", Condition = { ArnEquals = { "ecs:cluster" = aws_ecs_cluster.app.arn } } },
       { Effect = "Allow", Action = ["ecs:StopTask", "ecs:ListTasks"], Resource = "*", Condition = { ArnEquals = { "ecs:cluster" = aws_ecs_cluster.app.arn } } },
+      { Effect = "Allow", Action = "lambda:InvokeFunction", Resource = "arn:aws:lambda:us-east-1:${local.account}:function:${local.name}-reader" },
       { Effect = "Allow", Action = "iam:PassRole", Resource = aws_iam_role.start.arn, Condition = { StringEquals = { "iam:PassedToService" = "ecs-tasks.amazonaws.com" } } },
     ]
   })
@@ -213,9 +230,88 @@ resource "aws_lambda_function" "front" {
       SUBNETS = join(",", aws_subnet.out[*].id)
       GROUP   = aws_security_group.out.id
       ALLOWED = join(",", var.allowed)
+      READS   = join(",", var.reads)
+      READER  = one(aws_lambda_function.reader[*].function_name) == null ? "" : one(aws_lambda_function.reader[*].function_name)
     })
   }
   depends_on = [aws_cloudwatch_log_group.front]
+}
+
+# ---- the reader: what a pull request does differently, by a model -----------------------
+#
+# It reads what strangers wrote, so it is a function of its own: it can read
+# the sign-in the model is asked with and write its own answers, and that is all.
+
+resource "aws_ecr_repository" "reader" {
+  name                 = "${local.name}-reader"
+  image_tag_mutability = "MUTABLE"
+}
+
+resource "aws_ecr_lifecycle_policy" "reader" {
+  repository = aws_ecr_repository.reader.name
+  policy     = jsonencode({ rules = [{ rulePriority = 1, selection = { tagStatus = "untagged", countType = "imageCountMoreThan", countNumber = 2 }, action = { type = "expire" } }] })
+}
+
+resource "aws_ecr_repository_policy" "reader" {
+  repository = aws_ecr_repository.reader.name
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Principal = { Service = "lambda.amazonaws.com" }
+      Action    = ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"]
+      Condition = { StringEquals = { "aws:SourceAccount" = local.account } }
+    }]
+  })
+}
+
+resource "aws_iam_role" "reader" {
+  name = "${local.name}-reader"
+  assume_role_policy = jsonencode({
+    Version   = "2012-10-17"
+    Statement = [{ Effect = "Allow", Principal = { Service = "lambda.amazonaws.com" }, Action = "sts:AssumeRole" }]
+  })
+}
+
+resource "aws_cloudwatch_log_group" "reader" {
+  name              = "/aws/lambda/${local.name}-reader"
+  retention_in_days = 30
+}
+
+resource "aws_iam_role_policy" "reader" {
+  name = "reader"
+  role = aws_iam_role.reader.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      { Effect = "Allow", Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Resource = "${aws_cloudwatch_log_group.reader.arn}:*" },
+      { Effect = "Allow", Action = "ssm:GetParameter", Resource = "${local.params}/reader/claude-token" },
+      { Effect = "Allow", Action = "s3:PutObject", Resource = "${aws_s3_bucket.files.arn}/read/*" },
+    ]
+  })
+}
+
+resource "aws_lambda_function" "reader" {
+  count         = var.reader == "" ? 0 : 1
+  function_name = "${local.name}-reader"
+  role          = aws_iam_role.reader.arn
+  package_type  = "Image"
+  image_uri     = "${aws_ecr_repository.reader.repository_url}@${var.reader}"
+  architectures = ["arm64"]
+  memory_size   = 2048
+  timeout       = 220
+  environment {
+    variables = { BUCKET = aws_s3_bucket.files.id, TOKEN = "${local.secrets}/reader/claude-token" }
+  }
+  depends_on = [aws_cloudwatch_log_group.reader, aws_ecr_repository_policy.reader]
+}
+
+# One that fails has left its word of it already: the front doesn't want it twice
+resource "aws_lambda_function_event_invoke_config" "reader" {
+  count                        = var.reader == "" ? 0 : 1
+  function_name                = aws_lambda_function.reader[0].function_name
+  maximum_retry_attempts       = 0
+  maximum_event_age_in_seconds = 120
 }
 
 # ---- the app: pages, sign-in, and what the pages ask -----------------------------------
@@ -441,7 +537,7 @@ resource "aws_iam_role_policy" "build" {
     Version = "2012-10-17"
     Statement = [
       { Effect = "Allow", Action = "ecr:GetAuthorizationToken", Resource = "*" },
-      { Effect = "Allow", Action = ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:BatchCheckLayerAvailability", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart", "ecr:CompleteLayerUpload", "ecr:PutImage"], Resource = aws_ecr_repository.worker.arn },
+      { Effect = "Allow", Action = ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:BatchCheckLayerAvailability", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart", "ecr:CompleteLayerUpload", "ecr:PutImage"], Resource = [aws_ecr_repository.worker.arn, aws_ecr_repository.reader.arn] },
     ]
   })
 }
