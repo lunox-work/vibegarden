@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ask, connectGitHub, deleteAccount, disconnectGitHub, signIn } from "./api.js";
 import { Garden } from "./garden.jsx";
-import { Ago, Button, Face, GitHubMark, GoogleMark, Icon, Large, Link, Loading, Logo, Panes, Problem, PullsComing, RowsComing, Working, altOf, faceOf, forget, go, keep, leave, useAsked, useKept } from "./parts.jsx";
+import { Ago, Button, Face, GitHubMark, GoogleMark, Icon, Large, Link, Loading, Logo, Marker, Panes, Problem, PullsComing, RowsComing, Working, altOf, faceOf, forget, go, keep, leave, useAsked, useKept } from "./parts.jsx";
 
 // What a comment looks like, drawn: a made-up app whose prices can now be yearly
 const PLANS = [["Solo", "$15", "$12"], ["Team", "$30", "$24"], ["Studio", "$80", "$64"]];
@@ -24,7 +24,7 @@ const STEPS = ["Connect GitHub", "Choose repositories", "Try one"];
 const Steps = ({ at }) => <ol className="steps">{STEPS.map((name, i) => <li key={name} className={i < at ? "done" : i === at ? "now" : ""} aria-current={i === at ? "step" : undefined}>{name}</li>)}</ol>;
 export function Start({ me, again }) {
   const at = !me.github ? 0 : !me.repositories ? 1 : 2;
-  return <main className="app start"><Logo to={at === 2 ? "/pulls" : undefined} /><Steps at={at} />{at === 0 ? <Connect /> : at === 1 ? <Choose me={me} again={again} /> : <Try />}<Garden /></main>;
+  return <main className="app start"><Logo to={at === 2 ? "/pulls" : undefined} /><Steps at={at} />{at === 0 ? <Connect /> : at === 1 ? <Choose me={me} again={again} /> : <Try />}<Garden cheer={at} /></main>;
 }
 function Connect() {
   const [start, error] = useGo(connectGitHub);
@@ -95,7 +95,7 @@ const cardsOf = (list) => list.reduce((cards, p) => { const before = cards.at(-1
 const BROKE = ["failed", "late", "ours"];
 function Pull({ p, enlarge }) {
   const { result } = p, pages = result?.pages ?? [], changed = result?.kind === "pages", broke = BROKE.includes(result?.kind);
-  return <article id={`${p.repo}-${p.pr}`}><div className="what"><Face name={p.by} src={faceOf(p.by)} /><div><h3><a href={`https://github.com/${p.repo}/pull/${p.pr}`}>{p.title}</a></h3><p>{p.repo} #{p.pr} by {p.by}, {p.done ? "" : "started "}<Ago at={p.ended ?? p.at} /></p></div><span className={changed ? "chip" : broke ? "chip amber" : "chip plain"}>{p.done ? result?.title : <><Working />Opening both versions</>}</span></div>
+  return <article id={`${p.repo}-${p.pr}`}><div className="what"><Face name={p.by} src={faceOf(p.by)} /><div><h3><a href={`https://github.com/${p.repo}/pull/${p.pr}`}>{p.title}</a></h3><p>{p.repo} #{p.pr} by {p.by}, {p.done ? "" : "started "}<Ago at={p.ended ?? p.at} /></p></div><span key={p.done} className={changed ? "chip" : broke ? "chip amber" : "chip plain"}>{p.done ? result?.title : <><Working />Opening both versions</>}</span></div>
     {!p.done && <div className="opening"><i /><i /><p>It takes a few minutes. The pictures come here and to the pull request.</p></div>}
     {p.done && !changed && result?.kind !== "same" && result?.summary && <p className="why">{result.summary}{broke && !result.lines?.length && <span> Nothing was written on the pull request.</span>}</p>}
     {pages.map((page, i) => <figure key={page.picture}><figcaption>{page.name}{page.isNew && <span className="chip">New page</span>}</figcaption><button type="button" onClick={() => enlarge({ pages, at: i })} aria-label={`Enlarge ${altOf(page)}`}><Panes page={page} /></button></figure>)}
@@ -104,30 +104,41 @@ function Pull({ p, enlarge }) {
 }
 // One that ends while the page is open is said, and in the tab's title where it is behind another
 function useEnded(list) {
-  const going = useRef(new Set()), [said, say] = useState("");
+  const going = useRef(new Set()), [ended, tell] = useState({ said: "", shown: false, times: 0 });
   useEffect(() => {
-    const key = (p) => `${p.repo}#${p.pr}`, ended = (list ?? []).filter((p) => p.done && going.current.has(key(p)));
+    const key = (p) => `${p.repo}#${p.pr}`, over = (list ?? []).filter((p) => p.done && going.current.has(key(p)));
     going.current = new Set((list ?? []).filter((p) => !p.done).map(key));
-    if (!ended.length) return;
-    const words = `${ended[0].result?.title}: ${ended[0].title}`;
-    say(words); setTimeout(() => say((now) => (now === words ? "" : now)), 8000);
+    if (!over.length) return;
+    const words = `${over[0].result?.title}: ${over[0].title}`;
+    tell((was) => ({ said: words, shown: true, times: was.times + 1 }));
     if (document.hidden) { const title = document.title; document.title = words; document.addEventListener("visibilitychange", () => { document.title = title; }, { once: true }); }
   }, [list]);
-  return said;
+  // It goes again once it could be read: not while the page is behind another
+  useEffect(() => {
+    if (!ended.said) return;
+    let timer = 0;
+    const wait = () => { clearTimeout(timer); if (!document.hidden) timer = setTimeout(() => tell((was) => (was.shown ? { ...was, shown: false } : { ...was, said: "" })), ended.shown ? 7000 : 300); };
+    wait(); document.addEventListener("visibilitychange", wait);
+    return () => { clearTimeout(timer); document.removeEventListener("visibilitychange", wait); };
+  }, [ended]);
+  return ended;
 }
 // How they stand, over the garden
-function Standing({ list }) {
+function Standing({ list, cheer }) {
   const now = list.filter((p) => !p.done), going = now.length, looked = list.filter((p) => p.done), differ = looked.filter(looksDifferent).length, latest = Math.max(...looked.map((p) => new Date(p.ended ?? p.at)));
-  return <section className="standing"><Garden /><div>{going ? <><h2><Working />Opening {going} pull request{going > 1 && "s"}</h2><p>{now[0].title}{going > 1 && ` and ${going - 1} more`}</p></> : <><h2>{looked.length === 1 ? looked[0].result?.title : `Pages look different in ${differ} of the last ${looked.length} pull requests`}</h2><p>Last looked <Ago at={latest} /></p></>}</div></section>;
+  return <section className="standing"><Garden cheer={cheer} /><div>{going ? <><h2 key="going"><Working />Opening {going} pull request{going > 1 && "s"}</h2><p>{now[0].title}{going > 1 && ` and ${going - 1} more`}</p></> : <><h2 key="rest">{looked.length === 1 ? looked[0].result?.title : `Pages look different in ${differ} of the last ${looked.length} pull requests`}</h2><p>Last looked <Ago at={latest} /></p></>}</div></section>;
 }
 const looksDifferent = (p) => p.done && p.result?.kind === "pages", VIEWS = [["All", () => true], ["Look different", looksDifferent]];
+// Whether the list has been seen: it comes in once, and only what is new after that
+let been = false;
 export function Pulls() {
-  const { value, error, again } = useKept("/pulls", (list) => (waiting(list).some((p) => !p.done) ? 5000 : 60_000)), list = useMemo(() => value && waiting(value), [value]), [large, enlarge] = useState(null), said = useEnded(list);
+  const { value, error, again } = useKept("/pulls", (list) => (waiting(list).some((p) => !p.done) ? 5000 : 60_000)), list = useMemo(() => value && waiting(value), [value]), [large, enlarge] = useState(null), { said, shown, times } = useEnded(list), [lively, live] = useState(!been);
+  useEffect(() => { been = true; live(true); }, []);
   const [view, see] = useState(0), seen = list?.filter(VIEWS[view][1]);
   // One a link led to, which the view may leave out
   useEffect(() => { const find = () => { if (!value || !location.hash) return; see(0); requestAnimationFrame(() => document.getElementById(decodeURIComponent(location.hash.slice(1)))?.scrollIntoView()); }; find(); addEventListener("popstate", find); return () => removeEventListener("popstate", find); }, [!!value]);
-  return <><header><h1>Pull requests</h1>{list?.length > 0 && <div className="views" role="group" aria-label="Which to show">{VIEWS.map(([name, which], i) => <button key={name} type="button" aria-pressed={i === view} onClick={() => see(i)}>{name}<span>{list.filter(which).length}</span></button>)}</div>}</header><div className="page"><p className={said ? "toast" : "heard"} role="status">{said}</p>{error && <Problem error={error} again={again} />}
-    {!list ? !error && <PullsComing /> : !list.length ? <div className="none"><div><h2>Nothing yet</h2><p>As soon as a pull request is opened or pushed to, it shows up here and gets a comment like this one.</p><Link className="button" to="/start">Try an open one</Link></div><Scene /></div> : <><Standing list={list} />{!seen.length && <p className="empty">None of them looks different yet.</p>}{byDay(seen).map(([day, those]) => <section key={day} className="day"><h2>{day}</h2><ul className="pulls">{cardsOf(those).map((card) => <li key={`${card[0].repo}#${card[0].pr}`} className={isQuiet(card[0]) ? "quiet" : "changed"}>{card.map((p) => <Pull key={`${p.repo}#${p.pr}`} p={p} enlarge={enlarge} />)}</li>)}</ul></section>)}</>}</div>
+  return <><header><h1>Pull requests</h1>{list?.length > 0 && <div className="views" role="group" aria-label="Which to show">{VIEWS.map(([name, which], i) => <button key={name} type="button" aria-pressed={i === view} onClick={() => see(i)}>{name}<span key={list.filter(which).length}>{list.filter(which).length}</span></button>)}<Marker on={`${view} ${VIEWS.map(([, which]) => list.filter(which).length)}`} /></div>}</header><div className={lively ? "page lively" : "page"}><p className="toast" role="status" data-shown={shown || undefined}>{said}</p>{error && <Problem error={error} again={again} />}
+    {!list ? !error && <PullsComing /> : !list.length ? <div className="none"><div><h2>Nothing yet</h2><p>As soon as a pull request is opened or pushed to, it shows up here and gets a comment like this one.</p><Link className="button" to="/start">Try an open one</Link></div><Scene /></div> : <><Standing list={list} cheer={times} />{!seen.length && <p className="empty">None of them looks different yet.</p>}{byDay(seen).map(([day, those]) => <section key={day} className="day"><h2>{day}</h2><ul className="pulls">{cardsOf(those).map((card) => <li key={`${card[0].repo}#${card[0].pr}`} className={isQuiet(card[0]) ? "quiet" : "changed"}>{card.map((p) => <Pull key={`${p.repo}#${p.pr}`} p={p} enlarge={enlarge} />)}</li>)}</ul></section>)}</>}</div>
     {large && <Large {...large} move={(at) => enlarge((l) => ({ ...l, at }))} close={() => enlarge(null)} />}</>;
 }
 

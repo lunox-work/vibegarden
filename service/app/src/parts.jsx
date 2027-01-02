@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { sideOf, sidesOf } from "../../../scripts/showcase/sides.mjs";
 import { ask, signOut } from "./api.js";
 
@@ -83,28 +83,47 @@ export const faceOf = (login) => `https://avatars.githubusercontent.com/${encode
 
 // One side of a picture of two, cut out of it
 const Side = ({ picture, side, size: [width, height] }) => <img className="side" src={picture} alt="" draggable="false" style={{ width: `${(width / side.w) * 100}%`, left: `${(-side.x / side.w) * 100}%`, top: `${(-side.y / side.h) * 100}%` }} />;
+// One mark that goes to whichever of its neighbours is chosen. It is put there
+// at first, and where the page changed its width, and slides after that
+export function Marker({ on }) {
+  const mark = useRef(null);
+  const put = (slides) => {
+    const { style, parentElement: round } = mark.current, to = round.querySelector("[aria-pressed=true],[aria-current=page]");
+    style.transitionDuration = slides && style.opacity === "1" ? "" : "0s"; style.opacity = to ? "1" : "0";
+    if (to) { style.transform = `translate(${to.offsetLeft}px,${to.offsetTop}px)`; style.width = `${to.offsetWidth}px`; style.height = `${to.offsetHeight}px`; }
+  };
+  useLayoutEffect(() => put(true), [on]);
+  useEffect(() => { let was = 0; const size = new ResizeObserver(([e]) => { if (was !== (was = e.contentRect.width)) put(false); }); size.observe(mark.current.parentElement); return () => size.disconnect(); }, []);
+  return <i ref={mark} className="marker" aria-hidden="true" />;
+}
 // A picture's sides without the paper they were drawn on, each in a frame of
-// the page's own. Until its size is known, the picture holds their place
+// the page's own, and dots in their place until it is there
+const had = new Set();
 export function Panes({ page }) {
-  const [size, measure] = useState(null), sides = size && (page.isNew ? [sideOf(...size)] : sidesOf(...size));
-  if (!sides) return <img className={size ? "" : "unseen"} src={page.picture} loading="lazy" alt={altOf(page)} onLoad={(e) => measure([e.target.naturalWidth, e.target.naturalHeight])} />;
-  return <span className="panes" role="img" aria-label={altOf(page)}>{sides.map((side, i) => <span key={i}>{!page.isNew && <small>{i ? "After" : "Before"}</small>}<span className="pane" style={{ aspectRatio: side.w / side.h }}><Side picture={page.picture} side={side} size={size} /></span></span>)}</span>;
+  const fresh = useRef(!had.has(page.picture)), [size, measure] = useState(null), sides = size && (page.isNew ? [sideOf(...size)] : sidesOf(...size));
+  useEffect(() => { if (size) had.add(page.picture); }, [!!size]);
+  if (!size) return <span className="panes coming"><i />{!page.isNew && <i />}<img className="unseen" src={page.picture} loading="lazy" alt={altOf(page)} onLoad={(e) => measure([e.target.naturalWidth, e.target.naturalHeight])} onError={() => measure([0, 0])} /></span>;
+  if (!sides || !size[0]) return <img src={page.picture} alt={altOf(page)} />;
+  return <span className={fresh.current ? "panes fresh" : "panes"} role="img" aria-label={altOf(page)}>{sides.map((side, i) => <span key={i}>{!page.isNew && <small>{i ? "After" : "Before"}</small>}<span className="pane" style={{ aspectRatio: side.w / side.h }}><Side picture={page.picture} side={side} size={size} /></span></span>)}</span>;
 }
 // The after laid over the before, as far as the handle: dragged, or by the arrow keys
+// The first time, it shows what it does: from all of the before to half
+let shown = false;
 function Over({ page, size }) {
-  const [at, set] = useState(50), [before, after] = sidesOf(...size);
-  return <div className="over" style={{ "--at": `${at}%`, "--shape": before.w / before.h }}><Side picture={page.picture} side={before} size={size} /><div><Side picture={page.picture} side={after} size={size} /></div><b>Before</b><b>After</b><i aria-hidden="true" /><input type="range" min="0" max="100" step="0.5" value={at} onChange={(e) => set(+e.target.value)} aria-label="How much of the before is shown" aria-valuetext={`${Math.round(at)}% before`} /></div>;
+  const [at, set] = useState(shown ? 50 : 100), [eases, ease] = useState(!shown), [before, after] = sidesOf(...size);
+  useEffect(() => { shown = true; const soon = setTimeout(() => set(50), 180); return () => clearTimeout(soon); }, []);
+  return <div className={eases ? "over eases" : "over"} style={{ "--at": `${at}%`, "--shape": before.w / before.h }}><Side picture={page.picture} side={before} size={size} /><div><Side picture={page.picture} side={after} size={size} /></div><b>Before</b><b>After</b><i aria-hidden="true" /><input type="range" min="0" max="100" step="0.5" value={at} onChange={(e) => { ease(false); set(+e.target.value); }} aria-label="How much of the before is shown" aria-valuetext={`${Math.round(at)}% before`} /></div>;
 }
 // The pictures of one pull request at their full size, over the page
 export function Large({ pages, at, move, close }) {
-  const box = useRef(null), page = pages[at], more = pages.length > 1, [size, measure] = useState(null), [beside, lay] = useState(false);
+  const box = useRef(null), page = pages[at], more = pages.length > 1, [ready, measure] = useState(null), [beside, lay] = useState(false), size = ready?.size, there = ready?.page ?? page;
   useEffect(() => { box.current.showModal(); }, []);
-  useEffect(() => { let here = true; measure(null); const image = new Image(); image.src = page.picture; image.decode().then(() => { if (here) measure([image.naturalWidth, image.naturalHeight]); }, () => { if (here) measure([0, 0]); }); return () => { here = false; }; }, [page.picture]);
-  const turn = (by) => move((at + by + pages.length) % pages.length), two = !page.isNew && !!size && !!sidesOf(...size);
-  return <dialog ref={box} className="large" aria-label={page.name} onClose={close} onClick={(e) => { if (e.target === box.current) box.current.close(); }}>
+  useEffect(() => { let here = true; const image = new Image(); image.src = page.picture; image.decode().then(() => { if (here) measure({ page, size: [image.naturalWidth, image.naturalHeight] }); }, () => { if (here) measure({ page, size: [0, 0] }); }); return () => { here = false; }; }, [page.picture]);
+  const turn = (by) => move((at + by + pages.length) % pages.length), two = !there.isNew && !!size && !!sidesOf(...size);
+  return <dialog ref={box} className="large" aria-label={page.name} onClose={() => setTimeout(close, 160)} onClick={(e) => { if (e.target === box.current) box.current.close(); }}>
     <header><b>{page.name}</b>{page.isNew && <span className="chip">New page</span>}{more && <span className="turns"><button type="button" onClick={() => turn(-1)} aria-label="Previous page" data-tip="Previous page"><Icon name="before" /></button>{at + 1} of {pages.length}<button type="button" onClick={() => turn(1)} aria-label="Next page" data-tip="Next page"><Icon name="after" /></button></span>}
-      {two && <span className="lay" role="group" aria-label="How to compare"><button type="button" aria-pressed={!beside} onClick={() => lay(false)}>Slide</button><button type="button" aria-pressed={beside} onClick={() => lay(true)}>Side by side</button></span>}<button type="button" className="shut" aria-label="Close" data-tip="Close" onClick={() => box.current.close()}><Icon name="close" /></button></header>
-    <div className="shown">{!size ? null : two && !beside ? <Over page={page} size={size} /> : <Panes page={page} />}</div></dialog>;
+      {two && <span className="lay" role="group" aria-label="How to compare"><Marker on={beside} /><button type="button" aria-pressed={!beside} onClick={() => lay(false)}>Slide</button><button type="button" aria-pressed={beside} onClick={() => lay(true)}>Side by side</button></span>}<button type="button" className="shut" aria-label="Close" data-tip="Close" onClick={() => box.current.close()}><Icon name="close" /></button></header>
+    <div className="shown">{!size ? null : two && !beside ? <Over page={there} size={size} /> : <Panes key={there.picture} page={there} />}</div></dialog>;
 }
 export const altOf = (page) => `${page.name}, ${page.isNew ? "a new page" : "before and after"}`;
 
