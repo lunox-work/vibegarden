@@ -90,8 +90,11 @@ For whoever installed it, at `app.vibegarden.prod.site`. The order is the one pe
 
 Inside are three pages, in a frame like CodeRabbit's: where to go at the left, the page in a panel, small type, thin lines. They are light or dark as the person's computer is. Blue is kept for what a pull request changed. Their look is `service/app/src/app.css`, apart from what a visitor sees.
 
+- **Getting about:** the sidebar folds to its icons and stays as it was left. ⌘K (Ctrl K) searches the pages, pull requests and repositories by name. Account and sign out open over the person's name. A pull request being opened is counted beside Pull requests.
+- **The garden:** pixels drawn by `service/app/src/garden.jsx`, over the pull requests, in setting up and while the app loads. It grows once, then sways. It stands still for whoever asked for less motion, and isn't drawn while nobody can see it.
+
 - **Repositories:** each with its last pull request, and a switch, in one table. Those with none yet come after. Off, its new pull requests are passed over; one asked for by hand is still shown. One that isn't served says why: private, or not open to everyone yet.
-- **Pull requests:** the newest 50, each in the check's own words, with its pictures, cut out of the paper they have in the comment. Enlarged, the after slides over the before, or the two stand side by side.
+- **Pull requests:** how many of them look different, then the newest 50, or only those that look different, each in the check's own words, with its pictures, cut out of the paper they have in the comment. Enlarged, the after slides over the before, or the two stand side by side.
 - **Account:** sign out, disconnect GitHub, delete the account.
 
 **A page opens with what it showed last,** kept in that browser until they sign out, and what is new comes in its place. What was kept is only shown: every change still asks GitHub.

@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { sideOf, sidesOf } from "../../../scripts/showcase/sides.mjs";
-import { ask } from "./api.js";
+import { ask, signOut } from "./api.js";
 
 // Where somebody is, as the address says
 export function go(to) { history.pushState(null, "", to); scrollTo(0, 0); dispatchEvent(new PopStateEvent("popstate")); }
@@ -30,8 +30,13 @@ export function useAsked(run, deps, every = () => 0) {
 // it at once, and what is new comes in its place. Kept as long as it is right
 const KEPT = "kept:", kept = new Map(), coming = new Map(), answered = new Map(), JUST = 10_000;
 const last = (path) => { if (!kept.has(path)) { try { kept.set(path, JSON.parse(localStorage.getItem(KEPT + path))); } catch { kept.set(path, null); } } return kept.get(path); };
-export function keep(path, value) { kept.set(path, value); try { localStorage.setItem(KEPT + path, JSON.stringify(value)); } catch {} }
+const watching = new Set();
+export function keep(path, value) { kept.set(path, value); for (const told of watching) told(); try { localStorage.setItem(KEPT + path, JSON.stringify(value)); } catch {} }
 export function forget() { kept.clear(); coming.clear(); answered.clear(); try { for (const key of Object.keys(localStorage)) if (key.startsWith(KEPT)) localStorage.removeItem(key); } catch {} }
+const watch = (told) => { watching.add(told); return () => watching.delete(told); };
+// What an answer said last, without asking: as it changes, whoever asked
+export const useLast = (path) => useSyncExternalStore(watch, () => last(path));
+export const leave = async () => { await signOut(); forget(); location.assign("/"); };
 // Asked once, however many ask at the same time. While setting up, GitHub is
 // asked anew who they are: they have just been there and changed it
 export function askFor(path) {
@@ -50,8 +55,10 @@ export function useKept(path, every = () => 0) {
 export function Button({ busy, quiet, children, onClick, ...more }) {
   const [going, set] = useState(false), here = useRef(true);
   useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
-  return <button type="button" className={quiet ? "button quiet" : "button"} disabled={going || busy} onClick={async () => { set(true); try { await onClick(); } finally { if (here.current) set(false); } }} {...more}>{children}</button>;
+  return <button type="button" className={quiet ? "button quiet" : "button"} disabled={going || busy} onClick={async () => { set(true); try { await onClick(); } finally { if (here.current) set(false); } }} {...more}>{going && <Working />}{children}</button>;
 }
+// Dots that take turns: something is being done
+export const Working = () => <span className="working" aria-hidden="true">{Array.from({ length: 9 }, (_, i) => <b key={i} />)}</span>;
 export const Problem = ({ error, again }) => <div className="problem" role="alert"><p>{error.message}</p>{again && <Button quiet onClick={again}>Try again</Button>}</div>;
 // Shaped as what is coming
 export const PullsComing = () => <ul className="pulls coming" role="status" aria-label="Loading">{[1, 0, 0].map((large, i) => <li key={i}><article><div className="what"><i className="round" /><div><i /><i /></div></div>{large > 0 && <div className="opening"><i /><i /></div>}</article></li>)}</ul>;
@@ -95,8 +102,8 @@ export function Large({ pages, at, move, close }) {
   useEffect(() => { let here = true; measure(null); const image = new Image(); image.src = page.picture; image.decode().then(() => { if (here) measure([image.naturalWidth, image.naturalHeight]); }, () => { if (here) measure([0, 0]); }); return () => { here = false; }; }, [page.picture]);
   const turn = (by) => move((at + by + pages.length) % pages.length), two = !page.isNew && !!size && !!sidesOf(...size);
   return <dialog ref={box} className="large" aria-label={page.name} onClose={close} onClick={(e) => { if (e.target === box.current) box.current.close(); }}>
-    <header><b>{page.name}</b>{page.isNew && <span className="chip">New page</span>}{more && <span className="turns"><button type="button" onClick={() => turn(-1)} aria-label="Previous page">‹</button>{at + 1} of {pages.length}<button type="button" onClick={() => turn(1)} aria-label="Next page">›</button></span>}
-      {two && <span className="lay" role="group" aria-label="How to compare"><button type="button" aria-pressed={!beside} onClick={() => lay(false)}>Slide</button><button type="button" aria-pressed={beside} onClick={() => lay(true)}>Side by side</button></span>}<button type="button" className="shut" onClick={() => box.current.close()}>Close</button></header>
+    <header><b>{page.name}</b>{page.isNew && <span className="chip">New page</span>}{more && <span className="turns"><button type="button" onClick={() => turn(-1)} aria-label="Previous page" data-tip="Previous page"><Icon name="before" /></button>{at + 1} of {pages.length}<button type="button" onClick={() => turn(1)} aria-label="Next page" data-tip="Next page"><Icon name="after" /></button></span>}
+      {two && <span className="lay" role="group" aria-label="How to compare"><button type="button" aria-pressed={!beside} onClick={() => lay(false)}>Slide</button><button type="button" aria-pressed={beside} onClick={() => lay(true)}>Side by side</button></span>}<button type="button" className="shut" aria-label="Close" data-tip="Close" onClick={() => box.current.close()}><Icon name="close" /></button></header>
     <div className="shown">{!size ? null : two && !beside ? <Over page={page} size={size} /> : <Panes page={page} />}</div></dialog>;
 }
 export const altOf = (page) => `${page.name}, ${page.isNew ? "a new page" : "before and after"}`;
@@ -104,6 +111,14 @@ export const altOf = (page) => `${page.name}, ${page.isNew ? "a new page" : "bef
 const DRAWN = {
   pulls: <><circle cx="4" cy="3.5" r="1.75" /><circle cx="4" cy="12.5" r="1.75" /><circle cx="12" cy="12.5" r="1.75" /><path d="M4 5.250v5.500M12 10.750V6a2.500 2.500 0 0 0-2.500-2.500H7.500M9.250 1.500l-2 2 2 2" /></>,
   repositories: <path d="M3 12.250V3.500A1.750 1.750 0 0 1 4.750 1.750H13v9H4.500a1.500 1.500 0 0 0 0 3H13v-3" />,
+  account: <><circle cx="8" cy="5.500" r="2.750" /><path d="M2.750 14a5.250 5.250 0 0 1 10.500 0" /></>,
+  sidebar: <><rect x="2" y="2.500" width="12" height="11" rx="2.250" /><path d="M6 2.500v11" /></>,
+  updown: <path d="m5 6 3-3 3 3M5 10l3 3 3-3" />,
+  out: <path d="M6 2.500H4A1.500 1.500 0 0 0 2.500 4v8A1.500 1.500 0 0 0 4 13.500h2M10.500 11l3-3-3-3M13.250 8H6.500" />,
+  away: <path d="M6.500 3.500H4A1.500 1.500 0 0 0 2.500 5v7A1.500 1.500 0 0 0 4 13.500h7a1.500 1.500 0 0 0 1.500-1.500V9.500M9.500 2.500h4v4M13.250 2.750 7.500 8.500" />,
+  before: <path d="m10 3.500-4.500 4.500 4.500 4.500" />,
+  after: <path d="m6 3.500 4.500 4.500L6 12.500" />,
+  close: <path d="m4 4 8 8M12 4l-8 8" />,
   search: <><circle cx="7" cy="7" r="4.500" /><path d="m10.500 10.500 3.250 3.250" /></>,
 };
 export const Icon = ({ name }) => <svg className="icon" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.400" strokeLinecap="round" strokeLinejoin="round">{DRAWN[name]}</svg>;
