@@ -59,8 +59,7 @@ const FEW = 20;
 function Repository({ r, on, isNew, change }) {
   const name = r.name.split("/")[1], { last } = r;
   return <li data-off={!on || undefined}><Plot name={r.name} grown={!!last} on={on} busy={on && last && !last.done} /><div><h3><Away to={`https://github.com/${r.name}`}>{name}</Away>{isNew && <span className="chip fresh-one">New</span>}</h3>
-    <p>{last ? <Link to={`/pulls#${last.repo}-${last.pr}`}>{last.title}</Link> : r.canChange ? on ? "No pull request yet" : "Off" : "Needs push access to change"}</p>
-    {last && <p className="last"><span className={last.done && last.result?.kind === "pages" ? "chip" : "chip plain"}>{last.done ? last.result?.title : <><Working />Being opened</>}</span></p>}</div>
+    <p>{last ? <Link to={`/pulls#${last.repo}-${last.pr}`} title={last.title} className={last.result?.kind === "pages" ? "differs" : undefined}>{last.done ? last.result?.title : <><Working />Being opened</>}<span className="heard">, {last.title}</span></Link> : r.canChange ? on ? "No pull request yet" : "Off" : "Needs push access"}</p></div>
     <label className="switch" title={r.canChange ? undefined : "Only people who can push to it can switch it"}><input type="checkbox" role="switch" checked={on} disabled={!r.canChange} onChange={(e) => change(r, e.target.checked)} aria-label={`Show pull requests of ${r.name}`} /><i /></label></li>;
 }
 // Those that can't be shown yet: named in a sentence, as there is nothing to do about them here
