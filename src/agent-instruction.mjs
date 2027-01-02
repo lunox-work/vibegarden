@@ -21,8 +21,9 @@ const OLD_START = "<!-- vibegarden:start -->", OLD_END = "<!-- vibegarden:end --
 // at: the app's folder from the repository's top, "" for the repository's own.
 // Laid out as Prettier leaves it, so that an app that formats its Markdown and
 // a later init don't undo each other. shots: with the step that shows a before
-// and after in its chat (src/shots.mjs), not for a builder's preview
-export function instruction(at = "", { shots = true } = {}) {
+// and after in its chat (src/shots.mjs); pulls: with the one for a pull
+// request's description. Neither is for a builder's preview
+export function instruction(at = "", { shots = true, pulls = true } = {}) {
   const top = at ? `${at}/` : "", folder = `${top}${NOTES_FOLDER}/`, asked = `${top}${ASKED_FOLDER}/`, ignore = `${top}.vibegarden/.gitignore`;
   return `${START}
 
@@ -91,6 +92,8 @@ Mend what is a mistake. What stays and people could notice gets its own line bel
 Don't edit older files in either folder. Never put a key, a password or personal data in one.
 ${shots ? `
 **3. Before you say you are done: the before and after.** If a page looks different now, run \`${SHOTS_COMMAND}\` ${at ? `in \`${at}\`` : "in this folder"} and do what it says. If it fails or has nothing to show, go on without it.
+` : ""}${pulls ? `
+**${shots ? 4 : 3}. If you open a pull request: what it changes for people.** Put two short lists in its description, in the repository's own template where it has one: the pages that look different, and what the app does differently. Take them from the files in \`${folder}\` that the branch adds, and leave out a line that is no longer true of its code. Words only, no pictures, and nothing from \`${asked}\`.
 ` : ""}
 ${END}`;
 }
@@ -145,7 +148,7 @@ const WROTE = "it writes down what each change did, and Changes shows it";
 // the app's where that is in a folder of it. on: false takes ours out.
 // preview: an app builder's, with no Claude Code to write a CLAUDE.md for
 export async function instructionWrites({ dir, at = "", repo = dir, shown, on = true, preview = false, shots = !preview }) {
-  const given = { shown, on, preview }, own = { put: (text) => withInstruction(text, at, { shots }), take: withoutInstruction, why: WROTE };
+  const given = { shown, on, preview }, own = { put: (text) => withInstruction(text, at, { shots, pulls: !preview }), take: withoutInstruction, why: WROTE };
   if (!at || repo === dir) return writesIn(dir, own, given);
   const top = { put: (text) => withTop(text, at), take: (text) => withoutTop(text, at), has: (text) => appsIn(text).length > 0, why: `it leads to the one in ${shown(join(dir, "AGENTS.md"))}, for a change made outside the app’s folder` };
   return [...await writesIn(dir, own, given), ...await writesIn(repo, top, given)];

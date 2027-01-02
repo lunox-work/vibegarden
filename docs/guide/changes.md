@@ -35,9 +35,17 @@ A box at the foot takes your next prompt, and **Send** hands it to your coding a
 
 ### The changes in between
 
-Once the five are ready, a row between two of them says how many others stand there: **12 changes between**. Click it for a line each, and **click a line to build that change**: its before and after, its logic and the tree as it left the app, the same as the five. It can take a minute or more, and says **Building** meanwhile; several are built one at a time, in the order you clicked them. It then stays in the list, also after a restart. One that looks the same before and after, or can't be opened, stays too and says so.
+Once the five are ready, a row between two of them says how many others stand there: **12 changes between**. Click the row to see each of them under its day, in a dotted outline: nothing of it is built yet. One change alone stands there like that with no row. **Click one to build its day**: for each change of that day in the row, its before and after, its logic and the tree as it left the app, the same as the five. **Build**, where the date is while you point at a day, does the same, and **Build all** builds every change in that row. Each can take a minute or more, and says **Building** meanwhile; they are built one at a time, the one you clicked first. Once a change is in, click it to open it. They stay in the list, also after a restart. One that looks the same before and after, or can't be opened, stays too and says so, with nothing to click.
+
+Nothing is built to say what their code does. Once the five are ready the garden reads the code of every change in between, and each one whose logic changed stands in the list as a card of its own, with the rest folded on either side of it. Click the card to open its logic, such as “Name max length: 40 → 80”. **Find visual changes** over it then looks for what changed on its pages, and the card says what it found: **1 visual**, or **No visible changes**. A change to who gets in (a sign-in, a role or a permission, or a database rule on who can read or change something) is on its card without opening it: “User role checked: admin → none”. Some logic is missed, so a change that stays folded may still have changed some.
 
 Changes to tests, docs or tooling alone aren't among them, nor any already found to look the same. A saved file has none: building one needs your dev server.
+
+### The branch you are on
+
+On a branch with two commits or more of its own, a card at the foot of the list shows all of it as one change: **This branch**, its name and how many commits it is. Before is where it left your main branch, after is its last commit, so something you changed three times is one change, and something put in and taken out again is none. It comes by itself and follows each new commit. What isn't committed yet isn't in it.
+
+Main is the branch `origin` calls its own, else `main` or `master`. It is taken as you last fetched it, so the card shows what a pull request would: commits on your own `main` that aren't pushed yet count as the branch's. The garden fetches nothing. A branch of more than 200 commits has no card.
 
 ## What changed, in lines
 
@@ -66,7 +74,9 @@ The same note asks your agent, once it has changed how a page looks, to run `npx
 - **Nothing makes the agent do it.** Without it you still have the garden, and in Claude Code the link.
 - The files are in `~/.vibegarden/<repo>/shots-in-chat/`, for a week.
 
-`"shots": false` in your [settings](settings.md#the-settings-file) turns it off. Run `vibegarden init` again after that, and it takes the step and its rule out.
+If your agent opens a pull request, the note asks it to list in the description which pages look different and what the app does differently, in words.
+
+`"shots": false` in your [settings](settings.md#the-settings-file) turns the pictures off. Run `vibegarden init` again after that, and it takes that step and its rule out.
 
 ### What you asked for
 

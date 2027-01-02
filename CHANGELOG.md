@@ -2,8 +2,12 @@
 
 What changed in each release of the [`vibegarden`](https://www.npmjs.com/package/vibegarden) package, newest first. Dates are when the version reached npm. A release is a version bump merged to `main` ([how](docs/development.md#release)).
 
-## Unreleased
+## 0.6.24 (2027-01-02)
 
+- **Changes shows what every change did to your app's logic, not only the newest five.** Each one whose logic changed has a card of its own in the list, such as "2 logic". Click it to read them, and **Find visual changes** looks for what changed on its pages. Some logic is missed, and a line can be wrong.
+- **The branch you are on is one change.** On a branch with two commits or more of its own, **This branch** is at the foot of Changes: every page before and after, and its logic, as a pull request would have them.
+- **Build the changes in between by the day, or a whole row at once.** They are cards in a dotted outline now. Click one to build its day, or **Build all** for the row. A card opens once it is built and has something to show.
+- **Fixed: a change that hadn't been compared yet said it changed no pages.** It says it isn't compared yet.
 - **On Next.js, `vibegarden init` changes one file of your app's own: `next.config`.** It no longer adds a route, or lines to your root layout or `_document`. Where it can't wrap your config it sets up as before.
 - An app already set up keeps working and is left as it is. To turn the bubble off in a new one, take `{ bubble: true }` out of `next.config`.
 

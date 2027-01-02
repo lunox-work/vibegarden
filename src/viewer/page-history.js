@@ -49,7 +49,7 @@ async function readPageHistory(path) {
 }
 // A change by its id: the app's own, so it reads the same from either list,
 // else as the open page's history has it, which knows commits the app's doesn't
-const changeById = (id) => everyChange().find((c) => c.id === id) ?? historyShown?.data.changes.find((c) => c.id === id) ?? null;
+const changeById = (id) => everyChange().find((c) => c.id === id) ?? historyShown?.data.changes.find((c) => c.id === id) ?? foundOf(id) ?? (changesHeld.branch?.row.id === id ? changesHeld.branch.row : null);
 
 // The open page's history with those of the app's changes the host can't know
 // are this page's. It picks them by what their code reaches (historyBody,

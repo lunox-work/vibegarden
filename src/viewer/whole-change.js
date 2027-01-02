@@ -8,8 +8,8 @@
 // has no path, and its change has parts, a comparison each. One is asked for
 // as it comes near, a few at a time: a change may touch every page there is
 const WHOLE_WORDS = {
-  title: "Before and after", line: "In change", wait: "Getting its pages ready…", more: "Getting the other pages ready…",
-  none: "There is no before and after of this change.", pages: "No pages changed", same: "No visible changes",
+  title: "Before and after", line: "In change", wait: "Getting its pages ready…", look: "Looking for visual changes… It can take a minute or more.", more: "Getting the other pages ready…",
+  none: "There is no before and after of this change.", same: "No visible changes",
 };
 const WHOLE_AT_ONCE = 2;
 const wholeShown = () => (mode === "replay" && replay?.change?.whole ? replay.change : null);
@@ -42,6 +42,7 @@ function openWhole(c, behind = false) {
 function fillWhole(change, frame, asking) {
   Object.assign(change, { parts: [], bare: new Set(), queue: [], going: 0, asking, list: el("div", "changed-list"), note: el("p", "changed-message changed-note"), rules: null, asked: null });
   change.note.setAttribute("role", "status");
+  change.note.tabIndex = -1;
   frame.append(change.note, change.list);
   change.near = new IntersectionObserver((entries) => {
     for (const { isIntersecting, target } of entries) {
@@ -208,13 +209,48 @@ function wholeOnce(change, { file, name, asked }) {
   }
   return known.get(key);
 }
+// One between whose pages nobody has looked at: what looks at
+// them, where they will stand. asks: it is there
+function wholeFind(change, c, asks) {
+  const key = asks ? JSON.stringify([c.id, gapFailed === c.id]) : "";
+  if ((change.find?.dataset.key ?? "") === key) return;
+  change.find?.remove();
+  change.find = null;
+  if (!asks) return;
+  const box = change.find = el("div", "changed-find"), button = el("button", "build-b go"), says = el("span", "changed-takes", gapFailed === c.id ? GAP_WORDS.unbuilt : GAP_WORDS.takes);
+  box.dataset.key = key;
+  button.type = "button";
+  button.innerHTML = VISUAL;
+  button.append(el("span", null, GAP_WORDS.find));
+  button.onclick = () => gapAsk(c);
+  if (gapFailed === c.id) says.setAttribute("role", "status");
+  box.append(button, says);
+  change.note.before(box);
+}
+// None of its pages in yet: the shape of one before and after, in grey
+function wholeComing(change, on) {
+  if (!!change.shape === on) return;
+  change.shape?.remove();
+  change.shape = null;
+  if (!on) return;
+  const box = change.shape = el("div", "changed-coming"), sides = el("div", "changed-coming-sides");
+  box.setAttribute("aria-hidden", "true");
+  for (const width of ["54px", "42px"]) {
+    const side = el("div");
+    side.append(comingBar("coming-line", width), comingBar("changed-coming-page"));
+    sides.append(side);
+  }
+  box.append(comingBar("coming-line changed-coming-name"), sides);
+  change.note.after(box);
+}
 // The pages it has now, as the host finds them: one comes in at its place, and
 // one found to have nothing to show goes
 function wholeAgain() {
-  const change = wholeShown() ?? null, c = change?.list && changeById(change.id);
+  const change = wholeShown() ?? null, c = change?.list && (foundOf(change.id) ?? changeById(change.id));
   if (!c) return;
+  const looking = looksNow(c), finds = !looking && !!foundOf(c.id);
   const were = new Map(change.parts.map((part) => [wholeKey(part, part.path), part])), paths = chipOrder(c);
-  change.parts = openPages(c).length ? paths.filter((path) => changedPageState(c, path) === "open").map((path) => {
+  change.parts = !finds && openPages(c).length ? paths.filter((path) => changedPageState(c, path) === "open").map((path) => {
     const n = changedNode(c, path) ?? removedPage(c, path);
     return n && !sameInWhole(change, n, path) && (were.get(wholeKey(n, path)) ?? wholePart(change, c, path, n));
   }).filter(Boolean) : [];
@@ -223,16 +259,20 @@ function wholeAgain() {
   for (const part of change.parts) if (!known.has(part)) change.near.observe(part.frame);
   wholeShared(change);
   if (!change.parts.length) change.settle?.();
-  const some = change.parts.length > 0, coming = paths.some((path) => changedPageState(c, path) === "coming") || (!some && changeState(c) === "coming");
-  change.note.textContent = coming ? (some ? WHOLE_WORDS.more : WHOLE_WORDS.wait) : some ? ""
-    : stopOf(c)?.why ?? (!changedPages(c).length ? WHOLE_WORDS.pages : !touchedPages(c).length || openPages(c).length ? (unsurePages(c) ? UNSURE : WHOLE_WORDS.same) : WHOLE_WORDS.none);
+  const some = change.parts.length > 0, coming = !finds && (paths.some((path) => changedPageState(c, path) === "coming") || (!some && (looking || changeState(c) === "coming")));
+  // Said once: what is in its place already isn't read out again
+  const say = coming ? (some ? WHOLE_WORDS.more : looking ? WHOLE_WORDS.look : WHOLE_WORDS.wait) : some || finds ? ""
+    : stopOf(c)?.why ?? (!changedPages(c).length ? noPages(c) : !touchedPages(c).length || openPages(c).length ? (unsurePages(c) ? UNSURE : WHOLE_WORDS.same) : WHOLE_WORDS.none);
+  if (change.note.textContent !== say) change.note.textContent = say;
+  wholeFind(change, c, finds);
   wholeAsked(change, c);
   // What changed behind no page there is one of here, or behind several, after
   // all of the pages: each line says the pages it is on. behind: only those on none
   const drawn = new Set(change.parts.map((part) => part.path)), loose = change.behind ? pagelessRules(c) : [];
   const wanted = understoodOf(c).filter((item) => !drawn.has(item.page)).map(understoodThere), alone = loose.length > 0;
   wholeUnderstood(change, wanted);
-  const rules = alone ? loose : rulesBeside(changedRules(c).filter((rule) => wholeOnce(change, rule) || !rule.pages?.some((path) => drawn.has(path))), wanted).map((rule) => ({ ...rule, on: rulePages(c, rule) })), key = JSON.stringify(rules);
+  const rules = alone ? loose : rulesBeside(changedRules(c).filter((rule) => wholeOnce(change, rule) || !rule.pages?.some((path) => drawn.has(path))), wanted).map((rule) => ({ ...rule, on: rulePages(c, rule) })), key = JSON.stringify([rules, rulesLeft(c), !!c.lines]);
+  wholeComing(change, coming && !some && !alone);
   change.list.hidden = change.note.hidden = alone;
   for (const part of [change.asked, change.understood]) if (part) part.hidden = alone;
   change.frame?.classList.toggle("behind-alone", alone);
@@ -243,5 +283,7 @@ function wholeAgain() {
   change.rules = el("div", "changed-said changed-last");
   change.rules.dataset.key = key;
   change.rules.append(rulesPanel(rules, null));
+  if (rulesLeft(c)) change.rules.append(el("p", "changed-read", GAP_WORDS.left(rulesLeft(c))));
+  if (c.lines) change.rules.append(el("p", "changed-read", GAP_WORDS.read));
   (change.understood ?? change.asked ?? change.list).after(change.rules);
 }

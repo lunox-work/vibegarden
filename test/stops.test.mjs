@@ -500,6 +500,7 @@ test("once the five are fixed the list says what stands between them, and one as
   for (const id of ["c5", "c12", "c6", "c5"]) assert.equal(stops.add(id), true);
   assert.deepEqual(stops.ids, ["c13", "c12", "c10", "c7", "c6", "c5", "c4", "c1"]);
   assert.deepEqual(gapsIn(stops), ["c10-c12: 1", "c7-c10: 2", "c1-c4: 2"], "a gap with nothing left in it is gone");
+  assert.deepEqual(stops.list().gaps.map((gap) => gap.rows?.map((c) => [c.id, "recipe" in c])), [[["c11", false]], undefined, undefined], "one alone is there with no row to open");
   assert.deepEqual([states().c5, states().c12, states().c7], ["building", "building", "ready"]);
   await tick();
   assert.deepEqual(log.slice(before), ["look c5"], "another asked for doesn't push it out");
@@ -507,6 +508,27 @@ test("once the five are fixed the list says what stands between them, and one as
   assert.ok(await until(() => stops.done));
   assert.deepEqual(log.slice(before).filter((l) => l.startsWith("look")), ["look c5", "look c12", "look c6"], "in the order asked for, each once");
   assert.deepEqual(log.slice(before).filter((l) => l.startsWith("tree")), ["tree sha5", "tree sha12", "tree sha6"], "each with its tree");
+});
+
+test("several asked for at once are listed at once and built in the order given, or none of them where one stands in no gap", async (t) => {
+  const thirteen = Array.from({ length: 13 }, (_, i) => change(13 - i));
+  const { stops, log, finish, states, rest } = build(await tempFolder(t, "stops-all", {}), { changes: thirteen });
+  t.after(() => stops.close());
+  stops.due();
+  finish(...all(["c13", "c10", "c7", "c4", "c1"]));
+  rest();
+  assert.ok(await until(() => stops.done && stops.list().gaps));
+  const before = log.length;
+  assert.deepEqual([stops.add(), stops.add("c6", "nothing"), stops.ids.length], [false, false, 5]);
+  assert.equal(stops.add("c6", "c5", "c7"), true, "one that is listed already is no reason to refuse the others");
+  assert.deepEqual(stops.ids, ["c13", "c10", "c7", "c6", "c5", "c4", "c1"]);
+  assert.deepEqual(gapsIn(stops), ["c10-c13: 2", "c7-c10: 2", "c1-c4: 2"]);
+  assert.deepEqual([states().c6, states().c5], ["building", "building"]);
+  finish(...all(["c6", "c5"]));
+  assert.ok(await until(() => stops.done));
+  assert.deepEqual(log.slice(before).filter((l) => l.startsWith("look")), ["look c6", "look c5"]);
+  assert.equal(stops.add("c6", "c5"), true);
+  assert.equal(log.filter((l) => l === "look c6").length, 1);
 });
 
 test("one asked for stays though it looks the same, isn't looked at again with the next change, and is there at the next start", async (t) => {
@@ -535,4 +557,153 @@ test("one asked for stays though it looks the same, isn't looked at again with t
   next.stops.due();
   assert.ok(await until(() => next.stops.ids.length));
   assert.deepEqual([next.stops.ids, next.stops.list().gaps], [FIVE, undefined], "started from zero, nothing is added");
+});
+
+test("once nothing is being built, what the code of each change in a gap says of its logic is read, the newest first: each that has any stands in the list, and its gap is parted round it", async (t) => {
+  const thirteen = Array.from({ length: 13 }, (_, i) => change(13 - i)), five = ["c13", "c10", "c7", "c4", "c1"];
+  const line = (name, more = {}) => ({ kind: "limit", name, before: "1", after: "2", ...more }), who = (name) => line(name, { access: true });
+  const says = { c12: [line("A"), line("B"), line("C"), line("D")], c6: [who("Layout sign-in")], c5: [who("User role checked")], c3: null, c2: [] }, read = [];
+  let gate = null;
+  const logicOf = async (entry) => { read.push(entry.id); await gate; if (entry.id === "c11") throw new Error("git"); return entry.id in says ? says[entry.id] : []; };
+  const { stops, garden, finish, said, rest } = build(await tempFolder(t, "stops-logic", {}), { changes: thirteen, visual: { logicOf } });
+  t.after(() => stops.close());
+  stops.due();
+  await tick();
+  assert.deepEqual(read, [], "nothing while the five are being made");
+  finish(...all(five));
+  rest();
+  assert.ok(await until(() => read.length === 12 && stops.list().logic?.length === 3));
+  assert.deepEqual(read, ["c12", "c11", "c9", "c8", "c6", "c5", "c3", "c2", "c11", "c3", "c11", "c3"], "those that couldn't be read three times, and then no more");
+  // Each stands in the list after the one before it, and what is left is folded beside it
+  const { gaps, logic } = stops.list(), cards = () => (stops.list().logic ?? []).map((c) => `${c.after} < ${c.id}: ${c.lines.map((line) => line.name)}`);
+  assert.deepEqual(gapsIn(stops), ["c10-c12: 1", "c7-c10: 2", "c1-c4: 2"], "one that couldn't be read claims nothing");
+  assert.deepEqual(cards(), ["c10 < c12: A,B,C,D", "c5 < c6: Layout sign-in", "c4 < c5: User role checked"]);
+  assert.ok(logic.every((c) => !("recipe" in c) && c.at));
+  assert.deepEqual([said.at(-1).gaps, said.at(-1).logic], [gaps, logic], "the pages that are open are told");
+  // They never come in one by one under the person's eyes: all of a gap, once it is read
+  const firsts = said.map((list) => (list.logic ?? []).filter((c) => ["c5", "c6"].includes(c.id)).length);
+  assert.deepEqual([...new Set(firsts)], [0, 2]);
+  assert.deepEqual([stops.between("c10", "c12").map((c) => c.id), stops.between("c10", "c13")], [["c11"], null], "a gap is asked for by what it is between now");
+  // One built leaves its gap, and its lines go with it: its comparison has yet to read them. None is read twice
+  stops.add("c6");
+  assert.deepEqual(stops.list().list.filter((c) => c.lines).map((c) => [c.id, c.lines.map((line) => line.name)]), [["c6", ["Layout sign-in"]]]);
+  assert.deepEqual(cards(), ["c10 < c12: A,B,C,D", "c4 < c5: User role checked"]);
+  finish(...all(["c6"]));
+  assert.ok(await until(() => stops.done));
+  await tick();
+  assert.equal(read.length, 12);
+  // One that holds something else now (a prompt that gained edits) is read again, and its old lines aren't said
+  says.c5 = [];
+  garden.history = { ...garden.history, changes: thirteen.map((c) => (c.id === "c5" ? { ...c, recipe: { commit: "sha5", more: 1 } } : c)) };
+  garden.changes = { ...garden.changes, key: "k2" };
+  let go;
+  gate = new Promise((done) => { go = done; });
+  stops.due();
+  assert.ok(await until(() => read.length === 13));
+  assert.deepEqual(cards(), ["c10 < c12: A,B,C,D"]);
+  assert.deepEqual(stops.between("c4", "c6").map((c) => c.id), ["c5"]);
+  // Started from zero as it is read: what comes in then is of nothing
+  const cleared = stops.clear();
+  await tick();
+  go();
+  await cleared;
+  assert.deepEqual([stops.list().gaps, stops.list().logic, read.length], [undefined, undefined, 13]);
+});
+
+test("a garden that takes no pictures has the rules of its changes read too", async (t) => {
+  const read = [], { stops, garden, finish } = build(await tempFolder(t, "stops-rules", {}), { visual: { readRules: async (entries) => { read.push(entries.map((c) => c.id)); } } });
+  t.after(() => stops.close());
+  garden.picturesOff = true;
+  stops.due();
+  assert.ok(await until(() => read.length));
+  assert.deepEqual(read, [FIVE]);
+  // And of one a person asked for
+  Object.assign(garden, { firstLeafed: true, leafed: true });
+  finish(...all([...FIVE, "c4"]));
+  assert.ok(await until(() => stops.list().gaps));
+  const n = read.length;
+  assert.equal(stops.add("c4"), true);
+  assert.deepEqual(read.slice(n), [["c9", "c7", "c5", "c4", "c3", "c1"]]);
+});
+
+test("the branch checked out is compared after the latest and before the others, again on each new commit, with no tree and none of the five", async (t) => {
+  const own = (sha) => ({ id: "branch:feat", kind: "branch", at: change(9).at, label: "feat", of: "main", ahead: 3, pages: ["/"], byPage: {}, recipe: { commit: sha, parent: "sha4" } });
+  const plans = [], { stops, garden, log, finish, rest } = build(await tempFolder(t, "stops-branch", {}), { visual: { plan: (ids) => plans.push(ids) } });
+  t.after(() => stops.close());
+  garden.history.branch = own("sha9");
+  garden.changes.branch = { ...own("sha9"), recipe: undefined };
+  finish("look c9", "tree sha9", "look branch:feat");
+  rest();
+  assert.ok(await until(() => log.includes("look c7")));
+  assert.deepEqual(log.filter((l) => l.startsWith("look")).slice(0, 3), ["look c9", "look branch:feat", "look c7"]);
+  assert.deepEqual(plans[0], [...FIVE, "branch:feat"]);
+  const { branch, list, stops: listed } = stops.list();
+  assert.deepEqual([branch.state, branch.row.label, branch.row.recipe], ["ready", "feat", undefined]);
+  assert.ok(![...list, ...listed].some((c) => c.id === "branch:feat"), "in none of the list");
+  finish(...all(FIVE));
+  assert.ok(await until(() => stops.done && stops.list().gaps));
+  assert.ok(!log.some((l) => l === "tree sha4"));
+  const looks = () => log.filter((l) => l === "look branch:feat").length;
+  assert.equal(looks(), 1);
+  // A commit more: brought up to date in its place
+  garden.history = { ...garden.history, fresh: [change(10)], branch: own("sha10") };
+  garden.changes = { ...garden.changes, key: "k2" };
+  stops.due();
+  assert.equal(stops.list().branch.state, "building");
+  finish(...all(["c10"]));
+  assert.ok(await until(() => stops.list().branch.state === "ready" && stops.done));
+  assert.equal(looks(), 2);
+  // Back on main
+  garden.history = { ...garden.history, branch: undefined };
+  garden.changes = { ...garden.changes, key: "k3", branch: undefined };
+  stops.due();
+  assert.equal(stops.list().branch, undefined);
+});
+
+test("a commit made while the branch is compared ends that: the newest goes first, and the branch is ready only once its last commit was looked at", async (t) => {
+  const own = (sha) => ({ id: "branch:feat", kind: "branch", at: change(9).at, label: "feat", of: "main", ahead: 3, pages: ["/"], byPage: {}, recipe: { commit: sha, parent: "sha4" } });
+  const { stops, garden, log, finish, rest } = build(await tempFolder(t, "stops-branch-moves", {}));
+  t.after(() => stops.close());
+  garden.history.branch = own("sha9");
+  finish("look c9", "look c10", "tree sha9");
+  rest();
+  assert.ok(await until(() => log.at(-1) === "look branch:feat"));
+  garden.history = { ...garden.history, fresh: [change(10)], branch: own("sha10") };
+  garden.changes = { ...garden.changes, key: "k2" };
+  stops.due();
+  assert.ok(await until(() => log.filter((l) => l === "look branch:feat").length === 2), "without the first one ending");
+  const looks = log.filter((l) => l.startsWith("look"));
+  assert.deepEqual(looks, ["look c9", "look branch:feat", "look c10", "look branch:feat"]);
+  assert.equal(stops.list().branch.state, "building");
+  finish("look branch:feat");
+  assert.ok(await until(() => stops.list().branch.state === "ready"));
+  // Another branch checked out as it is compared: nothing waits for the old one
+  garden.history = { ...garden.history, branch: { ...own("sha4"), id: "branch:other" } };
+  garden.changes = { ...garden.changes, key: "k3" };
+  const last = () => log.filter((l) => l.startsWith("look")).at(-1);
+  assert.ok(await until(() => /^look c/.test(last())), "the next of the five is under way: it ends first");
+  stops.due();
+  finish(last());
+  assert.ok(await until(() => last() === "look branch:other"));
+  garden.history = { ...garden.history, branch: undefined };
+  garden.changes = { ...garden.changes, key: "k4" };
+  stops.due();
+  assert.ok(await until(() => /^look c/.test(last())), "the five go on");
+  assert.equal(stops.list().branch, undefined);
+});
+
+test("with pictures off the branch has its rules read and nothing is compared, and it is found again after starting from nothing", async (t) => {
+  const own = { id: "branch:feat", kind: "branch", at: change(9).at, label: "feat", of: "main", ahead: 3, pages: ["/"], byPage: {}, recipe: { commit: "sha9", parent: "sha4" } };
+  const read = [], { stops, garden, log } = build(await tempFolder(t, "stops-branch-off", {}), { garden: { picturesOff: true, versionAhead: undefined }, visual: { readRules: async (entries) => { read.push(entries.map((c) => c.id)); } } });
+  t.after(() => stops.close());
+  garden.history.branch = own;
+  stops.due();
+  assert.ok(await until(() => stops.done && stops.list().branch.state === "ready"));
+  assert.deepEqual(read[0], [...FIVE, "branch:feat"]);
+  assert.deepEqual(log.filter((l) => l.startsWith("look")), []);
+  await stops.clear();
+  const n = read.length;
+  assert.ok(await until(() => stops.list().branch?.state === "ready"));
+  assert.ok(read.slice(n).some((ids) => ids.includes("branch:feat")), "read again, not kept from before");
+  assert.ok(!stops.ids.includes("branch:feat"), "and never one of the five");
 });

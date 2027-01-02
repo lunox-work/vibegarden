@@ -10,8 +10,8 @@
 // prompt made: an app built in Lovable, a hand commit, one with no
 // transcripts on this machine
 import { execFile } from "node:child_process";
-import { mkdir, readFile, readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, readFile, readdir, stat } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import ts from "typescript";
 import { commitUrl, frameFiles, importsReader, layoutsIn, originOf, pageFiles, whoMade } from "./last-change.mjs";
@@ -499,6 +499,7 @@ export async function buildChanges({ app, scan, dir, limit = MAX_STEPS, prompts 
   const empty = { version: CHANGES_VERSION, changes: [], more: false };
   const most = Math.max(1, Math.min(MAX_STEPS, Math.floor(Number(limit)) || MAX_STEPS));
   let steps, more, since, prefix, remote, head, headAt, working, person;
+  const onBranch = branchOf(app).catch(() => null);
   try {
     prefix = (await exec("git", [...GIT, "-C", app, "rev-parse", "--show-prefix"])).stdout.trim();
     [{ steps, more, since, head, headAt }, remote, working, person] = await Promise.all([stepsOf(app, most), originOf(app), readWorking(dir), personOf(app)]);
@@ -666,7 +667,65 @@ export async function buildChanges({ app, scan, dir, limit = MAX_STEPS, prompts 
   const order = new Map(steps.map((s, i) => [`commit:${s.sha}`, i]));
   changes.sort((a, b) => byText(b.at, a.at) || (order.get(b.id) ?? -1) - (order.get(a.id) ?? -1) || byText(a.id, b.id));
   // Every step and its time, newest first, [sha, ms]: one whose files were all prompts' has no row of its own above
-  return { version: CHANGES_VERSION, changes, more, commits: steps.map((s) => [s.sha, s.at]).reverse() };
+  const branch = await branchRow(app, { on: await onBranch, headAt, meaning, taken, blobs: (wanted) => blobsAt(app, prefix, wanted) }).catch(() => null);
+  return { version: CHANGES_VERSION, changes, more, ...(branch ? { branch } : {}), commits: steps.map((s) => [s.sha, s.at]).reverse() };
+}
+
+// ---- the branch checked out
+
+// A branch of more commits than this is no one piece of work
+const BRANCH_MOST = 200, MAINS = ["main", "master"];
+// The branch and where it left the main one: { name, of, base, head, n }, or
+// null on the main branch, with none checked out, or with fewer than two
+// commits of its own. The main one is what origin calls its own, where that is
+// still there, else main or master; as origin or upstream has it, whichever
+// it is fewest commits ahead of (a fork's may be behind), as a pull request
+// would. This copy's own only where neither has one: it may hold commits not
+// pushed yet. Nothing is fetched
+export async function branchOf(dir) {
+  const git = (...args) => exec("git", [...GIT, "-C", dir, ...args], { maxBuffer: 1 << 26 }).then(({ stdout }) => stdout.trim(), () => "");
+  // In full: shortened, one with a tag of the same name is "heads/<name>"
+  const [name, own] = (await Promise.all([git("symbolic-ref", "-q", "HEAD"), git("symbolic-ref", "-q", "refs/remotes/origin/HEAD")])).map((ref) => ref.replace(/^refs\/(?:heads|remotes\/origin)\//, ""));
+  if (!name || name === own || MAINS.includes(name)) return null;
+  const at = (of) => [`refs/remotes/origin/${of}`, `refs/remotes/upstream/${of}`, `refs/heads/${of}`];
+  const there = new Set((await git("for-each-ref", "--format=%(refname)", ...[...new Set([own, ...MAINS])].filter(Boolean).flatMap(at))).split("\n"));
+  const mains = own && there.has(at(own)[0]) ? [own] : MAINS, found = mains.flatMap((of) => at(of).filter((ref) => there.has(ref)).map((ref) => ({ of, ref })));
+  const remote = found.filter(({ ref }) => ref.startsWith("refs/remotes/"));
+  const ahead = await Promise.all((remote.length ? remote : found).map(async ({ of, ref }) => {
+    const base = await git("merge-base", ref, "HEAD");
+    return base ? { of, base, n: Number(await git("rev-list", "--count", `${base}..HEAD`)) } : null;
+  }));
+  const [near] = ahead.filter(Boolean).sort((a, b) => a.n - b.n);
+  if (!near || near.n < 2 || near.n > BRANCH_MOST) return null;
+  const head = await git("rev-parse", "HEAD");
+  return head ? { name, head, ...near } : null;
+}
+// Whether the main branch moved, for a garden that looks every few seconds
+// whether the history reads otherwise: when git last wrote each place it may
+// be. No git is started
+export async function mainsPrint(gitDir) {
+  const common = await readFile(join(gitDir, "commondir"), "utf8").then((path) => resolve(gitDir, path.trim()), () => gitDir);
+  const own = await readFile(join(common, "refs/remotes/origin/HEAD"), "utf8").then((text) => /refs\/remotes\/origin\/(.+)/.exec(text)?.[1].trim(), () => null);
+  const logs = [...new Set([own, ...MAINS])].filter(Boolean).flatMap((of) => ["remotes/origin", "remotes/upstream", "heads"].map((at) => join(common, "logs/refs", at, of)));
+  return (await Promise.all(logs.map((log) => stat(log).then((s) => `${s.mtimeMs}:${s.size}`, () => "")))).join();
+}
+// The whole of it as one change, from where it left main to its last commit
+// (docs/specs/2027-01-01-branch-card-design.md)
+async function branchRow(dir, { on, headAt, meaning, taken, blobs }) {
+  if (!on) return null;
+  const { stdout } = await exec("git", [...GIT, "-C", dir, "diff", "--numstat", "-z", "--no-renames", "--relative", on.base, on.head], { maxBuffer: 1 << 26 });
+  const all = stdout.split("\0").map((line) => /^(\d+|-)\t(\d+|-)\t([^]+)$/.exec(line)).filter(Boolean).map(([, added, removed, path]) => ({ path, added: Number(added) || 0, removed: Number(removed) || 0 }));
+  const files = taken(all.filter((f) => !isNote(f.path))).sort((a, b) => byText(a.path, b.path));
+  if (!files.length) return null;
+  // The agent's notes that differ too, as the branch has them now: none that
+  // came with main, or that is gone again
+  const written = all.filter((f) => isNote(f.path)).map((f) => f.path).sort(byText), held = written.length ? await blobs(written.map((path) => [on.head, path])) : null;
+  const notes = written.map((path) => ({ path, blob: held.get(`${on.head}\0${path}`) })).filter((note) => note.blob), sum = (k) => files.reduce((n, f) => n + f[k], 0);
+  return {
+    id: `branch:${on.name}`, kind: "branch", at: new Date(headAt).toISOString(), label: on.name, labelFrom: "branch", of: on.of, ahead: on.n,
+    added: sum("added"), removed: sum("removed"), files, ...meaning(files.map((f) => f.path)), ...(notes.length ? { notes } : {}),
+    recipe: { commit: on.head, parent: on.base },
+  };
 }
 
 // ---- not committed yet
