@@ -26,6 +26,10 @@ export function useAsked(run, deps, every = () => 0) {
   return { ...state, again };
 }
 
+// Off to GitHub to choose repositories: which there were is kept, to tell what
+// is new once they are back
+export const HAD = "had", LIST = "/repositories?fresh";
+export const leaving = () => { const names = (last(LIST) ?? []).map((r) => r.name); if (names.length) sessionStorage.setItem(HAD, JSON.stringify(names)); };
 // What an answer said last, in this browser until they sign out: a page shows
 // it at once, and what is new comes in its place. Kept as long as it is right
 const KEPT = "kept:", kept = new Map(), coming = new Map(), answered = new Map(), JUST = 10_000;
@@ -40,7 +44,7 @@ export const leave = async () => { await signOut(); forget(); location.assign("/
 // Asked once, however many ask at the same time. While setting up, GitHub is
 // asked anew who they are: they have just been there and changed it
 export function askFor(path) {
-  if (!coming.has(path)) { const asked = ask(path === "/me" && location.pathname === "/start" ? "/me?fresh" : path).then((value) => { if (coming.get(path) === asked) { keep(path, value); answered.set(path, Date.now()); } return value; }).finally(() => { if (coming.get(path) === asked) coming.delete(path); }); coming.set(path, asked); asked.catch(() => {}); }
+  if (!coming.has(path)) { const asked = ask(path === "/me" && (location.pathname === "/start" || sessionStorage.getItem(HAD)) ? "/me?fresh" : path).then((value) => { if (coming.get(path) === asked) { keep(path, value); answered.set(path, Date.now()); } return value; }).finally(() => { if (coming.get(path) === asked) coming.delete(path); }); coming.set(path, asked); asked.catch(() => {}); }
   return coming.get(path);
 }
 // A page that shows something doesn't speak of one answer that failed to come,
@@ -152,11 +156,16 @@ const DRAWN = {
   away: <path d="M6.500 3.500H4A1.500 1.500 0 0 0 2.500 5v7A1.500 1.500 0 0 0 4 13.500h7a1.500 1.500 0 0 0 1.500-1.500V9.500M9.500 2.500h4v4M13.250 2.750 7.500 8.500" />,
   before: <path d="m10 3.500-4.500 4.500 4.500 4.500" />,
   after: <path d="m6 3.500 4.500 4.500L6 12.500" />,
+  plus: <path d="M8 3v10M3 8h10" />,
   close: <path d="m4 4 8 8M12 4l-8 8" />,
   search: <><circle cx="7" cy="7" r="4.500" /><path d="m10.500 10.500 3.250 3.250" /></>,
 };
 // A way out of the app, in a tab of its own: this one keeps its place
 export const Away = ({ to, children, ...more }) => <a href={to} target="_blank" rel="noreferrer" {...more}>{children}<Icon name="away" /><span className="heard"> (opens GitHub in a new tab)</span></a>;
+const reach = ({ kind, mine, all, paused, repositories: n }) => `${kind === "organization" ? "Organization" : mine ? "Your own account" : "Personal account"}. ${paused ? "Paused on GitHub, so nothing of it is shown" : all ? "All repositories, new ones too" : `${n} chosen ${n === 1 ? "repository" : "repositories"}`}`;
+// Whose repositories these are, and where that is changed
+export const Connections = ({ me }) => <ul className="accounts">{(me.connections ?? []).map((one) => <li key={one.name}><Face name={one.name} src={faceOf(one.name)} /><span><b>{one.name}</b><small>{reach(one)}</small></span>{one.manage ? <a className="button quiet" href={one.manage} onClick={leaving} aria-label={`${one.all || one.paused ? "Manage" : "Add or remove"} on GitHub, ${one.name}`}>{one.all || one.paused ? "Manage" : "Add or remove"}<Icon name="away" /></a> : <small className="theirs">Its owners manage it</small>}</li>)}
+  <li><a className="another" href={me.install} onClick={leaving}><Icon name="plus" />Add an organization or account</a></li></ul>;
 export const Icon = ({ name }) => <svg className="icon" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.400" strokeLinecap="round" strokeLinejoin="round">{DRAWN[name]}</svg>;
 export const GoogleMark = () => <svg viewBox="0 0 24 24" aria-hidden="true" className="mark"><path fill="#4285F4" d="M23.5 12.27c0-.85-.08-1.67-.22-2.45H12v4.64h6.45a5.5 5.5 0 0 1-2.39 3.61v3h3.86c2.26-2.08 3.58-5.15 3.58-8.8Z" /><path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.93-2.9l-3.86-3c-1.07.72-2.45 1.15-4.07 1.15-3.13 0-5.78-2.11-6.73-4.95H1.28v3.1A12 12 0 0 0 12 24Z" /><path fill="#FBBC05" d="M5.27 14.3a7.2 7.2 0 0 1 0-4.6V6.6H1.28a12 12 0 0 0 0 10.8l3.99-3.1Z" /><path fill="#EA4335" d="M12 4.75c1.76 0 3.34.6 4.59 1.8l3.43-3.43A11.5 11.5 0 0 0 12 0 12 12 0 0 0 1.28 6.6l3.99 3.1C6.22 6.86 8.87 4.75 12 4.75Z" /></svg>;
 export const GitHubMark = () => <svg viewBox="0 0 16 16" aria-hidden="true" className="mark"><path fill="currentColor" d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.34c-2.23.48-2.7-1.07-2.7-1.07-.36-.93-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.34.66.07-.52.28-.87.5-1.07-1.77-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 0Z" /></svg>;

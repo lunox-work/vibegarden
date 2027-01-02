@@ -8,6 +8,11 @@ import "./style.css";
 import "./app.css";
 
 const PLACES = { "/pulls": ["Pull requests", Pulls, "/pulls"], "/repositories": ["Repositories", Repositories, "/repositories?fresh"], "/account": ["Account", Account] };
+// Back from GitHub, where whoever had begun already changed which repositories
+// there are: to those, and not through setting up again
+const done = location.pathname === "/start" && new URLSearchParams(location.search).get("setup_action");
+const had = JSON.parse(localStorage.getItem("kept:/me") ?? "null")?.repositories;
+if (done && (had > 0 || (had === undefined && done === "update"))) history.replaceState(null, "", done === "request" ? "/repositories?asked" : "/repositories");
 // Asked beside who it is, not after: the two take a second each
 const early = PLACES[location.pathname]?.[2] ?? (location.pathname === "/" ? "/pulls" : null);
 // A wait with nothing known yet

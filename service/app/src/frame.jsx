@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { Face, Find, GitHubMark, MAC, Icon, Link, Logo, Marker, Working, askFor, faceOf, go, leave, useLast } from "./parts.jsx";
+import { Face, Find, GitHubMark, MAC, Icon, Link, Logo, Marker, Working, askFor, faceOf, go, leave, leaving, useLast } from "./parts.jsx";
 
 // What is round every page: where to go, the search over everything, who is here
 const PLACES = [["/pulls", "Pull requests"], ["/repositories", "Repositories"]], ROOM = 176, KEY = "narrow";
@@ -55,7 +55,7 @@ function Palette({ me, turn, close }) {
     ["Go to", [...PLACES, ["/account", "Account"]].map(([to, name]) => ({ key: to, name, icon: <Icon name={to.slice(1)} />, run: () => go(to) }))],
     ["Pull requests", pulls.map((p) => ({ key: `${p.repo}#${p.pr}`, name: p.title, more: `${p.repo.split("/")[1]} #${p.pr}`, also: `${p.by} ${p.result?.pages.map((page) => page.name).join(" ") ?? ""}`, icon: <Face name={p.by} src={faceOf(p.by)} />, run: () => go(`/pulls#${p.repo}-${p.pr}`) }))],
     ["Repositories", repos.map((r) => ({ key: r.name, name: r.name, icon: <Icon name="repositories" />, run: () => go(`/repositories?find=${encodeURIComponent(r.name)}`), quiet: true }))],
-    ["Do", [{ key: "add", name: "Add repositories", icon: <GitHubMark />, run: () => location.assign(me.install) }, { key: "try", name: "Try an open pull request", icon: <Icon name="pulls" />, run: () => go("/start") }, { key: "fold", name: "Fold or open the sidebar", icon: <Icon name="sidebar" />, run: turn, wide: true }, { key: "out", name: "Sign out", icon: <Icon name="out" />, run: leave }]],
+    ["Do", [{ key: "add", name: "Add repositories", icon: <GitHubMark />, run: () => { leaving(); location.assign(me.install); } }, { key: "try", name: "Try an open pull request", icon: <Icon name="pulls" />, run: () => go("/start") }, { key: "fold", name: "Fold or open the sidebar", icon: <Icon name="sidebar" />, run: turn, wide: true }, { key: "out", name: "Sign out", icon: <Icon name="out" />, run: leave }]],
   ].map(([title, list]) => [title, list.filter((x) => (asked.length || !x.quiet) && fits(`${x.name} ${x.more ?? ""} ${x.also ?? ""}`)).slice(0, SOME)]).filter(([, list]) => list.length);
   const all = groups.flatMap(([, list]) => list), on = Math.min(at, all.length - 1), pick = (x) => { box.current.close(); x.run(); };
   useEffect(() => { box.current.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest" }); }, [on, words]);
