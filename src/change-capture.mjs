@@ -131,9 +131,38 @@ const settled = (page, calm) => page.evaluate(([STILL, DRAWING, calm]) => new Pr
 // taken for a change where only one side had it. React marks each element as
 // it takes it over. A page that loads itself again meanwhile has no body for a
 // moment, and is looked at once it has. False where it never did
-const BEGIN_MS = 20_000;
+// It marks the first of them while the rest of the page is still to be taken
+// over, which on a slow computer is long enough for the page to look at rest:
+// a graph drawn as the app starts was missing on one side. So its root must say
+// it is through, and then the parts it takes over one by one (Suspense), for
+// a while: one still on its way from the server may never be
+const BEGIN_MS = 20_000, PARTS_MS = 5000;
 const WRITTEN = /\$_TSR\b|\b__next_f\b|id="__NEXT_DATA__"/;
-const begun = (page) => page.waitForFunction(() => !!document.body && [document.body, ...document.body.querySelectorAll("*")].slice(0, 400).some((e) => Object.keys(e).some((key) => /^__react(?:Fiber|Props)\$/.test(key))), null, { timeout: BEGIN_MS, polling: 100 }).then(() => true, () => false);
+const started = (parts) => {
+  if (!document.body) return false;
+  const first = [document, document.documentElement, document.body, ...document.body.querySelectorAll("*")].slice(0, 400), named = (e, start) => Object.keys(e).find((key) => key.startsWith(start));
+  if (!first.some((e) => named(e, "__reactFiber$") || named(e, "__reactProps$"))) return false;
+  for (const e of first) {
+    const key = named(e, "__reactContainer$"), root = key && (e[key]?.stateNode?.current ?? e[key]);
+    if (!root) continue;
+    if (root.memoizedState?.isDehydrated) return false;
+    for (const left = parts ? [root] : []; left.length;) {
+      const at = left.pop();
+      if (at.tag === 13 && at.memoizedState?.dehydrated) return false;
+      if (at.sibling) left.push(at.sibling);
+      if (at.child) left.push(at.child);
+    }
+  }
+  return true;
+};
+const begun = async (page) => {
+  const by = (parts, timeout) => page.waitForFunction(started, parts, { timeout, polling: 100 }).then(() => true, () => false);
+  if (!await by(false, BEGIN_MS)) return false;
+  await by(true, PARTS_MS);
+  // What it stood still for until now was its server's words
+  await page.evaluate(() => { window.__vibegardenSeen.changed = performance.now(); }).catch(() => {});
+  return true;
+};
 
 // Every animation that ends brought to its end, and what the page does then
 // done: one the browser runs changes nothing in the document while it goes,
@@ -286,9 +315,15 @@ function copyOf(partsOf) {
   // (max-w-0 w-2/3, a column that cuts its text short). Its width is read in
   // pixels, which max-width would hold to: such a cell may be as wide as it is
   const [isDisplay, isWidth, isMost, isMostInline] = ["display", "width", "max-width", "max-inline-size"].map((key) => names.indexOf(key));
+  // Chrome lays out in 64ths of a pixel and says a size in six digits
+  // (214.234 for 214.234375): said so, a row comes out narrower than what
+  // fills it, and the last thing in it drops under the rest
+  const sizes = names.flatMap((key, at) => (/^(?:width|height|(?:inline|block)-size|(?:margin|padding)-.+|grid-template-(?:columns|rows))$/.test(key) ? [at] : []));
+  const exactly = (value) => value.replace(/\d+\.\d+(?=px)/g, (size) => Math.round(size * 64) / 64);
   function styleOf(source, pseudo) {
     const style = getComputedStyle(source, pseudo);
     const values = names.map((key) => { const value = style.getPropertyValue(key); return value.includes("url(") ? renumbered(value) : value; });
+    if (!source.ownerSVGElement) for (const at of sizes) if (values[at].includes(".")) values[at] = exactly(values[at]);
     if (values[isDisplay] === "table-cell" && parseFloat(values[isMost]) < parseFloat(values[isWidth])) for (const at of [isMost, isMostInline]) if (at >= 0) values[at] = values[isWidth];
     return values;
   }

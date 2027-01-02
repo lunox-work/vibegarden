@@ -1,12 +1,8 @@
 // One picture turning into the other, drawn as the viewer's Morph draws it
-// (src/viewer/compare.js), on the part of the page that changed: for the page
-// of a showcase, and as a GIF for a comment.
-import { execFile } from "node:child_process";
+// (src/viewer/compare.js), on the part of the page that changed, for the page
+// of a showcase.
 import { readFileSync } from "node:fs";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { promisify } from "node:util";
+import { readFile } from "node:fs/promises";
 
 // The viewer's own drawing, from its tiles to its canvas, with the two helpers
 // it uses of core.js
@@ -54,55 +50,4 @@ export async function cut(browser, files, box, { type = "image/png", quality = 0
       return c.toDataURL(type, quality);
     })), { sources: await Promise.all(files.map(dataUrl)), box, type, quality });
   } finally { await page.close(); }
-}
-
-// How long each picture stands and how many steps are between them, in seconds
-const GIF = { width: 960, rest: 1.5, step: 0.05, steps: 14, bar: 40, most: 10 * 1024 * 1024 };
-export async function gif(browser, { pictures, moves }, file) {
-  const dir = await mkdtemp(join(tmpdir(), "showcase-gif-")), page = await browser.newPage();
-  try {
-    await page.setContent("<!doctype html><canvas></canvas>");
-    await page.addScriptTag({ content: `${drawing()}\n${SCENE}\nwindow.showcase = { sceneOf, cmpDraw };` });
-    const frames = await page.evaluate(async ({ pictures, moves, GIF }) => {
-      const scene = await showcase.sceneOf(pictures, moves), whole = document.createElement("canvas"), out = document.createElement("canvas"), ctx = out.getContext("2d");
-      const w = scene.pictures[0].naturalWidth, h = scene.pictures[0].naturalHeight, k = Math.min(1, GIF.width / w);
-      Object.assign(out, { width: Math.round((w * k) / 2) * 2, height: Math.round((h * k + GIF.bar) / 2) * 2 });
-      // Which of the two it is, said over it: a GIF has nothing to press
-      const draw = (t) => {
-        showcase.cmpDraw(whole, scene, t);
-        ctx.fillStyle = "#fff";
-        ctx.fillRect(0, 0, out.width, out.height);
-        ctx.imageSmoothingQuality = "high";
-        ctx.drawImage(whole, 0, GIF.bar, out.width, out.height - GIF.bar);
-        ctx.fillStyle = "#f3f4ef";
-        ctx.fillRect(0, 0, out.width, GIF.bar);
-        ctx.font = "600 17px system-ui, sans-serif";
-        ctx.textBaseline = "middle";
-        let x = 16;
-        for (const [word, on] of [["Before", t < 0.5], ["After", t >= 0.5]]) {
-          const wide = ctx.measureText(word).width;
-          if (on) { ctx.fillStyle = "#2c5e3f"; ctx.beginPath(); ctx.roundRect(x - 9, 7, wide + 18, GIF.bar - 14, 7); ctx.fill(); }
-          ctx.fillStyle = on ? "#fff" : "#6b7280";
-          ctx.fillText(word, x, GIF.bar / 2 + 1);
-          x += wide + 28;
-        }
-        return out.toDataURL("image/png");
-      };
-      const ease = (t) => t * t * (3 - 2 * t), way = Array.from({ length: GIF.steps - 1 }, (_, i) => ease((i + 1) / GIF.steps));
-      const turn = way.map((t) => ({ src: draw(t), s: GIF.step }));
-      return [{ src: draw(0), s: GIF.rest }, ...turn, { src: draw(1), s: GIF.rest }, ...turn.toReversed()];
-    }, { pictures, moves, GIF });
-    // The same picture forth and back is one file
-    const names = new Map(), list = [];
-    for (const { src, s } of frames) {
-      if (!names.has(src)) { const name = `${String(names.size).padStart(3, "0")}.png`; names.set(src, name); await writeFile(join(dir, name), Buffer.from(src.split(",")[1], "base64")); }
-      list.push(`file '${names.get(src)}'\nduration ${s}`);
-    }
-    await writeFile(join(dir, "list.txt"), `${list.join("\n")}\n`);
-    await promisify(execFile)("ffmpeg", ["-y", "-loglevel", "error", "-f", "concat", "-i", join(dir, "list.txt"), "-filter_complex", "[0:v]split[a][b];[a]palettegen=stats_mode=full[p];[b][p]paletteuse=dither=none:diff_mode=rectangle", "-fps_mode", "passthrough", "-loop", "0", file])
-      .catch((error) => { throw new Error(error.code === "ENOENT" ? "ffmpeg isn't installed: brew install ffmpeg" : `the GIF wasn't made: ${String(error.stderr).split("\n")[0]}`); });
-    const { size } = await stat(file);
-    if (size > GIF.most) console.error(`  the GIF is ${(size / 1048576).toFixed(1)} MB: GitHub takes 10 MB at most`);
-    return size;
-  } finally { await page.close(); await rm(dir, { recursive: true, force: true }); }
 }

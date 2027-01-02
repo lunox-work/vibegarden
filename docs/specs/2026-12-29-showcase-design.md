@@ -1,15 +1,16 @@
 # Showing other projects their own changes
 
 Status: built 29 December 2026, as a script of this repository. Not part of the npm package.
+Since then: a pull request's comment has pictures beside each other in place of the GIF and no word by a model ([before and after on pull requests](2027-01-01-github-app-design.md)). What is said below of the model is of a branch's page alone.
 
 ## Why
 
 The clearest way to show a maintainer what Vibegarden does is their own app, with changes they remember. `npm run showcase -- <GitHub link>` makes that:
 
 - **a branch or a repository:** one page with the 10 newest changes that can be seen, before turning into after, beside the app's tree;
-- **a pull request:** `comment.md` and `morph.gif`, to be read and pasted by a person.
+- **a pull request:** `comment.md` and its pictures, for a person to check.
 
-It posts nothing. How it is run is in [development](../development.md#showing-another-project-its-changes).
+It posts nothing by itself. How it is run is in [development](../development.md#showing-another-project-its-changes).
 
 ## Kept out of the package
 

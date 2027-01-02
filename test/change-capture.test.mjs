@@ -280,6 +280,17 @@ test("a page its server wrote is frozen with what its app asks for once it has b
   assert.match(said, /2 new/);
 });
 
+test("a page React takes over bit by bit, as on a slow computer, is frozen once it has all of it, and one part that never comes isn't waited for long", async (t) => {
+  // By a clock no page timer is. React marks the first elements, then says its
+  // root is through, then its part, and the graph measures itself a moment later
+  const page = (ends) => `<!doctype html><html><head><title>App</title></head><body><h1>Graphs</h1><p id="g"></p><script>self.__next_f=[];
+const part = { tag: 13, memoizedState: { dehydrated: {} } }, root = { tag: 3, memoizedState: { isDehydrated: true }, child: { tag: 5, sibling: part } };
+const steps = [[700, () => { document["__reactContainer$x"] = { stateNode: { current: root } }; document.body["__reactFiber$x"] = {}; }], [1900, () => { root.memoizedState.isDehydrated = false; }], ${ends ? '[2900, () => { part.memoizedState = null; }], [3050, () => { document.getElementById("g").textContent = "y = x"; }]' : ""}];
+for (const [ms, run] of steps) { const clock = new Worker(URL.createObjectURL(new Blob(["setTimeout(() => postMessage(1), " + ms + ")"]))); clock.onmessage = run; }</script></body></html>`;
+  assert.equal(await words(t, { "/": page(true) }), "Graphs y = x");
+  assert.equal(await words(t, { "/": page(false) }), "Graphs");
+});
+
 test("what the app asks for as it starts is waited for, though the network had gone quiet before: a list still empty isn't frozen", async (t) => {
   // Its code begins well after the page is in, as on a busy computer, with no
   // request out meanwhile, and only then asks for the page's list
@@ -392,6 +403,21 @@ test("a copy stands as the page did: a share of a column's height, and a last ma
   t.after(() => browser.close());
   const [live, copy] = await Promise.all([html, side.html].map(async (text) => { const page = await browser.newPage({ viewport: { width: 1280, height: 800 } }); await page.setContent(text); return where(page); }));
   assert.deepEqual(copy, live);
+});
+
+test("a row filled to its last fraction of a pixel stays one row in the copy, however wide it is", async (t) => {
+  const { chromium } = await import("playwright"), browser = await chromium.launch();
+  const rows = Array.from({ length: 60 }, (_, i) => `<div class="row" style="width:${(200 + i * 13.37).toFixed(2)}px"><label style="width:${(61 + i * 0.29).toFixed(2)}px">Name</label><input value="a"></div><div class="row" style="width:${(301 + i * 11.13).toFixed(2)}px"><i></i><i></i><i></i></div>`).join("");
+  const server = createServer((request, response) => response.setHeader("content-type", "text/html").end(`<!doctype html><style>body{margin:0}.row{display:flex;flex-wrap:wrap;gap:8px}.row:has(i){gap:0}input{width:100px;flex-grow:1;box-sizing:border-box}i{width:33.3333%;height:9px}</style>${rows}`));
+  await new Promise((listening) => server.listen(0, "127.0.0.1", listening));
+  t.after(async () => { await browser.close(); server.closeAllConnections(); server.close(); });
+  const url = new URL(`http://127.0.0.1:${server.address().port}/`);
+  const side = await capture(browser, versionAt(url, "/nowhere"), { address: "/", at: "2026-01-01T00:00:00Z", role: "guest", journeys: [] });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } }), boxes = () => page.evaluate(() => [...document.querySelectorAll(".row, .row *")].map((e) => { const { x, y, width, height } = e.getBoundingClientRect(); return [x, y, width, height].join(" "); }));
+  await page.goto(url.href);
+  const was = await boxes();
+  await page.setContent(side.html);
+  assert.deepEqual(await boxes(), was);
 });
 
 test("what most of a page's elements share is said once, and each is drawn as it was", async (t) => {

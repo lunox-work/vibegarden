@@ -9,7 +9,8 @@ import { basename, delimiter, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { launchBrowser } from "../../src/browser.mjs";
-import { areasOf, pixelsBoth } from "../../src/change-capture.mjs";
+import { areasOf, pixelsBoth, shotOf } from "../../src/change-capture.mjs";
+import { createPackages, nearestModules } from "../../src/change-packages.mjs";
 import { buildChanges } from "../../src/changes.mjs";
 import { addressesInCode } from "../../src/code-addresses.mjs";
 import { buildGraph } from "../../src/graph.mjs";
@@ -21,7 +22,9 @@ import { DEMO_WAYS, createVisualHistory } from "../../src/visual-history.mjs";
 import { createWorkLog } from "../../src/work-log.mjs";
 import { installApp, installCommands, lockHash, lockOf, managerCommand, namedManager } from "../../test/corpus/fetch.mjs";
 import { devServer } from "../../test/corpus/open.mjs";
-import { fetchSource } from "./source.mjs";
+import { appFolder } from "./app-folder.mjs";
+import { boxOf, firstScreen, frameOf, steadyLines } from "./pair.mjs";
+import { fetchSource, gitIn } from "./source.mjs";
 
 // How far back it looks for changes that can be seen, how many of a change's
 // pages it opens, and how many of those that differ are kept to choose from
@@ -29,26 +32,6 @@ import { fetchSource } from "./source.mjs";
 // it, and nobody waits at a screen
 const LOOK_BACK = 60, PAGES = 6, KEEP = 3, COMPARE_MS = 600_000;
 const say = (text) => console.error(text);
-
-// The part of the page that changed, with what is round it. Taller than a
-// screen: the stretch of it where the most changed
-const LEAST = [720, 420], MOST = [1280, 860], ROUND = 70;
-export function boxOf(areas, { width, height }) {
-  if (!areas.length) return null;
-  const weigh = (list) => list.reduce((sum, a) => sum + a.w * a.h, 0);
-  let within = areas;
-  const span = (list) => { const x = Math.min(...list.map((a) => a.x)), y = Math.min(...list.map((a) => a.y)); return { x, y, w: Math.max(...list.map((a) => a.x + a.w)) - x, h: Math.max(...list.map((a) => a.y + a.h)) - y }; };
-  if (span(areas).h > MOST[1]) {
-    const from = (a) => areas.filter((b) => b.y >= a.y && b.y < a.y + MOST[1] - ROUND);
-    within = areas.map(from).reduce((best, list) => (weigh(list) > weigh(best) ? list : best));
-  }
-  const all = span(within), side = (at, size, least, most, whole) => {
-    const long = Math.min(whole, most, Math.max(least, size + 2 * ROUND)), start = size + ROUND > long ? at - ROUND / 2 : at + size / 2 - long / 2;
-    return [Math.round(Math.max(0, Math.min(whole - long, start))), Math.round(long)];
-  };
-  const [x, w] = side(all.x, all.w, LEAST[0], MOST[0], width), [y, h] = side(all.y, all.h, LEAST[1], MOST[1], height);
-  return { x, y, w, h };
-}
 
 // The package manager on the path for the older versions' packages too, which
 // are installed with it by its name: in the work folder, where this computer
@@ -81,6 +64,19 @@ async function install(repo, folder, work) {
   await writeFile(mark, hash);
 }
 
+const pngsIn = (turn) => turn.pictures.map((src) => Buffer.from(src.split(",")[1], "base64"));
+const linesIn = (body) => (body.groups ?? []).flatMap((g) => g.lines.map((l) => ({ text: `${g.name}: ${l.text}`, before: l.before, after: l.after }))).slice(0, 40);
+// With a login or rows the app's own people never made, which is said beside it
+const openedAs = ({ before, after }) => ({ demo: [before, after].some((side) => side?.as === "demo"), samples: [before, after].some((side) => side?.samples) });
+// A page with one side
+async function alone(path, body) {
+  const browser = await launchBrowser({ installs: false });
+  try {
+    const png = await shotOf(browser, body.after.html), { width, height } = pixelsBoth(png, png), box = firstScreen({ width, height });
+    return { path, kind: "new", box, was: 0, moves: [], pngs: [png], size: [width, height], lines: [], opened: openedAs(body) };
+  } finally { await browser.close(); }
+}
+
 async function takeChanges({ repo, app, to, kept, want, only }) {
   const scan = await scanRepository(app), graph = buildGraph({ repoName: basename(repo), scan, configRoles: [] });
   // A pattern's page (/orders/:id) at the first address the code has for it, as a garden opens it
@@ -89,7 +85,8 @@ async function takeChanges({ repo, app, to, kept, want, only }) {
   const open = new Set(pagesOf(graph, "guest").map((x) => x.path).filter((path) => !/[:*[\]]/.test(path) || at(path)));
   const { changes } = await buildChanges({ app, scan, dir: join(kept, "changes") });
   const inside = relative(await realpath(repo), await realpath(app));
-  const visual = createVisualHistory({ repo, ...(inside ? { app: inside } : {}), out: kept, log: createWorkLog({ max: 5000 }), scan: () => scan, ways: () => DEMO_WAYS, history: async () => ({ changes }), soFar: () => ({ changes, full: true }), push: () => {}, compareMs: COMPARE_MS });
+  const opening = (out, more = {}) => createVisualHistory({ repo, ...(inside ? { app: inside } : {}), out, ...more, log: createWorkLog({ max: 5000 }), scan: () => scan, ways: () => DEMO_WAYS, history: async () => ({ changes }), soFar: () => ({ changes, full: true }), push: () => {}, compareMs: COMPARE_MS });
+  let visual = opening(kept);
   const git = async (...args) => (await promisify(execFile)("git", ["-C", repo, ...args], { maxBuffer: 1 << 26 })).stdout.trim();
   const listed = changes.filter((c) => c.recipe?.commit && (!only || c.recipe.commit === only)).map((change) => ({ change, commit: change.recipe.commit, paths: Object.keys(change.byPage ?? {}) }));
   const queue = listed.map((x) => ({ ...x, tries: x.paths.filter((path) => open.has(path)).slice(0, PAGES) })).filter((x) => x.tries.length).slice(0, only ? 1 : LOOK_BACK);
@@ -102,15 +99,33 @@ async function takeChanges({ repo, app, to, kept, want, only }) {
       // The first page says which versions run; the others then open in them together
       const look = async (path) => {
         const body = await ask(path).catch((error) => ({ error: error.message }));
+        // A page that is new has only an after
+        if (only && body?.before?.absent && body.after?.html) { shown.push(await alone(path, body)); return; }
         if (!body?.before?.html || !body?.after?.html) { whys.push(body?.error ?? body?.before?.reason ?? body?.after?.reason ?? "didn't open"); return; }
         if (body.alike) return;
         const turn = await ask(path, { moving: "1" });
         if (turn?.pictures?.length !== 2) return;
-        const pngs = turn.pictures.map((src) => Buffer.from(src.split(",")[1], "base64")), pixels = pixelsBoth(...pngs), box = boxOf(areasOf(pixels), pixels);
-        if (box) shown.push({ path, box, moves: turn.moves, pngs, lines: (body.groups ?? []).flatMap((g) => g.lines.map((l) => `${g.name}: ${l.text}`)).slice(0, 12) });
+        const pngs = pngsIn(turn), pixels = pixelsBoth(...pngs), box = boxOf(areasOf(pixels), pixels), lines = linesIn(body);
+        if (box) shown.push({ path, kind: "changed", box, was: box.y, moves: turn.moves, pngs, size: [pixels.width, pixels.height], lines, opened: openedAs(body) });
       };
       await look(tries[0]);
-      if (!whys.length) await Promise.all(tries.slice(1).map(look));
+      // In a pull request one page that won't open says nothing of the next
+      if (!whys.length || only) await Promise.all(tries.slice(1).map(look));
+      if (only && shown.some((p) => p.kind === "changed")) {
+        say("  looking at both versions a second time");
+        // The same packages, and nothing else of the first look
+        await visual.close();
+        visual = opening(join(kept, "again"), { packages: createPackages(kept, { installed: () => nearestModules(app) }) });
+        const held = await Promise.all(shown.map(async (page) => {
+          if (page.kind !== "changed") return page;
+          const body = await ask(page.path).catch((error) => ({ error: error.message })), turn = body?.before?.html && body.after?.html && !body.alike ? await ask(page.path, { moving: "1" }).catch(() => null) : null;
+          const pngs = turn?.pictures?.length === 2 ? pngsIn(turn) : null, lines = pngs ? steadyLines(page.lines, linesIn(body), page.pngs.map((png, i) => areasOf(pixelsBoth(png, pngs[i])))) : [];
+          const frame = lines.length ? frameOf(lines, { width: page.size[0], height: page.size[1] }, page.moves) : null;
+          if (!frame) { say(`  ${page.path} left out: ${pngs || body?.alike ? "what differs there isn't the change's" : `it didn't open a second time: ${body?.error ?? body?.before?.reason ?? body?.after?.reason ?? "no picture"}`}`); return null; }
+          return { ...page, ...frame, lines };
+        }));
+        shown.splice(0, shown.length, ...held.filter(Boolean));
+      }
       if (!shown.length) {
         (whys.length ? failed : alike).push({ commit, title, ...(whys.length ? { why: whys[0] } : {}) });
         say(`  ${commit.slice(0, 7)} ${whys.length ? `couldn't be opened: ${whys[0]}` : "looks the same"}: ${title}`);
@@ -119,7 +134,7 @@ async function takeChanges({ repo, app, to, kept, want, only }) {
       shown.sort((a, b) => tries.indexOf(a.path) - tries.indexOf(b.path));
       const pages = [];
       for (const [i, { pngs, ...page }] of shown.slice(0, KEEP).entries()) {
-        const files = ["before", "after"].map((side) => `${commit.slice(0, 10)}-${i}-${side}.png`);
+        const files = (pngs.length === 2 ? ["before", "after"] : ["after"]).map((side) => `${commit.slice(0, 10)}-${i}-${side}.png`);
         await Promise.all(files.map((file, n) => writeFile(join(to, file), pngs[n])));
         pages.push({ ...page, files });
       }
@@ -185,16 +200,20 @@ export async function takeTree({ scan, found, repo, app, to, kept, name }) {
   }
 }
 
-export async function take({ source, pull, to, work, app: folder = null, want }) {
+export async function take({ source, pull, to, work, app: asked = null, want }) {
   await Promise.all([to, work].map((dir) => mkdir(dir, { recursive: true })));
   // The older versions' packages from what the first install fetched
   const cache = join(work, "cache");
   Object.assign(process.env, { npm_config_cache: join(cache, "npm"), npm_config_store_dir: join(cache, "pnpm"), pnpm_config_store_dir: join(cache, "pnpm"), YARN_CACHE_FOLDER: join(cache, "yarn") });
   const repo = join(work, "repo"), kept = join(work, "garden"), t = performance.now(), step = (text) => say(`${((performance.now() - t) / 1000).toFixed(0).padStart(4)} s  ${text}`);
   step("getting the code");
-  const { head, only } = await fetchSource(source, pull, repo), app = folder ? join(repo, folder) : repo;
+  const { head, only } = await fetchSource(source, pull, repo), write = (found) => writeFile(join(to, "take.json"), `${JSON.stringify({ version: 2, head, want, ...found }, null, 1)}\n`);
+  const folder = asked ?? await appFolder(repo, only && (await gitIn(repo)("diff", "--name-only", "-z", `${only}^`, only)).split("\0").filter(Boolean));
+  if (folder === null) { step("no app of it is touched"); return write({ seen: [], alike: [], failed: [], looked: 0, tree: null }); }
+  if (folder && !asked) step(`its app is in ${folder}`);
+  const app = join(repo, folder);
   step("installing its packages, with no install scripts");
-  await install(repo, folder, work);
+  await install(repo, folder || null, work);
   step(only ? "opening the pull request before and after" : `opening its newest changes, until ${want} look different`);
   const { scan, found, ...changes } = await takeChanges({ repo, app, to, kept, want: only ? 1 : want, only });
   delete changes.graph;
@@ -203,7 +222,7 @@ export async function take({ source, pull, to, work, app: folder = null, want })
     step("drawing the tree");
     tree = await takeTree({ scan, found, repo, app, to, kept, name: source.repo }).catch((error) => { say(`  no tree: ${error.message.split("\n")[0]}`); return null; });
   }
-  await writeFile(join(to, "take.json"), `${JSON.stringify({ version: 1, head, want, ...changes, tree }, null, 1)}\n`);
+  await write({ ...changes, tree });
   step("done with the app");
 }
 
