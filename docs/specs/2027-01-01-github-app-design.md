@@ -88,9 +88,10 @@ For whoever installed it, at `app.vibegarden.prod.site`. The order is the one pe
 3. **Choose repositories**, on GitHub's own page for the app.
 4. **Try one:** an open pull request, or skip.
 
-Inside are three pages:
-- **Repositories:** each with its last pull request, and a switch. Those with none yet come after, in two columns. Off, its new pull requests are passed over; one asked for by hand is still shown. One that isn't served says why: private, or not open to everyone yet.
-- **Pull requests:** the newest 50, each in the check's own words, with its pictures. Enlarged, the after slides over the before, or the two stand side by side.
+Inside are three pages, in a frame like CodeRabbit's: where to go at the left, the page in a panel, small type, thin lines. They are light or dark as the person's computer is. Blue is kept for what a pull request changed. Their look is `service/app/src/app.css`, apart from what a visitor sees.
+
+- **Repositories:** each with its last pull request, and a switch, in one table. Those with none yet come after. Off, its new pull requests are passed over; one asked for by hand is still shown. One that isn't served says why: private, or not open to everyone yet.
+- **Pull requests:** the newest 50, each in the check's own words, with its pictures, cut out of the paper they have in the comment. Enlarged, the after slides over the before, or the two stand side by side.
 - **Account:** sign out, disconnect GitHub, delete the account.
 
 **A page opens with what it showed last,** kept in that browser until they sign out, and what is new comes in its place. What was kept is only shown: every change still asks GitHub.

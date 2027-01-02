@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ask, connectGitHub, deleteAccount, disconnectGitHub, signIn, signOut } from "./api.js";
-import { Ago, Button, Face, GitHubMark, GoogleMark, Large, Link, Loading, Logo, Problem, PullsComing, RowsComing, altOf, faceOf, forget, go, keep, useAsked, useKept } from "./parts.jsx";
+import { Ago, Button, Face, GitHubMark, GoogleMark, Icon, Large, Link, Loading, Logo, Panes, Problem, PullsComing, RowsComing, altOf, faceOf, forget, go, keep, useAsked, useKept } from "./parts.jsx";
 
 // What a comment looks like, drawn: a made-up app whose prices can now be yearly
 const PLANS = [["Solo", "$15", "$12"], ["Team", "$30", "$24"], ["Studio", "$80", "$64"]];
@@ -23,7 +23,7 @@ const STEPS = ["Connect GitHub", "Choose repositories", "Try one"];
 const Steps = ({ at }) => <ol className="steps">{STEPS.map((name, i) => <li key={name} className={i < at ? "done" : i === at ? "now" : ""} aria-current={i === at ? "step" : undefined}>{name}</li>)}</ol>;
 export function Start({ me, again }) {
   const at = !me.github ? 0 : !me.repositories ? 1 : 2;
-  return <main className="start"><Logo to={at === 2 ? "/pulls" : undefined} /><Steps at={at} />{at === 0 ? <Connect /> : at === 1 ? <Choose me={me} again={again} /> : <Try />}</main>;
+  return <main className="app start"><Logo to={at === 2 ? "/pulls" : undefined} /><Steps at={at} />{at === 0 ? <Connect /> : at === 1 ? <Choose me={me} again={again} /> : <Try />}</main>;
 }
 function Connect() {
   const [start, error] = useGo(connectGitHub);
@@ -70,11 +70,11 @@ export function Repositories({ me }) {
   // Where something was shown last comes first. One switched here stays where it is
   const order = useMemo(() => [...(value ?? [])].sort((a, b) => (b.last?.at ?? 0) - (a.last?.at ?? 0) || (b.state === "shown") - (a.state === "shown") || a.name.localeCompare(b.name)), [value]);
   const isOn = (r) => flipped[r.name] ?? r.on, found = order.filter((r) => r.name.toLowerCase().includes(words.trim().toLowerCase())), on = order.filter((r) => r.state === "shown" && isOn(r)).length;
-  const lists = [["With pull requests", "repos", found.filter((r) => r.last)], ["No pull request yet", "repos few", found.filter((r) => !r.last)]].filter(([, , list]) => list.length);
-  return <><header><div><h1>Repositories</h1>{value?.length > 0 && <p>{on === order.length ? "New pull requests are shown on all of them." : `New pull requests are shown on ${on} of ${order.length}.`}</p>}</div><a className="button" href={me.install}><GitHubMark />Add repositories</a></header>
+  return <><header><h1>Repositories</h1><a className="button" href={me.install}><GitHubMark />Add repositories</a></header><div className="page">
+    {value?.length > 0 && <p className="lead">{on === order.length ? "New pull requests are shown on all of them." : `New pull requests are shown on ${on} of ${order.length}.`}</p>}
     {(error || said) && <Problem error={error ?? said} again={error ? again : null} />}
-    {value?.length > FEW && <input className="search" type="search" placeholder={`Search ${value.length} repositories`} aria-label="Search repositories" value={words} onChange={(e) => search(e.target.value)} />}
-    {!value ? !error && <RowsComing /> : !value.length ? <p className="empty">None yet. Add the ones whose pull requests you want shown.</p> : lists.length ? lists.map(([title, looks, list]) => <section key={title} className="day"><h2>{title}</h2><ul className={looks}>{list.map((r) => <Repository key={r.name} r={r} on={isOn(r)} change={change} />)}</ul></section>) : <p className="empty">No repository’s name has “{words.trim()}” in it. <a href={me.install}>Add it on GitHub</a></p>}</>;
+    {value?.length > FEW && <label className="search"><Icon name="search" /><input type="search" placeholder={`Search ${value.length} repositories`} aria-label="Search repositories" value={words} onChange={(e) => search(e.target.value)} /></label>}
+    {!value ? !error && <RowsComing /> : !value.length ? <p className="empty">None yet. Add the ones whose pull requests you want shown.</p> : found.length ? <div className="table"><div className="heads" aria-hidden="true"><span>Repository</span><span>Last pull request</span><span>Shown</span></div><ul className="repos">{found.map((r) => <Repository key={r.name} r={r} on={isOn(r)} change={change} />)}</ul></div> : <p className="empty">No repository’s name has “{words.trim()}” in it. <a href={me.install}>Add it on GitHub</a></p>}</div></>;
 }
 
 // One asked for a moment ago, until it has begun
@@ -94,7 +94,7 @@ function Pull({ p, enlarge }) {
   return <article id={`${p.repo}-${p.pr}`}><div className="what"><Face name={p.by} src={faceOf(p.by)} /><div><h3><a href={`https://github.com/${p.repo}/pull/${p.pr}`}>{p.title}</a></h3><p>{p.repo} #{p.pr} by {p.by}, {p.done ? "" : "started "}<Ago at={p.ended ?? p.at} /></p></div><span className={changed ? "chip" : broke ? "chip amber" : "chip plain"}>{p.done ? result?.title : "Opening both versions"}</span></div>
     {!p.done && <div className="opening"><i /><i /><p>It takes a few minutes. The pictures come here and to the pull request.</p></div>}
     {p.done && !changed && result?.kind !== "same" && result?.summary && <p className="why">{result.summary}{broke && !result.lines?.length && <span> Nothing was written on the pull request.</span>}</p>}
-    {pages.map((page, i) => <figure key={page.picture}><figcaption>{page.name}{page.isNew && <span className="chip">New page</span>}</figcaption><button type="button" onClick={() => enlarge({ pages, at: i })} aria-label={`Enlarge ${altOf(page)}`}><img src={page.picture} loading="lazy" alt={altOf(page)} /></button></figure>)}
+    {pages.map((page, i) => <figure key={page.picture}><figcaption>{page.name}{page.isNew && <span className="chip">New page</span>}</figcaption><button type="button" onClick={() => enlarge({ pages, at: i })} aria-label={`Enlarge ${altOf(page)}`}><Panes page={page} /></button></figure>)}
     {result?.also.length > 0 && <p className="why">Also different: {result.also.slice(0, 8).join(", ")}{result.also.length > 8 ? ` and ${result.also.length - 8} more` : ""}</p>}
     {result?.lines?.length > 0 && <div className="read"><p><b>What it does differently</b>, read from the code by AI. It can be wrong or miss something.</p><ul>{result.lines.map((line) => <li key={line}>{line}</li>)}</ul></div>}</article>;
 }
@@ -114,15 +114,15 @@ function useEnded(list) {
 export function Pulls() {
   const { value, error, again } = useKept("/pulls", (list) => (waiting(list).some((p) => !p.done) ? 5000 : 60_000)), list = useMemo(() => value && waiting(value), [value]), [large, enlarge] = useState(null), said = useEnded(list);
   useEffect(() => { if (value && location.hash) document.getElementById(decodeURIComponent(location.hash.slice(1)))?.scrollIntoView(); }, [!!value]);
-  return <><header><h1>Pull requests</h1></header><p className="heard" role="status">{said}</p>{error && <Problem error={error} again={again} />}
-    {!list ? !error && <PullsComing /> : !list.length ? <div className="none"><div><h2>Nothing yet</h2><p>As soon as a pull request is opened or pushed to, it shows up here and gets a comment like this one.</p><Link className="button" to="/start">Try an open one</Link></div><Scene /></div> : byDay(list).map(([day, those]) => <section key={day} className="day"><h2>{day}</h2><ul className="pulls">{cardsOf(those).map((card) => <li key={`${card[0].repo}#${card[0].pr}`} className={isQuiet(card[0]) ? "quiet" : "changed"}>{card.map((p) => <Pull key={`${p.repo}#${p.pr}`} p={p} enlarge={enlarge} />)}</li>)}</ul></section>)}
+  return <><header><h1>Pull requests</h1></header><div className="page"><p className="heard" role="status">{said}</p>{error && <Problem error={error} again={again} />}
+    {!list ? !error && <PullsComing /> : !list.length ? <div className="none"><div><h2>Nothing yet</h2><p>As soon as a pull request is opened or pushed to, it shows up here and gets a comment like this one.</p><Link className="button" to="/start">Try an open one</Link></div><Scene /></div> : byDay(list).map(([day, those]) => <section key={day} className="day"><h2>{day}</h2><ul className="pulls">{cardsOf(those).map((card) => <li key={`${card[0].repo}#${card[0].pr}`} className={isQuiet(card[0]) ? "quiet" : "changed"}>{card.map((p) => <Pull key={`${p.repo}#${p.pr}`} p={p} enlarge={enlarge} />)}</li>)}</ul></section>)}</div>
     {large && <Large {...large} move={(at) => enlarge((l) => ({ ...l, at }))} close={() => enlarge(null)} />}</>;
 }
 
 export function Account({ me, again }) {
   const [error, set] = useState(null), [sure, ask2] = useState(false), safely = (run) => async () => { set(null); try { await run(); } catch (e) { set(e); } };
-  return <div className="account"><header><h1>Account</h1></header>{error && <Problem error={error} />}
+  return <><header><h1>Account</h1></header><div className="page account">{error && <Problem error={error} />}
     <ul className="accounts"><li><GoogleMark /><span><b>{me.user.name}</b><small>{me.user.email}</small></span><Button quiet onClick={safely(async () => { await signOut(); forget(); location.assign("/"); })}>Sign out</Button></li>
       <li><GitHubMark /><span><b>{me.github ?? "GitHub isn’t connected"}</b><small>{me.github ? "Decides which repositories you see" : "You see no repository without it"}</small></span>{me.github ? <Button quiet onClick={safely(async () => { await disconnectGitHub(); forget(); await again(); })}>Disconnect</Button> : <Button onClick={safely(connectGitHub)}>Connect</Button>}</li></ul>
-    <section className="end"><h2>Delete your account</h2><p>Takes away your sign-in and your link to GitHub. Comments stay, and repositories stay connected until you remove the app on GitHub.</p>{sure ? <div className="row"><Button className="button danger" onClick={safely(async () => { await deleteAccount(); forget(); location.assign("/"); })}>Yes, delete it</Button><Button quiet onClick={async () => ask2(false)}>Keep it</Button></div> : <Button quiet onClick={async () => ask2(true)}>Delete account</Button>}</section></div>;
+    <section className="end"><h2>Delete your account</h2><p>Takes away your sign-in and your link to GitHub. Comments stay, and repositories stay connected until you remove the app on GitHub.</p>{sure ? <div className="row"><Button className="button danger" onClick={safely(async () => { await deleteAccount(); forget(); location.assign("/"); })}>Yes, delete it</Button><Button quiet onClick={async () => ask2(false)}>Keep it</Button></div> : <Button quiet onClick={async () => ask2(true)}>Delete account</Button>}</section></div></>;
 }

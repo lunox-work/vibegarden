@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { sidesOf } from "../../../scripts/showcase/sides.mjs";
+import { sideOf, sidesOf } from "../../../scripts/showcase/sides.mjs";
 import { ask } from "./api.js";
 
 // Where somebody is, as the address says
@@ -54,8 +54,8 @@ export function Button({ busy, quiet, children, onClick, ...more }) {
 }
 export const Problem = ({ error, again }) => <div className="problem" role="alert"><p>{error.message}</p>{again && <Button quiet onClick={again}>Try again</Button>}</div>;
 // Shaped as what is coming
-export const PullsComing = () => <ul className="pulls coming" role="status" aria-label="Loading">{[1, 0, 0].map((large, i) => <li key={i} className={large ? "changed" : "quiet"}><div className="what"><i className="round" /><div><i /><i /></div></div>{large > 0 && <div className="opening"><i /><i /></div>}</li>)}</ul>;
-export const RowsComing = () => <ul className="repos coming" role="status" aria-label="Loading">{Array.from({ length: 6 }, (_, i) => <li key={i}><i /><i /></li>)}</ul>;
+export const PullsComing = () => <ul className="pulls coming" role="status" aria-label="Loading">{[1, 0, 0].map((large, i) => <li key={i}><article><div className="what"><i className="round" /><div><i /><i /></div></div>{large > 0 && <div className="opening"><i /><i /></div>}</article></li>)}</ul>;
+export const RowsComing = () => <ul className="repos coming" role="status" aria-label="Loading">{Array.from({ length: 8 }, (_, i) => <li key={i}><i /><i /></li>)}</ul>;
 export const Loading = ({ rows = 3 }) => <div className="loading" role="status" aria-label="Loading">{Array.from({ length: rows }, (_, i) => <i key={i} />)}</div>;
 
 const WORDS = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
@@ -75,7 +75,14 @@ export function Face({ name, src }) {
 export const faceOf = (login) => `https://avatars.githubusercontent.com/${encodeURIComponent(login.replace(/\[bot\]$/, ""))}?s=64`;
 
 // One side of a picture of two, cut out of it
-const Side = ({ picture, side, size: [width, height] }) => <img src={picture} alt="" draggable="false" style={{ width: `${(width / side.w) * 100}%`, left: `${(-side.x / side.w) * 100}%`, top: `${(-side.y / side.h) * 100}%` }} />;
+const Side = ({ picture, side, size: [width, height] }) => <img className="side" src={picture} alt="" draggable="false" style={{ width: `${(width / side.w) * 100}%`, left: `${(-side.x / side.w) * 100}%`, top: `${(-side.y / side.h) * 100}%` }} />;
+// A picture's sides without the paper they were drawn on, each in a frame of
+// the page's own. Until its size is known, the picture holds their place
+export function Panes({ page }) {
+  const [size, measure] = useState(null), sides = size && (page.isNew ? [sideOf(...size)] : sidesOf(...size));
+  if (!sides) return <img className={size ? "" : "unseen"} src={page.picture} loading="lazy" alt={altOf(page)} onLoad={(e) => measure([e.target.naturalWidth, e.target.naturalHeight])} />;
+  return <span className="panes" role="img" aria-label={altOf(page)}>{sides.map((side, i) => <span key={i}>{!page.isNew && <small>{i ? "After" : "Before"}</small>}<span className="pane" style={{ aspectRatio: side.w / side.h }}><Side picture={page.picture} side={side} size={size} /></span></span>)}</span>;
+}
 // The after laid over the before, as far as the handle: dragged, or by the arrow keys
 function Over({ page, size }) {
   const [at, set] = useState(50), [before, after] = sidesOf(...size);
@@ -90,9 +97,15 @@ export function Large({ pages, at, move, close }) {
   return <dialog ref={box} className="large" aria-label={page.name} onClose={close} onClick={(e) => { if (e.target === box.current) box.current.close(); }}>
     <header><b>{page.name}</b>{page.isNew && <span className="chip">New page</span>}{more && <span className="turns"><button type="button" onClick={() => turn(-1)} aria-label="Previous page">‹</button>{at + 1} of {pages.length}<button type="button" onClick={() => turn(1)} aria-label="Next page">›</button></span>}
       {two && <span className="lay" role="group" aria-label="How to compare"><button type="button" aria-pressed={!beside} onClick={() => lay(false)}>Slide</button><button type="button" aria-pressed={beside} onClick={() => lay(true)}>Side by side</button></span>}<button type="button" className="shut" onClick={() => box.current.close()}>Close</button></header>
-    <div className="shown">{!size ? null : two && !beside ? <Over page={page} size={size} /> : <img src={page.picture} alt={altOf(page)} />}</div></dialog>;
+    <div className="shown">{!size ? null : two && !beside ? <Over page={page} size={size} /> : <Panes page={page} />}</div></dialog>;
 }
 export const altOf = (page) => `${page.name}, ${page.isNew ? "a new page" : "before and after"}`;
 
+const DRAWN = {
+  pulls: <><circle cx="4" cy="3.5" r="1.75" /><circle cx="4" cy="12.5" r="1.75" /><circle cx="12" cy="12.5" r="1.75" /><path d="M4 5.250v5.500M12 10.750V6a2.500 2.500 0 0 0-2.500-2.500H7.500M9.250 1.500l-2 2 2 2" /></>,
+  repositories: <path d="M3 12.250V3.500A1.750 1.750 0 0 1 4.750 1.750H13v9H4.500a1.500 1.500 0 0 0 0 3H13v-3" />,
+  search: <><circle cx="7" cy="7" r="4.500" /><path d="m10.500 10.500 3.250 3.250" /></>,
+};
+export const Icon = ({ name }) => <svg className="icon" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.400" strokeLinecap="round" strokeLinejoin="round">{DRAWN[name]}</svg>;
 export const GoogleMark = () => <svg viewBox="0 0 24 24" aria-hidden="true" className="mark"><path fill="#4285F4" d="M23.5 12.27c0-.85-.08-1.67-.22-2.45H12v4.64h6.45a5.5 5.5 0 0 1-2.39 3.61v3h3.86c2.26-2.08 3.58-5.15 3.58-8.8Z" /><path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.93-2.9l-3.86-3c-1.07.72-2.45 1.15-4.07 1.15-3.13 0-5.78-2.11-6.73-4.95H1.28v3.1A12 12 0 0 0 12 24Z" /><path fill="#FBBC05" d="M5.27 14.3a7.2 7.2 0 0 1 0-4.6V6.6H1.28a12 12 0 0 0 0 10.8l3.99-3.1Z" /><path fill="#EA4335" d="M12 4.75c1.76 0 3.34.6 4.59 1.8l3.43-3.43A11.5 11.5 0 0 0 12 0 12 12 0 0 0 1.28 6.6l3.99 3.1C6.22 6.86 8.87 4.75 12 4.75Z" /></svg>;
 export const GitHubMark = () => <svg viewBox="0 0 16 16" aria-hidden="true" className="mark"><path fill="currentColor" d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.34c-2.23.48-2.7-1.07-2.7-1.07-.36-.93-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.34.66.07-.52.28-.87.5-1.07-1.77-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 0Z" /></svg>;
