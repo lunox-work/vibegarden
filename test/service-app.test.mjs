@@ -31,6 +31,25 @@ test("nobody is told anything before they sign in, nor of repositories before Gi
   assert.equal((await set({ github: { "/user": new Response("{}", { status: 503 }) } }).ask("GET", "/me"))[0], 502);
 });
 
+test("each connection says whose it is, how far it reaches, and where somebody who may can change it", async () => {
+  const org = { id: 5, account: { login: "o", type: "Organization" }, repository_selection: "all", suspended_at: null, html_url: "https://github.com/organizations/o/settings/installations/5" };
+  const own = { id: 6, account: { login: "ada", type: "User" }, repository_selection: "selected", suspended_at: null, html_url: "https://github.com/settings/installations/6" };
+  const of = async (installations, more = {}) => { const all = set({ github: { "/user/installations": { installations }, "/user/installations/6/repositories": { repositories: [{ full_name: "ada/site", private: false, permissions: { push: true, admin: true } }] }, ...more } }); return [(await all.ask("GET", "/me"))[1], all]; };
+  const [me] = await of([own, org]);
+  assert.deepEqual(me.connections, [
+    // Ada only pushes to o's repositories: its owners change it
+    { name: "o", kind: "organization", mine: false, all: true, paused: false, repositories: 4, manage: null },
+    { name: "ada", kind: "account", mine: true, all: false, paused: false, repositories: 1, manage: own.html_url }]);
+  const [runs] = await of([org], { "/user/installations/5/repositories": { repositories: [{ full_name: "o/shop", private: false, permissions: { push: true, admin: true } }] } });
+  assert.equal(runs.connections[0].manage, org.html_url);
+  // Of a paused one GitHub shows nothing, and the others are there all the same
+  const [paused, all] = await of([{ ...org, suspended_at: "2027-01-01T00:00:00Z" }, own], { "/user/installations/5/repositories": new Response("{}", { status: 403 }) });
+  assert.deepEqual(paused.connections.map((c) => [c.name, c.paused, c.repositories]), [["o", true, 0], ["ada", false, 1]]);
+  assert.deepEqual((await all.ask("GET", "/repositories"))[1].map((r) => r.name), ["ada/site"]);
+  // No link but GitHub's own
+  assert.equal((await of([{ ...own, html_url: "javascript:alert(1)" }]))[0].connections[0].manage, null);
+});
+
 test("a person sees the repositories GitHub shows them, each with its last pull request and nothing of our bookkeeping", async () => {
   const { files, ask } = set();
   files.set("open/o/shop/7.json", job("o/shop", 7, 10)); files.set("open/o/shop/6.json", job("o/shop", 6, 5)); files.set("open/o/hidden/1.json", job("o/hidden", 1, 99)); files.set("settings/o/docs.json", { off: true });

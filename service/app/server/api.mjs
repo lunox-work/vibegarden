@@ -11,6 +11,14 @@ const RECENT = 50, REMEMBERED = 60_000;
 // What a page may know of a pull request: none of our own bookkeeping
 export const shownOf = ({ repo, pr, head, title, by, at, ended, done, result }) => ({ repo, pr, head, title, by, at, ended: ended ?? null, done: !!done, result: result ?? null });
 
+// Where repositories come from: an organization or an account the app is
+// installed on, with all of its repositories or those chosen. Its owner can
+// change that on GitHub, and so can whoever runs one of its repositories; from
+// one that shows none it can't be told, and GitHub says
+const connectionOf = ({ account, repository_selection: chosen, suspended_at: paused, html_url: at }, repos, login) => ({
+  name: account?.login ?? "GitHub", kind: account?.type === "Organization" ? "organization" : "account", mine: account?.login === login, all: chosen === "all", paused: !!paused, repositories: repos.length,
+  manage: /^https:\/\/github\.com\//.test(at ?? "") && (account?.login === login || !repos.length || repos.some((r) => r.runs)) ? at : null });
+
 export function createApi({ session, tokenOf, disconnect, files, site, slug, allowed, fetch, now = Date.now }) {
   const remembered = new Map(), asking = new Map();
   async function all(token, path, key) {
@@ -18,7 +26,7 @@ export function createApi({ session, tokenOf, disconnect, files, site, slug, all
     for (let at = `${path}?per_page=100`; at;) { const { json: page, next } = await askGitHub(token, at, fetch); list.push(...page[key]); at = next; }
     return list;
   }
-  // { login, repositories: [{ name, installation, private, canChange }] }, or
+  // { login, connections, repositories: [{ name, installation, private, canChange }] }, or
   // null where GitHub isn't connected, or no longer is
   // A page asks several things at once: GitHub is asked for all of them
   // together, but for one that wants it fresh where another was on its way
@@ -36,8 +44,10 @@ export function createApi({ session, tokenOf, disconnect, files, site, slug, all
     if (!token) return null;
     try {
       const [{ json: me }, installations] = await Promise.all([askGitHub(token, "user", fetch), all(token, "user/installations", "installations")]);
-      const lists = await Promise.all(installations.map(async ({ id }) => (await all(token, `user/installations/${id}/repositories`, "repositories")).map((r) => ({ name: r.full_name, installation: id, private: r.private, canChange: !!r.permissions?.push }))));
-      const found = { login: me.login, token, repositories: lists.flat().sort((a, b) => a.name.localeCompare(b.name)) };
+      // GitHub answers for none of a paused one's repositories
+      const lists = await Promise.all(installations.map(async ({ id, suspended_at: paused }) => (paused ? [] : (await all(token, `user/installations/${id}/repositories`, "repositories")).map((r) => ({ name: r.full_name, installation: id, private: r.private, canChange: !!r.permissions?.push, runs: !!r.permissions?.admin })))));
+      const connections = installations.map((one, i) => connectionOf(one, lists[i], me.login)).sort((a, b) => (b.kind === "organization") - (a.kind === "organization") || a.name.localeCompare(b.name));
+      const found = { login: me.login, token, connections, repositories: lists.flat().sort((a, b) => a.name.localeCompare(b.name)) };
       if (remembered.size > 500) remembered.clear();
       remembered.set(user.id, { at: now(), found });
       return found;
@@ -60,7 +70,7 @@ export function createApi({ session, tokenOf, disconnect, files, site, slug, all
     if (method !== "GET" && headers.get("origin") !== site) throw no(403, "Not from this page");
     if (path === "/github" && method === "DELETE") { await disconnect(headers); remembered.delete(who.user.id); return {}; }
     const mine = await reach(who.user, headers, url.searchParams.has("fresh"));
-    if (path === "/me" && method === "GET") return { user: { name: who.user.name, email: who.user.email, image: who.user.image ?? null }, github: mine?.login ?? null, repositories: mine?.repositories.length ?? 0, install: `https://github.com/apps/${slug}/installations/new` };
+    if (path === "/me" && method === "GET") return { user: { name: who.user.name, email: who.user.email, image: who.user.image ?? null }, github: mine?.login ?? null, repositories: mine?.repositories.length ?? 0, connections: mine?.connections ?? [], install: `https://github.com/apps/${slug}/installations/new` };
     if (!mine) throw no(409, "Connect GitHub first");
     const names = mine.repositories.map((r) => r.name);
     if (path === "/repositories" && method === "GET") {
