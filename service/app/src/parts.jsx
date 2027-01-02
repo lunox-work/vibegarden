@@ -87,9 +87,9 @@ export function Ago({ at }) {
 const Tree = () => <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 29V11.5M16 21Q16 17.5 9.8 15.6M16 19Q16 16 22.2 15.6" fill="none" stroke="#8f664b" strokeWidth="2.8" strokeLinecap="round" /><circle cx="6.5" cy="13" r="4.4" fill="#539f5e" /><circle cx="25.5" cy="13" r="3.2" fill="none" stroke="#539f5e" strokeWidth="2.2" /><circle cx="16" cy="6" r="4" fill="#3c8a58" /></svg>;
 export const Logo = ({ to }) => { const what = <><Tree /><span>vibegarden</span></>; return to ? <Link className="logo" to={to}>{what}</Link> : <span className="logo">{what}</span>; };
 // Whoever opened it, as GitHub shows them: their letter until it is there, or where it isn't
-export function Face({ name, src }) {
+export function Face({ name, src, square }) {
   const [broken, set] = useState(false);
-  return <span className="face" aria-hidden="true">{name.slice(0, 1).toUpperCase()}{src && !broken && <img src={src} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => set(true)} />}</span>;
+  return <span className={square ? "face square" : "face"} aria-hidden="true">{name.slice(0, 1).toUpperCase()}{src && !broken && <img src={src} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => set(true)} />}</span>;
 }
 export const faceOf = (login) => `https://avatars.githubusercontent.com/${encodeURIComponent(login.replace(/\[bot\]$/, ""))}?s=64`;
 
@@ -156,16 +156,21 @@ const DRAWN = {
   away: <path d="M6.500 3.500H4A1.500 1.500 0 0 0 2.500 5v7A1.500 1.500 0 0 0 4 13.500h7a1.500 1.500 0 0 0 1.500-1.500V9.500M9.500 2.500h4v4M13.250 2.750 7.500 8.500" />,
   before: <path d="m10 3.500-4.500 4.500 4.500 4.500" />,
   after: <path d="m6 3.500 4.500 4.500L6 12.500" />,
+  organization: <><path d="M2.500 13.750h11M3.750 13.750V3A1 1 0 0 1 4.750 2h4a1 1 0 0 1 1 1v10.750M9.750 6.500h1.750a1 1 0 0 1 1 1v6.250" /><path d="M6 5h1.500M6 7.750h1.500M6 10.500h1.500" /></>,
+  lock: <><rect x="3.250" y="7" width="9.500" height="6.500" rx="1.500" /><path d="M5.250 7V5a2.750 2.750 0 0 1 5.500 0v2" /></>,
+  later: <><circle cx="8" cy="8" r="5.750" /><path d="M8 4.750V8l2.250 1.500" /></>,
   plus: <path d="M8 3v10M3 8h10" />,
   close: <path d="m4 4 8 8M12 4l-8 8" />,
   search: <><circle cx="7" cy="7" r="4.500" /><path d="m10.500 10.500 3.250 3.250" /></>,
 };
 // A way out of the app, in a tab of its own: this one keeps its place
 export const Away = ({ to, children, ...more }) => <a href={to} target="_blank" rel="noreferrer" {...more}>{children}<Icon name="away" /><span className="heard"> (opens GitHub in a new tab)</span></a>;
-const reach = ({ kind, mine, all, paused, repositories: n }) => `${kind === "organization" ? "Organization" : mine ? "Your own account" : "Personal account"}. ${paused ? "Paused on GitHub, so nothing of it is shown" : all ? "All repositories, new ones too" : `${n} chosen ${n === 1 ? "repository" : "repositories"}`}`;
+const reach = ({ all, paused, repositories: n }) => (paused ? "Paused on GitHub, so nothing of it is shown" : all ? "All repositories, new ones too" : `${n} chosen ${n === 1 ? "repository" : "repositories"}`);
+// An organization's picture is square and a person's round, as on GitHub
+const Kind = ({ one }) => <em className="kind"><Icon name={one.kind === "organization" ? "organization" : "account"} />{one.kind === "organization" ? "Organization" : one.mine ? "Your account" : "Personal"}</em>;
 // Whose repositories these are, and where that is changed. One that isn't
 // known, as of a page kept from before, has its name alone
-export const Connection = ({ one, as: Name = "b" }) => <><Face name={one.name} src={faceOf(one.name)} /><span><Name>{one.name}</Name>{one.kind && <small>{reach(one)}</small>}</span>{!one.kind ? null : one.manage ? <a className="button quiet" href={one.manage} onClick={leaving} aria-label={`${one.all || one.paused ? "Manage" : "Add or remove"} on GitHub, ${one.name}`}>{one.all || one.paused ? "Manage" : "Add or remove"}<Icon name="away" /></a> : <small className="theirs">Its owners manage it</small>}</>;
+export const Connection = ({ one, as: Name = "b", more }) => <><Face name={one.name} src={faceOf(one.name)} square={one.kind === "organization"} /><span><span className="who-it-is"><Name>{one.name}</Name>{one.kind && <Kind one={one} />}</span>{one.kind && <small>{reach(one)}{more}</small>}</span>{!one.kind ? null : one.manage ? <a className="button quiet" href={one.manage} onClick={leaving} aria-label={`${one.all || one.paused ? "Manage" : "Add or remove"} on GitHub, ${one.name}`}>{one.all || one.paused ? "Manage" : "Add or remove"}<Icon name="away" /></a> : <small className="theirs">Its owners manage it</small>}</>;
 export const Connections = ({ me }) => <ul className="accounts">{(me.connections ?? []).map((one) => <li key={one.name}><Connection one={one} /></li>)}
   <li><a className="another" href={me.install} onClick={leaving}><Icon name="plus" />Add an organization or account</a></li></ul>;
 export const Icon = ({ name }) => <svg className="icon" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.400" strokeLinecap="round" strokeLinejoin="round">{DRAWN[name]}</svg>;

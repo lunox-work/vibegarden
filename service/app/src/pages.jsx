@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ask, connectGitHub, deleteAccount, disconnectGitHub, signIn } from "./api.js";
-import { Garden } from "./garden.jsx";
+import { Garden, Plot } from "./garden.jsx";
 import { Ago, Away, Button, Connection, Connections, Face, Find, GitHubMark, GoogleMark, HAD, Icon, LIST, Large, leaving, Link, Loading, Logo, Marker, Panes, Problem, PullsComing, RowsComing, Working, altOf, faceOf, forget, go, keep, leave, useAsked, useKept } from "./parts.jsx";
 
 // What a comment looks like, drawn: a made-up app whose prices can now be yearly
@@ -58,14 +58,14 @@ function Try({ me }) {
 const FEW = 20;
 function Repository({ r, on, isNew, change }) {
   const name = r.name.split("/")[1], { last } = r;
-  return <li><div><h3><Away to={`https://github.com/${r.name}`}>{name}</Away>{isNew && <span className="chip fresh-one">New</span>}</h3>
-    {last ? <p><Link to={`/pulls#${last.repo}-${last.pr}`}>{last.title}</Link></p> : !r.canChange && <p>Needs push access to change</p>}</div>
-    {last && <span className={last.done && last.result?.kind === "pages" ? "chip" : "chip plain"}>{last.done ? last.result?.title : <><Working />Being opened</>}</span>}
-    <label className="switch" title={r.canChange ? undefined : "Needs push access to change"}><input type="checkbox" role="switch" checked={on} disabled={!r.canChange} onChange={(e) => change(r, e.target.checked)} aria-label={`Show pull requests of ${r.name}`} /><i /></label></li>;
+  return <li data-off={!on || undefined}><Plot name={r.name} grown={!!last} on={on} busy={on && last && !last.done} /><div><h3><Away to={`https://github.com/${r.name}`}>{name}</Away>{isNew && <span className="chip fresh-one">New</span>}</h3>
+    <p>{last ? <Link to={`/pulls#${last.repo}-${last.pr}`}>{last.title}</Link> : r.canChange ? on ? "No pull request yet" : "Off" : "Needs push access to change"}</p>
+    {last && <p className="last"><span className={last.done && last.result?.kind === "pages" ? "chip" : "chip plain"}>{last.done ? last.result?.title : <><Working />Being opened</>}</span></p>}</div>
+    <label className="switch" title={r.canChange ? undefined : "Only people who can push to it can switch it"}><input type="checkbox" role="switch" checked={on} disabled={!r.canChange} onChange={(e) => change(r, e.target.checked)} aria-label={`Show pull requests of ${r.name}`} /><i /></label></li>;
 }
 // Those that can't be shown yet: named in a sentence, as there is nothing to do about them here
 const WHY = { private: "Private, so not shown yet", closed: "Not shown yet, as we’re starting with a few projects" }, NAMED = 8;
-const Later = ({ why, those, added }) => those.length > 0 && <p className="later-on">{WHY[why]}: {those.slice(0, NAMED).map((r, i) => <span key={r.name}>{i > 0 && ", "}<b className={added.includes(r.name) ? "new" : undefined}>{r.name.split("/")[1]}{added.includes(r.name) && " (new)"}</b></span>)}{those.length > NAMED && ` and ${those.length - NAMED} more`}.</p>;
+const Later = ({ why, those, added }) => those.length > 0 && <p className="later-on"><Icon name={why === "private" ? "lock" : "later"} /><span>{WHY[why]}: {those.slice(0, NAMED).map((r, i) => <span key={r.name}>{i > 0 && ", "}<b className={added.includes(r.name) ? "new" : undefined}>{r.name.split("/")[1]}{added.includes(r.name) && " (new)"}</b></span>)}{those.length > NAMED && ` and ${those.length - NAMED} more`}.</span></p>;
 // The one the search over everything led to
 const asked = () => new URLSearchParams(location.search).get("find") ?? "";
 const count = (n) => `${n} ${n === 1 ? "repository" : "repositories"}`;
@@ -100,7 +100,7 @@ export function Repositories({ me, again: lookAgain }) {
     <div className="intro"><p className="lead">New pull requests are shown for every repository that is switched on.</p><a className="button" href={me.install} onClick={leaving}><Icon name="plus" />Add organization or account</a></div>
     {(error || said) && <Problem error={error ?? said} again={error ? again : null} />}
     {(value?.length > FEW || words) && <label className="search"><Icon name="search" /><input type="search" placeholder={`Search ${value?.length ?? 0} repositories`} aria-label="Search repositories" value={words} onChange={(e) => search(e.target.value)} /></label>}
-    {!value ? !error && <RowsComing /> : groups.map(({ one, those }) => { const open = those.filter((r) => r.state === "shown"); return <section key={one.name} className="whose" aria-label={one.name}><header><Connection one={one} as="h2" /></header>
+    {!value ? !error && <RowsComing /> : groups.map(({ one, those }) => { const open = those.filter((r) => r.state === "shown"); return <section key={one.name} className="whose" aria-label={one.name}><header><Connection one={one} as="h2" more={open.length > 0 && `. ${open.filter(isOn).length} of ${open.length} switched on`} /></header>
       {open.length > 0 && <ul className="repos">{open.map((r) => <Repository key={r.name} r={r} on={isOn(r)} isNew={news.added.includes(r.name)} change={change} />)}</ul>}
       {Object.keys(WHY).map((why) => <Later key={why} why={why} those={those.filter((r) => r.state === why)} added={news.added} />)}</section>; })}
     {value && !groups.length && <p className="empty">{words.trim() ? `No repository’s name has “${words.trim()}” in it. It may not be among those chosen on GitHub.` : "None yet."}</p>}</div></>;

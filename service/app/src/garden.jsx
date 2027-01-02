@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 
 // A garden in small pixels, behind what is said: a wood by moonlight where the
 // page is dark, by day where it is light. What is further off is nearer the
@@ -160,6 +160,25 @@ function draw(pen, g, W, H, colours, s, grown) {
   for (const { x, y, phase, wide, pace, dx, dy } of g.lights) { const lit = within((Math.sin(s * pace * 3 + phase) + 0.35) * 0.9) * within(grown * 2 - 1); if (lit) shine(x + dx + Math.sin(s * pace + phase) * wide, y + dy + Math.sin(s * pace * 1.7 + phase) * 4, lit); }
   for (const { x, y, age, life } of g.rising) if (age > 0) shine(x, y, Math.sin(within(age / life) ** 0.6 * Math.PI));
   pen.globalAlpha = 1;
+}
+
+// One repository's own tree, the same at every visit: a sprout until a pull
+// request of it was opened, grown from then on, and grey while it is off
+const PLOT = [26, 24], GREY = { dark: ["#25292b", "#2f3436", "#3c4245", "#4d5457", "#697175"], light: ["#9aa2a5", "#aab1b4", "#bac1c3", "#cad0d2", "#dfe3e4"] };
+const theme = matchMedia("(prefers-color-scheme: dark)"), onTheme = (told) => { theme.addEventListener("change", told); return () => theme.removeEventListener("change", told); };
+const seedOf = (name) => [...name].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7);
+export function Plot({ name, grown, on, busy }) {
+  const canvas = useRef(null), dark = useSyncExternalStore(onTheme, () => theme.matches);
+  useEffect(() => {
+    const [W, H] = PLOT, pen = canvas.current.getContext("2d"), colours = dark ? NIGHT : DAY, seed = seedOf(name), any = dice(seed), [, ...lit] = colours.front[seed % 3], leaves = on ? (dark ? [...lit, lit[3]] : colours.front[seed % 3]) : GREY[dark ? "dark" : "light"], bark = on ? colours.bark : [leaves[0], leaves[1], leaves[1]];
+    const dot = (x, y, colour, w = 1, h = 1) => { pen.fillStyle = colour; pen.fillRect(x, y, w, h); };
+    pen.clearRect(0, 0, W, H);
+    for (let x = 0; x < W; x++) { const top = H - 3 + (Math.sin(x / 5 + seed) > 0.4 ? 0 : 1); dot(x, top, on ? colours.hills[2][1] : leaves[1], 1, H - top); if (speck(x, seed % 97) > 0.72) dot(x, top - 1, on ? colours.grass[1] : leaves[2]); }
+    if (!grown) { const x = W >> 1, y = H - 3; dot(x, y - 5, leaves[2], 1, 6); dot(x - 3, y - 7, leaves[3], 3, 2); dot(x - 2, y - 5, leaves[2], 2); dot(x + 1, y - 8, leaves[4], 3, 2); dot(x + 1, y - 6, leaves[3], 2); return; }
+    const tree = (seed >> 3) % 4 ? oak(any, 19, leaves, bark, 1) : fir(any, 20, leaves, bark, 1);
+    pen.drawImage(tree.on, Math.round((W - tree.wide) / 2), H - 2 - tree.high);
+  }, [name, grown, on, dark]);
+  return <span className="plot" data-busy={busy || undefined} aria-hidden="true"><canvas ref={canvas} width={PLOT[0]} height={PLOT[1]} /></span>;
 }
 
 // cheer: a number that changes when there is something to be glad of. clear: how
