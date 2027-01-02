@@ -88,8 +88,8 @@ const Tree = () => <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 29V1
 export const Logo = ({ to }) => { const what = <><Tree /><span>vibegarden</span></>; return to ? <Link className="logo" to={to}>{what}</Link> : <span className="logo">{what}</span>; };
 // Whoever opened it, as GitHub shows them: their letter until it is there, or where it isn't
 export function Face({ name, src, square }) {
-  const [broken, set] = useState(false);
-  return <span className={square ? "face square" : "face"} aria-hidden="true">{name.slice(0, 1).toUpperCase()}{src && !broken && <img src={src} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => set(true)} />}</span>;
+  const [broken, set] = useState(false), [there, come] = useState(false);
+  return <span className={square ? "face square" : "face"} aria-hidden="true">{name.slice(0, 1).toUpperCase()}{src && !broken && <img src={src} alt="" loading="lazy" referrerPolicy="no-referrer" style={there ? undefined : { opacity: 0 }} onLoad={() => come(true)} onError={() => set(true)} />}</span>;
 }
 export const faceOf = (login) => `https://avatars.githubusercontent.com/${encodeURIComponent(login.replace(/\[bot\]$/, ""))}?s=64`;
 
