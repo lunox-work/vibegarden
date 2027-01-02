@@ -1,8 +1,8 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { Face, GitHubMark, Icon, Link, Logo, Marker, Working, askFor, faceOf, go, leave, useLast } from "./parts.jsx";
+import { Face, Find, GitHubMark, MAC, Icon, Link, Logo, Marker, Working, askFor, faceOf, go, leave, useLast } from "./parts.jsx";
 
 // What is round every page: where to go, the search over everything, who is here
-const PLACES = [["/pulls", "Pull requests"], ["/repositories", "Repositories"]], ROOM = 176, MAC = /Mac|iPhone|iPad/.test(navigator.userAgent), KEY = "narrow";
+const PLACES = [["/pulls", "Pull requests"], ["/repositories", "Repositories"]], ROOM = 176, KEY = "narrow";
 
 export function Frame({ me, path, main, children }) {
   const [narrow, fold] = useState(() => localStorage.getItem(KEY) === "1"), [searching, search] = useState(false);
@@ -19,12 +19,12 @@ export function Frame({ me, path, main, children }) {
   }, [narrow]);
   // Names come after a moment, and at once from then on, until the sidebar is left
   const over = (e) => { const nav = e.currentTarget; if (e.target.closest("[data-tip]") && !warm.current) warm.current = setTimeout(() => nav.setAttribute("data-warm", ""), 420); }, left = (e) => { clearTimeout(warm.current); warm.current = 0; e.currentTarget.removeAttribute("data-warm"); };
-  useEffect(() => { const on = (e) => { if (e.key.toLowerCase() === "k" && (MAC ? e.metaKey : e.ctrlKey) && !document.querySelector("dialog[open]:not(.palette)")) { e.preventDefault(); search((was) => !was); } }; addEventListener("keydown", on); return () => removeEventListener("keydown", on); }, []);
+  useEffect(() => { const on = (e) => { if (e.key.toLowerCase() === "k" && (MAC ? e.metaKey : e.ctrlKey) && !document.querySelector("dialog[open]:not(.palette)")) { e.preventDefault(); search((was) => !was); } }; const asked = () => search(true); addEventListener("keydown", on); addEventListener("find", asked); return () => { removeEventListener("keydown", on); removeEventListener("find", asked); }; }, []);
   // The count beside the name ends when the pull requests do, whichever page is open
   useEffect(() => { if (!going || path === "/pulls") return; const timer = setInterval(() => askFor("/pulls").catch(() => {}), 10_000); return () => clearInterval(timer); }, [going > 0, path]);
   return <div className={narrow ? "app inside narrow" : "app inside"}><nav aria-label="Main" onPointerOver={over} onPointerLeave={left}>
     <div className="top"><Logo to="/pulls" /><button type="button" className="fold" onClick={() => { pressed.current = true; turn(); }} aria-expanded={!narrow} aria-label={narrow ? "Open the sidebar" : "Fold the sidebar"} data-tip={narrow ? "Open the sidebar" : "Fold the sidebar"}><Icon name="sidebar" /></button></div>
-    <button type="button" className="find" onClick={() => search(true)} aria-label="Search" aria-keyshortcuts={MAC ? "Meta+K" : "Control+K"} data-tip="Search"><Icon name="search" /><span>Search</span><kbd>{MAC ? "⌘ K" : "Ctrl K"}</kbd></button>
+    <Find />
     <div className="places"><Marker on={path} /><ul>{PLACES.map(([to, name]) => <li key={to}><Link to={to} aria-current={here(to)} data-tip={name}><Icon name={to.slice(1)} /><span>{name}</span>{to === "/pulls" && going > 0 && <em><Working />{going}<span className="heard"> being opened</span></em>}</Link></li>)}</ul></div>
     <Who me={me} here={here("/account")} /></nav>
     <main ref={main} tabIndex={-1}><div className="arrive" key={path}>{children}</div></main>

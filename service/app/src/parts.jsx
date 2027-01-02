@@ -61,6 +61,10 @@ export function Button({ busy, quiet, children, onClick, ...more }) {
   useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
   return <button type="button" className={quiet ? "button quiet" : "button"} disabled={going || busy} onClick={async () => { set(true); try { await onClick(); } finally { if (here.current) set(false); } }} {...more}>{going && <Working />}{children}</button>;
 }
+// The search over everything, at the top right of each page: in its head, or
+// where the window is narrow, in the bar above it. The frame opens it
+export const MAC = /Mac|iPhone|iPad/.test(navigator.userAgent);
+export const Find = () => <button type="button" className="find" onClick={() => dispatchEvent(new Event("find"))} aria-label="Search" aria-keyshortcuts={MAC ? "Meta+K" : "Control+K"}><Icon name="search" /><span>Search</span><kbd>{MAC ? "⌘ K" : "Ctrl K"}</kbd></button>;
 // Dots that take turns: something is being done
 export const Working = () => <span className="working" aria-hidden="true">{Array.from({ length: 9 }, (_, i) => <b key={i} />)}</span>;
 export const Problem = ({ error, again }) => <div className="problem" role="alert"><p>{error.message}</p>{again && <Button quiet onClick={again}>Try again</Button>}</div>;
