@@ -126,7 +126,7 @@ function useEnded(list) {
 // How they stand, over the garden
 function Standing({ list, cheer }) {
   const now = list.filter((p) => !p.done), going = now.length, looked = list.filter((p) => p.done), differ = looked.filter(looksDifferent).length, latest = Math.max(...looked.map((p) => new Date(p.ended ?? p.at)));
-  return <section className="standing"><Garden cheer={cheer} /><div>{going ? <><h2 key="going"><Working />Opening {going} pull request{going > 1 && "s"}</h2><p>{now[0].title}{going > 1 && ` and ${going - 1} more`}</p></> : <><h2 key="rest">{looked.length === 1 ? looked[0].result?.title : `Pages look different in ${differ} of the last ${looked.length} pull requests`}</h2><p>Last looked <Ago at={latest} /></p></>}</div></section>;
+  return <section className="standing"><Garden cheer={cheer} clear={0.4} /><div>{going ? <><h2 key="going"><Working />Opening {going} pull request{going > 1 && "s"}</h2><p>{now[0].title}{going > 1 && ` and ${going - 1} more`}</p></> : <><h2 key="rest">{looked.length === 1 ? looked[0].result?.title : `Pages look different in ${differ} of the last ${looked.length} pull requests`}</h2><p>Last looked <Ago at={latest} /></p></>}</div></section>;
 }
 const looksDifferent = (p) => p.done && p.result?.kind === "pages", VIEWS = [["All", () => true], ["Look different", looksDifferent]];
 // Whether the list has been seen: it comes in once, and only what is new after that
