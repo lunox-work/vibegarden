@@ -54,14 +54,18 @@ function Try({ me }) {
     <Link className="later" to="/pulls">Skip</Link></section>;
 }
 
-const STATES = { private: "Only public repositories for now", closed: "Not open to everyone yet" };
-const FEW = 8;
+// Past this many there is a search over them
+const FEW = 20;
 function Repository({ r, on, isNew, change }) {
-  const name = r.name.split("/")[1], { last } = r, said = r.state !== "shown" ? STATES[r.state] : !on ? "Off" : null;
-  return <li className={said ? "off" : ""}><h3><Away to={`https://github.com/${r.name}`}>{name}</Away>{isNew && <span className="chip fresh-one">New</span>}</h3>
-    <p>{said ?? (!last ? "None yet" : <><Link to={`/pulls#${last.repo}-${last.pr}`}>{last.title}</Link><span className={last.done && last.result?.kind === "pages" ? "chip" : "chip plain"}>{last.done ? last.result?.title : <><Working />Being opened</>}</span></>)}</p>
-    {r.state === "shown" && !r.canChange && <span className="fixed" title="Only somebody who can push to it can change this">{on ? "On" : "Off"}</span>}{r.state === "shown" && r.canChange && <label className="switch"><input type="checkbox" role="switch" checked={on} onChange={(e) => change(r, e.target.checked)} aria-label={`Show pull requests of ${r.name}`} /><i /></label>}</li>;
+  const name = r.name.split("/")[1], { last } = r;
+  return <li><div><h3><Away to={`https://github.com/${r.name}`}>{name}</Away>{isNew && <span className="chip fresh-one">New</span>}</h3>
+    {last ? <p><Link to={`/pulls#${last.repo}-${last.pr}`}>{last.title}</Link></p> : !r.canChange && <p>Needs push access to change</p>}</div>
+    {last && <span className={last.done && last.result?.kind === "pages" ? "chip" : "chip plain"}>{last.done ? last.result?.title : <><Working />Being opened</>}</span>}
+    <label className="switch" title={r.canChange ? undefined : "Needs push access to change"}><input type="checkbox" role="switch" checked={on} disabled={!r.canChange} onChange={(e) => change(r, e.target.checked)} aria-label={`Show pull requests of ${r.name}`} /><i /></label></li>;
 }
+// Those that can't be shown yet: named in a sentence, as there is nothing to do about them here
+const WHY = { private: "Private, so not shown yet", closed: "Not shown yet, as we’re starting with a few projects" }, NAMED = 8;
+const Later = ({ why, those, added }) => those.length > 0 && <p className="later-on">{WHY[why]}: {those.slice(0, NAMED).map((r, i) => <span key={r.name}>{i > 0 && ", "}<b className={added.includes(r.name) ? "new" : undefined}>{r.name.split("/")[1]}{added.includes(r.name) && " (new)"}</b></span>)}{those.length > NAMED && ` and ${those.length - NAMED} more`}.</p>;
 // The one the search over everything led to
 const asked = () => new URLSearchParams(location.search).get("find") ?? "";
 const count = (n) => `${n} ${n === 1 ? "repository" : "repositories"}`;
@@ -87,18 +91,19 @@ export function Repositories({ me, again: lookAgain }) {
   };
   // Where something was shown last comes first. One switched here stays where it is
   const order = useMemo(() => [...(value ?? [])].sort((a, b) => news.added.includes(b.name) - news.added.includes(a.name) || (b.last?.at ?? 0) - (a.last?.at ?? 0) || (b.state === "shown") - (a.state === "shown") || a.name.localeCompare(b.name)), [value, news.added]);
-  const isOn = (r) => flipped[r.name] ?? r.on, found = order.filter((r) => r.name.toLowerCase().includes(words.trim().toLowerCase())), on = order.filter((r) => r.state === "shown" && isOn(r)).length;
+  const isOn = (r) => flipped[r.name] ?? r.on, found = order.filter((r) => r.name.toLowerCase().includes(words.trim().toLowerCase()));
   // Each under the connection it comes by, and the one something was just added to first. A search leaves out those with nothing found
   const ownerOf = (r) => r.name.split("/")[0], known = me.connections ?? [], groups = [...known, ...[...new Set(order.map(ownerOf))].filter((name) => !known.some((one) => one.name === name)).map((name) => ({ name }))]
     .map((one) => ({ one, those: found.filter((r) => ownerOf(r) === one.name) })).filter(({ those }) => those.length || !words.trim()).sort((a, b) => b.those.some((r) => news.added.includes(r.name)) - a.those.some((r) => news.added.includes(r.name)));
-  return <><header><h1>Repositories</h1><Find /></header><div className="page"><p className="toast" role="status" data-shown={news.shown || undefined}>{news.words}</p>
+  return <><header><h1>Repositories</h1><Find /></header><div className="page repositories"><p className="toast" role="status" data-shown={news.shown || undefined}>{news.words}</p>
     {new URLSearchParams(location.search).has("asked") && <p className="gone">An owner of the organization has been asked to approve it. Its repositories come here once they have.</p>}
-    <div className="intro"><p className="lead">{!value?.length ? "Pull requests of the repositories you choose are shown." : on === order.length ? "New pull requests are shown on all of them." : `New pull requests are shown on ${on} of ${order.length}.`}</p><a className="button" href={me.install} onClick={leaving}><Icon name="plus" />Add organization or account</a></div>
+    <div className="intro"><p className="lead">New pull requests are shown for every repository that is switched on.</p><a className="button" href={me.install} onClick={leaving}><Icon name="plus" />Add organization or account</a></div>
     {(error || said) && <Problem error={error ?? said} again={error ? again : null} />}
-    {!value ? !error && <RowsComing /> : <div className="table">{value.length > FEW && <label className="search"><Icon name="search" /><input type="search" placeholder={`Search ${value.length} repositories`} aria-label="Search repositories" value={words} onChange={(e) => search(e.target.value)} /></label>}
-      <div className="heads" aria-hidden="true"><span>Repository</span><span>Last pull request</span><span>Shown</span></div>
-      {groups.map(({ one, those }) => <section key={one.name} aria-label={one.name}><div className="whose"><Connection one={one} as="h2" /></div>{those.length > 0 && <ul className="repos">{those.map((r) => <Repository key={r.name} r={r} on={isOn(r)} isNew={news.added.includes(r.name)} change={change} />)}</ul>}</section>)}
-      {!groups.length && <p className="empty">{words.trim() ? `No repository’s name has “${words.trim()}” in it. It may not be among those chosen on GitHub.` : "None yet."}</p>}</div>}</div></>;
+    {(value?.length > FEW || words) && <label className="search"><Icon name="search" /><input type="search" placeholder={`Search ${value?.length ?? 0} repositories`} aria-label="Search repositories" value={words} onChange={(e) => search(e.target.value)} /></label>}
+    {!value ? !error && <RowsComing /> : groups.map(({ one, those }) => { const open = those.filter((r) => r.state === "shown"); return <section key={one.name} className="whose" aria-label={one.name}><header><Connection one={one} as="h2" /></header>
+      {open.length > 0 && <ul className="repos">{open.map((r) => <Repository key={r.name} r={r} on={isOn(r)} isNew={news.added.includes(r.name)} change={change} />)}</ul>}
+      {Object.keys(WHY).map((why) => <Later key={why} why={why} those={those.filter((r) => r.state === why)} added={news.added} />)}</section>; })}
+    {value && !groups.length && <p className="empty">{words.trim() ? `No repository’s name has “${words.trim()}” in it. It may not be among those chosen on GitHub.` : "None yet."}</p>}</div></>;
 }
 
 // One asked for a moment ago, until it has begun

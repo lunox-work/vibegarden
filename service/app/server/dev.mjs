@@ -18,10 +18,10 @@ const INSTALLED = [
   { id: 2, account: { login: "ada", type: "User" }, repository_selection: "selected", suspended_at: null, html_url: settings(2), repositories: [repo("ada/portfolio")] },
   { id: 3, account: { login: "someone", type: "Organization" }, repository_selection: "selected", suspended_at: null, html_url: settings(3, "someone"), repositories: REPOS.filter((r) => r.full_name.startsWith("someone/")) },
 ];
-const MORE = ["ada/recipes", "ada/notes", "ada/weather"];
+const MORE = ["ada/recipes", "ada/notes", "ada/weather"], another = () => MORE[0] ?? `ada/project-${INSTALLED[1].repositories.length}`;
 const played = (url) => {
-  if (url.searchParams.has("save")) { const next = MORE.shift(), first = as === "connected"; if (next) INSTALLED[1].repositories.push(repo(next)); as = "member"; api.forget("1"); return { to: `/start?installation_id=2&setup_action=${next && !first ? "update" : "install"}` }; }
-  return { page: `<!doctype html><meta charset="utf-8"><title>Played by the preview</title><body style="font:16px system-ui;max-width:30em;margin:15vh auto;line-height:1.5"><h1 style="font-size:20px">GitHub’s own page comes here</h1><p>There you pick repositories and save. This preview only plays it: saving adds ${MORE[0] ?? "nothing more"}.</p><p><a href="/played?save">Save</a> or <a href="javascript:history.back()">go back</a></p>` };
+  if (url.searchParams.has("save")) { const next = another(), first = as === "connected"; MORE.shift(); INSTALLED[1].repositories.push(repo(next)); as = "member"; api.forget("1"); return { to: `/start?installation_id=2&setup_action=${!first ? "update" : "install"}` }; }
+  return { page: `<!doctype html><meta charset="utf-8"><title>Played by the preview</title><body style="font:16px system-ui;max-width:30em;margin:15vh auto;line-height:1.5"><h1 style="font-size:20px">GitHub’s own page comes here</h1><p>There you pick repositories and save. This preview only plays it: saving adds ${another()}.</p><p><a href="/played?save">Save</a> or <a href="javascript:history.back()">go back</a></p>` };
 };
 const picture = "/sample.png";
 const kept = new Map([
