@@ -15,6 +15,7 @@ const Wait = () => <main className="app wait" role="status" aria-label="Loading"
 function App() {
   const path = usePath(), { value: who, error, again, now } = useKept("/me"), out = error?.status === 401, me = out ? null : who, main = useRef(null), from = useRef(path);
   const begun = me?.github && me.repositories > 0, place = PLACES[path];
+  useEffect(() => { addEventListener("unknown", again); return () => removeEventListener("unknown", again); }, [again]);
   useEffect(() => { if (out) forget(); if (out || me) sessionStorage.removeItem("signing-in"); }, [out, !!me]);
   // Whoever has begun lands on what was found; whoever hasn't, where they were
   useEffect(() => { if (!me || path === "/start" || place || !(now || begun)) return; go(begun ? "/pulls" : "/start"); }, [!!me, begun, now, path]);

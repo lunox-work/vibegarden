@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ask, connectGitHub, deleteAccount, disconnectGitHub, signIn } from "./api.js";
 import { Garden } from "./garden.jsx";
-import { Ago, Button, Face, GitHubMark, GoogleMark, Icon, Large, Link, Loading, Logo, Marker, Panes, Problem, PullsComing, RowsComing, Working, altOf, faceOf, forget, go, keep, leave, useAsked, useKept } from "./parts.jsx";
+import { Ago, Away, Button, Face, GitHubMark, GoogleMark, Icon, Large, Link, Loading, Logo, Marker, Panes, Problem, PullsComing, RowsComing, Working, altOf, faceOf, forget, go, keep, leave, useAsked, useKept } from "./parts.jsx";
 
 // What a comment looks like, drawn: a made-up app whose prices can now be yearly
 const PLANS = [["Solo", "$15", "$12"], ["Team", "$30", "$24"], ["Studio", "$80", "$64"]];
@@ -56,17 +56,15 @@ const STATES = { private: "Only public repositories for now", closed: "Not open 
 const FEW = 8, LIST = "/repositories?fresh";
 function Repository({ r, on, change }) {
   const [owner, name] = r.name.split("/"), { last } = r, said = r.state !== "shown" ? STATES[r.state] : !on ? "Off" : null;
-  return <li className={said ? "off" : ""}><h3><a href={`https://github.com/${r.name}`}><small>{owner}/</small>{name}</a></h3>
-    {(said || last) && <p>{said ?? <><Link to={`/pulls#${last.repo}-${last.pr}`}>{last.title}</Link><span className={last.done && last.result?.kind === "pages" ? "chip" : "chip plain"}>{last.done ? last.result?.title : <><Working />Being opened</>}</span></>}</p>}
-    {r.state === "shown" && <label className="switch" title={r.canChange ? undefined : "Only somebody who can push to it can change this"}><input type="checkbox" role="switch" checked={on} disabled={!r.canChange} onChange={(e) => change(r, e.target.checked)} aria-label={`Show pull requests of ${r.name}`} /><i /></label>}</li>;
+  return <li className={said ? "off" : ""}><h3><Away to={`https://github.com/${r.name}`}><small>{owner}/</small>{name}</Away></h3>
+    <p>{said ?? (!last ? "None yet" : <><Link to={`/pulls#${last.repo}-${last.pr}`}>{last.title}</Link><span className={last.done && last.result?.kind === "pages" ? "chip" : "chip plain"}>{last.done ? last.result?.title : <><Working />Being opened</>}</span></>)}</p>
+    {r.state === "shown" && !r.canChange && <span className="fixed" title="Only somebody who can push to it can change this">{on ? "On" : "Off"}</span>}{r.state === "shown" && r.canChange && <label className="switch"><input type="checkbox" role="switch" checked={on} onChange={(e) => change(r, e.target.checked)} aria-label={`Show pull requests of ${r.name}`} /><i /></label>}</li>;
 }
 // The one the search over everything led to
 const asked = () => new URLSearchParams(location.search).get("find") ?? "";
 export function Repositories({ me }) {
   const { value, error, again } = useKept(LIST), [said, say] = useState(null), [flipped, flip] = useState({}), [words, search] = useState(asked);
   useEffect(() => { const on = () => search(asked()); addEventListener("popstate", on); return () => removeEventListener("popstate", on); }, []);
-  // Back from GitHub, where some were added or taken out in another tab
-  useEffect(() => { const back = () => { if (!document.hidden) again(); }; document.addEventListener("visibilitychange", back); return () => document.removeEventListener("visibilitychange", back); }, [again]);
   const change = async (r, on) => {
     say(null); flip((f) => ({ ...f, [r.name]: on }));
     try { await ask(`/repositories/${r.name}`, { method: "PUT", body: { on } }); keep(LIST, value.map((x) => (x.name === r.name ? { ...x, on } : flipped[x.name] === undefined ? x : { ...x, on: flipped[x.name] }))); } catch (e) { flip((f) => ({ ...f, [r.name]: !on })); say(e); }
@@ -92,13 +90,16 @@ function byDay(list) {
 const isQuiet = (p) => p.done && p.result?.kind !== "pages";
 // Those with nothing to see, one after another, share a card
 const cardsOf = (list) => list.reduce((cards, p) => { const before = cards.at(-1); if (isQuiet(p) && before && isQuiet(before[0])) before.push(p); else cards.push([p]); return cards; }, []);
+// Four pages say what a change is like. The others are named, and come after them at full size
+const MOST = 4, idOf = (p) => `${p.repo}-${p.pr}`;
 const BROKE = ["failed", "late", "ours"];
-function Pull({ p, enlarge }) {
+function Pull({ p, led, enlarge }) {
   const { result } = p, pages = result?.pages ?? [], changed = result?.kind === "pages", broke = BROKE.includes(result?.kind);
-  return <article id={`${p.repo}-${p.pr}`}><div className="what"><Face name={p.by} src={faceOf(p.by)} /><div><h3><a href={`https://github.com/${p.repo}/pull/${p.pr}`}>{p.title}</a></h3><p>{p.repo} #{p.pr} by {p.by}, {p.done ? "" : "started "}<Ago at={p.ended ?? p.at} /></p></div><span key={p.done} className={changed ? "chip" : broke ? "chip amber" : "chip plain"}>{p.done ? result?.title : <><Working />Opening both versions</>}</span></div>
+  return <article id={idOf(p)} data-led={led || undefined}><div className="what"><Face name={p.by} src={faceOf(p.by)} /><div><h3><Away to={`https://github.com/${p.repo}/pull/${p.pr}`}>{p.title}</Away></h3><p>{p.repo} #{p.pr} by {p.by}, {p.done ? "" : "started "}<Ago at={p.ended ?? p.at} /></p></div><span key={p.done} className={changed ? "chip" : broke ? "chip amber" : "chip plain"}>{p.done ? result?.title : <><Working />Opening both versions</>}</span></div>
     {!p.done && <div className="opening"><i /><i /><p>It takes a few minutes. The pictures come here and to the pull request.</p></div>}
     {p.done && !changed && result?.kind !== "same" && result?.summary && <p className="why">{result.summary}{broke && !result.lines?.length && <span> Nothing was written on the pull request.</span>}</p>}
-    {pages.map((page, i) => <figure key={page.picture}><figcaption>{page.name}{page.isNew && <span className="chip">New page</span>}</figcaption><button type="button" onClick={() => enlarge({ pages, at: i })} aria-label={`Enlarge ${altOf(page)}`}><Panes page={page} /></button></figure>)}
+    {pages.length > 0 && <div className={pages.length > 1 ? "shots several" : "shots"}>{pages.slice(0, MOST).map((page) => <figure key={page.picture}><figcaption>{page.name}{page.isNew && <span className="chip">New page</span>}</figcaption><button type="button" onClick={() => enlarge(page)} aria-label={`Enlarge ${altOf(page)}`}><Panes page={page} /></button></figure>)}
+      {pages.length > MOST && <button type="button" className="rest" onClick={() => enlarge(pages[MOST])}><b>{pages.length - MOST} more</b><span>{pages.slice(MOST).map((page) => page.name).join(", ")}</span><Icon name="after" /></button>}</div>}
     {result?.also.length > 0 && <p className="why">Also different: {result.also.slice(0, 8).join(", ")}{result.also.length > 8 ? ` and ${result.also.length - 8} more` : ""}</p>}
     {result?.lines?.length > 0 && <div className="read"><p><b>What it does differently</b>, read from the code by AI. It can be wrong or miss something.</p><ul>{result.lines.map((line) => <li key={line}>{line}</li>)}</ul></div>}</article>;
 }
@@ -131,15 +132,37 @@ function Standing({ list, cheer }) {
 const looksDifferent = (p) => p.done && p.result?.kind === "pages", VIEWS = [["All", () => true], ["Look different", looksDifferent]];
 // Whether the list has been seen: it comes in once, and only what is new after that
 let been = false;
+// The one a link led to, kept at the top while the pictures above it come, until somebody scrolls
+function useLed(list, show) {
+  const read = () => ({ id: decodeURIComponent(location.hash.slice(1)) }), [led, lead] = useState(read), there = !!led.id && !!list?.some((p) => idOf(p) === led.id);
+  useEffect(() => { const on = () => lead(read()); addEventListener("popstate", on); return () => removeEventListener("popstate", on); }, []);
+  useEffect(() => {
+    if (!there) return;
+    show(led.id);
+    // The key that chose it in the search is still on its way up, and isn't a hand on the page
+    const begun = performance.now(), put = () => document.getElementById(led.id)?.scrollIntoView(), size = new ResizeObserver(put), stop = (e) => { if (e?.timeStamp <= begun) return; size.disconnect(); clearTimeout(timer); for (const what of HANDS) removeEventListener(what, stop); }, timer = setTimeout(() => stop(), 4000);
+    put(); size.observe(document.querySelector(".page")); for (const what of HANDS) addEventListener(what, stop, { passive: true });
+    return () => stop();
+  }, [led, there]);
+  return [led.id, there];
+}
+const HANDS = ["wheel", "touchstart", "keydown", "pointerdown"];
+// Which are shown is in the address, so it holds over a reload, and on the way back
+const viewed = () => (new URLSearchParams(location.search).get("show") === "different" ? 1 : 0);
 export function Pulls() {
-  const { value, error, again } = useKept("/pulls", (list) => (waiting(list).some((p) => !p.done) ? 5000 : 60_000)), list = useMemo(() => value && waiting(value), [value]), [large, enlarge] = useState(null), { said, shown, times } = useEnded(list), [lively, live] = useState(!been);
+  const { value, error, again, now } = useKept("/pulls", (list) => (waiting(list).some((p) => !p.done) ? 5000 : 60_000)), list = useMemo(() => value && waiting(value), [value]), [large, enlarge] = useState(null), { said, shown, times } = useEnded(list), [lively, live] = useState(!been);
   useEffect(() => { been = true; live(true); }, []);
-  const [view, see] = useState(0), seen = list?.filter(VIEWS[view][1]);
-  // One a link led to, which the view may leave out
-  useEffect(() => { const find = () => { if (!value || !location.hash) return; see(0); requestAnimationFrame(() => document.getElementById(decodeURIComponent(location.hash.slice(1)))?.scrollIntoView()); }; find(); addEventListener("popstate", find); return () => removeEventListener("popstate", find); }, [!!value]);
-  return <><header><h1>Pull requests</h1>{list?.length > 0 && <div className="views" role="group" aria-label="Which to show">{VIEWS.map(([name, which], i) => <button key={name} type="button" aria-pressed={i === view} onClick={() => see(i)}>{name}<span key={list.filter(which).length}>{list.filter(which).length}</span></button>)}<Marker on={`${view} ${VIEWS.map(([, which]) => list.filter(which).length)}`} /></div>}</header><div className={lively ? "page lively" : "page"}><p className="toast" role="status" data-shown={shown || undefined}>{said}</p>{error && <Problem error={error} again={again} />}
-    {!list ? !error && <PullsComing /> : !list.length ? <div className="none"><div><h2>Nothing yet</h2><p>As soon as a pull request is opened or pushed to, it shows up here and gets a comment like this one.</p><Link className="button" to="/start">Try an open one</Link></div><Scene /></div> : <><Standing list={list} cheer={times} />{!seen.length && <p className="empty">None of them looks different yet.</p>}{byDay(seen).map(([day, those]) => <section key={day} className="day"><h2>{day}</h2><ul className="pulls">{cardsOf(those).map((card) => <li key={`${card[0].repo}#${card[0].pr}`} className={isQuiet(card[0]) ? "quiet" : "changed"}>{card.map((p) => <Pull key={`${p.repo}#${p.pr}`} p={p} enlarge={enlarge} />)}</li>)}</ul></section>)}</>}</div>
-    {large && <Large {...large} move={(at) => enlarge((l) => ({ ...l, at }))} close={() => enlarge(null)} />}</>;
+  const [view, set] = useState(viewed), seen = list?.filter(VIEWS[view][1]), see = (i) => { set(i); history.replaceState(null, "", i ? "/pulls?show=different" : "/pulls"); };
+  useEffect(() => { const on = () => set(viewed()); addEventListener("popstate", on); return () => removeEventListener("popstate", on); }, []);
+  // The view may leave out the one a link led to
+  const [led, there] = useLed(list, (id) => { if (!list.filter(VIEWS[view][1]).some((p) => idOf(p) === id)) set(0); }), [, repo, pr] = /^([^/]+\/.+)-(\d+)$/.exec(led) ?? [];
+  // At full size one goes on into the next, as they stood when it was opened
+  const open = (page) => { const pages = seen.flatMap((p) => (p.result?.pages ?? []).map((own) => ({ ...own, of: p }))); const at = pages.findIndex((own) => own.picture === page.picture); enlarge({ pages, at, from: pages[at].of }); };
+  // Back to the one that was looked at last
+  const close = () => { const { of } = large.pages[large.at]; enlarge(null); if (of !== large.from) document.getElementById(idOf(of))?.scrollIntoView({ block: "nearest" }); };
+  return <><header><h1>Pull requests</h1>{list?.length > 0 && <div className="views" role="group" aria-label="Which to show">{VIEWS.map(([name, which], i) => <button key={name} type="button" aria-pressed={i === view} onClick={() => see(i)}>{name}<span key={list.filter(which).length}>{list.filter(which).length}</span></button>)}<Marker on={`${view} ${VIEWS.map(([, which]) => list.filter(which).length)}`} /></div>}</header><div className={lively ? "page lively" : "page"}><p className="toast" role="status" data-shown={shown || undefined}>{said}</p>{now && repo && list?.length > 0 && !there && <p className="gone">{repo} #{pr} isn’t among the newest here. <Away to={`https://github.com/${repo}/pull/${pr}`}>See it on GitHub</Away></p>}{error && <Problem error={error} again={again} />}
+    {!list ? !error && <PullsComing /> : !list.length ? <div className="none"><div><h2>Nothing yet</h2><p>As soon as a pull request is opened or pushed to, it shows up here and gets a comment like this one.</p><Link className="button" to="/start">Try an open one</Link></div><Scene /></div> : <><Standing list={list} cheer={times} />{!seen.length && <p className="empty">None of them looks different yet.</p>}{byDay(seen).map(([day, those]) => <section key={day} className="day"><h2>{day}</h2><ul className="pulls">{cardsOf(those).map((card) => <li key={`${card[0].repo}#${card[0].pr}`} className={isQuiet(card[0]) ? "quiet" : "changed"}>{card.map((p) => <Pull key={`${p.repo}#${p.pr}`} p={p} led={idOf(p) === led} enlarge={open} />)}</li>)}</ul></section>)}</>}</div>
+    {large && <Large {...large} move={(at) => enlarge((l) => ({ ...l, at }))} close={close} />}</>;
 }
 
 export function Account({ me, again }) {
@@ -147,5 +170,5 @@ export function Account({ me, again }) {
   return <><header><h1>Account</h1></header><div className="page account">{error && <Problem error={error} />}
     <ul className="accounts"><li><GoogleMark /><span><b>{me.user.name}</b><small>{me.user.email}</small></span><Button quiet onClick={safely(leave)}>Sign out</Button></li>
       <li><GitHubMark /><span><b>{me.github ?? "GitHub isn’t connected"}</b><small>{me.github ? "Decides which repositories you see" : "You see no repository without it"}</small></span>{me.github ? <Button quiet onClick={safely(async () => { await disconnectGitHub(); forget(); await again(); })}>Disconnect</Button> : <Button onClick={safely(connectGitHub)}>Connect</Button>}</li></ul>
-    <section className="end"><h2>Delete your account</h2><p>Takes away your sign-in and your link to GitHub. Comments stay, and repositories stay connected until you remove the app on GitHub.</p>{sure ? <div className="row"><Button className="button danger" onClick={safely(async () => { await deleteAccount(); forget(); location.assign("/"); })}>Yes, delete it</Button><Button quiet onClick={async () => ask2(false)}>Keep it</Button></div> : <Button quiet onClick={async () => ask2(true)}>Delete account</Button>}</section></div></>;
+    <section className="end"><h2>Delete your account</h2><p>Takes away your sign-in and your link to GitHub. Comments stay, and repositories stay connected until you remove the app on GitHub.</p>{sure ? <div className="row"><Button quiet autoFocus onClick={async () => ask2(false)}>Keep it</Button><Button className="button danger" onClick={safely(async () => { await deleteAccount(); forget(); location.assign("/"); })}>Yes, delete it</Button></div> : <Button quiet onClick={async () => ask2(true)}>Delete account</Button>}</section></div></>;
 }

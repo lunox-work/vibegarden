@@ -53,10 +53,10 @@ function Palette({ me, turn, close }) {
   const asked = words.trim().toLowerCase().split(/\s+/).filter(Boolean), fits = (text) => asked.every((word) => text.toLowerCase().includes(word));
   const groups = [
     ["Go to", [...PLACES, ["/account", "Account"]].map(([to, name]) => ({ key: to, name, icon: <Icon name={to.slice(1)} />, run: () => go(to) }))],
-    ["Pull requests", pulls.map((p) => ({ key: `${p.repo}#${p.pr}`, name: p.title, more: `${p.repo.split("/")[1]} #${p.pr}`, icon: <Face name={p.by} src={faceOf(p.by)} />, run: () => go(`/pulls#${p.repo}-${p.pr}`) }))],
+    ["Pull requests", pulls.map((p) => ({ key: `${p.repo}#${p.pr}`, name: p.title, more: `${p.repo.split("/")[1]} #${p.pr}`, also: `${p.by} ${p.result?.pages.map((page) => page.name).join(" ") ?? ""}`, icon: <Face name={p.by} src={faceOf(p.by)} />, run: () => go(`/pulls#${p.repo}-${p.pr}`) }))],
     ["Repositories", repos.map((r) => ({ key: r.name, name: r.name, icon: <Icon name="repositories" />, run: () => go(`/repositories?find=${encodeURIComponent(r.name)}`), quiet: true }))],
     ["Do", [{ key: "add", name: "Add repositories", icon: <GitHubMark />, run: () => location.assign(me.install) }, { key: "try", name: "Try an open pull request", icon: <Icon name="pulls" />, run: () => go("/start") }, { key: "fold", name: "Fold or open the sidebar", icon: <Icon name="sidebar" />, run: turn, wide: true }, { key: "out", name: "Sign out", icon: <Icon name="out" />, run: leave }]],
-  ].map(([title, list]) => [title, list.filter((x) => (asked.length || !x.quiet) && fits(`${x.name} ${x.more ?? ""}`)).slice(0, SOME)]).filter(([, list]) => list.length);
+  ].map(([title, list]) => [title, list.filter((x) => (asked.length || !x.quiet) && fits(`${x.name} ${x.more ?? ""} ${x.also ?? ""}`)).slice(0, SOME)]).filter(([, list]) => list.length);
   const all = groups.flatMap(([, list]) => list), on = Math.min(at, all.length - 1), pick = (x) => { box.current.close(); x.run(); };
   useEffect(() => { box.current.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest" }); }, [on, words]);
   const key = (e) => { const by = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (by && all.length) { e.preventDefault(); move((on + by + all.length) % all.length); } else if (e.key === "Enter" && all[on] && !e.nativeEvent.isComposing) { e.preventDefault(); pick(all[on]); } };

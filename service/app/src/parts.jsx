@@ -43,13 +43,17 @@ export function askFor(path) {
   if (!coming.has(path)) { const asked = ask(path === "/me" && location.pathname === "/start" ? "/me?fresh" : path).then((value) => { if (coming.get(path) === asked) { keep(path, value); answered.set(path, Date.now()); } return value; }).finally(() => { if (coming.get(path) === asked) coming.delete(path); }); coming.set(path, asked); asked.catch(() => {}); }
   return coming.get(path);
 }
+// A page that shows something doesn't speak of one answer that failed to come,
+// only of several. It asks again by itself: where nothing came, as the
+// connection is back, and as the page is looked at again
 export function useKept(path, every = () => 0) {
-  const [state, set] = useState(() => ({ value: last(path), error: null, now: Date.now() - (answered.get(path) ?? 0) < JUST })), here = useRef(true);
-  const again = useCallback(() => askFor(path).then((value) => { if (here.current) set({ value, error: null, now: true }); }, (error) => { if (here.current) set((s) => ({ ...s, error })); }), [path]);
+  const [state, set] = useState(() => ({ value: last(path), error: null, missed: 0, now: Date.now() - (answered.get(path) ?? 0) < JUST })), here = useRef(true);
+  const again = useCallback(() => askFor(path).then((value) => { if (here.current) set({ value, error: null, missed: 0, now: true }); }, (error) => { if (here.current) set((s) => ({ ...s, error, missed: s.missed + 1 })); }), [path]);
   useEffect(() => { here.current = true; if (!state.now) again(); return () => { here.current = false; }; }, [again]);
-  const wait = state.value ? every(state.value) : 0;
+  useEffect(() => { const back = () => { if (!document.hidden) again(); }; document.addEventListener("visibilitychange", back); addEventListener("online", back); return () => { document.removeEventListener("visibilitychange", back); removeEventListener("online", back); }; }, [again]);
+  const wait = state.value ? every(state.value) : state.error && state.error.status !== 401 ? 10_000 : 0;
   useEffect(() => { if (!wait) return; const timer = setInterval(again, wait); return () => clearInterval(timer); }, [wait, again]);
-  return { ...state, again };
+  return { ...state, error: state.value && state.missed < 3 && ![401, 403].includes(state.error?.status) ? null : state.error, again };
 }
 
 export function Button({ busy, quiet, children, onClick, ...more }) {
@@ -88,6 +92,7 @@ const Side = ({ picture, side, size: [width, height] }) => <img className="side"
 export function Marker({ on }) {
   const mark = useRef(null);
   const put = (slides) => {
+    if (!mark.current) return;
     const { style, parentElement: round } = mark.current, to = round.querySelector("[aria-pressed=true],[aria-current=page]");
     style.transitionDuration = slides && style.opacity === "1" ? "" : "0s"; style.opacity = to ? "1" : "0";
     if (to) { style.transform = `translate(${to.offsetLeft}px,${to.offsetTop}px)`; style.width = `${to.offsetWidth}px`; style.height = `${to.offsetHeight}px`; }
@@ -112,16 +117,22 @@ let shown = false;
 function Over({ page, size }) {
   const [at, set] = useState(shown ? 50 : 100), [eases, ease] = useState(!shown), [before, after] = sidesOf(...size);
   useEffect(() => { shown = true; const soon = setTimeout(() => set(50), 180); return () => clearTimeout(soon); }, []);
-  return <div className={eases ? "over eases" : "over"} style={{ "--at": `${at}%`, "--shape": before.w / before.h }}><Side picture={page.picture} side={before} size={size} /><div><Side picture={page.picture} side={after} size={size} /></div><b>Before</b><b>After</b><i aria-hidden="true" /><input type="range" min="0" max="100" step="0.5" value={at} onChange={(e) => { ease(false); set(+e.target.value); }} aria-label="How much of the before is shown" aria-valuetext={`${Math.round(at)}% before`} /></div>;
+  return <div className={eases ? "over eases" : "over"} style={{ "--at": `${at}%`, "--shape": before.w / before.h }}><Side picture={page.picture} side={before} size={size} /><div><Side picture={page.picture} side={after} size={size} /></div><b>Before</b><b>After</b><i aria-hidden="true" /><input type="range" autoFocus min="0" max="100" step="0.5" value={at} onChange={(e) => { ease(false); set(+e.target.value); }} aria-label="How much of the before is shown" aria-valuetext={`${Math.round(at)}% before`} /></div>;
 }
-// The pictures of one pull request at their full size, over the page
+// The pictures at their full size, over the page: those of one pull request,
+// and on into the next. How they are compared stays as it was left
+const BESIDE = "beside";
 export function Large({ pages, at, move, close }) {
-  const box = useRef(null), page = pages[at], more = pages.length > 1, [ready, measure] = useState(null), [beside, lay] = useState(false), size = ready?.size, there = ready?.page ?? page;
+  const box = useRef(null), page = pages[at], more = pages.length > 1, [ready, measure] = useState(null), [beside, set] = useState(() => localStorage.getItem(BESIDE) === "1"), size = ready?.size, there = ready?.page ?? page;
   useEffect(() => { box.current.showModal(); }, []);
   useEffect(() => { let here = true; const image = new Image(); image.src = page.picture; image.decode().then(() => { if (here) measure({ page, size: [image.naturalWidth, image.naturalHeight] }); }, () => { if (here) measure({ page, size: [0, 0] }); }); return () => { here = false; }; }, [page.picture]);
-  const turn = (by) => move((at + by + pages.length) % pages.length), two = !there.isNew && !!size && !!sidesOf(...size);
-  return <dialog ref={box} className="large" aria-label={page.name} onClose={() => setTimeout(close, 160)} onClick={(e) => { if (e.target === box.current) box.current.close(); }}>
-    <header><b>{page.name}</b>{page.isNew && <span className="chip">New page</span>}{more && <span className="turns"><button type="button" onClick={() => turn(-1)} aria-label="Previous page" data-tip="Previous page"><Icon name="before" /></button>{at + 1} of {pages.length}<button type="button" onClick={() => turn(1)} aria-label="Next page" data-tip="Next page"><Icon name="after" /></button></span>}
+  // The next is there before it is asked for
+  useEffect(() => { if (ready && pages[at + 1]) new Image().src = pages[at + 1].picture; }, [ready]);
+  const lay = (to) => { set(to); try { localStorage.setItem(BESIDE, to ? "1" : "0"); } catch {} }, can = (by) => !!pages[at + by], turn = (by) => { if (can(by)) move(at + by); }, two = !there.isNew && !!size && !!sidesOf(...size);
+  // The arrows the slider has no use for
+  const key = (e) => { const by = (two && !beside ? { ArrowUp: -1, ArrowDown: 1 } : { ArrowLeft: -1, ArrowRight: 1 })[e.key]; if (by) { e.preventDefault(); turn(by); } }, hint = (way) => (two && !beside ? { "-1": " ↑", 1: " ↓" } : { "-1": " ←", 1: " →" })[way];
+  return <dialog ref={box} className="large" aria-label={`${page.name}, ${page.of.title}`} onKeyDown={key} onClose={() => setTimeout(close, 160)} onClick={(e) => { if (e.target === box.current) box.current.close(); }}>
+    <header><div><b>{page.name}{page.isNew && <span className="chip">New page</span>}</b><small><Away to={`https://github.com/${page.of.repo}/pull/${page.of.pr}`}>{page.of.title}</Away></small></div>{more && <span className="turns"><button type="button" onClick={() => turn(-1)} aria-disabled={!can(-1)} aria-label="Previous page" data-tip={`Previous${hint(-1)}`}><Icon name="before" /></button><span aria-live="polite">{at + 1} of {pages.length}</span><button type="button" onClick={() => turn(1)} aria-disabled={!can(1)} aria-label="Next page" data-tip={`Next${hint(1)}`}><Icon name="after" /></button></span>}
       {two && <span className="lay" role="group" aria-label="How to compare"><Marker on={beside} /><button type="button" aria-pressed={!beside} onClick={() => lay(false)}>Slide</button><button type="button" aria-pressed={beside} onClick={() => lay(true)}>Side by side</button></span>}<button type="button" className="shut" aria-label="Close" data-tip="Close" onClick={() => box.current.close()}><Icon name="close" /></button></header>
     <div className="shown">{!size ? null : two && !beside ? <Over page={there} size={size} /> : <Panes key={there.picture} page={there} />}</div></dialog>;
 }
@@ -140,6 +151,8 @@ const DRAWN = {
   close: <path d="m4 4 8 8M12 4l-8 8" />,
   search: <><circle cx="7" cy="7" r="4.500" /><path d="m10.500 10.500 3.250 3.250" /></>,
 };
+// A way out of the app, in a tab of its own: this one keeps its place
+export const Away = ({ to, children, ...more }) => <a href={to} target="_blank" rel="noreferrer" {...more}>{children}<Icon name="away" /><span className="heard"> (opens GitHub in a new tab)</span></a>;
 export const Icon = ({ name }) => <svg className="icon" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.400" strokeLinecap="round" strokeLinejoin="round">{DRAWN[name]}</svg>;
 export const GoogleMark = () => <svg viewBox="0 0 24 24" aria-hidden="true" className="mark"><path fill="#4285F4" d="M23.5 12.27c0-.85-.08-1.67-.22-2.45H12v4.64h6.45a5.5 5.5 0 0 1-2.39 3.61v3h3.86c2.26-2.08 3.58-5.15 3.58-8.8Z" /><path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.93-2.9l-3.86-3c-1.07.72-2.45 1.15-4.07 1.15-3.13 0-5.78-2.11-6.73-4.95H1.28v3.1A12 12 0 0 0 12 24Z" /><path fill="#FBBC05" d="M5.27 14.3a7.2 7.2 0 0 1 0-4.6V6.6H1.28a12 12 0 0 0 0 10.8l3.99-3.1Z" /><path fill="#EA4335" d="M12 4.75c1.76 0 3.34.6 4.59 1.8l3.43-3.43A11.5 11.5 0 0 0 12 0 12 12 0 0 0 1.28 6.6l3.99 3.1C6.22 6.86 8.87 4.75 12 4.75Z" /></svg>;
 export const GitHubMark = () => <svg viewBox="0 0 16 16" aria-hidden="true" className="mark"><path fill="currentColor" d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.34c-2.23.48-2.7-1.07-2.7-1.07-.36-.93-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.34.66.07-.52.28-.87.5-1.07-1.77-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 0Z" /></svg>;
